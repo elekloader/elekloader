@@ -1155,10 +1155,17 @@ def test_the_site_names_its_files_with_its_version_and_lists_the_devices():
         pass
     else:
         raise AssertionError('a page without app.js was stamped')
-    # the same list the engine gives the page (bridge.info: key, name, releases), every device
+    # the same list the engine gives the page (bridge.info: key, name, releases, converters), every device
     ds = build_web.device_list()
     assert [d['key'] for d in ds] == [d.key for d in devices.devices()]
-    assert all(set(d) == {'key', 'name', 'releases'} and d['releases'] == sorted(d['releases']) for d in ds)
+    assert all(set(d) == {'key', 'name', 'releases', 'converters'} and d['releases'] == sorted(d['releases'])
+               for d in ds)
+    tt = next(d for d in devices.devices() if d.key == 'digitakt-mk1').converters['taktone']
+    assert [d['converters'] for d in ds if d['key'] == 'digitakt-mk1'] == [
+        [{'key': 'taktone', 'name': 'Taktone', 'oses': ['1.53', '1.54'], 'convert': tt.convert,
+          'recovery': tt.recovery, 'url': 'https://water-feature.github.io/taktone/',
+          'notes': 'Digitakt OS on an original Digitone'}]]
+    assert all(d['converters'] == [] for d in ds if d['key'] != 'digitakt-mk1')
 
 
 def test_the_shop_lists_what_each_file_may_not_share():

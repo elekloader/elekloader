@@ -64,6 +64,16 @@ Elektron Transfer, Elektroid or `elekloader mods`. Their READMEs:
 [a4mk2](https://github.com/elekloader/telos/blob/main/a4mk2/README.md),
 [ar2](https://github.com/elekloader/telos/blob/main/ar2/README.md).
 
+On an original Digitone running [Taktone](https://water-feature.github.io/taktone/),
+which puts the Digitakt mk1's OS on it, TELOS is the Digitakt mk1's file in a
+build **for Taktone**: pick Taktone on the TELOS page (or
+`elekloader.patch --converter taktone`), then convert the `.syx` with
+Taktone before you flash it. The mods have half the Digitakt's RAM there, the
+unit answers USB as a Digitakt mk1 (`--device digitakt-mk1`), and back to
+stock is the Digitone's startup menu over DIN MIDI. A TELOS build made for a
+Digitakt is not for Taktone, though its converter takes it
+([CONVERTERS.md](CONVERTERS.md#telos-on-taktone)).
+
 ## Install
 
 You need:

@@ -36,7 +36,43 @@ for both:
   (0x47800000; the pool fills from its start, and no sample loads before
   ev_card_ready), where such a loader reads stock bytes.
 """
-from . import Device, Release
+from . import Converter, Device, Release
+
+# Taktone (water-feature/taktone, its converter at 306b930, 2026-11-23): runs a
+# Digitakt 1.53 or 1.54 build on an original Digitone. It rewrites these main
+# OS bytes (buttons, LEDs, codec, autosave, shutdown copy; taktone-core's
+# patch-data-<os>.json) and refuses a build that changes a byte within 32 of
+# one, but for its startup call at 0x40000538, which it chains: core's site
+# stays. It puts its own payload at 0x47BE0000, or past the build's RAM if
+# that ends higher (its mod_adapter.choose_ram), so a build for it keeps
+# all mods (+Drive ones too) below 0x47BE0000. Its loader check takes core's
+# plain .boot copier only (core 4.5's stock copy is a site for that reason).
+_TT_COMMON = ((0x4000053b, 3), (0x40000fcd, 1), (0x40000fdb, 1), (0x40001fab, 1), (0x40001fad, 1),
+              (0x40068f4c, 8), (0x40068f67, 1), (0x40068f6b, 3), (0x40068f71, 1), (0x40068f78, 2),
+              (0x40068f7d, 1), (0x40068f87, 1), (0x40068f91, 1), (0x40068fba, 6), (0x40068fc2, 8),
+              (0x4008d5ae, 3), (0x4008d5b2, 5), (0x4008d5b8, 8))
+TAKTONE = Converter(
+    key='taktone',
+    name='Taktone',
+    spans={
+        '1.53': _TT_COMMON + ((0x400d35d4, 4), (0x400d3762, 4), (0x400d377c, 4), (0x400d381c, 4),
+                              (0x400d385a, 4), (0x400d387e, 4), (0x400d3922, 4), (0x400d3930, 4),
+                              (0x400e64ee, 4), (0x400e67ba, 4), (0x4020db00, 4)),
+        '1.54': _TT_COMMON + ((0x400d37fc, 4), (0x400d398a, 4), (0x400d39a4, 4), (0x400d3a44, 4),
+                              (0x400d3a82, 4), (0x400d3aa6, 4), (0x400d3b4a, 4), (0x400d3b58, 4),
+                              (0x400e6716, 4), (0x400e69e2, 4), (0x4020deb0, 4)),
+    },
+    guard=32,
+    allow=((0x4000053b, 3),),
+    ddr_top=0x47BE0000,
+    convert='convert the .syx with Taktone (it also needs the stock Digitakt OS of the same version '
+            'and the Digitone OS 1.43); send its -recovery.syx to a Digitone on stock, its other .syx '
+            'to one already on Taktone',
+    recovery='hold FUNC while powering on the Digitone, press TRIG 4 (OS UPGRADE) and send the stock '
+             'Digitone OS .syx over DIN MIDI',
+    url='https://water-feature.github.io/taktone/',
+    notes='Digitakt OS on an original Digitone',
+)
 
 DEVICE = Device(
     key='digitakt-mk1',
@@ -76,6 +112,7 @@ DEVICE = Device(
     slot_claims=(('core_machines', 0, 128, 'machine'),),   # a machine's descriptor names its id at +0
     table_limits={'sdk_alpha_machines': 32},   # machine-pages' SDK machines
     recovery='hold FUNC while powering on for the startup menu, then send the stock .syx',
+    converters={'taktone': TAKTONE},
     toolchain={
         'prefix': 'm68k-linux-gnu-',                # binutils + gcc for m68k/ColdFire
         'asflags': ['-mcpu=54455'],                 # ColdFire V4 (the MCF54418's ISA)

@@ -419,9 +419,14 @@ def clash(a, b):
 
 
 def device_list():
-    """-> devices.json: each device the engine knows, as bridge.info lists them (key, name, releases), so the
-    page shows them all before the engine has loaded."""
-    return [{'key': d.key, 'name': d.name, 'releases': sorted(d.releases)} for d in devices.devices()]
+    """-> devices.json: each device the engine knows, as bridge.info lists them (key, name, releases, and its
+    converters as the bridge's `converters` gives them), so the page shows them all, and what a converter's unit
+    needs, before the engine has loaded."""
+    return [{'key': d.key, 'name': d.name, 'releases': sorted(d.releases),
+             'converters': [{'key': c.key, 'name': c.name, 'oses': sorted(c.spans), 'convert': c.convert,
+                             'recovery': c.recovery, 'url': c.url, 'notes': c.notes}
+                            for c in d.converters.values()]}
+            for d in devices.devices()]
 
 
 def stamp(html, token, engine='engine'):
