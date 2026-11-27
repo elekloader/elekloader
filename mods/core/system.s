@@ -242,8 +242,8 @@ core_sysex:
         jmp     SYSEX_IN + 8
 
 | ---- core_stock_info, core_tasks: for a loader that writes the OS's code ------
-| core_stock_info: {where, bytes} of the OS image's copy core_stock_copy made
-| before the OS ran (0x40000400 on): a loader on the unit (TELOS) reads stock
+| core_stock_info: {where, bytes} of the OS image's copy core_stock_site made
+| at boot, before the OS zeroes its .bss (0x40000400 on): a loader on the unit (TELOS) reads stock
 | bytes from it, where the OS has since changed its data. The copy lies in
 | the top of the sample pool's 64 MB (0x47800000), which nothing uses before
 | the first sample loads, after ev_card_ready: read it there, not later.
@@ -281,19 +281,28 @@ core_tasks:
         .long   0x421ed694+CORE_TASK_SHIFT, 0x421ee100+CORE_TASK_SHIFT, 0x4000   | prio 5
 
 | ---- the stock copy, at boot ------------------------------------------------
-| core_stock_copy: from .boot (core.s, STOCK_COPY), before the OS or the
-| core's own copier writes anything: the OS image as the bootloader left it
-| (with the flashed build's sites in it; a loader lays the build
-| descriptor's shadow over those) to CORE_STOCK_COPY.
-        .section .boot, "ax"
-        .globl  core_stock_copy
-core_stock_copy:
+| core_stock_site: the site on the OS's SRAM copier (0x4000045e, its
+| "lea 0x40252000,%a2"; 1.54: 0x40253000 = STOCK_SRAM_SRC), which runs once,
+| after .boot has copied the core into place and before the OS zeroes its
+| .bss (from 0x40252000, which takes the image's tail with it): the OS image
+| as it is then (with the flashed build's sites in it; a loader lays the
+| build descriptor's shadow over those) to CORE_STOCK_COPY. Not in .boot:
+| .boot stays the plain copier, the one Taktone's converter recognises when
+| it puts a Digitakt build on a Digitone.
+        .text
+        .globl  core_stock_site
+core_stock_site:
+        lea     -12(%sp), %sp
+        movem.l %d0/%a0-%a1, (%sp)
         lea     0x40000400, %a0
         movea.l #CORE_STOCK_COPY, %a1
         move.l  #CORE_IMAGE_LEN / 4, %d0
 0:      move.l  (%a0)+, (%a1)+
         subq.l  #1, %d0
         bne.s   0b
+        movem.l (%sp), %d0/%a0-%a1
+        lea     12(%sp), %sp
+        lea     STOCK_SRAM_SRC, %a2     | the instruction the site replaced
         rts
 
         .section .bss
