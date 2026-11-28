@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // The kit's messages between a page and its builder worker, and the replies the page gets back. Nothing here names
 // a website: any site serves the kit's worker and its catalog, and talks to it in these messages.
 //

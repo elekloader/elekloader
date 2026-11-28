@@ -11,6 +11,22 @@ ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
 FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
 more details.
 
+The cores
+---------
+The cores in mods/core and mods/core-*, their interfaces (the events,
+tables and exports in each core's mod.json and README, and the SDK headers
+in elekloader/sdk/include) and their hook-site maps (the firmware addresses
+each core hooks, per OS) are elekloader's work. Their authors are named in
+each core's mod.json and at the top of each source file: irpina; Iced-Cream
+(core-ar2, core-a4mk2); Toon Stegen (core-dt2); Simon Johansson (core-dn2,
+and machine work across the cores); drumkilla (core-mc, core-ms).
+
+A copy or a changed version of these files must keep those notices and say
+what was changed (GNU GPL version 2, sections 1 and 2a). A core written
+anew to the same interface or from the same site map should say so where
+it is described: docs/CORES.md, "Using the cores in another project", has
+the wording.
+
 Code from other projects
 ------------------------
 These files come from digikit (https://github.com/m-dwyer/digikit),

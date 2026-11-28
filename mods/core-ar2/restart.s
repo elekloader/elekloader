@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-ar2: a restart a mod can ask for, and the working project kept before it
 | (Analog Rytm MKII, OS 1.74), core-a4mk2's restart.s with the Rytm's
 | addresses. ColdFire V4; beside finish.s, whose FINISH_PANEL, FINISH_UART and

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Em D, irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // Ported from elekloader's codec/transport.py (GPL-2.0-or-later; vendored there from digikit, dt2/build.py, by
 // Em D, with changes by irpina): the SysEx transport of an Elektron OS file. 8-in-7, the 128-byte messages with
 // their counters and checksums, the framing messages' count, and the container's content checksum.

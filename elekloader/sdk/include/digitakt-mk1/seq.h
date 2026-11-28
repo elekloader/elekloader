@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* seq-events (mods/seq-events-dt1) for the Digitakt mk1: the Digitakt's sizes, then the API every
  * device shares (seq-events.h; docs/ADAPTING.md, "Step-fire events"):
  *

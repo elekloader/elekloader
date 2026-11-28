@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 irpina and the elekloader contributors.
+ * Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
  *
  * core-ot 0.34: the card file layer's calls (docs/ADAPTING.md, "The card file calls on the Octatrack";
  * the declarations are in elekloader/sdk/include/octatrack/core.h, the sites in file.s).

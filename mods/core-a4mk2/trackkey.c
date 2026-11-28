@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-a4mk2 0.8: ev_track_key, a native event (analog-four-mk2/ui.h), and
  * its view's helpers. OS 1.56; the site is in trackkey.s and mod.json.
  *

@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.17: the standard events (std1) at the sites core already owns,
  * and the helpers that go with them (README, "Standard events (0.17)";
  * elekloader/sdk/include/std1.h, analog-rytm-mk2/keys.h, params.h,

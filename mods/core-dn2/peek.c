@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Simon Johansson and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* The ColdFire side of the DSP peek (the DSP side is peek.s) and the block handler's span.
  * The frame sender's call of the SPI driver comes here. The driver's transmit queue has one
  * 32-bit entry per frame halfword, command half first, and it writes data halves only for the

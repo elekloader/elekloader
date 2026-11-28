@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 irpina and the elekloader contributors.
+ * Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
  *
  * machines-ot (the Octatrack's machines companion, mods/machines-ot): a machine
  * mod adds a source machine to the track's machine chooser by contributing a

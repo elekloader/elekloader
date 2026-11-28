@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-dn1: the voice note-on event (Digitone mk1, OS 1.43). ColdFire V4;
 | assemble with -mcpu=54455. Beside core.s, which is shared with the
 | Digitakt mk1; this event exists on the Digitone only.

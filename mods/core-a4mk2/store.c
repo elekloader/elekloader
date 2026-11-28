@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-a4mk2 0.1: mod storage on the Analog Four MKII, OS 1.56. core-ar2 0.3's
  * design (mods/core-ar2/store.c) with the A4's objects; every address is
  * 1.56's.

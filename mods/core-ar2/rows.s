@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-ar2 0.8: the sites of the mod p-lock rows (rows.c). Each is a jmp
 | site at a routine's entry: core runs the routine (its displaced
 | instructions, then a jump back into it), then its own part (OS 1.74).

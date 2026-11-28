@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* std1 on the Analog Rytm MKII (core-ar2 0.17, OS 1.74): the LEDs.
  * ev_key_leds(mgr) runs after the views and stock's defaults composed their
  * LEDs and before the frame's changes go to the panel, so an LED a handler

@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-a4mk2: the audio interrupt's effects and noise events and
 | the dry mute, OS 1.56. Native A4 events, as ev_analog_frame and
 | ev_voice_params: ev_fx_in, ev_fx_out, ev_noise_fade, ev_noise_mix, and the

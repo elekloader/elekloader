@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* trig-events (mods/trig-events-ot) for the Octatrack, OS 1.40C: the machine trig dispatch in the
  * frame interrupt, as the event ev_track_trig (docs/ADAPTING.md, "Trig events"):
  *

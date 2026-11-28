@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.18: a restart a mod asks for, and the working project kept before
  * it (mods/core-ar2/README.md, "Restarts"); core-a4mk2's calls of the same names. */
 #ifndef ELEKLOADER_AR2_SYSTEM_H

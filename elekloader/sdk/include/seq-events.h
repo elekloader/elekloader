@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* seq-events: a sequencer's step fire as events, so several mods that change what it plays combine
  * (docs/ADAPTING.md, "Step-fire events"). The names are the same on every device seq-events serves;
  * include the device's header, which gives its sizes and includes this one:

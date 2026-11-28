@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Toon Stegen and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-dt2 1.1: value rows (core_addvalue, elekloader/sdk/include/digitakt-mk2/core.h).
  * A value row is drawn as the stock LED INTENSITY is: the label on the left,
  * the value right-aligned with the menus' value font at the row's x + 19, y + 2. */

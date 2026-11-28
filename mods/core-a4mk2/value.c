@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-a4mk2 0.5: the value read, the lock service's third part (README, "The
  * value read"): core-ar2 0.10's smooth.c with the Analog Four MKII's stages.
  * Every address is OS 1.56's.

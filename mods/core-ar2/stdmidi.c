@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.17: std1's MIDI events (README, "Standard events (0.17)";
  * elekloader/sdk/include/std1.h, analog-rytm-mk2/ports.h). The sites are in
  * stdmidi.s; each calls one of these with the stock routine's own

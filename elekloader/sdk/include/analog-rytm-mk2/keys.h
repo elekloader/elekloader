@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* std1 on the Analog Rytm MKII (core-ar2 0.17, OS 1.74): the panel. The key
  * ids std1's ev_key passes, the encoders and the UI tick's rate
  * (elekloader/sdk/include/std1.h; mods/core-ar2/README.md, "Standard events

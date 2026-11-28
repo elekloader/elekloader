@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.13: screen calls (docs/ADAPTING.md, "Screen calls (core-ar2
  * 0.13, Analog Rytm MKII)"). Text in stock's own fonts, a key handed back
  * to stock, whether a stock overlay is up, the TRK LEVEL readout and

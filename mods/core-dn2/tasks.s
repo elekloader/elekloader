@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Simon Johansson and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-dn2 (Digitone II, OS 1.12): the OS's static tasks (core-dt2's system.s).
         .text                           | after a core's C code: core-dn2 0.4's code keeps its place
 | ---- core_tasks: for a loader that writes the OS's code ---------------------

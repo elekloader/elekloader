@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // Your stock OS file + .elemod files -> a custom firmware. Ported from elekloader's patch.py (GPL-2.0-or-later):
 // build() takes the same steps in the same order, stopping at the first failure, and save() writes the same files,
 // byte for byte, the manifest and the symbol map included. Files here are bytes with a path, not a file system.

@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 irpina and the elekloader contributors.
+ * Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
  *
  * usb-audio (mods/usb-audio-ot) and its audio in (mods/usb-audio-in-ot). usb-audio is the USB audio
  * function: one AudioControl interface, the clock, and the stream to the host (EP3 IN). Audio in is

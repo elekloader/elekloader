@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-a4mk2 0.11: the USB-MIDI sender's early wrap (README, "The USB-MIDI
  * sender's wrap"), core-ar2 0.19's usbring.c at OS 1.56's addresses.
  *

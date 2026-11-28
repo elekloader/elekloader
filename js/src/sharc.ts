@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // The DN2's observed boot-record subset. Paired with elekloader/sharc.py; no external parser code.
 import { equal, fromHex, sha } from './bytes.ts'
 import type { SharcProfile } from './devices.ts'

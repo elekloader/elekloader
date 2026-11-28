@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // The mod manager's logic without a window: elekloader's gui.LoaderModel (GPL-2.0-or-later), ported, on an
 // in-memory file store instead of folders. The stock file, the library (the user's mods, and folders listed beside
 // it, such as the site's cores), describe(), the live check, build(), with_requirements and suggested_name.
