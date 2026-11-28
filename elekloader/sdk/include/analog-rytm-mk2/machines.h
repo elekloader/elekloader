@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.5: machines mods add (docs/ADAPTING.md, "Machines (core-ar2 0.5,
  * Analog Rytm MKII)"). The Rytm has 53 machine slots; 34..52 are hidden
  * factory machines (mask 0: no voice may pick them). A mod takes one of

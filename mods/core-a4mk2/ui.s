@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-a4mk2 0.7: the sites of ui.c's events, OS 1.56. Each stub keeps the
 | registers the code around its site relies on: a C call keeps %d2-%d7 and
 | %a2-%a6, and where %d1, %a0 or %a1 may be live the stub keeps them too.

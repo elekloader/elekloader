@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-ar2 0.17: the sites of std1's voice events (stdvoice.c), OS 1.74, in
 | the audio interrupt's trig intake (0x4011fb66, the loop at 0x40121090:
 | %d0 the track, %d1 its voice, %a0 the amp envelopes 0x42fb49b4, %a1 the

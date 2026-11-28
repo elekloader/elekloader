@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.2 and 0.3: mod storage (docs/ADAPTING.md, "Mod storage
  * (core-ar2 0.2, Analog Rytm MKII)"). Declare each field in mod.json:
  *

@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-ar2 0.16: the silent-voice skip's site (idle.c has the rules).
 |
 | 0x40121208, in the render's slot loop (0x40121152): `movea.l

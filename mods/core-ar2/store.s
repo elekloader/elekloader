@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-ar2 0.2, mod storage (store.c): each hooked routine's first
 | instructions (the bytes its jmp site replaces), then a jump to the next.
 | Called like the stock routine. The same in OS 1.73 (core 0.2) and 1.74.

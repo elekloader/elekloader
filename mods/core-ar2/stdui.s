@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-ar2 0.17: core_setting_add's label (std.c). Stock's MenuItem calls a
 | label as a std::function returning a std::string: the string to build is
 | at %a0 (the hidden result), the functor's address is the first stack

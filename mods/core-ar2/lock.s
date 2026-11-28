@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-ar2 0.8: the LFO destination sites of the lockable mod parameters
 | (lock.c). Each is a jmp site whose displaced instructions are done here,
 | then a jump back into stock (OS 1.74).

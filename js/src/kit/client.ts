@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // A page's side of the kit: one builder worker, called with promises. It knows nothing about the site's pages,
 // accounts or storage. `worker` starts the kit's worker from the site, for example
 //   () => new Worker(new URL('elekloader/kit/worker.js', document.baseURI), { type: 'module' })

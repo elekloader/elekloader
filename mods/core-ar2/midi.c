@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.8: mod parameters on MIDI, the fourth part of the lock service
  * (README, "Mod parameters on MIDI"). Every address is OS 1.74's.
  *

@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-ar2 0.11: the sites of the moments (moments.c), OS 1.74. Each body is
 | the routine's displaced first instructions, then a jump to the next one,
 | called like the stock routine.

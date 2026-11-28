@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.17: the standard events (std1) at new sites, the UI and the
  * system (README, "Standard events (0.17)"; analog-rytm-mk2/ui.h, leds.h).
  * OS 1.74; the sites are in ui.s and mod.json. core-a4mk2's ui.c is the

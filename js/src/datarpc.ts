@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // The unit's Data router over USB MIDI (docs/FORMAT.md, "+Drive mods"). Ported from elekloader's datarpc.py
 // (GPL-2.0-or-later): the same requests, byte for byte, and the same messages. A port is anything with send(bytes) and
 // receive(timeout in ms) -> one whole SysEx message (F0 to F7) or null: Web MIDI on a page, a recording in a test.

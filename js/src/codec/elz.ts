@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Em D, irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // Ported from elekloader's codec/elz.py (GPL-2.0-or-later; vendored there from digikit, dt2/elz.py, by Em D):
 // the decoder for the LZ codec of Elektron's ELE3 and ELEK firmware sections. It matches the device's own depacker
 // byte for byte. The format reference is mischa85/elektron-firmware-tool (MIT), aplib.c `ap_depack`:

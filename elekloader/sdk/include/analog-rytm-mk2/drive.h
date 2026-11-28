@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.15: mod folders in the +Drive file browser (docs/ADAPTING.md, "Mod
  * folders in the +Drive browser (core-ar2 0.15, Analog Rytm MKII)"). A mod lists
  * a folder of its own after the +Drive's root entries in SETTINGS > SAMPLES

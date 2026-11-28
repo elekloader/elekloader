@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-dn1 3.2: exclusive audio (Digitone mk1), and from 4.0 insert audio.
 | ColdFire V4; assemble with -mcpu=54455. Beside core.s; the Digitakt's
 | core does not have it.

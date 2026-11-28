@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // What a site's build page does around the builder, the same on every site: load a selection from the catalog and
 // check it, follow a build in three steps, and keep its log as text for a bug report.
 import { coreTakes } from '../elemod.ts'

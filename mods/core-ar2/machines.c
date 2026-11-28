@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.5: machines mods add, in the hidden slots 34..43 (OS 1.74);
  * from 0.13 in 34..52, the TEST machines' slots 44..52 included, with
  * per-voice trig and velocity getters (core_voice_trigged, _velocity).

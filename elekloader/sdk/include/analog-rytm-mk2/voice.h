@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+ * Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
  * core-ar2 0.16: the silent-voice skip's switch (mods/core-ar2/idle.c,
  * mods/core-ar2/SKIPS.md, "The silent-voice skip (0.16)").
  *

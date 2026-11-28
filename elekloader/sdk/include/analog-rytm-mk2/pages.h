@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.4: parameter pages and parameter overrides (docs/ADAPTING.md,
  * "Parameter pages (core-ar2 0.4, Analog Rytm MKII)"). Core owns the entries
  * of stock's four page routines (page_info, page_get_value,

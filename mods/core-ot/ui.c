@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core for the Octatrack, OS 1.40C: ev_page, ev_track_select, ev_window and ev_crossfader's handlers
  * (core-ot 0.42, ui.s). */
 #include <stdint.h>

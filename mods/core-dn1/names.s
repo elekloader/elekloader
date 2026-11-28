@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | Native LFO destination names through core_param_override. Each site keeps
 | the native sound slot, list order and drawing; only its text arguments change.
         .section .run, "ax"

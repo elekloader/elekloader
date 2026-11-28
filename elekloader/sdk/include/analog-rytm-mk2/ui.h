@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+ * Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
  * core-ar2 0.16: the UI skip's switch, and from 0.17 what std1's UI and
  * system events pass (below). The skip's switch (mods/core-ar2/cast.s,
  * mods/core-ar2/SKIPS.md, "The UI skip (0.16)").

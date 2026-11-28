@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Toon Stegen and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-dt2: ev_personalize, the Digitakt II's SETTINGS > PERSONALIZE menu.
 | ColdFire V4 (MCF5441x); assemble with -mcpu=54455. OS 1.17.
 | Also built unchanged for Digitone II OS 1.12; each target's mod.json owns

@@ -1,3 +1,6 @@
+| SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-a4mk2 0.7: the audio interrupt's voice frees, for std1's ev_voice_end
 | (voice.c). Both call stock's free 0x40105410(voice) as stock does; the
 | free changes nothing for a voice already free, and core's own mask keeps

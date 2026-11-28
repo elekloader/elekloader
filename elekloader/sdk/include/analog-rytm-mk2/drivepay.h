@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* drive-loader-ar2 0.12: the Drive payload table, for sidecar-core (docs/DRIVE.md, "Payloads on
  * the +Drive"). A +Drive mod's .payload stays on the +Drive; the boot keeps, for each loaded
  * mod with one, an entry the calls below walk and read. Import every name weakly:

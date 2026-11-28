@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.17: knob flags (README, "Knob flags (0.17)"). A mod's own knob
  * id (555 up) has no stock parameter record, so stock reads record 0's flags
  * (+0x24, 0) for it: no own knob opens a destination list when it is turned

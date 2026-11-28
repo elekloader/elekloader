@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-a4mk2 0.6: the screen calls (README, "Screen calls (0.6)";
  * elekloader/sdk/include/analog-four-mk2/screen.h), core-ar2 0.13's
  * screen.c with the A4's addresses (OS 1.56). Nothing of stock's code or

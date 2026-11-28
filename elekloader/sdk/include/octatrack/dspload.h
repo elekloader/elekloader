@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 irpina and the elekloader contributors.
+ * Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
  *
  * DSP code loaded at run time on the Octatrack (mods/dspload-ot, with the DSP bus): a mod that
  * isn't flashed (a TELOS mod from the card) gives its DSP code to ot_dsp_load, and from the next

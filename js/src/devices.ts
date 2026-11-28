@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // Device profiles: everything elekloader knows about one Elektron product. Ported from elekloader's devices/
 // (GPL-2.0-or-later), whose files keep the evidence for each fact; the values here are theirs, unchanged.
 import { str } from './py.ts'

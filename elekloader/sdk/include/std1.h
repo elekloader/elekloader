@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* std1: the standard events, one prototype for each on every core that maps it. A mod opts in with
  * "events": "std1" in its mod.json; its "subscribe" entries then name these events, and the linker
  * finds each one's table in the core's "std" map (docs/ADAPTING.md, "Standard events (std1)"). A

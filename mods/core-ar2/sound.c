@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.15: the sound a trig plays (README, "Stock engines, trig
  * sounds, core_param_set (0.15)"). sound.s files, for each track, the
  * sound item stock pushed to the engine last: the track's sound in a live kit (a plain trig, a kit

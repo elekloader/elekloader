@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core: the audio render's hooks (ev_render_in, ev_render_out). Built with
 | core.s by the cores whose device renders on the ColdFire: the Digitakt mk1
 | (mods/core) and the Digitone mk1 (mods/core-dn1). From mod.json:
