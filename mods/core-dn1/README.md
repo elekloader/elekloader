@@ -44,9 +44,10 @@ the Digitone needs it. On its own it changes nothing the unit does.
   whether it is on screen (docs/ADAPTING.md, "Mod pages").
 - **From 2.1, project data** ([projdata.s](projdata.s)): mods' blocks
   saved and loaded with the project, in the 480 bytes of its storage
-  header the OS leaves alone. The serializer's entry puts them there for
-  every save; the loads and the new project's builder take them out, or
-  tell the mod there are none (docs/ADAPTING.md, "Project data").
+  header the OS leaves alone. Every save puts them there; the loads and
+  the new project's builder take them out, or tell the mod there are none
+  (docs/ADAPTING.md, "Project data"). From 5.5 the list is shared with
+  mods that keep their own records there ([projlist.c](projlist.c)).
 - **From 2.2, the Mod Menu** ([menu.s](menu.s)): hold a track key on its
   own and core opens a menu of what mods contributed to `core_menu` (a name
   and an `open` function each), unless a handler of `ev_hold` takes the
@@ -366,15 +367,33 @@ the Digitone needs it. On its own it changes nothing the unit does.
 - **5.4, for a +Drive loader** (TELOS; [params.s](params.s)), no new site:
   `core_param_install`, `core_stock_info` (the OS image, copied to 0x44200000
   before the OS runs) and `core_tasks`; core3.h describes them.
+- **5.5, project data beside mods that patch it** ([projdata.s](projdata.s),
+  [projlist.c](projlist.c)). Until 5.4 core took project save and new
+  project by a jump at the entries of their routines (0x4000eb10,
+  0x4001570e), the same bytes a mod that saves its own data patches
+  (KitBank, by ZOGV, written for 2.0a), so the two could not link. 5.5
+  takes each call of those routines instead, five and three, the same
+  calls in both OSes but the last two (1.43: 0x40017204, 0x40024ede,
+  0x400277b2, 0x40084f4c, 0x40084f9e and 0x400256e2, 0x40028a34,
+  0x40084f66; 1.44: 0x40084f6c, 0x40084fbe and 0x40084f86 for the last
+  ones), and calls the routines through whatever a mod put at their
+  entries. Six sites more, two fewer. The list moves to +0x1c, where
+  KitBank keeps it, and is shared: a save replaces only `core_projdata`'s
+  records and keeps every other tag's where it is; a load still reads the
+  list of 2.1 to 5.4 at +0x20, and the next save moves it down. With no
+  block in `core_projdata` a save leaves the header as stock does.
+  Checked in digiemu on 1.44 with KitBank 0.2.0 and a test block: SAVE
+  PROJECT AS writes one list with both records, LOAD PROJECT gives each
+  mod its own back, CREATE NEW gives both their defaults.
 - **OS 1.44:** every site has its port (`ports` in mod.json): the same
   code, moved, and RAM 0x1000 further on.
 
 Build it with the SDK (it needs m68k binutils):
 
 ```bash
-python -m elekloader.sdk.build mods/core-dn1 --stock Digitone_and_Digitone_Keys_OS1.43.syx   # out/core-5.4.elemod
-python -m elekloader.sdk.build mods/core-dn1 --stock Digitone_and_Digitone_Keys_OS1.44.syx   # out/core-5.4-os1.44.elemod
-python -m elekloader.lint mods/core-dn1/out/core-5.4-os1.44.elemod --stock Digitone_and_Digitone_Keys_OS1.44.syx
+python -m elekloader.sdk.build mods/core-dn1 --stock Digitone_and_Digitone_Keys_OS1.43.syx   # out/core-5.5.elemod
+python -m elekloader.sdk.build mods/core-dn1 --stock Digitone_and_Digitone_Keys_OS1.44.syx   # out/core-5.5-os1.44.elemod
+python -m elekloader.lint mods/core-dn1/out/core-5.5-os1.44.elemod --stock Digitone_and_Digitone_Keys_OS1.44.syx
 ```
 
 The LFO name hooks have ColdFire ABI probes (stock fallback, first answer,
@@ -385,9 +404,9 @@ file is needed:
 ELEKLOADER_CROSS=m68k-elf- python tests/test_digitone_lfo_names.py
 ```
 
-A release names them `core-dn1-5.4.elemod` and `core-dn1-5.4-os1.44.elemod`.
-5.4 and 5.3 are on main, not released; 5.2.1's are in the latest release,
-4.1.1's in v0.9.0, and 5.1, 4.1, 4.0, 3.2 and 2.3 each on its
+A release names them `core-dn1-5.5.elemod` and `core-dn1-5.5-os1.44.elemod`.
+5.5 is on main, not released; 5.4's are in the latest release (v0.11.0),
+5.2.1's in v0.10.0, 4.1.1's in v0.9.0, and 5.1, 4.1, 4.0, 3.2 and 2.3 each on its
 `core-dn1-v<version>` pre-release ([releases](https://github.com/elekloader/elekloader/releases));
 the others were not released.
 
