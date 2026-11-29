@@ -1712,9 +1712,10 @@ A Digitone mk1 project is saved as one block, `projectStorage_v14_t` (2782212
 bytes): the OS serializes the project in RAM into a storage buffer and
 writes that buffer to the project's slot on the card, to the temp area, or
 keeps it as its working copy; a load reads a slot into a buffer and
-deserializes it. The block starts with a 32-byte header (0xBEEFBACE, version
-14, the name, ...) and its first record is at +0x200: the 480 bytes between
-are written and read with the rest, and the OS neither fills nor reads them.
+deserializes it. The block starts with a header (0xBEEFBACE, version 14, the
+name, ...) whose fields end at +0x1c, and its first record is at +0x200: the
+bytes between are written and read with the rest, and the OS neither fills
+nor reads them.
 From core-dn1 2.1 mods keep data there. A mod contributes to the table
 `core_projdata` a pointer to a descriptor:
 
@@ -1731,6 +1732,16 @@ takes them out when one is deserialized or a new one is made: the gap holds
 project saved this way loads on the stock OS, which ignores the gap, and the
 stock OS keeps a gap it loaded when it saves. The macro mod keeps its 16
 tables there (`TBL1`, 320 bytes).
+
+From core-dn1 5.5 the list starts at +0x1c (until 5.4, +0x20) and is shared:
+a mod that keeps its own record there, written from a patch of the
+serializer as KitBank does, keeps it, since each save replaces only the
+records of `core_projdata`'s tags and leaves every other tag where it is.
+A tool that writes there itself should do the same: rewrite only its own
+tag, and start a list (`ELKP`, a zero tag) only where the gap holds none.
+A load still finds a list saved at +0x20 by cores 2.1 to 5.4, and the next
+save moves it down. Core takes save and new project at each call of their
+routines, so a mod may patch those routines' entries.
 
 Blocks go into the gap in the table's order, and one that does not fit in
 what is left is left out of that save. A block whose size changes with what
