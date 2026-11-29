@@ -268,7 +268,7 @@ CORE_50_EVENTS = ['ev_card_ready', 'ev_boot_ui', 'ev_crash', 'ev_project_saving'
     'ev_midi_out', 'ev_live_note', 'ev_ui_msg', 'ev_mute', 'ev_key_leds', 'ev_view', 'ev_voice_on', 'ev_sound_live',
     'ev_render_params', 'ev_usb', 'ev_trig_set', 'ev_plock_store', 'ev_track_length', 'ev_param_set', 'ev_sound_read',
     'ev_sound_write', 'ev_kit_write', 'ev_kit_read', 'ev_sampler', 'ev_clip_op', 'ev_track_reload',
-    'ev_project_erase', 'ev_song_mode', 'ev_beat']
+    'ev_project_erase', 'ev_song_mode', 'ev_beat', 'ev_fs_ready', 'ev_project_slot_write']
 # --- end core 5.0
 
 # Each core after 4.0, in its sources' order: its version, sites (by routine), tables, subscriptions ((event,

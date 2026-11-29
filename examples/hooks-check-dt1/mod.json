@@ -56,7 +56,9 @@
   {"event": "ev_track_reload", "fn": "hc_track_reload", "order": 50},
   {"event": "ev_project_erase", "fn": "hc_project_erase", "order": 50},
   {"event": "ev_song_mode", "fn": "hc_song_mode", "order": 50},
-  {"event": "ev_beat", "fn": "hc_beat", "order": 50}
+  {"event": "ev_beat", "fn": "hc_beat", "order": 50},
+  {"event": "ev_fs_ready", "fn": "hc_fs_ready", "order": 50},
+  {"event": "ev_project_slot_write", "fn": "hc_slot_write", "order": 50}
  ],
  "resources": {
   "core": "5.0"

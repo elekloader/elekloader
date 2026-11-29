@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* hooks check for core 5.0 (Digitakt mk1): each handler counts its calls in hc_counts[] and keeps its
  * first four arguments in hc_args[][]. It takes nothing. The emulator probe reads both through the link
- * map. ev_idle has no handler here: digiemu's cold boot waits for the stock idle spin. */
+ * map. 42 and 43 are core 4.5's ev_fs_ready and ev_project_slot_write. ev_idle has no handler here: digiemu's cold boot waits for the stock idle spin. */
 #include <stdint.h>
 
 #define HC_N 64
@@ -58,3 +58,5 @@ void hc_view(int32_t a0, int32_t a1, int32_t a2, int32_t a3) { (void)a3; note(23
 /* 39 */ void hc_project_erase(int32_t a0, int32_t a1) { note(39, a0, a1, 0, 0); }
 /* 40 */ void hc_song_mode(int32_t a0) { note(40, a0, 0, 0, 0); }
 /* 41 */ void hc_beat(int32_t a0) { note(41, a0, 0, 0, 0); }
+/* 42 */ void hc_fs_ready(int32_t a0) { note(42, a0, 0, 0, 0); }
+/* 43 */ void hc_slot_write(int32_t a0, int32_t a1, int32_t a2) { note(43, a0, a1, a2, 0); }
