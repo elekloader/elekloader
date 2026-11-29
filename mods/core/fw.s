@@ -113,3 +113,24 @@
         FW      fw_fs_mkdir, FS_MKDIR
         FW      fw_fs_rename, FS_RENAME
         FW      fw_fs_stat, FS_STAT
+
+| From 5.0: the sequencer's time.
+|   fw_tempo           0x4020db60  the tempo x 120 (87.0 BPM: 10440), as the
+|                                  sequencer runs it (1.54: 0x4020df10)
+|   fw_timeline        0x80001f4c  the timeline: 5,400,000 units a 16th; the render
+|                                  moves it twice the tempo every block
+|   fw_transport       0x4199dc2c  0 stopped, 1 playing (1.54: 0x4199ec2c)
+        FW      fw_tempo, FW_TEMPO
+        FW      fw_timeline, FW_TIMELINE
+        FW      fw_transport, FW_TRANSPORT
+
+
+| From 5.0:
+|   fw_leds            0x40138bf4  -> the panel's LED object (fw_led_set's first argument); the LED frame makes it at boot (1.54: 0x40138e1c)
+|   fw_led_set         0x400083a0  set(leds, led, state, colour): an LED for this frame (in ev_key_leds; leds = fw_leds()); the first setter wins (1.54: 0x400083a0)
+        FW      fw_leds, FW_LEDS
+        FW      fw_led_set, FW_LED_SET
+
+| From 5.0:
+|   fw_sampler_state   0x4199e114  the recorder's state, a long: 0 idle, 1 armed, 2 recording, 3 stopped, 4 a take kept (1.54: 0x4199f114)
+        FW      fw_sampler_state, SAMPLER_STATE
