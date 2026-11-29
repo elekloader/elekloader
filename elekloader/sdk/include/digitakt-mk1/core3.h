@@ -443,4 +443,12 @@ typedef void (*ev_beat_fn)(int32_t beat);
 typedef void (*ev_sampler_fn)(int32_t op);
 extern volatile int32_t fw_sampler_state;   /* 0 idle, 1 armed, 2 recording, 3 stopped, 4 a take kept */
 
+/* ---- core 5.1: the standard events (std1) ------------------------------------------------------ */
+/* A mod with "events": "std1" in its mod.json includes <std1.h> and the Digitakt's numbers,
+ * digitakt-mk1/keys.h, leds.h, params.h, ports.h and ui.h, in place of this header's events: core
+ * 5.1 maps 24 of std1's 29 over the events above (mods/core/README.md, "Standard events (5.1)").
+ * std1.h's helpers (core_redraw, core_post, core_timer, core_setting_add, core_px, core_fill,
+ * core_text, core_blit) and leds.h's core_led_set are core 5.1's exports; a native mod may call
+ * them too (say "resources": {"core": "5.1"}). */
+
 #endif

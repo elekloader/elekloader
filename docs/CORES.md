@@ -25,7 +25,7 @@ older ones people still have:
 | device | OS | core | where |
 |---|---|---|---|
 | Digitakt mk1 | 1.53, 1.54 | `core-4.4.elemod`, `core-4.4-os1.54.elemod` | the [v0.11.0](https://github.com/elekloader/elekloader/releases/tag/v0.11.0) release, built into its apps, and the web page |
-| Digitakt mk1 | 1.53, 1.54 | `core-5.0.elemod`, `core-5.0-os1.54.elemod` | on branch dt1-core-5.0, not released: build it ([below](#building-a-core)) |
+| Digitakt mk1 | 1.53, 1.54 | `core-5.1.elemod`, `core-5.1-os1.54.elemod` | on branch dt1-core-5.1-std, not released: build it ([below](#building-a-core)) |
 | Digitakt mk1 | 1.53, 1.54 | `core-2.1.elemod`, `core-2.1-os1.54.elemod` | the v0.4.0 release, built into its apps |
 | Digitone mk1, Digitone Keys | 1.43, 1.44 | `core-dn1-5.4.elemod`, `core-dn1-5.4-os1.44.elemod` | the [v0.11.0](https://github.com/elekloader/elekloader/releases/tag/v0.11.0) release, built into its apps, and the web page |
 | Digitone mk1, Digitone Keys | 1.43, 1.44 | `core-dn1-2.0a.elemod`, `core-dn1-2.0a-os1.44.elemod` | the v0.4.0 release, built into its apps |
@@ -168,6 +168,9 @@ the one a mod that uses it names in `resources.core`.
   voice starts, the UI
   task's messages, views, mutes and LEDs, sequencer edits, parameter
   commits, the clipboard and the sampler (core 5.0; the core's README).
+  The standard events, std1, 24 of the 29 over those events, no new site
+  (core 5.1; ADAPTING.md, "Standard events (std1)"; the core's README,
+  "Standard events (5.1)").
 - **Digitone mk1** ([mods/core-dn1](../mods/core-dn1)): the Digitakt mk1's
   events, and:
   - the voices' note-on, parameter slots, mod pages and project data

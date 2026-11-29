@@ -1,0 +1,43 @@
+{
+ "id": "std-check",
+ "version": "0.1",
+ "license": "GPL-2.0-or-later",
+ "title": "std1 check (Digitakt mk1)",
+ "category": "Examples",
+ "author": "irpina",
+ "description": "A test for core 5.1's standard events on the Digitakt mk1: a std1 mod with one handler on each std event core maps but ev_idle, which counts its calls and keeps its last arguments in hc_counts and hc_args for the emulator probe; it adds a STD CHECK row to SETTINGS with core_setting_add, which arms a test pattern drawn with core_fill, core_px, core_text and core_blit. It takes nothing.",
+ "device": "digitakt-mk1",
+ "os": "1.53",
+ "ports": {
+  "1.54": {}
+ },
+ "events": "std1",
+ "sources": ["std.c"],
+ "subscribe": [
+  {"event": "ev_boot_done", "fn": "sc_boot_done", "order": 60},
+  {"event": "ev_tick", "fn": "sc_tick", "order": 60},
+  {"event": "ev_crash", "fn": "sc_crash", "order": 60},
+  {"event": "ev_usb", "fn": "sc_usb", "order": 60},
+  {"event": "ev_key", "fn": "sc_key", "order": 60},
+  {"event": "ev_enc", "fn": "sc_enc", "order": 60},
+  {"event": "ev_draw", "fn": "sc_draw", "order": 60},
+  {"event": "ev_key_leds", "fn": "sc_key_leds", "order": 60},
+  {"event": "ev_settings", "fn": "sc_settings", "order": 60},
+  {"event": "ev_view", "fn": "sc_view", "order": 60},
+  {"event": "ev_mode", "fn": "sc_mode", "order": 60},
+  {"event": "ev_midi_in", "fn": "sc_midi_in", "order": 60},
+  {"event": "ev_sysex_in", "fn": "sc_sysex_in", "order": 60},
+  {"event": "ev_midi_cc", "fn": "sc_midi_cc", "order": 60},
+  {"event": "ev_midi_pc", "fn": "sc_midi_pc", "order": 60},
+  {"event": "ev_midi_out", "fn": "sc_midi_out", "order": 60},
+  {"event": "ev_seq_tick", "fn": "sc_seq_tick", "order": 60},
+  {"event": "ev_pattern", "fn": "sc_pattern", "order": 60},
+  {"event": "ev_mute", "fn": "sc_mute", "order": 60},
+  {"event": "ev_project", "fn": "sc_project", "order": 60},
+  {"event": "ev_clip", "fn": "sc_clip", "order": 60},
+  {"event": "ev_render_in", "fn": "sc_render_in", "order": 60},
+  {"event": "ev_voice_start", "fn": "sc_voice_start", "order": 60}
+ ],
+ "resources": {"names": ["settings:STD CHECK"], "core": "5.1"},
+ "requires": ["core"]
+}

@@ -1,10 +1,10 @@
 {
- "id": "core", "version": "5.0",
+ "id": "core", "version": "5.1",
  "license": "GPL-2.0-or-later",
  "title": "core", "category": "Framework", "author": "irpina",
- "description": "The boot copier, the hook bus, SRC machine slots, from 3.0 the firmware locations as named exports and machines that describe their own page, and from 4.0 256 KB for the mods' code, tables and variables (from 0x47BC0000, in place of the 128 KB at 0x47BE0000), and from 4.1 the master output: the master pair before it goes out (ev_render_master), pages of the mods' own among the master pages (core_mpages) and rows in SETTINGS > GLOBAL FX/MIX (ev_fxmix), and from 4.2 the played notes (ev_live_note, fw_note_on, fw_note_off), and from 4.3 the MIDI CCs the unit receives, before the stock applies them (ev_midi_cc), and from 4.4 the AMP envelope (fw_amp_level; fw_amp_env is the filter envelope, also fw_filter_env), and from 4.5 what a mod that links more mods on the unit needs (TELOS): ev_card_ready, ev_fs_ready (the +Drive's file system mounted), ev_sysex, ev_crash, core_restart, the card's routines (fw_card_*) and its file system's (fw_fs_*), project slot writes, saves and loads (ev_project_slot_write, ev_project_saved, ev_project_loaded), fw_sysex_send, the OS's tasks (core_tasks) and its image as it was before it ran (core_stock_info), and from 5.0 exclusive audio (core_audio: one mod at a time owns the audio, the engine stopped, and is lent the delay's 4 MB line meanwhile), the Mod Menu's grid (core_menu, shown by core_menu_show) and the tempo, the timeline and the transport as exports, and the firmware's moments as events (the boot, the +Drive, USB, crashes, project saves, loads and slots, transport, the sequencer, MIDI in and out, voices, the UI's messages, views, mutes and LEDs, edits, the sampler and the clipboard): every other mod needs it. On its own it changes nothing the unit does.",
+ "description": "The boot copier, the hook bus, SRC machine slots, from 3.0 the firmware locations as named exports and machines that describe their own page, and from 4.0 256 KB for the mods' code, tables and variables (from 0x47BC0000, in place of the 128 KB at 0x47BE0000), and from 4.1 the master output: the master pair before it goes out (ev_render_master), pages of the mods' own among the master pages (core_mpages) and rows in SETTINGS > GLOBAL FX/MIX (ev_fxmix), and from 4.2 the played notes (ev_live_note, fw_note_on, fw_note_off), and from 4.3 the MIDI CCs the unit receives, before the stock applies them (ev_midi_cc), and from 4.4 the AMP envelope (fw_amp_level; fw_amp_env is the filter envelope, also fw_filter_env), and from 4.5 what a mod that links more mods on the unit needs (TELOS): ev_card_ready, ev_fs_ready (the +Drive's file system mounted), ev_sysex, ev_crash, core_restart, the card's routines (fw_card_*) and its file system's (fw_fs_*), project slot writes, saves and loads (ev_project_slot_write, ev_project_saved, ev_project_loaded), fw_sysex_send, the OS's tasks (core_tasks) and its image as it was before it ran (core_stock_info), and from 5.0 exclusive audio (core_audio: one mod at a time owns the audio, the engine stopped, and is lent the delay's 4 MB line meanwhile), the Mod Menu's grid (core_menu, shown by core_menu_show) and the tempo, the timeline and the transport as exports, and the firmware's moments as events (the boot, the +Drive, USB, crashes, project saves, loads and slots, transport, the sequencer, MIDI in and out, voices, the UI's messages, views, mutes and LEDs, edits, the sampler and the clipboard), and from 5.1 the standard events (std1): every other mod needs it. On its own it changes nothing the unit does.",
  "device": "digitakt-mk1", "os": "1.53",
- "sources": ["core.s", "settings.s", "render.s", "machines.s", "fw.s", "master.s", "notes.s", "midi.s", "system.s", "audio.s", "menu.s", "events.s"],
+ "sources": ["core.s", "settings.s", "render.s", "machines.s", "fw.s", "master.s", "notes.s", "midi.s", "system.s", "audio.s", "menu.s", "events.s", "std.c", "stdfw.s"],
  "defsym": {
   "DRAWALL": "0x400ca382",
   "KEYDISP": "0x400084fe",
@@ -154,7 +154,9 @@
   "SONG_MODE": "0x4007162c",
   "SONG_TABLE": "0x4020db38",
   "METRO_ON": "0x4197b6e0",
-  "BEAT_POS": "0x4199dc30"
+  "BEAT_POS": "0x4199dc30",
+  "MIDI_UP": "0x421f9b90",
+  "STR_CTOR": "0x4017ac20"
  },
  "sites": [
   {"addr": "0x40000538", "stock": "4eb940001c94", "op": "jsr", "target": "boot"},
@@ -426,7 +428,9 @@
     "SONG_MODE": "0x4007162c",
     "SONG_TABLE": "0x4020dee8",
     "METRO_ON": "0x4197c6e0",
-    "BEAT_POS": "0x4199ec30"
+    "BEAT_POS": "0x4199ec30",
+    "MIDI_UP": "0x421fab90",
+    "STR_CTOR": "0x4017af20"
    },
    "sites": [
     {"addr": "0x40000538", "stock": "4eb940001c94", "op": "jsr", "target": "boot"},
@@ -554,7 +558,22 @@
   {"event": "ev_key", "fn": "core_menu_key", "order": 1},
   {"event": "ev_enc", "fn": "core_menu_enc", "order": 1},
   {"event": "ev_tick", "fn": "core_menu_tick", "order": 1},
-  {"event": "ev_draw", "fn": "core_menu_draw", "order": 99}
+  {"event": "ev_draw", "fn": "core_menu_draw", "order": 99},
+  {"event": "ev_tick", "fn": "core_std_tick", "order": -1000000},
+  {"event": "ev_tick", "fn": "core_std_tick_end", "order": 999999},
+  {"event": "ev_key", "fn": "core_std_key", "order": 2},
+  {"event": "ev_enc", "fn": "core_std_enc", "order": 2},
+  {"event": "ev_boot_ui", "fn": "core_std_boot_ui", "order": 0},
+  {"event": "ev_usb", "fn": "core_std_usb", "order": 0},
+  {"event": "ev_song_mode", "fn": "core_std_song_mode", "order": 0},
+  {"event": "ev_pattern_switch", "fn": "core_std_pattern_switch", "order": 0},
+  {"event": "ev_mute", "fn": "core_std_mute", "order": 0},
+  {"event": "ev_clip_op", "fn": "core_std_clip", "order": 0},
+  {"event": "ev_project_new", "fn": "core_std_project_new", "order": 0},
+  {"event": "ev_project_loaded", "fn": "core_std_project_loaded", "order": 0},
+  {"event": "ev_midi_in", "fn": "core_std_midi_in", "order": 0},
+  {"event": "ev_sysex", "fn": "core_std_sysex_in", "order": 0},
+  {"event": "ev_midi_out", "fn": "core_std_midi_out", "order": 0}
  ],
  "collections": {
   "ev_tick": 4, "ev_draw": 4, "ev_key": 4, "ev_enc": 4, "ev_settings": 4,
@@ -567,7 +586,17 @@
   "ev_ui_msg": 4, "ev_view": 4, "ev_mute": 4, "ev_key_leds": 4, "ev_voice_on": 4, "ev_sound_live": 4,
   "ev_render_params": 4, "ev_usb": 4, "ev_trig_set": 4, "ev_plock_store": 4, "ev_track_length": 4, "ev_param_set": 4,
   "ev_sound_read": 4, "ev_sound_write": 4, "ev_kit_write": 4, "ev_kit_read": 4, "ev_sampler": 4, "ev_clip_op": 4,
-  "ev_track_reload": 4, "ev_project_erase": 4, "ev_song_mode": 4, "ev_beat": 4
+  "ev_track_reload": 4, "ev_project_erase": 4, "ev_song_mode": 4, "ev_beat": 4,
+  "std_key": 4, "std_enc": 4, "std_usb": 4, "std_mode": 4, "std_pattern": 4, "std_mute": 4, "std_clip": 4,
+  "std_project": 4, "std_midi_in": 4, "std_sysex_in": 4, "std_midi_out": 4
+ },
+ "std": {
+  "ev_boot_done": "ev_boot_ui", "ev_idle": "ev_idle", "ev_tick": "ev_tick", "ev_crash": "ev_crash",
+  "ev_usb": "std_usb", "ev_key": "std_key", "ev_enc": "std_enc", "ev_draw": "ev_draw", "ev_key_leds": "ev_key_leds",
+  "ev_settings": "ev_settings", "ev_view": "ev_view", "ev_mode": "std_mode",
+  "ev_midi_in": "std_midi_in", "ev_sysex_in": "std_sysex_in", "ev_midi_cc": "ev_midi_cc", "ev_midi_pc": "ev_midi_pc",
+  "ev_midi_out": "std_midi_out", "ev_seq_tick": "ev_seq_tick", "ev_pattern": "std_pattern", "ev_mute": "std_mute",
+  "ev_project": "std_project", "ev_clip": "std_clip", "ev_render_in": "ev_render_in", "ev_voice_start": "ev_voice_on"
  },
  "resources": {"names": ["timer:DTIM0"]}
 }
