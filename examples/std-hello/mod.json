@@ -1,0 +1,21 @@
+{
+ "id": "std-hello",
+ "version": "0.1",
+ "title": "std1 hello",
+ "category": "Examples",
+ "license": "GPL-2.0-or-later",
+ "description": "One std1 mod for every device whose core maps std1's shared events: a SETTINGS row, HELLO, turns a small badge in the screen's top right corner on and off; it counts the keys pressed and blinks while the sequencer runs. Its source names nothing of one device; python -m elekloader.portable says which devices it links on.",
+ "device": "digitakt-mk1",
+ "os": "1.53",
+ "events": "std1",
+ "sources": ["hello.c"],
+ "subscribe": [
+  {"event": "ev_settings", "fn": "hello_settings", "order": 60},
+  {"event": "ev_key", "fn": "hello_key", "order": 60},
+  {"event": "ev_seq_tick", "fn": "hello_seq_tick", "order": 60},
+  {"event": "ev_tick", "fn": "hello_tick", "order": 60},
+  {"event": "ev_draw", "fn": "hello_draw", "order": 60}
+ ],
+ "resources": {"names": ["settings:HELLO"]},
+ "requires": ["core"]
+}

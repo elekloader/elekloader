@@ -140,7 +140,9 @@ def check_one(mdir, mod, path, dev, rel, cores, tree, tmp):
     try:
         (built, _m), log = quiet(sdkbuild.build, src, path, os.path.join(tmp, key, 'out'))
     except sdkbuild.BuildError as e:
-        row.update(result='build', detail=str(e).strip().split('\n')[-1][:300])
+        lines = [x.strip() for x in str(e).strip().split('\n') if x.strip()]
+        errs = [x for x in lines if 'error' in x.lower()]
+        row.update(result='build', detail=(errs or lines or ['?'])[0][:300])
         return row
     except SystemExit as e:                 # the toolchain's own exit
         row.update(result='build', detail=str(e)[:300])

@@ -95,6 +95,8 @@ the same pull requests as the code.
     routines; `hooks-check-dn2` for core-dn2 on the Digitone II, with rows in
     SETTINGS and PERSONALIZE, two key handlers in order and a key it takes
     once armed);
+  - `std-hello`, one std1 mod whose same folder builds for every device whose
+    core maps its five events (`python -m elekloader.portable` says which);
   - `drive-hello-ar2` and `drive-hello-user-ar2`, two +Drive mods
     for the Analog Rytm MKII, one using the other;
   - `perform-direct`, a real Digitakt II mod: [PRESET] toggles PERFORM
