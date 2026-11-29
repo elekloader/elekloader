@@ -94,7 +94,10 @@ the same pull requests as the code.
     the profile calls unused; `pages-check-a4mk2` its parameter
     routines; `hooks-check-dn2` for core-dn2 on the Digitone II, with rows in
     SETTINGS and PERSONALIZE, two key handlers in order and a key it takes
-    once armed);
+    once armed; `hooks-check-dt1` for core 5.0 on the Digitakt mk1, a handler
+    on each of its events but `ev_idle`);
+  - `dt-thru`, the smallest exclusive-audio mod for the Digitakt mk1 (core
+    5.0): it takes the audio, plays the inputs with an echo in the lent line;
   - `drive-hello-ar2` and `drive-hello-user-ar2`, two +Drive mods
     for the Analog Rytm MKII, one using the other;
   - `perform-direct`, a real Digitakt II mod: [PRESET] toggles PERFORM
