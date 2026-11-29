@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core for the Octatrack (MKI and MKII), OS 1.40C: the boot copier. The
 | hook bus (0.2) is in bus.s.
 | ColdFire V4 (MCF5445x); assemble with -mcpu=54455.

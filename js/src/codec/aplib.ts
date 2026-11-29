@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Em D, irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // Ported from elekloader's codec/aplib.py (GPL-2.0-or-later; vendored there from digikit, dt2/aplib.py, by Em D,
 // with the match-finder and the compressed output by irpina). It writes the same bytes as the Python for any
 // input: the same cost-aware parse with one byte of look-ahead, ties broken the same way, the same terminator.

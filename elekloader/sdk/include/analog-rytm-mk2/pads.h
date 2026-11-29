@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.15: pad strikes before stock plays them (ev_pad) and pad and key
  * LEDs from mods (ev_leds, core_led) (docs/ADAPTING.md, "Pads and LEDs
  * (core-ar2 0.15, Analog Rytm MKII)"). A mod that uses them asks for

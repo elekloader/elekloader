@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // The kit's builder worker. A site starts it as a module worker from its own origin (worker.js beside the engine's
 // files, or this file through a bundler) and talks to it in the messages of protocol.ts, usually through client.ts.
 //

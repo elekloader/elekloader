@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core: the SETTINGS menu's hook (ev_settings) and core_additem. Built with
 | core.s by the cores whose device has the site. Addresses come from each
 | target's mod.json; the site comments below give the Digitakt mk1's:

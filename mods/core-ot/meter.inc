@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | ot_meter's fields (core-ot.s, .bss; the first seven are public: core.h)
         .equ    M_FRAMES, 0             | frame interrupts measured
         .equ    M_LAST,   4             | the last one's length, DMA timer 3 counts

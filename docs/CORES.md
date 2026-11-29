@@ -267,7 +267,14 @@ the one a mod that uses it names in `resources.core`.
   (0.16)"). Stock's `dynamic_cast` answered from a memo, which cuts the UI's
   CPU and changes nothing it does or shows: off at boot, on while a mod asks
   for it and none holds it off (0.16; `analog-rytm-mk2/ui.h`;
-  mods/core-ar2/SKIPS.md, "The UI skip (0.16)").
+  mods/core-ar2/SKIPS.md, "The UI skip (0.16)"). The standard events, std1,
+  at the sites core already owns and the UI, system, MIDI and voice events at
+  new sites (0.17; ADAPTING.md, "Standard events (std1)"; the core's README,
+  "Standard events (0.17)"). A sound's or kit's data from before the mod
+  used core storage, handed to its mod once as it loads (0.20,
+  `ev_store_adopt`; ADAPTING.md, "Mod storage (core-ar2 0.2, Analog Rytm
+  MKII)"). The mods' area above stock's USB feedback ring (0.21;
+  DEVICES.md, "The Analog Rytm MKII (1.73, 1.74)").
 - **Analog Four MKII** ([mods/core-a4mk2](../mods/core-a4mk2), a proof of
   concept): core-ar2's events and mod storage at the A4's addresses
   (ADAPTING.md, "Mod storage (core-a4mk2 0.1)"), and parameter pages, whose
@@ -372,3 +379,39 @@ on 1.73 (*"needs core ... or newer"*). Build 0.2 for 1.73 from the tree it
 was last in, commit 92a99c9 (`git worktree add ../core-ar2-0.2 92a99c9`,
 then its `mods/core-ar2` with the 1.73 stock file); the SDK writes
 `core-0.2.elemod` there.
+
+## Using the cores in another project
+
+The cores are free software, and other projects are welcome to use them:
+ship them, change them, or write their own core to the same interface so
+that elekloader's mods link with it. Three parts of a core are elekloader's
+work:
+
+- **the code**: the sources in `mods/core` and `mods/core-*`, the SDK
+  headers in [elekloader/sdk/include](../elekloader/sdk/include), and the
+  TypeScript kit in [js/](../js);
+- **the interface**: the events, tables, exports, parameter slots, mod
+  pages and project-data layout each core offers, as its `mod.json`, README
+  and headers describe them;
+- **the site map**: which firmware addresses each core hooks, on each OS,
+  and what it does there. Finding them is most of the work of a core.
+
+What the licence (GPL-2.0-or-later; the kit GPL-3.0-or-later) asks of a
+copy:
+
+- keep the copyright and licence lines at the top of each file, and the
+  `author` in each core's `mod.json`;
+- say in each changed file that you changed it, and when (GPL version 2,
+  section 2a);
+- keep the licence, and offer the source with what you ship.
+
+A core written anew from the interface or the site map, without copying a
+file, should still say where they come from, next to where it is described
+(its README or manifest). For example:
+
+> Implements elekloader's core-dn1 interface and follows its hook-site map
+> (https://github.com/elekloader/elekloader, mods/core-dn1, GPL-2.0-or-later),
+> rewritten.
+
+elekloader credits the projects it builds on in the same way, in
+[NOTICE](../NOTICE).

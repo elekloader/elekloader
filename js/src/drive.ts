@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // +Drive mods on the host: the build-checker (docs/FORMAT.md, "+Drive mods"). Ported from elekloader's drive.py
 // (GPL-2.0-or-later): check() is pass 1, the check rounds and the layout, with the same order, codes, limits, details
 // and notes, so a page refuses a set exactly as `elekloader check` and the Drive Loader's boot linker do. Pass 2 and

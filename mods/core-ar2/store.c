@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.3: mod storage on the Analog Rytm MKII, OS 1.74 only (core 0.2
  * is the last with 1.73). Every address here is 1.74's.
  *
@@ -53,7 +55,9 @@
  * ancestors (core_store_ids) and its scope's generation is this build's:
  * sounds and kits by their own copy of the ID, everything else by the header
  * of the image it is read from. Anything else loads as zeros, and so does a
- * global slot from a SysEx dump, which has no room for an ID.
+ * global slot from a SysEx dump, which has no room for an ID. A kit counts
+ * as this layout's only while its 12 stored sounds carry a known ID too
+ * (0.20, kit_sounds_ok): stock's kit save leaves the kit's ID as it was.
  */
 
 #define S ((unsigned char *)0x405c8f20)         /* the stored project */
@@ -498,6 +502,48 @@ int st_sound_save(unsigned char *dst, unsigned char *live, int a)
     return r;
 }
 
+/* ---- ev_store_adopt (0.20): a sound's or kit's data from before core ----
+ * A sound or kit whose stored layout ID and generation this build does not
+ * read loads with its fields at zero (their inits). Just after that, and
+ * before anything reads them, core calls each ev_store_adopt handler
+ * f(scope, live, src, id): scope SC_SOUND or SC_KIT, live the live sound or
+ * kit just loaded, src the stored sound (162 B) or stored kit (2610 B) it was
+ * loaded from, and id the layout ID src carries (0: none, so saved by stock,
+ * by a build with no sound or kit fields, or by a build from before core
+ * kept mod storage; also a kit that carries this layout's ID but whose
+ * sounds carry none, since such a build saved it after this layout did, so
+ * its spare bytes hold this layout's last bytes or that build's own; else a
+ * layout this build has no ancestor for, or one
+ * whose generation for this scope was bumped, or a project file of an
+ * older project version). A handler that recognises
+ * its own pre-core bytes in src sets its fields in live with
+ * core_store_set. Every handler is called; return values are ignored.
+ *
+ * It runs on every path a sound or kit loads (a project load, the boot's
+ * load, a library or pool sound, a SysEx dump, a copy), from the task doing
+ * the load, with nothing written to src. core_store_set does not write the
+ * adopting item through to its stored copy here: the fields reach storage
+ * with the item's next stock save or the next core_store_set on it, which
+ * also writes this build's ID, so the item is adopted once. Until then each
+ * load adopts it again from the same bytes. A handler should only read src,
+ * and leave alone what it doesn't recognise. */
+typedef void (*ev_store_adopt_t)(unsigned scope, void *live, const unsigned char *src, unsigned id);
+extern const ev_store_adopt_t ev_store_adopt[];
+
+/* the live item being adopted: core_store_set leaves its stored copy as is */
+static unsigned char *volatile adopting;
+
+static void adopt(unsigned scope, unsigned char *live, const unsigned char *src, unsigned id)
+{
+    const ev_store_adopt_t *f;
+    if (!*ev_store_adopt)
+        return;
+    adopting = live;
+    for (f = ev_store_adopt; *f; f++)
+        (*f)(scope, live, src, id);
+    adopting = 0;
+}
+
 int st_sound_load(unsigned char *live, unsigned char *src)
 {
     int r = st_sound_load_body(live, src), j;
@@ -508,6 +554,8 @@ int st_sound_load(unsigned char *live, unsigned char *src)
         for (j = 0; j < SOUND_BYTES; j++)
             live[SOUND_HOME + sound_at(j)] =
                 ok ? src[j < 3 ? SOUND_SPARE + j : SOUND_SPARE2 + j - 3] : 0;
+        if (!ok)
+            adopt(SC_SOUND, live, src, rd32(src + SOUND_SPARE + 3));
         core_routes_load(live, ok);
         if (LFO_DST) {
             if (live[LIVE_DST] >= 42 && live[LIVE_DST] <= 127)
@@ -685,14 +733,38 @@ int st_kit_save(unsigned char *dst, unsigned char *live, int a)
 
 void core_kit_forget(unsigned char *kit);
 
+/* (0.20) Stock's sound save clears the stored sound's spare bytes, its ID
+ * with them, but stock's kit save writes the stored kit around its spare
+ * bytes and leaves them, ID and generation included, as they were. So a kit
+ * this layout saved, then saved again by stock or by a build that keeps no
+ * core storage, still carries this layout's ID, over bytes that are stale
+ * or that the other build wrote itself (an older build's own kit bytes sit
+ * exactly there). Every save of a kit by this layout writes its 12 sounds
+ * too, each with the ID (st_sound_save, to_stored, write_through), and any
+ * other build's kit save writes them without one: a kit whose sounds don't
+ * all carry a known ID was last saved by another build. */
+static int kit_sounds_ok(const unsigned char *src)
+{
+    int t;
+    for (t = 0; t < 12; t++)
+        if (!known_id(rd32(src + STORED_KIT_SOUNDS + SOUND_STORED * t + SOUND_SPARE + 3)))
+            return 0;
+    return 1;
+}
+
 int st_kit_load(unsigned char *live, unsigned char *src)
 {
     int r = st_kit_load_body(live, src), j;
     if (live && src) {
-        int ok = st_image && known_id(rd32(src + KIT_SPARE + 8)) &&
-                 src[KIT_SPARE + 12] == gen(SC_KIT);
+        unsigned id = rd32(src + KIT_SPARE + 8);
+        int ok;
+        if (known_id(id) && !kit_sounds_ok(src))
+            id = 0;                             /* re-saved by a build with no kit fields */
+        ok = st_image && known_id(id) && src[KIT_SPARE + 12] == gen(SC_KIT);
         for (j = 0; j < 8; j++)
             live[KIT_HOME + j] = ok ? src[KIT_SPARE + j] : 0;
+        if (!ok)
+            adopt(SC_KIT, live, src, id);
         if (FX_LFO_DST) {
             if (live[LIVE_FX_DST] >= 42 && live[LIVE_FX_DST] <= 127)
                 live[LIVE_FX_DST] = FX_DST_NONE;
@@ -906,7 +978,9 @@ static int layout_moved(void)
  * project loaded, and the audio interrupt and the UI task have not started.
  * The Drive Loader links the +Drive mods there and may set the live layout
  * (core_store_ids, core_store_gens). Then core finishes the boot's project
- * load: if the layout moved, it loads the working project again
+ * load: if the layout moved, or (0.22) core wrote a +Drive mod's machine
+ * (a track the first load found on a hidden slot is DISABLE), it loads the
+ * working project again
  * (FUN_4000e846, main()'s own load, through st_proj_load; on a valid
  * version 9 image it neither upgrades, saves nor inits) so every item is
  * read with the live layout; else it finishes the first load as is. Either
@@ -914,6 +988,7 @@ static int layout_moved(void)
  * collection has no spare entries: a +Drive mod is not called in it. */
 typedef void (*ev_boot_drive_t)(void);
 extern const ev_boot_drive_t ev_boot_drive[];
+int core_boot_drive_machines(void);    /* machines.c (0.22) */
 /* (live, stored, bool *upgraded): it writes *upgraded whenever that is not
  * 0; returns 1 when loaded (low byte) */
 #define PROJECT_CHECK_LOAD ((int (*)(void *, void *, unsigned char *))0x4000e846)
@@ -947,13 +1022,15 @@ void core_boot_drive(void)
 {
     const ev_boot_drive_t *f;
     unsigned char upgraded = 0;
+    int machines;
     for (f = ev_boot_drive; *f; f++)
         (*f)();
+    machines = core_boot_drive_machines();
     boot_wait = 0;
     if (!boot_loaded)
         return;
     boot_loaded = boot_done = 0;
-    if (layout_moved()) {
+    if (layout_moved() || machines) {
         int reset = BOOT_FLAGS & 0xa;
         if (reset)
             keep_reset(0);
@@ -1228,6 +1305,11 @@ static void write_through(unsigned scope, unsigned char *item, int index)
                 dst[KIT_SPARE + j] = item[KIT_HOME + j];
             wr32(dst + KIT_SPARE + 8, core_store_ids[0]);
             dst[KIT_SPARE + 12] = gen(SC_KIT);
+            /* (0.20) and its sounds', as a save would: the kit's ID holds
+             * only while its sounds carry one too (kit_sounds_ok) */
+            for (t = 0; t < 12; t++)
+                sound_through(dst + STORED_KIT_SOUNDS + SOUND_STORED * t,
+                              item + LIVE_KIT_SOUNDS + LIVE_SOUND_SIZE * t);
         }
         return;
     case SC_SOUND:
@@ -1326,7 +1408,8 @@ void core_store_set(unsigned field, void *item, int index, unsigned value)
         else
             *p &= ~bit;
     }
-    write_through(scope, item, index);
+    if ((unsigned char *)item != adopting)    /* (0.20) not while ev_store_adopt sets it */
+        write_through(scope, item, index);
     irq_restore(sr);
 }
 

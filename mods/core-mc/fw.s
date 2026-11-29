@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 drumkilla and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-mc 0.2 (Model:Cycles 1.13): firmware locations as exports, as core 3.0 has
 | them for the Digitakt mk1 (mods/core/fw.s). A mod that names these instead of
 | the addresses needs no address of its own; mod.json (defsym FW_*) gives their

@@ -125,5 +125,7 @@ where others can find them.
 ## Licence
 
 GPL-2.0-or-later. See [LICENSE](LICENSE), and [NOTICE](NOTICE) for the code that
-comes from digikit and for the credits. elekloader is not affiliated with
+comes from digikit and for the credits. Using the cores in another project?
+[docs/CORES.md](docs/CORES.md#using-the-cores-in-another-project) says what
+credit they need. elekloader is not affiliated with
 Elektron. Flashing custom firmware is at your own risk.

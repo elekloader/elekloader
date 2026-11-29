@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // The .elemod file: shared validation, format 1 (whole-build bundles), the instruction-boundary check, and apply for
 // bundles. Format 2 (separate, linkable mods) is link.ts. Ported from elekloader's elemod.py (GPL-2.0-or-later);
 // the format is docs/FORMAT.md. Every refusal says what the Python says.

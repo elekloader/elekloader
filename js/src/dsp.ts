@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // The DSP code inside a main OS: the payloads its ColdFire uploads to the DSP cores at boot. Ported from elekloader's
 // dsp.py (GPL-2.0-or-later), which says more.
 //

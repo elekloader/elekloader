@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 drumkilla and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-mc 0.2 for the Model:Cycles (OS 1.13), in assembly: the constants that go
 | with the firmware locations (core.h has the same in C). Assembly names the
 | locations directly: fw_project, fw_fill, fw_key_held, ...

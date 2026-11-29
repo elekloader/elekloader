@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* std1 on the Analog Four MKII (core-a4mk2 0.7, OS 1.56): what the A4's UI
  * and system events pass (elekloader/sdk/include/std1.h;
  * mods/core-a4mk2/README.md, "Standard events (0.7)"), and the A4's own turn

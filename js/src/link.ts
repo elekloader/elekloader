@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // The linker: format-2 mods -> one patched main OS (docs/FORMAT.md). Ported from elekloader's link.py
 // (GPL-2.0-or-later): the same checks in the same order, the same layout, and the same bytes.
 //
@@ -155,6 +157,7 @@ export class Mod2 implements AnyMod {
   routes: string[]
   cvs: string[]
   inits: Map<string, number>
+  offsets: Map<string, number>
   handles: string[]
   regions: Region[]
   names: string[]
@@ -326,6 +329,7 @@ export class Mod2 implements AnyMod {
       this.routes = store.parseRoutes(doc)
       this.cvs = store.parseCvs(doc)
       this.inits = store.parseInits(doc)
+      this.offsets = store.parseOffsets(doc)
       this.handles = store.parseHandles(doc)
     } catch (e) {
       if (e instanceof ModError) throw new ModError(`${name}: ${e.message}`)
@@ -1088,7 +1092,8 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
       const users = [...new Set(handles.map(k => k[0]))].sort(cmp)
       throw new ModError(`${users.join(', ')} mark${users.length === 1 ? 's' : ''} storage fields as handles, which ${core.label()} does not keep (no table ${store.HANDLES_TABLE})`)
     }
-    ;[newLock, storeNotes] = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive)
+    const pins = order.flatMap(m => [...m.offsets].map(([sym, v]) => [m.id, sym, v] as [string, string, number]))
+    ;[newLock, storeNotes] = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive, pins)
     let ids: Uint8Array[]
     ;[storeSyms, ids] = store.symbols(newLock)
     if (!storeSyms.has(store.LOCK_DST)) storeSyms.set(store.LOCK_DST, 0)    // not placed: no LFO field

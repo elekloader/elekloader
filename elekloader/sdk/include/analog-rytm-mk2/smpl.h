@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* smpl-machines: SMPL machines on the Analog Rytm MKII (mods/smpl-machines,
  * docs/ADAPTING.md "SMPL machines (smpl-machines, Analog Rytm MKII)").
  *

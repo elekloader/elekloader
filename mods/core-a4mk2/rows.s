@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-a4mk2 0.5: the sites of the mod p-locks (rows.c). Most are jmp sites at
 | a routine's entry: core runs the routine (its displaced instructions, then
 | a jump back into it), then its own part. Analog Four MKII OS 1.56.

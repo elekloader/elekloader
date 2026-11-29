@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core: the boot copier and the hook bus every other mod builds on.
 | ColdFire V4 (MCF5441x); assemble with -mcpu=54455. Shared by the device
 | cores that use this hook bus. The SETTINGS and render hooks are in settings.s and

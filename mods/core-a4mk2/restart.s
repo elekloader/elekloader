@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-a4mk2: a restart a mod can ask for (Analog Four MKII), core-dn1
 | 5.0's core_restart with the A4's addresses. ColdFire V4; beside finish.s,
 | whose FINISH_PANEL, FINISH_UART and FINISH_DRAIN it uses.

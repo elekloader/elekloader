@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // The mod manager's logic without a window: elekloader's gui.LoaderModel (GPL-2.0-or-later), ported, on an
 // in-memory file store instead of folders. The stock file, the library (the user's mods, and folders listed beside
 // it, such as the site's cores), describe(), the live check, build(), with_requirements and suggested_name.
@@ -145,8 +147,13 @@ export function oneCore(descs: Map<string, Desc>, paths: Iterable<string>): Set<
 
 export function suggestedName(descs: Desc[], version: string | null): string {
   const ids = descs.map(d => d.id).filter(i => i !== null && i !== undefined && i !== 'core').sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-  return `custom-${version || 'x'}${ids.length ? '-' + ids.join('+') : ''}.syx`
+  let tail = ids.join('+')
+  if (tail.length > NAME_MAX_IDS) tail = `${ids.length}-mods`   // gui.suggested_name (issue #406)
+  return `custom-${version || 'x'}${ids.length ? '-' + tail : ''}.syx`
 }
+
+/** gui.NAME_MAX_IDS: past this the mod ids make a name file systems refuse. */
+export const NAME_MAX_IDS = 96
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 

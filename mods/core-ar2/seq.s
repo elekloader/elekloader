@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-ar2 0.11: the sequencer clock's two sites (seq.c), OS 1.74. The clock
 | is the exception handler at 0x4009b0b4, one call a tick (96 a quarter
 | note, also while stopped).
