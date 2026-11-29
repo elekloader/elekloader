@@ -322,7 +322,12 @@ the one a mod that uses it names in `resources.core`.
   `core_restart`, `ev_project_saved`, `ev_project_loaded`,
   `fw_project_slot` and the OS's tasks (`core_tasks`), with the screen
   calls on core-ms too; `elekloader/sdk/include/model-cycles/core.h`
-  describes them.
+  describes them. Both also have the firmware's moments as events (the
+  end of the boot, idle, USB, the sequencer's tick and pattern, MIDI in and
+  out, views, mutes, LEDs, rows in SETTINGS > Device Config, voices, the
+  render, parameter turns and sets, new projects; 0.5) and the standard
+  events (std1) through a `std` map (ADAPTING.md, "Events and std1 (core-mc
+  and core-ms 0.5, Models)").
 
 The companion seq-events gives the Digitone mk1
 ([mods/seq-events-dn1](../mods/seq-events-dn1)), the Digitakt mk1

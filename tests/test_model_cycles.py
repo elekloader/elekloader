@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The Model:Cycles: core-mc 0.2's firmware locations, 0.3's ev_boot and 0.4's TELOS pieces, and core-ms 0.4
-(pytest, or run with python).
+"""The Model:Cycles: core-mc 0.2's firmware locations, 0.3's ev_boot, 0.4's TELOS pieces and 0.5's events and std1
+map, and core-ms 0.4 and 0.5 (pytest, or run with python).
 
 Needs a stock file, which never goes in the repo, named by an environment
 variable; a test whose input is missing is skipped, not passed:
@@ -18,7 +18,11 @@ the stock calls; .run grows at its end. Each older version is built from
 the manifest without what the newer one added. core-mc 0.4 is 0.3 and what a mod
 that links more mods on the unit needs (TELOS; mods/core-mc/system.s, tasks.s,
 fw.s's 0.4 names): six more sites, five events, core_tasks. core-ms 0.4 builds
-the same files with the Model:Samples' addresses.
+the same files with the Model:Samples' addresses. core-mc 0.5 and core-ms 0.5 are
+0.4 and the firmware's moments as events (mods/core-mc/events.s, at 24 more
+sites, ../core/render.s for the render's), and the standard events (std1)
+through a "std" map, with std.c's thunks and stdfw.s; examples/std-check-mc
+is a std1 mod that builds for both Models.
 """
 import json
 import os
@@ -59,6 +63,21 @@ V04_DEFSYM = {'FS_MOUNTED', 'BOOTFLAGS', 'CRASH_SET', 'SOFT_RESET', 'SYSEX_IN', 
               'FW_FS_STAT', 'FW_SYSEX_SEND', 'FW_PROJECT_SLOT'}
 V04_TARGETS = {'core_fs_ready', 'core_project_save', 'core_project_load', 'core_crash_install', 'core_sysex'}
 V04_EVENTS = {'ev_fs_ready', 'ev_sysex', 'ev_crash', 'ev_project_saved', 'ev_project_loaded'}
+# What 0.5 added (events and std1): taken out to build 0.4 and older.
+V05_SOURCES = {'../core/render.s', 'events.s', 'std.c', 'stdfw.s'}
+V05_DEFSYM = {'UI_SPAWN', 'IDLE_CALL', 'USB_CONFIGURED', 'SEQ_TICK', 'PATTERN_SWITCH', 'PC_IN', 'MIDI_SEND', 'RT_SEND',
+              'MIDI_RESOLVE', 'MIDI_UP', 'ROUTER_EXIT', 'VIEW_PUSH', 'VIEW_REPLACE', 'VIEW_POP', 'MUTE_SET', 'VIEW_LEDS',
+              'PARAM_CONT', 'PARAM_SET', 'NEW_PROJECT', 'NEW_PROJECT_D5', 'LEDS_GET', 'LED_SET', 'RENDER_FRAME',
+              'OP_NEW', 'ITEM_CTOR', 'MENU_ADD', 'STR_CTOR'}
+V05_TARGETS = {'core_boot_ui', 'core_idle', 'core_usb_on', 'core_usb_off', 'core_seq_tick', 'core_pattern_switch',
+               'core_midi_in', 'core_midi_cc', 'core_midi_pc', 'core_midi_out', 'core_midi_rt_out', 'core_view_push',
+               'core_view_replace', 'core_view_pop', 'core_mute', 'core_key_leds', 'core_voice_on', 'core_render_in',
+               'core_render_out', 'core_param_turn', 'core_param_set', 'core_project_new', 'core_settings'}
+V05_EVENTS = {'ev_boot_ui', 'ev_idle', 'ev_usb', 'ev_seq_tick', 'ev_pattern_switch', 'ev_midi_in', 'ev_midi_cc',
+              'ev_midi_pc', 'ev_midi_out', 'ev_view', 'ev_mute', 'ev_key_leds', 'ev_voice_on', 'ev_render_in',
+              'ev_render_out', 'ev_param_turn', 'ev_param_set', 'ev_project_new', 'ev_settings'}
+STD_CHECK = os.path.join(ROOT, 'examples', 'std-check-mc')
+STD1_H = os.path.join(ROOT, 'elekloader', 'sdk', 'include', 'std1.h')
 
 
 class Skip(Exception):
@@ -100,17 +119,35 @@ def built(mod_dir, tag):
     return _c[tag]
 
 
-def core_dir(version):
-    """mods/core-mc as an older version had it: 0.3 without 0.4's TELOS pieces, 0.2 also without boot.s and
-    ev_boot, 0.1 also without fw.s."""
-    with open(os.path.join(CORE_MC, 'mod.json')) as fh:
-        m = json.load(fh)
+def strip_05(m, core):
+    """A core's mod.json without 0.5's events and std map: 0.4's (sources made absolute)."""
+    m['sources'] = [os.path.normpath(os.path.join(core, x)) for x in m['sources']
+                    if x not in V05_SOURCES and os.path.basename(x) not in V05_SOURCES]
+    m['defsym'] = {k: v for k, v in m['defsym'].items() if k not in V05_DEFSYM}
+    m['sites'] = [x for x in m['sites'] if x['target'] not in V05_TARGETS]
+    m['collections'] = {k: v for k, v in m['collections'].items()
+                        if k not in V05_EVENTS and not k.startswith('std_')}
+    for k in ('subscribe', 'std'):
+        m.pop(k, None)
+    return m
+
+
+def core_dir(version, core=CORE_MC):
+    """A core as an older version had it: 0.4 without 0.5's events and std map, 0.3 also without 0.4's TELOS
+    pieces, 0.2 also without boot.s and ev_boot, 0.1 also without fw.s (core-mc)."""
+    with open(os.path.join(core, 'mod.json')) as fh:
+        m = strip_05(json.load(fh), core)
     m['version'] = version
+    if version == '0.4':
+        d = tempfile.mkdtemp()
+        with open(os.path.join(d, 'mod.json'), 'w') as fh:
+            json.dump(m, fh)
+        return d
     m['defsym'] = {k: v for k, v in m['defsym'].items() if k not in V04_DEFSYM}
     m['sites'] = [s for s in m['sites'] if s['target'] not in V04_TARGETS]
     m['collections'] = {k: v for k, v in m['collections'].items() if k not in V04_EVENTS}
     if version == '0.3':
-        m['sources'] = [os.path.normpath(os.path.join(CORE_MC, s)) for s in m['sources'] if s not in V04_SOURCES]
+        m['sources'] = [x for x in m['sources'] if os.path.basename(x) not in V04_SOURCES]
     else:
         m['sources'] = [os.path.join(ROOT, 'mods', 'core', 'core.s')] + ([os.path.join(CORE_MC, 'fw.s')]
                                                                           if version == '0.2' else [])
@@ -148,7 +185,8 @@ def test_the_names_agree():
         table = dict(re.findall(r'^\|\s+(fw_\w+)\s+(0x[0-9a-f]+)', fh.read(), re.M))
     assert {n: int(table[n], 16) for n, _d in pairs} == {n: int(defsym[d], 16) for n, d in pairs}
     with open(CORE_H) as fh:
-        names = set(re.findall(r'\b(fw_\w+)\b', fh.read())) - {'fw_active_track', 'fw_track_sound', 'fw_fs_file'}
+        names = set(re.findall(r'\b(fw_\w+)\b', fh.read())) - {'fw_active_track', 'fw_track_sound', 'fw_fs_file',
+                                                                 'fw_leds', 'fw_led_set'}   # events.s's (0.5)
     assert names == {n for n, _d in pairs}
 
 
@@ -212,7 +250,7 @@ def test_core_mc_0_3_is_0_2_and_more():
 def test_core_mc_0_4_is_0_3_and_more():
     """0.3's sites, exports, symbols, .boot and .run kept; six sites, five events, the TELOS exports and the
     task table added, .run growing at its end."""
-    _p, new = built(CORE_MC, 'new')
+    _p, new = built(core_dir('0.4'), '0.4')
     _p, old = built(core_dir('0.3'), '0.3')
     assert old['version'] == '0.3' and new['version'] == '0.4'
     assert new['sites'][:len(old['sites'])] == old['sites']
@@ -227,8 +265,8 @@ def test_core_mc_0_4_is_0_3_and_more():
     assert section(new, '.boot') == section(old, '.boot')
 
 
-def test_core_ms_0_4_builds_with_the_samples_routines():
-    """core-ms 0.4 builds against the Model:Samples' stock, with core-mc's TELOS sites and events, and each
+def test_core_ms_builds_with_the_samples_routines():
+    """core-ms 0.5 builds against the Model:Samples' stock, with core-mc's TELOS sites and events, and each
     routine it exports follows an rts or is the target of an absolute jsr in the Samples' image."""
     if not MS_SYX or not os.path.exists(MS_SYX):
         raise Skip('missing %s' % (MS_SYX or 'ELEKLOADER_MS_SYX'))
@@ -241,7 +279,7 @@ def test_core_ms_0_4_builds_with_the_samples_routines():
         m = json.load(fh)
     with open(os.path.join(CORE_MS, 'mod.json')) as fh:
         defsym = json.load(fh)['defsym']
-    assert m['version'] == '0.4'
+    assert m['version'] == '0.5'
     assert {s['addr'] for s in m['sites']} >= v04_addrs(CORE_MS) and V04_EVENTS <= set(m['collections'])
     exported = {n: d for n, d in fw_lines() if d in defsym}
     assert set(exported) <= set(m['exports']) and 'core_tasks' in m['exports']
@@ -271,6 +309,100 @@ def test_the_boot_example_needs_core_0_3():
     assert not m['sites'] and m['imports'] == ['fw_fill']
     assert lint.main([ex, '--stock', SYX, '--with', new]) == 0
     assert lint.main([ex, '--stock', SYX, '--with', old]) != 0
+
+
+
+def stock_of(core):
+    """-> (stock path, its device, its main image) for core-mc or core-ms."""
+    if core == CORE_MS:
+        if not MS_SYX or not os.path.exists(MS_SYX):
+            raise Skip('missing %s' % (MS_SYX or 'ELEKLOADER_MS_SYX'))
+        st, _dev, _rel = formats.load(MS_SYX)
+        return MS_SYX, MS_DEV, formats.main_image(st, MS_DEV)
+    return SYX, DEV, stock()
+
+
+def test_core_0_5_is_0_4_and_more():
+    """Both cores: 0.4's sites, tables, exports, symbols, .boot and .run kept; 24 more sites (each a jsr or a jmp
+    over the stock bytes mod.json gives, which are the image's), 19 events and the std tables added, .run growing
+    at its end to a multiple of 4."""
+    for core, tag in ((CORE_MC, 'mc'), (CORE_MS, 'ms')):
+        syx, dev, img = stock_of(core)
+        toolchain()
+        with open(os.path.join(core, 'mod.json')) as fh:
+            doc = json.load(fh)
+        with open(build.build(core, syx, tempfile.mkdtemp())[0]) as fh:
+            new = json.load(fh)
+        with open(build.build(core_dir('0.4', core), syx, tempfile.mkdtemp())[0]) as fh:
+            old = json.load(fh)
+        assert new['version'] == '0.5' and old['version'] == '0.4', tag
+        n_old = len(old['sites'])
+        assert new['sites'][:n_old] == old['sites'], tag
+        assert len(new['sites']) - n_old == 24, tag
+        assert {x['target'] for x in doc['sites'][n_old:]} == V05_TARGETS, tag
+        for x in doc['sites'][n_old:]:
+            off = int(x['addr'], 16) - dev.main_load
+            assert img[off:off + len(x['stock']) // 2].hex() == x['stock'], (tag, x)
+            assert x['op'] in ('jsr', 'jmp') and len(x['stock']) // 2 == (6 if x['op'] == 'jsr' else 8), (tag, x)
+        stds = {k for k in doc['collections'] if k.startswith('std_')}
+        assert set(new['collections']) == set(old['collections']) | V05_EVENTS | stds, tag
+        assert set(old['exports']) <= set(new['exports']), tag
+        assert all(new['symbols'][k] == v for k, v in old['symbols'].items()), tag
+        m_old, m_new = link.Mod2(old, 'old'), link.Mod2(new, 'new')
+        run_old = elemod.parts_bytes(m_old.sections['.run']['parts'], img, dev)
+        run_new = elemod.parts_bytes(m_new.sections['.run']['parts'], img, dev)
+        body = run_old.rstrip(b'\x00')         # 0.4's alignment padding, which 0.5's code fills
+        assert run_new[:len(body)] == body and len(run_new) > len(run_old) and len(run_new) % 4 == 0, tag
+        assert elemod.parts_bytes(m_new.sections['.boot']['parts'], img, dev) == \
+            elemod.parts_bytes(m_old.sections['.boot']['parts'], img, dev), tag
+
+
+def test_the_std_map_names_only_the_cores_tables():
+    """Each core's "std" map: every key a std1.h event, every value a table the core declares, a native table
+    for the same prototype or its first part, else a std_ table one of std.c's thunks walks; ev_boot on the
+    Model:Cycles only (core-ms has no .boot hook); the thunks are core's own subscriptions."""
+    with open(STD1_H) as fh:
+        events = set(re.findall(r'\(\*std1_(ev_\w+)_fn\)', fh.read()))
+    with open(os.path.join(CORE_MC, 'std.c')) as fh:
+        csrc = fh.read()
+    native = {'ev_tick': 'ev_tick', 'ev_draw': 'ev_draw', 'ev_crash': 'ev_crash', 'ev_idle': 'ev_idle',
+              'ev_boot_done': 'ev_boot_ui', 'ev_key_leds': 'ev_key_leds', 'ev_view': 'ev_view', 'ev_settings': 'ev_settings',
+              'ev_param_turn': 'ev_param_turn', 'ev_midi_cc': 'ev_midi_cc', 'ev_midi_pc': 'ev_midi_pc',
+              'ev_seq_tick': 'ev_seq_tick', 'ev_render_in': 'ev_render_in', 'ev_voice_start': 'ev_voice_on'}
+    thunks = {'ev_key', 'ev_enc', 'ev_usb', 'ev_pattern', 'ev_mute', 'ev_param_set', 'ev_project', 'ev_midi_in',
+              'ev_sysex_in', 'ev_midi_out'}
+    for core, extra in ((CORE_MC, {'ev_boot': 'ev_boot'}), (CORE_MS, {})):
+        with open(os.path.join(core, 'mod.json')) as fh:
+            doc = json.load(fh)
+        std = doc['std']
+        assert set(std) <= events
+        assert {e: t for e, t in std.items() if e not in thunks} == dict(native, **extra)
+        assert set(std) - set(native) - set(extra) == thunks
+        for e, t in std.items():
+            assert t in doc['collections'], (core, e)
+            if e in thunks:
+                assert t == 'std_' + e[3:], e
+                assert re.search(r'^extern const \w+ %s\[\];' % t, csrc, re.M), e
+        subs = {(x['event'], x['fn']) for x in doc['subscribe']}
+        assert ('ev_key', 'core_std_key') in subs and ('ev_sysex', 'core_std_sysex_in') in subs
+        assert ('ev_tick', 'core_std_tick') in subs and ('ev_tick', 'core_std_tick_end') in subs
+        assert [os.path.basename(x) for x in doc['sources'][-4:]] == ['render.s', 'events.s', 'std.c', 'stdfw.s']
+
+
+def test_std_check_links_with_0_5_and_is_refused_by_0_4():
+    """examples/std-check-mc, a std1 mod, builds for both Models and links with their 0.5 cores; with 0.4 (no std
+    map) it is refused."""
+    for core, tag in ((CORE_MC, 'mc'), (CORE_MS, 'ms')):
+        syx, _dev, _img = stock_of(core)
+        toolchain()
+        new = build.build(core, syx, tempfile.mkdtemp())[0]
+        old = build.build(core_dir('0.4', core), syx, tempfile.mkdtemp())[0]
+        ex, _m = build.build(STD_CHECK, syx, tempfile.mkdtemp())
+        with open(ex) as fh:
+            m = json.load(fh)
+        assert m['events'] == 'std1' and not m['sites'], tag
+        assert lint.main([ex, '--stock', syx, '--with', new]) == 0, tag
+        assert lint.main([ex, '--stock', syx, '--with', old]) != 0, tag
 
 
 if __name__ == '__main__':
