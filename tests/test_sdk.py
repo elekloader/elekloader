@@ -563,6 +563,9 @@ CORE_DN1_50_EVENTS = [
     'ev_render_fx', 'ev_tempo', 'ev_pattern_switch', 'ev_arp_step', 'ev_voice_steal',
     'ev_keyboard_note', 'ev_mute', 'ev_pattern_op', 'ev_view', 'ev_track_reload', 'ev_sound_op', 'ev_sound_load', 'ev_sound_clear']
 # ev_idle is left out: a handler on it keeps digiemu's cold boot, which waits for the stock idle spin, from settling.
+# 5.6's tables for the standard events it serves through thunks (std.c); the rest of its std map is native tables
+CORE_DN56_STD = ['std_boot', 'std_key', 'std_enc', 'std_usb', 'std_midi_in', 'std_sysex_in', 'std_midi_out',
+                 'std_param_set', 'std_mute', 'std_view', 'std_mode', 'std_pattern']
 
 
 def test_digitone_core_5_events_take_a_handler_each():
@@ -582,6 +585,33 @@ def test_digitone_core_5_events_take_a_handler_each():
         assert sorted(s['event'] for s in subs) == sorted(CORE_DN1_50_EVENTS)
         rc, r = lint_json(path, '--stock', DN_STOCK, '--with', core)
         assert rc == 0, r['problems']
+
+
+def test_digitone_core_5_6_std_check_links_through_the_std_map():
+    """examples/std-check-dn1, a std1 mod with one handler on each of the 27 standard events core-dn1 5.6
+    maps: it builds, patches no site, names no firmware address and links with the core; the same core
+    without its "std" map refuses it."""
+    tc = devices.devices()[0].toolchain
+    if not shutil.which(os.environ.get('ELEKLOADER_CROSS', tc['prefix']) + 'gcc'):
+        raise Skip('no m68k cross compiler')
+    src = os.path.join(ROOT, 'examples', 'std-check-dn1')
+    with tempfile.TemporaryDirectory() as tmp:
+        core = dn_core(tmp)
+        path, m = build.build(src, DN_STOCK, tmp)
+        assert not m.sites
+        with open(os.path.join(src, 'mod.json')) as fh:
+            doc = json.load(fh)
+        with open(core) as fh:
+            cj = json.load(fh)
+        assert doc['events'] == 'std1' and sorted(s['event'] for s in doc['subscribe']) == sorted(cj['std'])
+        rc, r = lint_json(path, '--stock', DN_STOCK, '--with', core)
+        assert rc == 0, r['problems']
+        del cj['std']
+        bare = os.path.join(tmp, 'core-nostd.elemod')
+        with open(bare, 'w') as fh:
+            json.dump(cj, fh)
+        rc, r = lint_json(path, '--stock', DN_STOCK, '--with', bare)
+        assert rc == 1 and any('maps none' in x or 'does not map' in x for x in r['problems']), r['problems']
 
 
 def test_the_sine_machine_example_builds_for_each_os_unchanged():
@@ -700,7 +730,8 @@ def test_digitone_core_builds_and_links():
         # pattern's lock rows saved and loaded, and the note builders' four calls; and
         # 5.2's 4: the LFO destination list's name, compact name, group and DEST box; and 5.3's 2:
         # the live note-on and note-off routines' entries (ev_live_note); and 5.5's 6: project save and
-        # new project hooked at their 5 + 3 calls in place of their 2 entries (PROJ_ENTRIES_54).
+        # new project hooked at their 5 + 3 calls in place of their 2 entries (PROJ_ENTRIES_54). 5.6's
+        # standard events add no site, only twelve std_ tables (CORE_DN56_STD).
         assert dn['target']['device'] == 'digitone-mk1' and len(dn['sites']) == 172
         assert not {int(str(s['addr']), 0) for s in dn['sites']} & PROJ_ENTRIES_54
         assert sorted(dn['collections']) == sorted(
@@ -708,15 +739,16 @@ def test_digitone_core_builds_and_links():
                         'ev_hold', 'ev_voice_on', 'core_param_override', 'ev_render_voices',
                         'core_audio', 'ev_midi_cc', 'ev_key_leds', 'ev_render_params', 'ev_midi_pc',
                         'ev_note_queue', 'ev_param_turn', 'ev_param_value', 'ev_voice_ready']
-            + CORE_DN1_50_EVENTS + ['ev_idle', 'ev_seq_midi', 'ev_note_built', 'core_knobs', 'ev_live_note'])
+            + CORE_DN1_50_EVENTS + ['ev_idle', 'ev_seq_midi', 'ev_note_built', 'core_knobs', 'ev_live_note']
+            + CORE_DN56_STD)
         # The same core.s as core 2.1's, with the Digitone's addresses, and
         # each of its labels where core 2.1 has it.
         assert sorted(dn['build']['sources']) == ['audio.s', 'block.s', 'core.s', 'edit.s', 'events.s', 'fw.s',
                                                   'lanes.c', 'lanes.s',
                                                   'leds.s', 'lists.c', 'menu.s', 'midi.s', 'names.s', 'notes.s', 'pages.s', 'params.s',
                                                   'projdata.s', 'projlist.c', 'queue.s', 'render.s', 'rows.s',
-                                                  'seqmidi.s', 'settings.s', 'system.s', 'track.s',
-                                                  'voice.s', 'voices.s']
+                                                  'seqmidi.s', 'settings.s', 'std.c', 'stdui.s', 'system.s',
+                                                  'track.s', 'voice.s', 'voices.s']
         assert dn['build']['sources']['core.s'] == dt['build']['sources']['core.s']
         # Only the labels of the sources both cores build (core.s, settings.s,
         # render.s): a name each core defines in a file of its own, such as

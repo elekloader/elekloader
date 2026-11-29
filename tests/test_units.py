@@ -2286,6 +2286,70 @@ def test_core_a4mk2_0_7_voice_events():
     assert ln.index('jsr     core_voice_end') < ln.index('jsr     0x40105410') < ln.index('rts')
 
 
+def test_core_dn1_5_6_std_map():
+    """core-dn1 5.6 serves std1 over its own events, with no new site: each map entry is a std1.h event
+    and one of core's tables, a native table where the prototype is the same or its first part (some
+    under another name: ev_boot_done is ev_boot_ui, ev_voice_start ev_voice_on, ev_voice_end
+    ev_voice_free), else a std_ table of its own that std.c's thunks walk, called from core's own
+    handlers of the native events (subscribed in mod.json), from .boot (BOOT_INIT) or from its tick; the
+    README's table lists the same events as mapped, and ev_project and ev_clip as not."""
+    import re
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+    mdir = os.path.join(root, 'mods', 'core-dn1')
+    if not os.path.exists(os.path.join(mdir, 'mod.json')):
+        return      # under Pyodide (tests/test_web.mjs): a few of the repository's files, not its folders
+    with open(os.path.join(mdir, 'mod.json'), encoding='utf-8') as fh:
+        doc = json.load(fh)
+    with open(os.path.join(root, 'elekloader', 'sdk', 'include', 'std1.h'), encoding='utf-8') as fh:
+        events = set(re.findall(r'\(\*std1_(ev_\w+)_fn\)', fh.read()))
+    std = doc['std']
+    native = {'ev_boot_done': 'ev_boot_ui', 'ev_idle': 'ev_idle', 'ev_tick': 'ev_tick', 'ev_crash': 'ev_crash',
+              'ev_draw': 'ev_draw', 'ev_key_leds': 'ev_key_leds', 'ev_settings': 'ev_settings',
+              'ev_param_turn': 'ev_param_turn', 'ev_midi_cc': 'ev_midi_cc', 'ev_midi_pc': 'ev_midi_pc',
+              'ev_seq_midi': 'ev_seq_midi', 'ev_seq_tick': 'ev_seq_tick', 'ev_render_in': 'ev_render_in',
+              'ev_voice_start': 'ev_voice_on', 'ev_voice_end': 'ev_voice_free'}
+    thunks = {'ev_boot', 'ev_key', 'ev_enc', 'ev_usb', 'ev_midi_in', 'ev_sysex_in', 'ev_midi_out',
+              'ev_param_set', 'ev_mute', 'ev_view', 'ev_mode', 'ev_pattern'}
+    unmapped = {'ev_project', 'ev_clip'}
+    assert len(events) == 29 and set(std) == set(native) | thunks and set(std) | unmapped == events
+    for e, t in native.items():
+        assert std[e] == t and t in doc['collections'] and not t.startswith('std_'), e
+    with open(os.path.join(mdir, 'std.c'), encoding='utf-8') as fh:
+        csrc = fh.read()
+    for e in thunks:
+        assert std[e] == 'std_' + e[3:] and doc['collections'][std[e]] == 4, e
+        assert re.search(r'^extern const \w+ %s\[\];' % std[e], csrc, re.M), e
+    assert all(t in doc['collections'] for t in std.values())
+    # the new code is last in sources, so every older symbol keeps its place
+    assert doc['sources'][-2:] == ['std.c', 'stdui.s']
+    # and in sections the SDK's link script places after every other file's (*(.sdata.*) last in .run)
+    assert '#define STD_FN __attribute__((section(".sdata.std.text")))' in csrc
+    with open(os.path.join(mdir, 'stdui.s'), encoding='utf-8') as fh:
+        assert re.findall(r'^\s+\.section\s+(\S+)', fh.read(), re.M) == ['.sdata.stdui,']
+    subs = {(x['event'], x['fn']): x['order'] for x in doc['subscribe']}
+    for ev, fn in (('ev_key', 'core_std_key'), ('ev_enc', 'core_std_enc'), ('ev_usb', 'core_std_usb'),
+                   ('ev_midi_in', 'core_std_midi_in'), ('ev_sysex', 'core_std_sysex_in'),
+                   ('ev_midi_out', 'core_std_midi_out'), ('ev_param_set', 'core_std_param_set'),
+                   ('ev_mute', 'core_std_mute'), ('ev_view', 'core_std_view')):
+        assert subs[(ev, fn)] == 0 and re.search(r'^STD_FN [\w ()"-]*\b\w+ %s\(' % fn, csrc, re.M), fn
+    assert subs[('ev_tick', 'core_std_tick')] == -1000000 and subs[('ev_tick', 'core_std_tick_end')] == 1000000
+    assert 'void core_boot_init(void)' in csrc
+    for port in (doc['defsym'], doc['ports']['1.44']['defsym']):
+        assert port['BOOT_INIT'] == '1' and port['LED_SET'] == '0x40016e62'
+    assert (doc['defsym']['EDIT_STATE'], doc['ports']['1.44']['defsym']['EDIT_STATE']) == ('0x419efdd8', '0x419f0dd8')
+    with open(os.path.join(mdir, 'README.md'), encoding='utf-8') as fh:
+        readme = fh.read()
+    table = readme.split('## Standard events (5.6)', 1)[1].split('\n## ', 1)[0]
+    rows = dict(re.findall(r'^\| `(ev_\w+)` \| ([^|]+) \|', table, re.M))
+    assert set(rows) == events
+    for e in events:
+        assert (e in std) == (not rows[e].strip().startswith('not mapped')), e
+        if e in std:
+            assert '`%s`' % std[e] in rows[e], e
+    for h in ('keys.h', 'leds.h', 'params.h', 'ports.h', 'ui.h'):
+        assert os.path.exists(os.path.join(root, 'elekloader', 'sdk', 'include', 'digitone-mk1', h)), h
+
+
 def test_core_ar2_0_17_std_map():
     """core-ar2 0.17 serves std1 at the sites it owns: each map entry is a std1.h event and one of
     core's tables, the native table for the same prototype or its first part, a std_ table of its
