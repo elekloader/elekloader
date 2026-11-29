@@ -199,6 +199,11 @@ CORE_42_TABLES = ['ev_live_note']
 CORE_42_EXPORTS = ['fw_note_on', 'fw_note_off']
 # What core 4.3 adds, in midi.s after 4.2: the MIDI CCs the unit receives (ev_midi_cc at the CC router).
 CORE_43_SITES = ['core_midi_cc']
+# core 4.5 (TELOS): the stock copy's site, the card, the file system, the slot writer, project save and load, the crash handler and SysEx.
+CORE_45_SITES = ['core_stock_site', 'core_card_ready', 'core_fs_ready', 'core_slot_write', 'core_project_saved', 'core_project_loaded',
+                 'core_crash_install', 'core_sysex']
+CORE_45_TABLES = ['ev_card_ready', 'ev_crash', 'ev_fs_ready', 'ev_project_loaded', 'ev_project_saved',
+                  'ev_project_slot_write', 'ev_sysex']
 CORE_43_TABLES = ['ev_midi_cc']
 # What core 4.4 adds: two firmware locations, absolute exports in fw.s (no site, no code): the filter envelope by
 # its right name (fw_amp_env is it too) and the AMP envelope.
@@ -220,9 +225,10 @@ def test_core_builds_and_lints():
     with open(path) as fh:
         doc = json.load(fh)
     assert doc['id'] == 'core' and doc['version'] == DT_VERSION
-    assert '.boot' in doc['sections'] and len(doc['sites']) == 39 + len(CORE_41_SITES + CORE_42_SITES + CORE_43_SITES)
-    assert site_targets(doc['sites'][39:]) == [[x] for x in CORE_41_SITES + CORE_42_SITES + CORE_43_SITES]
-    assert sorted(doc['collections']) == sorted(HOOK_BUS + ['core_machines'] + CORE_41_TABLES + CORE_42_TABLES + CORE_43_TABLES)
+    assert '.boot' in doc['sections'] and len(doc['sites']) == 39 + len(CORE_41_SITES + CORE_42_SITES + CORE_43_SITES + CORE_45_SITES)
+    assert site_targets(doc['sites'][39:]) == [[x] for x in CORE_41_SITES + CORE_42_SITES + CORE_43_SITES + CORE_45_SITES]
+    assert sorted(doc['collections']) == sorted(HOOK_BUS + ['core_machines'] + CORE_41_TABLES + CORE_42_TABLES + CORE_43_TABLES
+                                                + CORE_45_TABLES)
     assert set(FW + CORE_41_EXPORTS + CORE_42_EXPORTS + CORE_44_EXPORTS + ['core_machine', 'core_machine_ui']) <= set(doc['exports'])
     assert all(doc['symbols'][x][0] == 'abs' for x in FW + CORE_44_EXPORTS)
     assert doc['symbols']['fw_filter_env'] == doc['symbols']['fw_amp_env']

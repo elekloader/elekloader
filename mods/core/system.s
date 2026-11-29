@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core 4.5 (Digitakt mk1): the system's moments, for a mod that links more
 | mods on the unit (TELOS). ColdFire V4; assemble with -mcpu=54455. Beside
 | core.s. From the core 5.0 prototype (system.s, events.s), with the card's
