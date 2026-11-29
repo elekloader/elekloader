@@ -40,6 +40,8 @@ DEVICE = Device(
     version_optional=True,
     areas={k: v for k, v in _MC.areas.items() if not k.startswith('sram-chord') and k != 'bulk'},
     ddr=_MC.ddr,
+    drive_align=_MC.drive_align,
+    drive_shadow=_MC.drive_shadow,
     recovery=_MC.recovery,
     toolchain=_MC.toolchain,
 )

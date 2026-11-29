@@ -78,3 +78,28 @@
         FW      fw_fs_read, FW_FS_READ
         FW      fw_fs_find_id, FW_FS_FIND_ID
         FW      fw_fs_ids, FW_FS_IDS
+
+| From 0.4, for a mod that links more mods on the unit (TELOS; the Digitakt
+| mk1's core 4.5 names, its routines' twins). A handle is {node, position
+| (set it to seek), writing, open}; the routines take the file system's lock
+| themselves: call them from a task, never an interrupt or under the lock.
+|   fw_fs_open           0x4007bc5e  open(path, mode, h) -> 0 or -1: mode "r", or "w"
+|                                    (made if missing, never truncated)
+|   fw_fs_write          0x4007bb0a  write(buf, len, h) -> len, or -1 (grows the file)
+|   fw_fs_close          0x4007bc1c  close(h) -> 0
+|   fw_fs_unlink         0x4007a96a  unlink(path) -> 0 or -1 (files only)
+|   fw_fs_mkdir          0x4007ac46  mkdir(path) -> 0 or -1 (there already, too)
+|   fw_fs_rename         0x4007a744  rename(from, to) -> 0 or -1
+|   fw_fs_stat           0x4007aa78  stat(path, out[4]) -> 0 (out[0] its node) or -1
+|   fw_sysex_send        0x400828fe  send(buf, len, volatile uint8_t *abort, port) -> nonzero: sent
+|   fw_project_slot      0x40044d74  project_slot() -> the project's slot, a signed byte
+|                                    (-1: unsaved)
+        FW      fw_fs_open, FW_FS_OPEN
+        FW      fw_fs_write, FW_FS_WRITE
+        FW      fw_fs_close, FW_FS_CLOSE
+        FW      fw_fs_unlink, FW_FS_UNLINK
+        FW      fw_fs_mkdir, FW_FS_MKDIR
+        FW      fw_fs_rename, FW_FS_RENAME
+        FW      fw_fs_stat, FW_FS_STAT
+        FW      fw_sysex_send, FW_SYSEX_SEND
+        FW      fw_project_slot, FW_PROJECT_SLOT
