@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 irpina, Simon Johansson and the elekloader contributors.
+# Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 """Rebuild the DSP peek (peek.s) with the qualified Selache checkout and print the bytes the
 device profiles pin as peek_code, in loader order."""
 import argparse

@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* The SDK's machine interface: Digitakt mk1 OS 1.54 and Digitone mk1 OS 1.44 (UI and audio), Digitone II
  * OS 1.12 (UI only). The builder refuses audio on targets without a render backend. */
 #ifndef ELEKLOADER_SDK_ALPHA_MACHINE_H

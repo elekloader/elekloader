@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 irpina and the elekloader contributors.
+ * Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
  *
  * core-ot 0.8 for the Octatrack (OS 1.40C): what the core knows and exports, for C mods.
  * The SDK puts this folder on the include path:

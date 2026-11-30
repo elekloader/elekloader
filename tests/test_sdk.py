@@ -271,6 +271,28 @@ CORE_50_EVENTS = ['ev_card_ready', 'ev_boot_ui', 'ev_crash', 'ev_project_saving'
     'ev_project_erase', 'ev_song_mode', 'ev_beat', 'ev_fs_ready', 'ev_project_slot_write']
 # --- end core 5.0
 
+# --- core 5.1 (Digitakt mk1), after everything 5.0 has: the standard events (std1), std.c, stdfw.s, stdev.s and
+# stdev.c at the end of the sources, and stdev.s's sites (the knob turns and their edit, the MIDI tracks' messages,
+# the voices' ends), by routine. Its std tables (one per thunked std event; the rest of its "std" map names 5.0's native
+# tables), core's own handlers on the native events the thunks ride on, in mod.json's order, its exports (the
+# helpers std1.h names, core_led_set and the thunks) and its .bss, in bytes (the post queue and the timers).
+CORE_51_SITES = ['core_param_turn', 'core_param_turn_all', 'core_param_done', 'core_seq_midi_a', 'core_seq_midi_b',
+    'core_voice_stops', 'core_voice_stop_all']
+CORE_51_TABLES = ['std_key', 'std_enc', 'std_usb', 'std_mode', 'std_pattern', 'std_mute', 'std_clip', 'std_project',
+    'std_midi_in', 'std_sysex_in', 'std_midi_out', 'ev_param_turn', 'ev_seq_midi', 'ev_voice_free', 'std_param_set']
+CORE_51_SUBSCRIBE = [('ev_tick', -1000000), ('ev_tick', 999999), ('ev_key', 2), ('ev_enc', 2), ('ev_boot_ui', 0),
+    ('ev_usb', 0), ('ev_song_mode', 0), ('ev_pattern_switch', 0), ('ev_mute', 0), ('ev_clip_op', 0),
+    ('ev_project_new', 0), ('ev_project_loaded', 0), ('ev_midi_in', 0), ('ev_sysex', 0), ('ev_midi_out', 0),
+    ('ev_voice_on', -1000000)]
+CORE_51_EXPORTS = ['core_blit', 'core_fill', 'core_led_set', 'core_post', 'core_px', 'core_redraw',
+    'core_setting_add', 'core_setting_label', 'core_std_boot_ui', 'core_std_clip', 'core_std_enc', 'core_std_key',
+    'core_std_midi_in', 'core_std_midi_out', 'core_std_mute', 'core_std_out_port', 'core_std_pattern_switch',
+    'core_std_project_loaded', 'core_std_project_new', 'core_std_setting_none', 'core_std_setting_select',
+    'core_std_song_mode', 'core_std_sysex_in', 'core_std_tick', 'core_std_tick_end', 'core_std_usb', 'core_text',
+    'core_timer', 'core_std_param_set', 'core_std_voice_on', 'core_voice_ends'] + CORE_51_SITES
+CORE_51_BSS = 408
+# --- end core 5.1
+
 # Each core after 4.0, in its sources' order: its version, sites (by routine), tables, subscriptions ((event,
 # order), after the older ones), bytes of .bss, and the exports it adds.
 CORE_ADDS = [('4.1', CORE_41_SITES, CORE_41_TABLES, [], 8, CORE_41_EXPORTS + CORE_41_SITES),
@@ -278,7 +300,8 @@ CORE_ADDS = [('4.1', CORE_41_SITES, CORE_41_TABLES, [], 8, CORE_41_EXPORTS + COR
              ('4.3', CORE_43_SITES, CORE_43_TABLES, [], 0, CORE_43_SITES),
              ('4.4', [], [], [], 0, CORE_44_EXPORTS),
              ('4.5', CORE_45_SITES, CORE_45_TABLES, [], CORE_45_BSS, CORE_45_EXPORTS),
-             ('5.0', CORE_50_SITES, CORE_50_TABLES, CORE_50_SUBSCRIBE, CORE_50_BSS, CORE_50_EXPORTS)]
+             ('5.0', CORE_50_SITES, CORE_50_TABLES, CORE_50_SUBSCRIBE, CORE_50_BSS, CORE_50_EXPORTS),
+             ('5.1', CORE_51_SITES, CORE_51_TABLES, CORE_51_SUBSCRIBE, CORE_51_BSS, CORE_51_EXPORTS)]
 
 
 def core_adds(after):
@@ -423,6 +446,33 @@ def test_digitakt_core_5_0_is_4_5_and_more():
             check_newer(old, new, STOCK_154, '4.5')
 
 
+CORE_50 = os.environ.get('ELEKLOADER_CORE_50', '')
+
+
+def test_digitakt_core_5_1_is_5_0_and_more():
+    """core 5.1 is 5.0 and more: 5.0's sites with the same bytes, then 5.1's seven, its tables, contributions,
+    exports and .bss, every 5.0 symbol where 5.0 has it, 5.0's .run at the start of 5.1's, then std.c,
+    stdfw.s, stdev.s and stdev.c. ELEKLOADER_CORE_50 is a core-5.0.elemod (one built from the commit before 5.1), with
+    core-5.0-os1.54.elemod beside it for 1.54."""
+    if not CORE_50 or not os.path.exists(CORE_50):
+        raise Skip('missing ELEKLOADER_CORE_50 (a core-5.0.elemod)')
+    with open(CORE_50) as fh:
+        old = json.load(fh)
+    with open(built_core()) as fh:
+        new = json.load(fh)
+    check_newer(old, new, stock(), '5.0')
+    assert len(new['sites']) == len(old['sites']) + len(CORE_51_SITES)
+    other = CORE_50.replace('core-5.0.elemod', 'core-5.0-os1.54.elemod')
+    if STOCK_154 and os.path.exists(STOCK_154) and os.path.exists(other):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, _m = build.build(os.path.join(ROOT, 'mods', 'core'), STOCK_154, tmp)
+            with open(other) as fh:
+                old = json.load(fh)
+            with open(path) as fh:
+                new = json.load(fh)
+            check_newer(old, new, STOCK_154, '5.0')
+
+
 def test_digitakt_core_5_events_take_a_handler_each():
     """examples/hooks-check-dt1 subscribes one handler to each of core 5.0's
     events but ev_idle, and to 4.2's ev_live_note, 4.3's ev_midi_cc and 4.5's: it
@@ -442,6 +492,37 @@ def test_digitakt_core_5_events_take_a_handler_each():
         assert not m.sites
         rc, r = lint_json(path, '--stock', stock(), '--with', built_core())
         assert rc == 0, r['problems']
+
+
+def test_digitakt_core_5_1_std_check_links():
+    """examples/std-check-dt1 is a std1 mod with a handler on each std event core 5.1 maps but ev_idle
+    (digiemu's cold boot waits for the stock idle spin): it builds for 1.53 and 1.54 with no site and no
+    firmware address, links with the core (each subscription in the table the core's "std" map names),
+    and is refused beside a core whose map lacks its events (5.0's: none)."""
+    tc = devices.devices()[0].toolchain
+    if not shutil.which(os.environ.get('ELEKLOADER_CROSS', tc['prefix']) + 'gcc'):
+        raise Skip('no m68k cross compiler')
+    src = os.path.join(ROOT, 'examples', 'std-check-dt1')
+    with open(os.path.join(src, 'mod.json')) as fh:
+        mj = json.load(fh)
+    with open(built_core()) as fh:
+        core_doc = json.load(fh)
+    assert mj['events'] == 'std1' and mj['ports'] == {'1.54': {}}
+    assert sorted(x['event'] for x in mj['subscribe']) == sorted(set(core_doc['std']) - {'ev_idle'})
+    with tempfile.TemporaryDirectory() as tmp:
+        path, m = build.build(src, stock(), tmp)
+        assert not m.sites
+        rc, r = lint_json(path, '--stock', stock(), '--with', built_core())
+        assert rc == 0, r['problems']
+        with open(path) as fh:
+            doc = json.load(fh)
+        mods = [link.Mod2(core_doc, 'core'), link.Mod2(doc, 'std-check')]
+        assert link.check(mods, formats.main_image(*formats.load(stock())[:2])) == []
+        assert {c['event']: c['to'] for c in mods[1].contribute if c.get('event')} ==             {x['event']: core_doc['std'][x['event']] for x in mj['subscribe']}
+        bare = dict(core_doc, std={})
+        bad = link.check([link.Mod2(bare, 'core'), link.Mod2(doc, 'std-check')],
+                         formats.main_image(*formats.load(stock())[:2]))
+        assert any('maps none' in b for b in bad), bad
 
 
 def test_core_3_is_core_2_1_and_more():

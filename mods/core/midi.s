@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core 4.3 (Digitakt mk1): ev_midi_cc, the MIDI CCs the Digitakt receives, as
 | core-dn1's (3.2) on the Digitone. Last in sources, so the code before it
 | keeps its place. The addresses are the same in OS 1.53 and 1.54:

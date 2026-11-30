@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* fxkit: what an effect mod for the Digitone mk1 shares (docs/ADAPTING.md, "fxkit"): one effect at a time with
  * the audio (exclusive: core_audio with the voices muted), a mixer and two LFOs around it, and p-locks that follow
  * the pattern. An effect is a whole mod with its own Mod Menu entry and page; it describes its knobs to fxkit and

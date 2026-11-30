@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Simon Johansson and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-dn2 0.4: ev_midi_cc, the MIDI CCs the Digitone II receives, as core's
 | (Digitakt mk1, 4.3) and core-dn1's.
 |   ROUTER_EXIT  the CC router's exit (its registers back, d0 = 1, rts)

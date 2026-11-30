@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+ * Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
  * core-ar2 0.4: the audio interrupt's load (mods/core-ar2/load.s).
  *
  * The last audio block's time, from core's ev_render_in (order 0) to its

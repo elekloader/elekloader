@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.11: a lockable parameter's value on the dial's scale (README,
  * "Dial scale (0.11)"), for a parameter narrower than the dial whose knob
  * the mod's core_params get answers on 0..127. Opt-in: an entry in

@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-dn1 5.1: lane parameters, mod knobs on the stock pages and TRIG's second page, and each note the
  * sequencer builds (Digitone mk1, OS 1.43 and 1.44: the addresses come from mod.json's defsym).
  *

@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 irpina and the elekloader contributors.
+ * Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
  *
  * core-ot 0.39: one more block a frame to DSP core 1 (docs/ADAPTING.md, "A block to DSP core 1 on the
  * Octatrack"; the declarations are in elekloader/sdk/include/octatrack/core.h, the site in dsp1.s).

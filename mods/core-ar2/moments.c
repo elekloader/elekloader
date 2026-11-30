@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.11: moments and getters (README, "Moments (0.11)"). Every
  * address is OS 1.74's.
  *
@@ -210,7 +212,7 @@ static int room(int len)
         return 0;
     at = TX_AT;
     if (TX_LEVEL + 4 * len > TX_ROOM ||
-        (len > 0x2f && at > 0xfbf && at - 0x3f <= TX_LEVEL))
+        (len > 0x2f && at > 0xfbf && TX_LEVEL != 0))   /* 0.19: core_usb_send_site waits for 0 */
         return 0;
     return requests_free(at + 4 * len > 0xfff ? 2 : 1);
 }

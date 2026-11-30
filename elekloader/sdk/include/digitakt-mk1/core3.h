@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* Core 3.0 for the Digitakt mk1, in C: the firmware locations core exports, and the page a machine
  * describes for the machine-pages mod (docs/ADAPTING.md, "Firmware locations" and "Machine pages").
  * The SDK puts this folder on the include path:
@@ -440,5 +442,27 @@ typedef void (*ev_beat_fn)(int32_t beat);
 #define CORE_SAMPLER_WRITE      6
 typedef void (*ev_sampler_fn)(int32_t op);
 extern volatile int32_t fw_sampler_state;   /* 0 idle, 1 armed, 2 recording, 3 stopped, 4 a take kept */
+
+/* ---- core 5.1: the standard events (std1) ------------------------------------------------------ */
+/* A mod with "events": "std1" in its mod.json includes <std1.h> and the Digitakt's numbers,
+ * digitakt-mk1/keys.h, leds.h, params.h, ports.h and ui.h, in place of this header's events: core
+ * 5.1 maps 28 of std1's 29 over the events above and the three below (mods/core/README.md,
+ * "Standard events (5.1)"). std1.h's helpers (core_redraw, core_post, core_timer,
+ * core_setting_add, core_px, core_fill, core_text, core_blit) and leds.h's core_led_set are core
+ * 5.1's exports; a native mod may call them too (say "resources": {"core": "5.1"}).
+ *
+ * 5.1's own events, the Digitone mk1's prototypes (say "resources": {"core": "5.1"}):
+ * ev_param_turn: a knob turned on a parameter page, the turn the stock would put into the active
+ * track's sound (no trig held) and, with TRK held, the held tracks'. id the parameter
+ * (digitakt-mk1/params.h), delta the stock's step in 8.8 (accelerated; a pushed knob's x16), knob
+ * 0-7 A-H, 8 LEVEL. Nonzero takes it: no edit, no CC out, no pop-up. The UI task.
+ * ev_seq_midi: each message the MIDI tracks' engine queues for DIN and USB, whole, before it goes
+ * into one of its two buffers (0 or 1); ev_midi_out does not see these. Nonzero takes it: it is not
+ * sent. The engine's task.
+ * ev_voice_free: a voice's note ends (its note-off, its gate, STOP, a kit change, or a new start on
+ * the voice), once a note; voice 0-7, the track. Interrupt level, the render: keep it short. */
+typedef int32_t (*ev_param_turn_fn)(void *view, int32_t id, int32_t delta, int32_t knob);
+typedef int32_t (*ev_seq_midi_fn)(const uint8_t *msg, int32_t len, int32_t buffer);
+typedef void (*ev_voice_free_fn)(int32_t voice);
 
 #endif

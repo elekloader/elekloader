@@ -79,6 +79,12 @@ dl_holder:
 dl_handler:
         .long   dl_vtable
         .space  0x44                            | zeros, as large as stock's ProjectHandler
+| the Drive payload table's API version (analog-rytm-mk2/drivepay.h), a word: sidecar-core imports
+| it weakly, so it reads 0 with no loader (core_zero) and 1 for drive_payload_count, _at, _find,
+| _info and dl_payload_read
+        .globl  drive_payload_abi
+drive_payload_abi:
+        .long   1
 
         .bss
         .align  16
@@ -99,6 +105,10 @@ drive_staging:
 | host tools take them too
         .globl  drive_abs16
         .set    drive_abs16, 1
+| the build descriptor's flags bit 3: the boot maps a std1 mod's subscriptions through the core's
+| std map, which the descriptor then carries (dlink.c, std_table)
+        .globl  drive_std_map
+        .set    drive_std_map, 1
 | the build descriptor carries the shadow, stock's bytes of every range the flashed build wrote,
 | and flags bit 6: the boot linker (dlink.c shadow_over) lays it over a +Drive mod's stock parts,
 | which the running OS would give as the flashed build's bytes

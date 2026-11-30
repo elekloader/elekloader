@@ -4,8 +4,8 @@ The boot copier and the hook bus for Digitakt mk1 OS 1.53 and 1.54. Every
 set of linkable (format 2) mods needs exactly one core. On its own it
 changes nothing the unit does.
 
-`core.s`, `settings.s`, `render.s`, `machines.s`, `fw.s`, `master.s`, `notes.s`, `midi.s`, `audio.s`
-and `menu.s` have no addresses:
+`core.s`, `settings.s`, `render.s`, `machines.s`, `fw.s`, `master.s`, `notes.s`, `midi.s`, `audio.s`,
+`menu.s`, `std.c` and `stdfw.s` have no addresses:
 `mod.json` gives them (`defsym`), with the sites, for 1.53, and again for
 1.54 under `ports`. The stock file you build with picks them.
 [../core-dn1](../core-dn1) builds the same `core.s`, `settings.s`,
@@ -152,13 +152,77 @@ are 1.53's.
   looked at and why it is in or out, is in the research notes
   (`notes/dt1-hooks/MAP.md`). [examples/hooks-check-dt1](../../examples/hooks-check-dt1)
   counts each event's calls.
+- **5.1: the standard events (std1)** (Digitakt mk1, `std.c`, `stdfw.s`,
+  `stdev.s` and `stdev.c`, last in `sources` and `stdev`'s in `.sdata`, so
+  5.0's code and symbols keep their places; 7 sites). A mod that writes
+  `"events": "std1"` gets std1's prototypes (`std1.h`): 28 of the 29, 13 to
+  5.0's tables, 3 to 5.1's own (`ev_param_turn`, `ev_seq_midi`,
+  `ev_voice_free`: the Digitone mk1's prototypes, for native mods too,
+  `core3.h`), 12 through thunks that call a std table with the arguments
+  converted. With std1's helpers, `core_led_set` and the Digitakt's numbers
+  (`digitakt-mk1/keys.h`, `leds.h`, `params.h`, `ports.h`, `ui.h`). Native
+  and std mods go in one build. Below, "Standard events (5.1)".
+
+## Standard events (5.1)
+
+Each of std1's 29 events, and how core 5.1 serves it. "native": the std
+event's subscriptions go into that table (the same prototype, or its
+first part: the extra arguments a native handler gets are harmless).
+"thunk": into a `std_` table of core's, which a handler of core's on the
+event or site named calls (`std.c`, `stdev.c`). A std mod that subscribes to an event
+marked "not mapped" is refused when it is linked.
+
+| std event | how | from | what differs from std1, and why |
+|---|---|---|---|
+| `ev_boot` | not mapped | - | nothing runs between the image copy and the OS but `.boot` and 4.5's stock-copy site; `.boot` stays the plain copier Taktone's converter recognises, and neither may change |
+| `ev_boot_done` | native | `ev_boot_ui` | the init task, before it spawns the UI task |
+| `ev_idle` | native | `ev_idle` | |
+| `ev_tick` | native | `ev_tick` | 30 a second (`CORE_TICK_HZ`); the handler's extra argument is the view controller |
+| `ev_crash` | native | `ev_crash` | |
+| `ev_usb` | thunk | `ev_usb` | 5.0's may come at interrupt level: the level is reported at the next tick, in the UI task, when it changed (and once at the first) |
+| `ev_key` | thunk | `ev_key` | the KeyEvent's key and flags as std1's (`KEYID_*` in keys.h); core's handler is at order 2, after the Mod Menu's |
+| `ev_enc` | thunk | `ev_enc` | encoders 1-9 as 0-8 (A-H, then LEVEL); the delta is the driver's counts: a unit's detent size is not known (the emulator sends `ENC_COUNTS`), and the pages divide counts by each parameter's own step (0x400c0486) |
+| `ev_draw` | native | `ev_draw` | the helpers below draw in fw_font5 only: `TEXT_MEDIUM` and `TEXT_LARGE` come out small |
+| `ev_key_leds` | native | `ev_key_leds` | mgr is the main stack's container; `core_led_set` (leds.h) |
+| `ev_settings` | native | `ev_settings` | `core_setting_add` (`stdfw.s`) |
+| `ev_view` | native | `ev_view` | before the change; cannot take a push: the return value is not used |
+| `ev_mode` | thunk | `ev_song_mode` | `MODE_SONG` only (ui.h), when it changes |
+| `ev_param_turn` | native | `ev_param_turn` (5.1) | no trig held (0x40032cc4) and TRK held (0x40032c3e); id `params.h`'s, delta 8.8 (accelerated, x16 pushed; FUNC is another id); not a held trig's turn (a p-lock) |
+| `ev_param_set` | thunk | 5.1's edit site | the not-held turn's edit, after it (0x40032cec): the page's track and shown value (8.8); not the TRK-held edit, p-locks, CCs or sound loads |
+| `ev_midi_in` | thunk | `ev_midi_in` | the MIDI task's source as `PORT_DIN` or `PORT_USB` |
+| `ev_sysex_in` | thunk | `ev_sysex` | the same |
+| `ev_midi_cc` | native | `ev_midi_cc` | flags `CORE_MIDI_CC_AUTO` |
+| `ev_midi_pc` | native | `ev_midi_pc` | flags 0 |
+| `ev_midi_out` | thunk | `ev_midi_out` | the port where the stock sends it (MIDI CONFIG's OUTPUT TO for its default and the real-time bytes); a send the stock would not make is not reported |
+| `ev_seq_midi` | native | `ev_seq_midi` (5.1) | the MIDI tracks' engine's appends (0x400e0dda buffer 0, 0x400e0b84 buffer 1), past the first instruction midi-loopback hooks; its task, not an interrupt; `ev_midi_out` does not see these |
+| `ev_seq_tick` | native | `ev_seq_tick` | |
+| `ev_pattern` | thunk | `ev_pattern_switch` | pre 0 only (`PATTERN_CHANGED`), at the next tick in the UI task; the requests (pre 1) are not reported |
+| `ev_mute` | thunk | `ev_mute` | scope 5.0's `where` (ui.h); before the change, which it cannot take: the return value is not used |
+| `ev_project` | thunk | `ev_project_new`, `ev_project_loaded`, `ev_boot_ui` | `CORE_PROJECT_NEW` or `_LOADED` (a load that went through, and the boot's project once); dropped 0 |
+| `ev_clip` | thunk | `ev_clip_op` | pre 1 only, which cannot take; the pattern ops and a track's sound (ui.h); not the pastes the boot runs |
+| `ev_render_in` | native | `ev_render_in` | |
+| `ev_voice_start` | native | `ev_voice_on` | voice and track the same (one voice a track); the extra argument is the trig's record |
+| `ev_voice_end` | native | `ev_voice_free` (5.1) | once a note: note-off, gate, STOP, kit change (0x40077d88, 0x40077f20) or a new start on the voice |
+
+The helpers: `core_redraw`, `core_post` and `core_timer` run from core's
+first and last `ev_tick` handlers (posted calls, then the timers due, then
+the deferred `ev_usb` and `ev_pattern` reports; a redraw sets the view
+controller's dirty byte after every mod's handler); `core_setting_add`
+builds a firmware MenuItem whose label and select carry the mod's
+`struct core_setting` (`stdfw.s`, with `STR_CTOR`, the firmware's
+std::string constructor, a new defsym); the draw helpers take rows from the
+top and clip to the 128 x 64 frame, through `fw_fillrect` and `fw_textf`.
+`ev_midi_out`'s port comes from the stock's own resolver, 0x3c before
+`MIDI_SEND`, and `MIDI_UP` (a new defsym), as the sender reads them.
+[examples/std-check-dt1](../../examples/std-check-dt1) is a std mod with a
+handler on each mapped event but `ev_idle`.
 
 Build it with the SDK (it needs m68k binutils):
 
 ```bash
-python -m elekloader.sdk.build mods/core --stock Digitakt_OS1.53.syx      # out/core-5.0.elemod
-python -m elekloader.sdk.build mods/core --stock Digitakt_OS1.54.syx      # out/core-5.0-os1.54.elemod
-python -m elekloader.lint mods/core/out/core-5.0-os1.54.elemod --stock Digitakt_OS1.54.syx
+python -m elekloader.sdk.build mods/core --stock Digitakt_OS1.53.syx      # out/core-5.1.elemod
+python -m elekloader.sdk.build mods/core --stock Digitakt_OS1.54.syx      # out/core-5.1-os1.54.elemod
+python -m elekloader.lint mods/core/out/core-5.1-os1.54.elemod --stock Digitakt_OS1.54.syx
 ```
 
 Core 3.0's files are on the
@@ -166,7 +230,7 @@ Core 3.0's files are on the
 pre-release and in the mod shop; 2.1's are in release v0.4.0;
 4.0's are on the [core-v4.0](https://github.com/elekloader/elekloader/releases/tag/core-v4.0)
 pre-release; 4.1's are in the latest release; 4.2, 4.3 and 4.4 are on main, 4.5
-is in review, and 5.0 is not released yet.
+is in review, and 5.0 and 5.1 are not released yet.
 
 The 1.54 port is the same core: the same code, sites and sections, built
 with 1.54's addresses. Of its 39 sites, 38 are where 1.53 has them, and
@@ -234,3 +298,28 @@ the stock idle spin, so hooks-check leaves it out), `ev_usb` (no USB host),
 emulator's +Drive), the external clock's stop, the USB MIDI input, the
 real-time MIDI bytes out, `fw_sysex_send`, the second trig routine, the
 song row's mutes, `fw_led_set` and the sampler's save (no recorded take).
+
+5.1, on 1.53 and on 1.54, on top of 5.0: `tests/test_sdk.py` checks it
+against a 5.0 built from the commit before it (`ELEKLOADER_CORE_50`): every
+5.0 site with its bytes, then 5.1's seven, its tables, contributions, exports,
+symbols and `.bss`, 5.0's `.run` at the start of 5.1's; and that
+examples/std-check-dt1 links with it and is refused beside a core with no
+`std` map. `tests/test_units.py` checks the map against std1.h and the
+table above. In digikit's emulator, core 5.1 with std-check on both OS:
+fwcheck passes every stage, the nine screens are the stock's (the stock
+baseline's own boot read at 0x0 aside); std-check's probe saw `ev_boot_done`,
+`ev_tick`, `ev_usb` (level 0, once), `ev_key`, `ev_enc` (LEVEL as 8, a
+4-detent turn as 16), `ev_draw`, `ev_key_leds`, `ev_settings` (its row
+drawn, selected, and the helpers' pattern drawn where it should be),
+`ev_view`, `ev_mode` (song mode on, then off), `ev_midi_in`, `ev_sysex_in`
+and `ev_midi_out` (all `PORT_DIN`), `ev_midi_pc`, `ev_seq_tick`,
+`ev_pattern` (pattern 1 after PTN + 2), `ev_mute`, `ev_project` (the boot's
+`CORE_PROJECT_LOADED`), `ev_clip` (FUNC + RECORD and FUNC + STOP on the pattern),
+`ev_render_in`, `ev_voice_start`, `ev_param_turn` (FLTR's ATK, id 0x22,
+step 0xa00; id 0x27 under FUNC; and with TRK held), `ev_param_set` (those
+edits' values, a MIDI track's CHAN as track 8), `ev_seq_midi` (a MIDI
+track's notes, both buffers; `ev_midi_out` saw none), `ev_voice_end` (as
+many as starts after each STOP and a live note-off), `core_timer` and
+`core_post`. Not seen: the kit change's voice stop, `ev_crash` (none happened), `ev_midi_cc` (the scenario's CC reached no
+track, as with 5.0's hooks-check), `ev_idle` (no handler, as above), USB
+MIDI and a configured USB host. Not on a unit.

@@ -31,7 +31,9 @@ monolithic build; section 4 says how to go from A to B.
   gcc-m68k-linux-gnu`; on Windows, inside WSL; on a Mac, with Homebrew,
   `brew install m68k-elf-binutils m68k-elf-gcc`, then
   `export ELEKLOADER_CROSS=m68k-elf-`. Set `ELEKLOADER_CROSS` whenever
-  your tools have another prefix.
+  your tools have another prefix. The profiles' C flags pin `-std=gnu17`,
+  so a gcc that defaults to C23 (15 and later) compiles the same code; a
+  mod's own `cflags` may name another standard after it.
 - For linkable mods: the **core** mod for your device (`core-*.elemod`).
   It owns the shared hook sites, copies every mod's code into RAM at boot,
   and turns the shared sites into events your mod subscribes to. Every
@@ -1935,6 +1937,35 @@ itself can't give it back: it never sends its OS out. On a unit with the
 Drive Loader, `--drive-store` keeps the lock codes and CCs its +Drive mods
 hold free (docs/DRIVE.md, "+Drive storage").
 
+**A field on fixed bits.** A mod moving data an older build of its own
+kept in these bytes can pin a field to the bits it used, so a project
+saved by either build reads the same, with `offset`, the field's first bit
+in its scope (bit 0 is the top bit of the scope's first byte; a field is
+big-endian):
+
+```json
+"storage": [{"sym": "sc_arp", "scope": "sound", "bits": 10, "offset": 30},
+            {"sym": "sc_tag", "scope": "sound", "bits": 14, "offset": 42}]
+```
+
+The allocator places a pinned field at its offset in every lockfile, the
+first build's too, and other mods' fields fill the bits around it: a repack
+puts the pinned fields back where they ask and packs the rest around them.
+Pins are for that, not for choosing places: they cost room another mod
+could use. Leave `init` out of a field that must read an older build's
+bits, as core keeps the value XOR the init. The linker refuses:
+
+| what | message |
+|---|---|
+| two pinned fields on one bit | `the storage fields A (m, bits 30..39) and B (n, bits 35..48) are both pinned on bits 35..39 of sound storage` |
+| a pin past the scope's room with the build's core (core's own bytes lie past it; the table above gives each scope's room) | `m: storage field A: offset 30 with 10 bits ends past the 24 bits of sound storage the analog-rytm-mk2 keeps for mods with core 0.2 (56 with core 0.3)` |
+| fields that don't fit around the pins | `the mods' sound fields do not fit in the 56 bits of sound storage the analog-rytm-mk2 has, their pinned fields at their offsets` |
+
+A pin on bits another field holds, or a freed field kept for its mod,
+repacks the scope (its generation goes up). A field whose `offset` changes
+moves there, and its data is dropped. +Drive mods can't pin fields: the
+Drive Loader places them itself, and refuses `offset` as a format error.
+
 **What is checked.** Sounds and kits carry the layout ID and their
 generation in their own spare bytes and are checked on every load. Pattern
 tracks, patterns, the project and globals are checked against the header of
@@ -1942,6 +1973,28 @@ the image they come from. Data that fails the check loads as zeros. A
 global slot received as SysEx has no room for an ID, so its mod data is
 always dropped, even from the same build: only its stock settings load.
 Projects saved before OS 1.70 are not supported.
+
+**Data from before core storage (core-ar2 0.20).** A sound or kit that
+fails the check loads with its fields at zero. A mod that kept its data in
+the stored sound or kit before it used core storage (in its own detours, or
+in an older build of another layout) can take it over once, through
+`ev_store_adopt`:
+
+| event | when | C prototype | notes |
+|---|---|---|---|
+| `ev_store_adopt` | Analog Rytm MKII (core-ar2 0.20): each sound or kit that loads with a layout ID or generation the build does not read, after core zeroed its fields and before anything reads them; on every path a sound or kit loads (project, boot, library, pool, SysEx, copy) | `void f(unsigned scope, void *live, const unsigned char *src, unsigned id)` | `scope` is `STORE_SOUND` or `STORE_KIT`; `live` the live item, as `core_store_set` takes it; `src` the stored sound (162 B) or stored kit (2610 B) it was loaded from, read only; `id` the layout ID `src` carries, 0 for none (stock, or a build with no fields of that scope). A kit that carries this layout's ID while its sounds carry none comes with 0 too: such a build saved it since, and stock's kit save leaves the kit's spare bytes as they were, so they hold this layout's last bytes or that build's own. Every handler is called. Set your fields with `core_store_set`; they reach storage with the item's next save, which writes the build's ID, so the item is adopted once. Until that save each load calls the handler again with the same bytes: give the same result each time. Leave alone what you don't recognise. From the loading task: keep it short |
+
+Only bytes some build wrote can be adopted. Stock keeps no field data: its
+sound save clears the stored sound's spare bytes, so a project saved by
+stock, after a build with fields, comes back with those sounds' bytes at 0
+and their fields at their defaults, and its kit save leaves the stored
+kit's spare bytes as they were. An older build of the mod keeps its data only if its
+own detours write it at each save.
+
+It covers storage fields only: lock rows (p-locks) and scene entries of
+another layout are dropped as before. A mod that wants its older build to
+keep reading the same projects pins its fields to its older bytes with `offset` ("A field on fixed bits",
+above); the handler then has nothing to move.
 
 **When a project changes.** A mod that keeps its own copy of a field, or
 sets things up per project, subscribes to `ev_project`:
@@ -2468,6 +2521,35 @@ A mod's own ids (555 up) take faces too, for a knob whose value the mod
 keeps but whose face changes with the sound (smpl-knob-c's knob C). The
 linker refuses an entry whose ids reach 469..554.
 
+### Knob flags (core-ar2 0.17, Analog Rytm MKII)
+
+A knob of the mod's own (555 up) that should open a destination list when
+turned or pushed, as LFO DEST does, sets the list flag stock reads from the
+parameter record, which an own id doesn't have. With
+`analog-rytm-mk2/pages.h`:
+
+```json
+{"to": "core_knob_flags", "order": 50, "data": "00000000",
+ "relocs": [[0, "abs32", "sym:my_flags", 0]]}
+```
+
+```c
+CORE_KNOBS;
+/* {first, last, flags} */
+const struct core_knob_flag my_flags = {CORE_KNOB(0), CORE_KNOB(1), CORE_KNOB_LIST};
+```
+
+- `flags`: added to the record's. Only `CORE_KNOB_LIST` is honoured; core
+  masks the other bits off.
+- Give the ids a look too (`core_knob_looks`, look 67 draws LFO DEST's
+  knob); the value and its text stay your `core_params` entry's.
+- `core_knob_list_id`: the knob the last list was created for. Own ids all
+  have container index -1, so with two list knobs this says whose it is.
+
+Stock ids never change. The linker refuses an entry below 555 and two
+mods' entries that share an id. A mod that gated the flag reads itself
+(lfo-rnd 1.4) clashes with core 0.17 at those sites.
+
 ### Knob looks (core-ar2 0.13, Analog Rytm MKII)
 
 A knob id of the mod's own (555 up) has no stock records: without more,
@@ -2713,8 +2795,10 @@ my_blob:
   `core_payload_id("my-mod")` (the FNV-1a hash of the mod's id), so another
   mod can find it; `core_payloads` lists them all, `{id, addr, len}`, ending
   with a zero entry. One payload a mod.
-- Room: with core-ar2 0.11 the mods' area is 0x47B10000-0x47FFF000, 5 MB
-  for code, tables, payloads and `.bss`; a build past it is refused, with the
+- Room: with core-ar2 0.21 the mods' area is 0x47B48000-0x47FFF000, 4.7 MB
+  for code, tables, payloads and `.bss` (0.11..0.20: from 0x47B10000, 5 MB,
+  which reaches stock's USB feedback ring past 221 KB); a build past it is
+  refused, with the
   room left for payloads. The tighter limits are the OS file's: the payload
   is part of the main OS the bootloader unpacks in place, so its packed
   size comes out of the flash budget (about 1 MB with core alone), and a
@@ -3259,7 +3343,7 @@ writes each `def` of a knob with `min < max` into the sound
 
 The Rytm has 53 machine slots. 34..52 hold hidden factory machines: stock
 gives them a voice mask of 0, so no track may pick them, and nothing else
-of theirs is used. From core-ar2 0.5 a mod takes one of slots 34..43 for a
+of theirs is used. A mod, flashed or +Drive, takes one of slots 34..52 for a
 machine of its own through the table `core_machines`, with
 `elekloader/sdk/include/analog-rytm-mk2/machines.h`:
 
@@ -3282,7 +3366,7 @@ const struct core_machine my_machine = {
     {{"Level", "LEV", 0, 127, 100, 0}, {"Tune", "TUN", 32, 96, 58, 1}, /* ... */}};
 ```
 
-At boot, before the OS reads them, core writes the entry's engine, home
+At boot (a +Drive mod's entry right after `ev_boot_drive`), core writes the entry's engine, home
 track (the machine list files it under that track; -1 for none), voice
 mask and names into the machine table, and each knob's name, label, range,
 default and centring into the slot's parameter records. A record keeps

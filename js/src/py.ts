@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // The few Python behaviours elekloader's messages and files depend on, so this engine says and writes exactly
 // what the Python one does: repr() and str() of JSON values, int(x, 0), and json.dumps.
 

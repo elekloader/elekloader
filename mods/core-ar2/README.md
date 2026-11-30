@@ -29,16 +29,13 @@ routing, so its sites and routines are 1.73's moved (+0x6c, `FN_MGR`
 +0x1cc), each found again by its own bytes. A core built for one release
 is refused with the other's stock file.
 
-**OS versions.** New core versions drop old OS support: 0.3 builds for
-1.74 only (`mod.json`'s `os`, with no `ports`), and is refused with a 1.73
-stock file. 0.1 and 0.2 build for 1.73 and 1.74 (1.73 their `os`, 1.74 their
-port) and keep their 1.73 support as released; 0.2 is the last core with
-1.73. A build takes the newest core it has for the stock OS
-([CORES.md](../../docs/CORES.md#how-a-build-picks-one)), so a 1.73 build
-takes 0.2, and a mod that needs 0.3 (`"core": "0.3"` in `resources`) is
-for 1.74 only. Core 0.2 for 1.73 is built from the tree before 0.3
-(commit 92a99c9: `git worktree add ../core-ar2-0.2 92a99c9`, then build its
-`mods/core-ar2` with the 1.73 stock file).
+**OS versions.** Core 0.3 and newer are for 1.74 only (`os`, no `ports`),
+refused with a 1.73 stock file; 0.1 and 0.2 build for both (1.74 their
+port), and 0.2 is the last for 1.73. A build takes the newest core for its
+stock OS ([CORES.md](../../docs/CORES.md#how-a-build-picks-one)): a 1.73
+build takes 0.2, and a mod that needs 0.3 or newer is for 1.74 only. Core
+0.2 is built from commit 92a99c9 (`git worktree add ../core-ar2-0.2
+92a99c9`, then build its `mods/core-ar2` with the 1.73 stock file).
 
 The routines `core_additem` calls are the Digitakt's, the same code with the
 addresses in it masked: `OP_NEW` 0x40082a40, `ITEM_CTOR` 0x40072fbc,
@@ -362,19 +359,18 @@ rarely engages (92%, a 94% peak).
 
 ## Machines (0.5)
 
-`machines.c` lets a mod add a machine in one of the hidden slots 34..43
-(docs/ADAPTING.md, "Machines (core-ar2 0.5, Analog Rytm MKII)"; the SDK
-header is `analog-rytm-mk2/machines.h`). The OS keeps its machines in three
+`machines.c` lets a mod add a machine in one of the hidden slots 34..52
+(docs/ADAPTING.md, "Machines (core-ar2 0.5, Analog Rytm MKII)"; SDK header
+`analog-rytm-mk2/machines.h`). The OS keeps its machines in three
 arrays indexed by the machine's number (names at 0x401bf254, home track and
-voice mask at 0x401bf42c, the engine at 0x402906dc, all data of the 1.74
-image) and in the parameter records each machine owns. Stock hides 34..52
+voice mask at 0x401bf42c, the engine at 0x402906dc, 1.74's data) and in
+the parameter records each machine owns. Stock hides 34..52
 with a voice mask of 0. From `.boot` (core.s's `BOOT_INIT`), before the OS
 reads any of it, `core_boot_init` writes each `core_machines` entry's engine,
 home track, voices and names into the arrays, and its knobs' names, ranges
-and defaults into the slot's records. The OS then lists, stores and maps the
-machine as it does its own. elekloader names an entry's slot as the resource
-`machine:<n>` (the profile's `slot_claims`), so two mods that take one slot
-are refused at link.
+and defaults into the slot's records; a +Drive entry after `ev_boot_drive`,
+then the project loads again. The OS lists, stores and maps it as its own. elekloader names an entry's slot as the resource
+`machine:<n>` (`slot_claims`), so two mods taking one slot are refused.
 
 Slots 44..52 (the TEST machines) are offered too ("Machine slots 44..52
 and the trig getters (0.13)" below). A kit saved with an added machine
@@ -451,17 +447,21 @@ away from stock. The addresses come from `mod.json` (`FINISH_PANEL`,
 `FINISH_UART`, `FINISH_DRAIN`); core-a4mk2 0.4 uses the same file with the
 A4's.
 
-Checked in analog-emu (25 Oct 2026; each flash a fresh emulator on the
-source OS, then an upgrade to a 1.74 build). From stock with only this routine patched in, 0 of 15
-hung; from the same build without it, 5 of 15 (one-sided Fisher p = 0.02).
-A source built on core 0.4 hung 0 of 15, so the race is rarer from core
-builds than from stock. With the emulator's panel link paced from its baud
-divider (the unit's 158.7 kbaud, where it had run about 6 times faster), none
-of 30 hung from any source, so on a unit the race is likely rare. On a unit (25 Oct 2026), the flashes away
+In analog-emu (25 Oct 2026) builds without it hung 5 of 15 upgrades, with
+it 0 of 15; with the panel link paced as the unit's, none of 30 hung. On a unit (25 Oct 2026), the flashes away
 from builds on this core (to other builds and to stock, five flashes)
 restarted in 15 s, and on an Analog Four MKII a flash from core 0.4
 back to stock 1.56 restarted in 21 s: no proof the hang is gone, only
 that the routine does no harm.
+
+## Restarts (0.18)
+
+`core_restart`, `core_restart_now` and `core_project_keep`: `restart.s`'s
+comments, `analog-rytm-mk2/system.h`.
+
+## The USB-MIDI sender's wrap (0.19)
+
+`usbring.c`'s comments.
 
 ## Lockable parameters (0.8)
 
@@ -987,8 +987,7 @@ Analog Rytm MKII)"; `elekloader/sdk/include/analog-rytm-mk2/moments.h`).
   is not busy; otherwise it answers 0. The try-lock and the give are a
   task's (the owner is the current task, the give can switch tasks), so
   from an interrupt (the status register's level not 0) core uses neither:
-  it sends at once, at level 5 for the sender's call (as the Sidecar
-  companion's step clock did, so the audio interrupt can't cut in), when
+  it sends at once, at level 5 for the sender's call, when
   no task holds the mutex (its owner word 0), no other interrupt is
   sending and the same checks pass. Otherwise the message goes into core's
   ring (1,024 bytes, at most 128 a message), which the next sequencer tick
@@ -998,7 +997,7 @@ Analog Rytm MKII)"; `elekloader/sdk/include/analog-rytm-mk2/moments.h`).
   another interrupt's send may go first. `core_midi_irq` (magic `MIRQ`)
   counts the interrupt path's sends at once, queued, drained and refused,
   and its longest time at level 5 in DMA timer 0 ticks. Only whole
-  messages: a status byte first, and a SysEx closed in the same call.
+  messages: a status byte first, a SysEx closed in the same call.
 - **The project model** (0x419f28a8) is read, never made: 0x4017fa0a
   makes it when it is 0, and the kit select site runs during boot, before
   stock makes it; a call there makes it too early and the boot hangs
@@ -1113,21 +1112,20 @@ Opt-in, by the knob's id; a parameter without an entry is as in 0.10.
 
 In a build with the Drive Loader (`mods/drive-loader-ar2`, which loads mods
 from the +Drive at boot) each table gets spare entries the loader fills at
-boot. A linker without +Drive support reads only each table's `entry` and
-leaves the rest, so without the loader the tables are the same as 0.11's. Core's events (every `ev_*`
+boot. A linker without +Drive support reads only each table's `entry`, so
+without the loader the tables are 0.11's. Core's events (every `ev_*`
 table but 0.14's `ev_boot_drive`, which has none) declare 256, as many as the loader links, so each +Drive mod can add
-a handler to any event; `core_machines` caps at 10, its hidden slots
-34..43. The other tables declare what each can hold:
+a handler to any event. The other tables declare what each can hold:
 
 | table | spare | its limit |
 |---|---|---|
 | `core_pages`, `core_page_fns`, `core_view_pages` | 149 | the page key's room: 10 views of `VIEW_MAX` 16 pages (pages.s), 11 of them stock's; a view drops pages past its 16 |
 | `core_params`, `core_param_locks`, `core_param_scales` | 256 | none of their own (id ranges, from 555 for a mod's ids), so as many as the loader links |
+| `core_machines` | 19, `"max": 19` | slots 34..52; the loader's entries written after `ev_boot_drive` |
 | `core_step_owners` | 8, `"max": 8` | `OWNERS` 8 (steps.c), flashed and +Drive owners together: the spare ones are what the flashed build leaves |
 | `core_lock_params` | the linker's 16 | a +Drive mod has no storage, so no lock codes (42..127, all from the flashed lockfile) |
 
-A spare entry costs its 4 bytes of RAM in the flashed build, about 20 KB
-in all, which the +Drive area gives up.
+A spare entry costs 4 bytes of RAM, about 20 KB in all, taken from the +Drive area.
 
 ## Screen calls (0.13)
 
@@ -1154,8 +1152,7 @@ calls stock's own routines; nothing of their code or glyphs is copied.
 
 `looks.c`, `looks.s`: a mod's own knob id (555 up, `core_params` and
 `core_param_locks`) has no stock records, so stock drew every such knob as
-record 0's dial on record 0's range (0..0), whatever it showed: a switch
-like voice-dac's POL became a dial whose pointer never moves. An entry in
+record 0's dial on record 0's range (0..0). An entry in
 `core_knob_looks` (`elekloader/sdk/include/analog-rytm-mk2/pages.h`,
 docs/ADAPTING.md "Knob looks (core-ar2 0.13, Analog Rytm MKII)") gives its
 ids the look of any stock knob, a range of their own, or a UI record of the
@@ -1232,6 +1229,10 @@ lookups 0x400a9000 and 0x400a9022 (`lock.c`, with the page's sound), and
 `uirec`, `range` (which the setter 0x400a906c clamps to) and the graphic
 (`looks.c`, sound 0: the current track's). No code site of its own.
 
+## Knob flags (0.17)
+
+`flags.c`, `flags.s` (their top comments); docs/ADAPTING.md.
+
 ## Note ends, track mutes and DIN MIDI out (0.15)
 
 No new sites; the traces are in `machines.c` and `voiceio.c`.
@@ -1241,6 +1242,11 @@ No new sites; the traces are in `machines.c` and `voiceio.c`.
 | `core_voice_released(v)` | trig state 0x8000e508 + 4t in the trig latch: 2 (release) gives 1, 3 (cut) gives 2 | the engine |
 | `core_track_mutes()`, `core_set_track_mutes(mask)` | settings model (0x400ae492) data +0x20; 0x400b6d94, 0x400b6dd8 | UI task |
 | `core_midi_din_try_send(len, msg)`, `core_midi_din_up()` | DIN sender 0x40001dea, its room test under a mask; OUT PORT FUNC 0x400b5424 | any |
+
+## Standard events (0.17)
+
+std1: `std.c`, `ui.c`, `stdmidi.c`, `stdvoice.c` (their top comments);
+[std-check](../../examples/std-check-ar2), [ui-check](../../examples/ui-check-ar2).
 
 ## Checked so far
 

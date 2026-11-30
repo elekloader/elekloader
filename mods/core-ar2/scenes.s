@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-ar2 0.8: the sites of mod parameters in scenes and performances
 | (scenes.c). Each jmp site's displaced instructions are done here, then a
 | jump back into stock; each jsr site's, then a return (OS 1.74).

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 repeat98, irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // ColdFire ISA_C + EMAC instruction lengths, flags and control flow, enough for patch-site boundary checks.
 // From modwerk (https://github.com/repeat98/modwerk, src/engine/elektron/coldfire-isa.ts, by repeat98,
 // GPL-3.0-or-later), which ported it from the decoder in digikit / elekloader (emu/cfisa.py, isa/coldfire.py;
