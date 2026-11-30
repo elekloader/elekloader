@@ -324,6 +324,9 @@ def card(v):
     if s == WITH:
         return 'TELOS-ready', 'Loads from the TELOS store with %s beside it.' % ', '.join(v['with'])
     if s == NEEDS:
+        if not v.get('checked'):
+            return 'TELOS + flash', ('Needs %s flashed in your build; whether it then loads from the TELOS store '
+                                     'was not checked.' % ', '.join(v['flash']))
         return 'TELOS + flash', 'Loads from the TELOS store once %s is flashed in your build.' % ', '.join(v['flash'])
     return 'Flash only', 'The TELOS store refuses it (E%d, %s): %s.' % (v['code'], v['name'], v['why'])
 

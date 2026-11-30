@@ -133,6 +133,28 @@ def test_markdown_counts_each_state():
         assert '| digitone-mk1 | SYN | core + flash-a + telos | 6 | 1 | 1 | 1 | 3 |' in md, md
 
 
+
+def test_an_unchecked_flash_note_says_so():
+    v = {'state': tr.NEEDS, 'flash': ['pedal-core 0.3'], 'with': [], 'checked': False}
+    assert tr.card(v) == ('TELOS + flash', 'Needs pedal-core 0.3 flashed in your build; whether it then loads '
+                          'from the TELOS store was not checked.')
+    assert tr.card(dict(v, checked=True))[1] == 'Loads from the TELOS store once pedal-core 0.3 is flashed in your build.'
+
+
+def test_the_page_script_parses():
+    """web/app.js holds the pills; a stray newline in a string stops the whole page (skipped without node)."""
+    import shutil
+    import subprocess
+    node = shutil.which('node')
+    if not node:
+        return
+    src = os.path.join(ROOT, 'web', 'app.js')
+    with tempfile.TemporaryDirectory() as d:
+        mjs = os.path.join(d, 'app.mjs')
+        shutil.copy(src, mjs)
+        r = subprocess.run([node, '--check', mjs], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
 if __name__ == '__main__':
     import traceback
     ok = failed = 0

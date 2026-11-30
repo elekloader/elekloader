@@ -1182,12 +1182,10 @@ function telosPill(en) {
   const say = x => `OS ${x.os}: ${x.note}`;
   const ready = t.filter(x => x.tag === 'TELOS-ready');
   if (ready.length) {
-    return { cls: 'ok', title: t.map(say).join('
-'),
+    return { cls: 'ok', title: t.map(say).join('\n'),
       text: ready.length === t.length ? 'TELOS-ready' : `TELOS-ready on OS ${ready.map(x => x.os).join(', ')}` };
   }
-  if (t.some(x => x.state === 'needs-flashed')) return { cls: 'warn', text: 'TELOS + flash', title: t.map(say).join('
-') };
+  if (t.some(x => x.state === 'needs-flashed')) return { cls: 'warn', text: 'TELOS + flash', title: t.map(say).join('\n') };
   return null;
 }
 
