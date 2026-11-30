@@ -123,6 +123,21 @@ def test_build_refuses_wrong_stock_bytes():
             raise AssertionError('built with the wrong stock bytes')
 
 
+def test_kept_names_cover_every_loader_export():
+    """Every export name desc.py reads off a loader (drive_*) stays exported under "exports":
+    a loader that lists none must still give the linker its staging, area and flags."""
+    from elekloader import desc
+    from elekloader.sdk import build as sdkbuild
+    names = set()
+    for v in vars(desc).values():
+        for x in (v if isinstance(v, tuple) else (v,)):
+            if isinstance(x, str) and x.startswith('drive_') and x.isidentifier():
+                names.add(x)
+    assert names, 'no drive_ names found in desc.py'
+    missing = sorted(names - set(sdkbuild.KEPT))
+    assert not missing, missing
+
+
 def test_exports_list_and_hidden_globals():
     """mod.json "exports" keeps only the names listed (and the loader flags the linker reads); a
     hidden global is never exported. Either way the mod keeps every symbol for its own relocations."""
