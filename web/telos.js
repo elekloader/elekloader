@@ -145,6 +145,7 @@ async function refresh() {
 function stateText(e) {
   const st = telos.STATE[e.state] ?? '?';
   if (!e.code) return st || 'not loaded';
+  if (telos.HINT[e.code]) return `${st} E${e.code}: ${telos.HINT[e.code]}`;
   const c = drive.CODES[e.code];              // the unit gives the code alone, not the detail
   return `${st} E${e.code}` + (c ? `: ${c[1].replace('{detail}', '…').replace('{arg}', '?').replace('{why}', '…')}` : '');
 }
@@ -237,7 +238,7 @@ async function send(list) {
       const r = drive.check(S.build, files.map(f => [f.name, f.raw]));
       const bad = r.choices.filter(c => c.state !== drive.LOADED);
       if (bad.length) {
-        say('tm-msg', `REFUSED: nothing was sent. ${bad.map(c => `${c.name}: E${c.code} ${c.why()}`).join('; ')}`, 'bad');
+        say('tm-msg', `REFUSED: nothing was sent. ${bad.map(c => `${c.name}: E${c.code} ${c.why()}${c.code === 15 ? ` (${telos.HINT[15]})` : ''}`).join('; ')}`, 'bad');
         return;
       }
     }

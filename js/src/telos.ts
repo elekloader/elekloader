@@ -28,6 +28,12 @@ export const STATUS: Record<number, string> = {
   9: 'the card write failed', 10: 'not in the store', 11: 'no upload in progress',
 }
 export const STATE: Record<number, string> = { 0: '', 1: 'loaded', 2: 'refused', 3: 'dropped' }
+/** What to do about a boot refusal code (drive.CODES) where the store alone can't fix it, as telos.py's HINT. 15
+ * (DL_R_TABLE): a contribution or an event subscription names a table the flashed build has none of that takes +Drive
+ * entries; the unit gives the code, not the table's name. */
+export const HINT: Record<number, string> = {
+  15: 'it adds to a table or event the flashed build does not have: flash the companion mod that adds it (or a newer core) in your OS with TELOS',
+}
 
 /** The devices whose TELOS takes the store over USB (telos.py's STORE), with the part of their MIDI port's name its
  * README gives `--port`. A file store (on the +Drive) waits longer for a reply: its block write. The Octatrack's

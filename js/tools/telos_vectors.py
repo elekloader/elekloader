@@ -114,7 +114,8 @@ def err(f):
     return None
 
 
-out = {'chunk': telos.CHUNK, 'requests': [], 'replies': [], 'sessions': [], 'entries': []}
+out = {'chunk': telos.CHUNK, 'hint': {str(k): v for k, v in getattr(telos, 'HINT', {}).items()}, 'requests': [],
+       'replies': [], 'sessions': [], 'entries': []}
 tmp = tempfile.mkdtemp()
 os.chdir(tmp)                                              # the files by bare name: mod_entry's path is its name
 files = {'hello.elemod': mod('hello.elemod', pad=700), 'big-one.elemod': mod('big-one.elemod', title='Big: one', pad=60),

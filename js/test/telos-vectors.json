@@ -1,5 +1,8 @@
 {
  "chunk": 512,
+ "hint": {
+  "15": "it adds to a table or event the flashed build does not have: flash the companion mod that adds it (or a newer core) in your OS with TELOS"
+ },
  "requests": [
   {
    "cmd": 1,

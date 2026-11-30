@@ -15,6 +15,7 @@ const hex = (s: string) => fromHex(s)!
 
 test('requests and replies: telos.request and telos.parse_reply', () => {
   assert.equal(telos.CHUNK, V.chunk)
+  assert.deepEqual(Object.fromEntries(Object.entries(telos.HINT)), V.hint)          // the refusal codes' hints
   for (const r of V.requests) assert.equal(toHex(telos.request(r.cmd, r.seq, hex(r.body))), r.raw)
   for (const r of V.replies) {
     const p = telos.parseReply(hex(r.raw))
