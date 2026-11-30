@@ -14,7 +14,8 @@ Users install mods from their `.elemod` files.
 Every set of format-2 mods needs the **core** mod for its device, and
 exactly one. The Windows and macOS apps have them built in, the web page
 lists them, and each release carries them. Files from before version 0.2
-used the `.dtmod` extension; they still load.
+used the `.dtmod` extension; they still load. So do Modwerk's `.modwerk`
+files: the same format 2 file (`"elemod": 2`) under another name.
 
 ## Which file
 

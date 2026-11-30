@@ -14,7 +14,8 @@ import { AttributeError, PyFloat, TypeError_, ValueError, hex8, pyInt, pyType, r
 import { decodeUtf8, loads } from './pyjson.ts'
 
 export const FORMAT = 1
-export const EXTS = ['.elemod', '.dtmod']   // what the loader lists; the SDK writes .elemod
+export const EXTS = ['.elemod', '.modwerk', '.dtmod']   // what the loader lists; the SDK writes .elemod.
+// Modwerk's .modwerk is the same format 2 file under another name.
 
 export class ModError extends Error {}
 

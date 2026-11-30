@@ -75,7 +75,7 @@ from elekloader import link  # noqa: E402
 CATALOG = os.environ.get('ELEKLOADER_CATALOG') or os.path.join(ROOT, 'build', 'shop-list', 'catalog.json')   # build_web.catalog_path
 REPO = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
 TAG = re.compile(r'[A-Za-z0-9_.+-]{1,100}')
-FILE = re.compile(r'[\w.-]+\.(elemod|dtmod)')
+FILE = re.compile(r'[\w.-]+\.(elemod|modwerk|dtmod)')
 PATH = re.compile(r'[\w.-]+(/[\w.-]+)*')       # a commit's file, as build_web.py takes it
 COMMIT = re.compile(r'[0-9a-f]{40}')
 # the repositories whose releases may bring a core: elekloader's, under its old name too
