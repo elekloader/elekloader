@@ -90,20 +90,27 @@ are 1.53's.
   name, `fw_filter_env`, and the AMP envelope as `fw_amp_level`: the amp
   stage 0x400716c0's array, 0x4199dd64 (1.54: 0x4199ed64), phase +0 (2
   attack, 1 hold, 0 decay) and value +4, 8 bytes a track.
+- **4.5: what TELOS needs** (mods kept on the unit): `ev_card_ready`,
+  `ev_fs_ready` (the +Drive's file system mounted), `ev_sysex`, `ev_crash`,
+  `core_restart`, the card's routines (`fw_card_*`) and its file system's
+  (`fw_fs_*`), project slot writes, saves and loads (`ev_project_slot_write`,
+  `ev_project_saved`, `ev_project_loaded`), `fw_sysex_send`, the OS's tasks
+  (`core_tasks`) and its image as it was before it ran (`core_stock_info`).
+  4.4's sites, symbols and collections stay as they were (a prefix).
 
 Build it with the SDK (it needs m68k binutils):
 
 ```bash
-python -m elekloader.sdk.build mods/core --stock Digitakt_OS1.53.syx      # out/core-4.4.elemod
-python -m elekloader.sdk.build mods/core --stock Digitakt_OS1.54.syx      # out/core-4.4-os1.54.elemod
-python -m elekloader.lint mods/core/out/core-4.4-os1.54.elemod --stock Digitakt_OS1.54.syx
+python -m elekloader.sdk.build mods/core --stock Digitakt_OS1.53.syx      # out/core-4.5.elemod
+python -m elekloader.sdk.build mods/core --stock Digitakt_OS1.54.syx      # out/core-4.5-os1.54.elemod
+python -m elekloader.lint mods/core/out/core-4.5-os1.54.elemod --stock Digitakt_OS1.54.syx
 ```
 
 Core 3.0's files are on the
 [core-v3.0](https://github.com/elekloader/elekloader/releases/tag/core-v3.0)
 pre-release and in the mod shop; 2.1's are in release v0.4.0;
 4.0's are on the [core-v4.0](https://github.com/elekloader/elekloader/releases/tag/core-v4.0)
-pre-release; 4.1's are in the latest release; 4.2, 4.3 and 4.4 are on main, not
+pre-release; 4.1's are in the latest release; 4.2, 4.3, 4.4 and 4.5 are on main, not
 released yet.
 
 The 1.54 port is the same core: the same code, sites and sections, built
