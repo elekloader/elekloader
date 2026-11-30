@@ -213,7 +213,8 @@ async function format() {
 async function pickBuild(file) {
   try {
     const b = drive.loadBuild(new Uint8Array(await file.arrayBuffer()));
-    if (b.deviceKey !== deviceKey()) throw new Error(`it is a build for ${b.deviceKey}, and the device chosen is ${deviceKey()}`);
+    const dk = S.unit ? S.unit.dev.key : deviceKey();
+    if (b.deviceKey !== dk) throw new Error(`it is a build for ${b.deviceKey}, and the ${S.unit ? 'unit connected' : 'device chosen'} is ${dk}`);
     S.build = b;
     say('tm-build', b.label(), 'mono');
   } catch (e) {
@@ -232,7 +233,7 @@ async function send(list) {
     const entries = [];
     for (const f of files) {
       if (!/\.elemod$/.test(f.name)) { say('tm-msg', `REFUSED: ${f.name} is not an .elemod file; nothing was sent`, 'bad'); return; }
-      try { entries.push(telos.modEntry(f.name, f.raw, deviceKey(), !off)); } catch (e) { say('tm-msg', `REFUSED: ${e.message}; nothing was sent`, 'bad'); return; }
+      try { entries.push(telos.modEntry(f.name, f.raw, S.unit.dev.key, !off)); } catch (e) { say('tm-msg', `REFUSED: ${e.message}; nothing was sent`, 'bad'); return; }
     }
     if (S.build) {
       const r = drive.check(S.build, files.map(f => [f.name, f.raw]));

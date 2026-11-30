@@ -222,10 +222,26 @@ export class Unit {
 export async function send(u: Unit, entries: ModEntry[], progress?: (e: ModEntry, sent: number, total: number) => void): Promise<boolean> {
   const inf = await u.info()
   if (!inf.store) await u.format()
-  const have = new Set((await u.read()).map(e => e.name))
+  const have = new Map((await u.read()).map(e => [e.name, e.size]))
+  const secs = (n: number) => Math.ceil(n / 512)
+  // Room first: a file that can't fit even once its old copy is gone is refused before that copy is removed.
+  let free = inf.store ? inf.free : Infinity
   for (const e of entries) {
-    if (have.has(e.name)) await u.remove(e.name)
-    await u.add(e, progress && ((d, n) => progress(e, d, n)))
+    const old = have.has(e.name) ? secs(have.get(e.name)!) : 0
+    if (secs(e.data.length) > free + old) {
+      throw new ModError(`${e.name} needs ${secs(e.data.length) / 2} KB and the store has ${(free + old) / 2} KB free; nothing was sent`)
+    }
+    free += old - secs(e.data.length)
+  }
+  for (const e of entries) {
+    const replaced = have.has(e.name)
+    if (replaced) await u.remove(e.name)
+    try {
+      await u.add(e, progress && ((d, n) => progress(e, d, n)))
+    } catch (err) {
+      if (replaced && err instanceof Error) err.message += ` (the unit's old ${e.name} was removed first: send it again)`
+      throw err
+    }
   }
   return !inf.store
 }

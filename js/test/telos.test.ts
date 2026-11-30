@@ -112,3 +112,31 @@ test('the port names: the longest device name a port holds', () => {
   assert.equal(telos.deviceForPort('Analog Rytm MKII'), null)
   assert.throws(() => telos.deviceOf('octatrack'), /TELOS has no store on octatrack/)
 })
+
+/** A store-side stand-in for send(): what it asked, and a failing add when told to. */
+function fakeUnit(free: number, have: { name: string; size: number }[], failAdd = false) {
+  const calls: string[] = []
+  const u = {
+    info: async () => ({ store: true, free }),
+    format: async () => { calls.push('format') },
+    read: async () => have,
+    remove: async (n: string) => { calls.push(`remove ${n}`) },
+    add: async (e: { name: string }) => { calls.push(`add ${e.name}`); if (failAdd) throw new Error('port lost') },
+  }
+  return { u: u as unknown as telos.Unit, calls }
+}
+const entry = (name: string, bytes: number) => ({ name, title: name, on: true, data: new Uint8Array(bytes) }) as telos.ModEntry
+
+test('send refuses a file with no room before it removes the old copy', async () => {
+  const { u, calls } = fakeUnit(2, [{ name: 'a.elemod', size: 1024 }])
+  await assert.rejects(telos.send(u, [entry('a.elemod', 8192)]), /needs 8 KB and the store has 2 KB free; nothing was sent/)
+  assert.deepEqual(calls, [])
+})
+
+test('send counts the old copy\'s room, and says when a replaced file was lost', async () => {
+  const ok = fakeUnit(2, [{ name: 'a.elemod', size: 2048 }])
+  await telos.send(ok.u, [entry('a.elemod', 3072)])
+  assert.deepEqual(ok.calls, ['remove a.elemod', 'add a.elemod'])
+  const bad = fakeUnit(8, [{ name: 'a.elemod', size: 512 }], true)
+  await assert.rejects(telos.send(bad.u, [entry('a.elemod', 512)]), /port lost \(the unit's old a.elemod was removed first: send it again\)/)
+})
