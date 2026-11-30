@@ -1526,14 +1526,34 @@ std1 (`"events": "std1"`): the map sends `ev_boot` (Model:Cycles only),
 (`ev_voice_on`) to the native tables, and `ev_key`, `ev_enc`, `ev_usb`,
 `ev_pattern`, `ev_mute`, `ev_param_set`, `ev_project`, `ev_midi_in`,
 `ev_sysex_in` and `ev_midi_out` to `std_` tables that `std.c`'s thunks walk
-from core's own handlers. Not mapped:
-- `ev_boot` on the Model:Samples: its core has no `.boot` hook (no
-  `BOOT_INIT`; its bootstrap's caches were not read);
-- `ev_mode`: the Models have no song mode or other mode core reports;
-- `ev_clip`: no clipboard site yet (the copy, paste and clear calls are
-  mapped in the research, not hooked);
-- `ev_seq_midi`: no MIDI tracks;
-- `ev_voice_end`: no voice-end site yet.
+from core's own handlers, and `ev_mode`, `ev_voice_end` and `ev_clip` to
+`std_` tables that `stdext.c` walks, at 15 sites of `stdext.s`
+(`model-cycles/ui.h` has their numbers):
+- `ev_mode`: grid recording (`MODE_GRID_REC`) and live recording
+  (`MODE_LIVE_REC`), the UI state's bytes compared at each tick, so a mode
+  set and cleared within one tick is not heard. The Models have no song
+  mode or step recording;
+- `ev_voice_end(voice)`: in the audio interrupt, at the render's call, for
+  a started voice whose track's gate ends in that block (its trig's length
+  ran out, a live note off, or the sequencer stopped every track), or
+  before a started voice starts again. Each start gets one end; a trig with
+  an endless length ends only at the next start;
+- `ev_clip(pre, c)`: at the entries of the clipboard's routines, in the UI
+  task: pattern (with its kit) copy, paste and clear, from FUNC + RECORD /
+  STOP / PLAY, the PATTERN-held selection (once per pattern) and SETTINGS >
+  PATTERN > CLEAR; in grid recording the active track's sequence, its page
+  (PAGE held) and the held trigs (copy and paste); a track's sound (TRACK
+  held). Before (pre 1) a handler's nonzero takes the operation: stock does
+  nothing and shows nothing. After (pre 0) only when it acted. An undo (the
+  same key again, when stock's one-step history undoes) brings neither.
+
+Not mapped:
+- `ev_boot` on the Model:Samples: its core has no `.boot` hook, and one
+  would change 0.4's `.boot` (the call sits between the copy and the SRAM
+  copy; the Samples' bootstrap's caches were not read);
+- `ev_seq_midi`: no MIDI tracks. The tracks' own note sends (the audio
+  interrupt's record for the note-out task, which core-ar2 reports on the
+  Rytm) are not hooked.
 
 The device numbers are in `model-cycles/keys.h` (the keys, the 16
 encoders, `CORE_TICK_HZ`), `leds.h`, `params.h`, `ports.h` and `ui.h`, the

@@ -21,7 +21,8 @@ fw.s's 0.4 names): six more sites, five events, core_tasks. core-ms 0.4 builds
 the same files with the Model:Samples' addresses. core-mc 0.5 and core-ms 0.5 are
 0.4 and the firmware's moments as events (mods/core-mc/events.s, at 24 more
 sites, ../core/render.s for the render's), and the standard events (std1)
-through a "std" map, with std.c's thunks and stdfw.s; examples/std-check-mc
+through a "std" map, with std.c's thunks and stdfw.s, and stdext.c and stdext.s's
+ev_mode, ev_voice_end and ev_clip (15 more sites); examples/std-check-mc
 is a std1 mod that builds for both Models.
 """
 import json
@@ -64,15 +65,20 @@ V04_DEFSYM = {'FS_MOUNTED', 'BOOTFLAGS', 'CRASH_SET', 'SOFT_RESET', 'SYSEX_IN', 
 V04_TARGETS = {'core_fs_ready', 'core_project_save', 'core_project_load', 'core_crash_install', 'core_sysex'}
 V04_EVENTS = {'ev_fs_ready', 'ev_sysex', 'ev_crash', 'ev_project_saved', 'ev_project_loaded'}
 # What 0.5 added (events and std1): taken out to build 0.4 and older.
-V05_SOURCES = {'../core/render.s', 'events.s', 'std.c', 'stdfw.s'}
+V05_SOURCES = {'../core/render.s', 'events.s', 'std.c', 'stdfw.s', 'stdext.c', 'stdext.s'}
 V05_DEFSYM = {'UI_SPAWN', 'IDLE_CALL', 'USB_CONFIGURED', 'SEQ_TICK', 'PATTERN_SWITCH', 'PC_IN', 'MIDI_SEND', 'RT_SEND',
               'MIDI_RESOLVE', 'MIDI_UP', 'ROUTER_EXIT', 'VIEW_PUSH', 'VIEW_REPLACE', 'VIEW_POP', 'MUTE_SET', 'VIEW_LEDS',
               'PARAM_CONT', 'PARAM_SET', 'NEW_PROJECT', 'NEW_PROJECT_D5', 'LEDS_GET', 'LED_SET', 'RENDER_FRAME',
-              'OP_NEW', 'ITEM_CTOR', 'MENU_ADD', 'STR_CTOR'}
+              'OP_NEW', 'ITEM_CTOR', 'MENU_ADD', 'STR_CTOR', 'RENDER', 'UI_PTR', 'CLIP_SEL', 'MODEL_SAMPLES'}
 V05_TARGETS = {'core_boot_ui', 'core_idle', 'core_usb_on', 'core_usb_off', 'core_seq_tick', 'core_pattern_switch',
                'core_midi_in', 'core_midi_cc', 'core_midi_pc', 'core_midi_out', 'core_midi_rt_out', 'core_view_push',
                'core_view_replace', 'core_view_pop', 'core_mute', 'core_key_leds', 'core_voice_on', 'core_render_in',
                'core_render_out', 'core_param_turn', 'core_param_set', 'core_project_new', 'core_settings'}
+# stdext.s's: the render's call (ev_voice_end) and the clipboard routines' entries (ev_clip)
+V05_STD_TARGETS = {'core_ext_voice_gate'} | {'core_clip_%s_%s' % (k, o) for k, ops in
+                                               (('pat', 'cpx'), ('trk', 'cpx'), ('pg', 'cpx'), ('trig', 'cp'),
+                                                ('snd', 'cpx'))
+                                               for o in ({'c': 'copy', 'p': 'paste', 'x': 'clear'}[c] for c in ops)}
 V05_EVENTS = {'ev_boot_ui', 'ev_idle', 'ev_usb', 'ev_seq_tick', 'ev_pattern_switch', 'ev_midi_in', 'ev_midi_cc',
               'ev_midi_pc', 'ev_midi_out', 'ev_view', 'ev_mute', 'ev_key_leds', 'ev_voice_on', 'ev_render_in',
               'ev_render_out', 'ev_param_turn', 'ev_param_set', 'ev_project_new', 'ev_settings'}
@@ -123,8 +129,8 @@ def strip_05(m, core):
     """A core's mod.json without 0.5's events and std map: 0.4's (sources made absolute)."""
     m['sources'] = [os.path.normpath(os.path.join(core, x)) for x in m['sources']
                     if x not in V05_SOURCES and os.path.basename(x) not in V05_SOURCES]
-    m['defsym'] = {k: v for k, v in m['defsym'].items() if k not in V05_DEFSYM}
-    m['sites'] = [x for x in m['sites'] if x['target'] not in V05_TARGETS]
+    m['defsym'] = {k: v for k, v in m['defsym'].items() if k not in V05_DEFSYM and not k.startswith('CLIP_')}
+    m['sites'] = [x for x in m['sites'] if x['target'] not in V05_TARGETS | V05_STD_TARGETS]
     m['collections'] = {k: v for k, v in m['collections'].items()
                         if k not in V05_EVENTS and not k.startswith('std_')}
     for k in ('subscribe', 'std'):
@@ -323,9 +329,10 @@ def stock_of(core):
 
 
 def test_core_0_5_is_0_4_and_more():
-    """Both cores: 0.4's sites, tables, exports, symbols, .boot and .run kept; 24 more sites (each a jsr or a jmp
-    over the stock bytes mod.json gives, which are the image's), 19 events and the std tables added, .run growing
-    at its end to a multiple of 4."""
+    """Both cores: 0.4's sites, tables, exports, symbols, .boot and .run kept; 24 more sites for the events and 15
+    for std1's (each a jsr or a jmp over the stock bytes mod.json gives, which are the image's; a jmp's two
+    instructions, or one of 6 bytes), 19 events and the std tables added, .run growing at its end to a multiple
+    of 4."""
     for core, tag in ((CORE_MC, 'mc'), (CORE_MS, 'ms')):
         syx, dev, img = stock_of(core)
         toolchain()
@@ -338,12 +345,13 @@ def test_core_0_5_is_0_4_and_more():
         assert new['version'] == '0.5' and old['version'] == '0.4', tag
         n_old = len(old['sites'])
         assert new['sites'][:n_old] == old['sites'], tag
-        assert len(new['sites']) - n_old == 24, tag
-        assert {x['target'] for x in doc['sites'][n_old:]} == V05_TARGETS, tag
+        assert len(new['sites']) - n_old == 24 + 15, tag
+        assert {x['target'] for x in doc['sites'][n_old:n_old + 24]} == V05_TARGETS, tag
+        assert {x['target'] for x in doc['sites'][n_old + 24:]} == V05_STD_TARGETS, tag
         for x in doc['sites'][n_old:]:
             off = int(x['addr'], 16) - dev.main_load
             assert img[off:off + len(x['stock']) // 2].hex() == x['stock'], (tag, x)
-            assert x['op'] in ('jsr', 'jmp') and len(x['stock']) // 2 == (6 if x['op'] == 'jsr' else 8), (tag, x)
+            assert x['op'] in ('jsr', 'jmp') and len(x['stock']) // 2 in ((6,) if x['op'] == 'jsr' else (6, 8)), (tag, x)
         stds = {k for k in doc['collections'] if k.startswith('std_')}
         assert set(new['collections']) == set(old['collections']) | V05_EVENTS | stds, tag
         assert set(old['exports']) <= set(new['exports']), tag
@@ -359,18 +367,20 @@ def test_core_0_5_is_0_4_and_more():
 
 def test_the_std_map_names_only_the_cores_tables():
     """Each core's "std" map: every key a std1.h event, every value a table the core declares, a native table
-    for the same prototype or its first part, else a std_ table one of std.c's thunks walks; ev_boot on the
-    Model:Cycles only (core-ms has no .boot hook); the thunks are core's own subscriptions."""
+    for the same prototype or its first part, else a std_ table one of std.c's or stdext.c's thunks walks; ev_boot
+    on the Model:Cycles only (core-ms has no .boot hook); the thunks are core's own subscriptions."""
     with open(STD1_H) as fh:
         events = set(re.findall(r'\(\*std1_(ev_\w+)_fn\)', fh.read()))
-    with open(os.path.join(CORE_MC, 'std.c')) as fh:
-        csrc = fh.read()
+    csrc = ''
+    for f in ('std.c', 'stdext.c'):
+        with open(os.path.join(CORE_MC, f)) as fh:
+            csrc += fh.read()
     native = {'ev_tick': 'ev_tick', 'ev_draw': 'ev_draw', 'ev_crash': 'ev_crash', 'ev_idle': 'ev_idle',
               'ev_boot_done': 'ev_boot_ui', 'ev_key_leds': 'ev_key_leds', 'ev_view': 'ev_view', 'ev_settings': 'ev_settings',
               'ev_param_turn': 'ev_param_turn', 'ev_midi_cc': 'ev_midi_cc', 'ev_midi_pc': 'ev_midi_pc',
               'ev_seq_tick': 'ev_seq_tick', 'ev_render_in': 'ev_render_in', 'ev_voice_start': 'ev_voice_on'}
     thunks = {'ev_key', 'ev_enc', 'ev_usb', 'ev_pattern', 'ev_mute', 'ev_param_set', 'ev_project', 'ev_midi_in',
-              'ev_sysex_in', 'ev_midi_out'}
+              'ev_sysex_in', 'ev_midi_out', 'ev_mode', 'ev_voice_end', 'ev_clip'}
     for core, extra in ((CORE_MC, {'ev_boot': 'ev_boot'}), (CORE_MS, {})):
         with open(os.path.join(core, 'mod.json')) as fh:
             doc = json.load(fh)
@@ -386,7 +396,9 @@ def test_the_std_map_names_only_the_cores_tables():
         subs = {(x['event'], x['fn']) for x in doc['subscribe']}
         assert ('ev_key', 'core_std_key') in subs and ('ev_sysex', 'core_std_sysex_in') in subs
         assert ('ev_tick', 'core_std_tick') in subs and ('ev_tick', 'core_std_tick_end') in subs
-        assert [os.path.basename(x) for x in doc['sources'][-4:]] == ['render.s', 'events.s', 'std.c', 'stdfw.s']
+        assert ('ev_tick', 'core_ext_tick') in subs and ('ev_voice_on', 'core_ext_voice_on') in subs
+        assert [os.path.basename(x) for x in doc['sources'][-6:]] == ['render.s', 'events.s', 'std.c', 'stdfw.s',
+                                                                      'stdext.c', 'stdext.s']
 
 
 def test_std_check_links_with_0_5_and_is_refused_by_0_4():

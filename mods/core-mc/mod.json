@@ -5,7 +5,7 @@
  "title": "core",
  "category": "Framework",
  "author": "drumkilla",
- "description": "The boot copier and the hook bus for Model:Cycles: every other mod needs it. From 0.2 it also exports the firmware locations mods use (fw_*), and from 0.3 it calls ev_boot once at boot, before the OS starts. From 0.4 also what a mod that links more mods on the unit needs (TELOS): ev_fs_ready (the +Drive's file system mounted), the file system's writes (fw_fs_open, fw_fs_write, ...), ev_sysex and fw_sysex_send, ev_crash, core_restart, the OS's tasks (core_tasks), and project saves and loads (ev_project_saved, ev_project_loaded, fw_project_slot). From 0.5 the firmware's moments as events (the end of the boot, idle, USB, the sequencer's tick and pattern, MIDI in and out, views, mutes, LEDs, rows in SETTINGS > Device Config, voices, the render, parameter turns and sets, new projects) and the standard events (std1). On its own it changes nothing the unit does.",
+ "description": "The boot copier and the hook bus for Model:Cycles: every other mod needs it. From 0.2 it also exports the firmware locations mods use (fw_*), and from 0.3 it calls ev_boot once at boot, before the OS starts. From 0.4 also what a mod that links more mods on the unit needs (TELOS): ev_fs_ready (the +Drive's file system mounted), the file system's writes (fw_fs_open, fw_fs_write, ...), ev_sysex and fw_sysex_send, ev_crash, core_restart, the OS's tasks (core_tasks), and project saves and loads (ev_project_saved, ev_project_loaded, fw_project_slot). From 0.5 the firmware's moments as events (the end of the boot, idle, USB, the sequencer's tick and pattern, MIDI in and out, views, mutes, LEDs, rows in SETTINGS > Device Config, voices, the render, parameter turns and sets, new projects) and the standard events (std1), with ev_mode (grid and live recording), ev_voice_end (a track's gate ending in the render) and ev_clip (the clipboard's copies, pastes and clears) at their own sites. On its own it changes nothing the unit does.",
  "device": "model-cycles",
  "os": "1.13",
  "sources": [
@@ -17,7 +17,9 @@
   "../core/render.s",
   "events.s",
   "std.c",
-  "stdfw.s"
+  "stdfw.s",
+  "stdext.c",
+  "stdext.s"
  ],
  "defsym": {
   "DRAWALL": "0x40076c1a",
@@ -94,7 +96,24 @@
   "OP_NEW": "0x400802e0",
   "ITEM_CTOR": "0x400734b0",
   "MENU_ADD": "0x40072ce6",
-  "STR_CTOR": "0x400f980c"
+  "STR_CTOR": "0x400f980c",
+  "RENDER": "0x4005979e",
+  "UI_PTR": "0x40fe4218",
+  "CLIP_SEL": "0x40012412",
+  "CLIP_PAT_COPY": "0x4001190c",
+  "CLIP_PAT_PASTE": "0x40010a4a",
+  "CLIP_PAT_CLEAR": "0x40011a7e",
+  "CLIP_TRK_COPY": "0x400181f8",
+  "CLIP_TRK_PASTE": "0x4001938e",
+  "CLIP_TRK_CLEAR": "0x40019582",
+  "CLIP_PG_COPY": "0x4001925a",
+  "CLIP_PG_PASTE": "0x400187a2",
+  "CLIP_PG_CLEAR": "0x40019090",
+  "CLIP_TRIG_COPY": "0x40018dcc",
+  "CLIP_TRIG_PASTE": "0x4001854a",
+  "CLIP_SND_COPY": "0x40023996",
+  "CLIP_SND_PASTE": "0x40014c88",
+  "CLIP_SND_CLEAR": "0x400149fa"
  },
  "sites": [
   {
@@ -306,6 +325,96 @@
    "stock": "4cef7c7c0018",
    "op": "jsr",
    "target": "core_settings"
+  },
+  {
+   "addr": "0x40059382",
+   "stock": "4eb94005979e",
+   "op": "jsr",
+   "target": "core_ext_voice_gate"
+  },
+  {
+   "addr": "0x4001190c",
+   "stock": "4e56ffc448d73c7c",
+   "op": "jmp",
+   "target": "core_clip_pat_copy"
+  },
+  {
+   "addr": "0x40010a4a",
+   "stock": "4e56ffb848d73cfc",
+   "op": "jmp",
+   "target": "core_clip_pat_paste"
+  },
+  {
+   "addr": "0x40011a7e",
+   "stock": "4e56ffb4122e0013",
+   "op": "jmp",
+   "target": "core_clip_pat_clear"
+  },
+  {
+   "addr": "0x400181f8",
+   "stock": "4e56ffd848d73c0c",
+   "op": "jmp",
+   "target": "core_clip_trk_copy"
+  },
+  {
+   "addr": "0x4001938e",
+   "stock": "4e56ffc448d73c7c",
+   "op": "jmp",
+   "target": "core_clip_trk_paste"
+  },
+  {
+   "addr": "0x40019582",
+   "stock": "4e56ffd448d73c1c",
+   "op": "jmp",
+   "target": "core_clip_trk_clear"
+  },
+  {
+   "addr": "0x4001925a",
+   "stock": "4e56ffd848d73c0c",
+   "op": "jmp",
+   "target": "core_clip_pg_copy"
+  },
+  {
+   "addr": "0x400187a2",
+   "stock": "4e56ffc048d73cfc",
+   "op": "jmp",
+   "target": "core_clip_pg_paste"
+  },
+  {
+   "addr": "0x40019090",
+   "stock": "4e56ffc848d73cfc",
+   "op": "jmp",
+   "target": "core_clip_pg_clear"
+  },
+  {
+   "addr": "0x40018dcc",
+   "stock": "4e56ff8848d73cfc",
+   "op": "jmp",
+   "target": "core_clip_trig_copy"
+  },
+  {
+   "addr": "0x4001854a",
+   "stock": "4e56ff9041eeffb8",
+   "op": "jmp",
+   "target": "core_clip_trig_paste"
+  },
+  {
+   "addr": "0x40023996",
+   "stock": "4e56ffc47005",
+   "op": "jmp",
+   "target": "core_clip_snd_copy"
+  },
+  {
+   "addr": "0x40014c88",
+   "stock": "4e56ffd848d70c0c",
+   "op": "jmp",
+   "target": "core_clip_snd_paste"
+  },
+  {
+   "addr": "0x400149fa",
+   "stock": "4e56ffdc48d73c04",
+   "op": "jmp",
+   "target": "core_clip_snd_clear"
   }
  ],
  "collections": {
@@ -347,7 +456,10 @@
   "std_project": 4,
   "std_midi_in": 4,
   "std_sysex_in": 4,
-  "std_midi_out": 4
+  "std_midi_out": 4,
+  "std_mode": 4,
+  "std_voice_end": 4,
+  "std_clip": 4
  },
  "subscribe": [
   {
@@ -419,6 +531,16 @@
    "event": "ev_midi_out",
    "fn": "core_std_midi_out",
    "order": 0
+  },
+  {
+   "event": "ev_tick",
+   "fn": "core_ext_tick",
+   "order": -999999
+  },
+  {
+   "event": "ev_voice_on",
+   "fn": "core_ext_voice_on",
+   "order": -1000000
   }
  ],
  "std": {
@@ -446,6 +568,9 @@
   "ev_mute": "std_mute",
   "ev_project": "std_project",
   "ev_render_in": "ev_render_in",
-  "ev_voice_start": "ev_voice_on"
+  "ev_voice_start": "ev_voice_on",
+  "ev_mode": "std_mode",
+  "ev_voice_end": "std_voice_end",
+  "ev_clip": "std_clip"
  }
 }

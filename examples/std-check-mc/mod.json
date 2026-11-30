@@ -5,7 +5,7 @@
  "title": "std1 check (Model:Cycles and Model:Samples)",
  "category": "Examples",
  "author": "irpina",
- "description": "A test for core-mc and core-ms 0.5's standard events on the Model:Cycles and the Model:Samples: a std1 mod with one handler on each std event both cores map but ev_idle, which counts its calls and keeps its last arguments in hc_counts and hc_args for the emulator probe. It adds a STD CHECK row to SETTINGS > Device Config with core_setting_add, which disarms and arms it; armed (from the boot) it draws a test pattern over the screen's right half with core_fill, core_px, core_text and core_blit, and lights the first trig key's LED with core_led_set. It takes nothing. It names no device, so it builds for either Model's stock file.",
+ "description": "A test for core-mc and core-ms 0.5's standard events on the Model:Cycles and the Model:Samples: a std1 mod with one handler on each std event both cores map but ev_idle (ev_voice_end, ev_mode and ev_clip among them), which counts its calls and keeps its last arguments in hc_counts and hc_args for the emulator probe. It adds a STD CHECK row to SETTINGS > Device Config with core_setting_add, which disarms and arms it; armed (from the boot) it draws a test pattern over the screen's right half with core_fill, core_px, core_text and core_blit, and lights the first trig key's LED with core_led_set. It takes nothing. It names no device, so it builds for either Model's stock file.",
  "os": "1.13",
  "events": "std1",
  "sources": ["std.c"],
@@ -32,7 +32,10 @@
   {"event": "ev_render_in", "fn": "sc_render_in", "order": 60},
   {"event": "ev_voice_start", "fn": "sc_voice_start", "order": 60},
   {"event": "ev_param_turn", "fn": "sc_param_turn", "order": 60},
-  {"event": "ev_param_set", "fn": "sc_param_set", "order": 60}
+  {"event": "ev_param_set", "fn": "sc_param_set", "order": 60},
+  {"event": "ev_voice_end", "fn": "sc_voice_end", "order": 60},
+  {"event": "ev_mode", "fn": "sc_mode", "order": 60},
+  {"event": "ev_clip", "fn": "sc_clip", "order": 60}
  ],
  "resources": {"names": ["settings:STD CHECK"], "core": "0.5"},
  "requires": ["core"]
