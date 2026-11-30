@@ -168,8 +168,9 @@ the one a mod that uses it names in `resources.core`.
   voice starts, the UI
   task's messages, views, mutes and LEDs, sequencer edits, parameter
   commits, the clipboard and the sampler (core 5.0; the core's README).
-  The standard events, std1, 24 of the 29 over those events, no new site
-  (core 5.1; ADAPTING.md, "Standard events (std1)"; the core's README,
+  The standard events, std1, 28 of the 29, over those events and 7 sites
+  of 5.1's own: the knob turns and their edit, the MIDI tracks' messages
+  and the voices' ends (core 5.1; ADAPTING.md, "Standard events (std1)"; the core's README,
   "Standard events (5.1)").
 - **Digitone mk1** ([mods/core-dn1](../mods/core-dn1)): the Digitakt mk1's
   events, and:

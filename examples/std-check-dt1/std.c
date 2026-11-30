@@ -117,6 +117,21 @@ static const struct core_setting sc_row = {"STD CHECK", sc_select};
         hc_args[21][0]++;                       /* core_post refused */
 }
 /* 22 */ void sc_voice_start(unsigned voice, unsigned track) { note(22, (int32_t)voice, (int32_t)track, 0, 0); }
+/* 27 */ int sc_param_turn(void *view, int id, int delta, int knob)
+{
+    note(27, (int32_t)(uintptr_t)view, id, delta, knob);
+    return 0;
+}
+/* 28 */ void sc_param_set(unsigned track, unsigned id, int32_t value)
+{
+    note(28, (int32_t)track, (int32_t)id, value, 0);
+}
+/* 29 */ int sc_seq_midi(const uint8_t *msg, unsigned len, unsigned buffer)
+{
+    note(29, msg[0], (int32_t)len, (int32_t)buffer, len > 1 ? msg[1] : -1);
+    return 0;
+}
+/* 30 */ void sc_voice_end(unsigned voice) { note(30, (int32_t)voice, 0, 0, 0); }
 
 /* ev_draw: counted at 6; armed, the pattern over the right half (glass coordinates, x 0 the left
  * column, y 0 the top row): a frame, a filled box, four corner pixels, two texts (the second

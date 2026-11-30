@@ -271,22 +271,26 @@ CORE_50_EVENTS = ['ev_card_ready', 'ev_boot_ui', 'ev_crash', 'ev_project_saving'
     'ev_project_erase', 'ev_song_mode', 'ev_beat', 'ev_fs_ready', 'ev_project_slot_write']
 # --- end core 5.0
 
-# --- core 5.1 (Digitakt mk1), after everything 5.0 has: the standard events (std1), std.c and stdfw.s at the end
-# of the sources, no site. Its std tables (one per thunked std event; the rest of its "std" map names 5.0's native
+# --- core 5.1 (Digitakt mk1), after everything 5.0 has: the standard events (std1), std.c, stdfw.s, stdev.s and
+# stdev.c at the end of the sources, and stdev.s's sites (the knob turns and their edit, the MIDI tracks' messages,
+# the voices' ends), by routine. Its std tables (one per thunked std event; the rest of its "std" map names 5.0's native
 # tables), core's own handlers on the native events the thunks ride on, in mod.json's order, its exports (the
 # helpers std1.h names, core_led_set and the thunks) and its .bss, in bytes (the post queue and the timers).
+CORE_51_SITES = ['core_param_turn', 'core_param_turn_all', 'core_param_done', 'core_seq_midi_a', 'core_seq_midi_b',
+    'core_voice_stops', 'core_voice_stop_all']
 CORE_51_TABLES = ['std_key', 'std_enc', 'std_usb', 'std_mode', 'std_pattern', 'std_mute', 'std_clip', 'std_project',
-    'std_midi_in', 'std_sysex_in', 'std_midi_out']
+    'std_midi_in', 'std_sysex_in', 'std_midi_out', 'ev_param_turn', 'ev_seq_midi', 'ev_voice_free', 'std_param_set']
 CORE_51_SUBSCRIBE = [('ev_tick', -1000000), ('ev_tick', 999999), ('ev_key', 2), ('ev_enc', 2), ('ev_boot_ui', 0),
     ('ev_usb', 0), ('ev_song_mode', 0), ('ev_pattern_switch', 0), ('ev_mute', 0), ('ev_clip_op', 0),
-    ('ev_project_new', 0), ('ev_project_loaded', 0), ('ev_midi_in', 0), ('ev_sysex', 0), ('ev_midi_out', 0)]
+    ('ev_project_new', 0), ('ev_project_loaded', 0), ('ev_midi_in', 0), ('ev_sysex', 0), ('ev_midi_out', 0),
+    ('ev_voice_on', -1000000)]
 CORE_51_EXPORTS = ['core_blit', 'core_fill', 'core_led_set', 'core_post', 'core_px', 'core_redraw',
     'core_setting_add', 'core_setting_label', 'core_std_boot_ui', 'core_std_clip', 'core_std_enc', 'core_std_key',
     'core_std_midi_in', 'core_std_midi_out', 'core_std_mute', 'core_std_out_port', 'core_std_pattern_switch',
     'core_std_project_loaded', 'core_std_project_new', 'core_std_setting_none', 'core_std_setting_select',
     'core_std_song_mode', 'core_std_sysex_in', 'core_std_tick', 'core_std_tick_end', 'core_std_usb', 'core_text',
-    'core_timer']
-CORE_51_BSS = 404
+    'core_timer', 'core_std_param_set', 'core_std_voice_on', 'core_voice_ends'] + CORE_51_SITES
+CORE_51_BSS = 408
 # --- end core 5.1
 
 # Each core after 4.0, in its sources' order: its version, sites (by routine), tables, subscriptions ((event,
@@ -297,7 +301,7 @@ CORE_ADDS = [('4.1', CORE_41_SITES, CORE_41_TABLES, [], 8, CORE_41_EXPORTS + COR
              ('4.4', [], [], [], 0, CORE_44_EXPORTS),
              ('4.5', CORE_45_SITES, CORE_45_TABLES, [], CORE_45_BSS, CORE_45_EXPORTS),
              ('5.0', CORE_50_SITES, CORE_50_TABLES, CORE_50_SUBSCRIBE, CORE_50_BSS, CORE_50_EXPORTS),
-             ('5.1', [], CORE_51_TABLES, CORE_51_SUBSCRIBE, CORE_51_BSS, CORE_51_EXPORTS)]
+             ('5.1', CORE_51_SITES, CORE_51_TABLES, CORE_51_SUBSCRIBE, CORE_51_BSS, CORE_51_EXPORTS)]
 
 
 def core_adds(after):
@@ -446,9 +450,9 @@ CORE_50 = os.environ.get('ELEKLOADER_CORE_50', '')
 
 
 def test_digitakt_core_5_1_is_5_0_and_more():
-    """core 5.1 is 5.0 and more: 5.0's sites with the same bytes and no new one, its tables, contributions,
-    exports and .bss, every 5.0 symbol where 5.0 has it, 5.0's .run at the start of 5.1's, then std.c and
-    stdfw.s. ELEKLOADER_CORE_50 is a core-5.0.elemod (one built from the commit before 5.1), with
+    """core 5.1 is 5.0 and more: 5.0's sites with the same bytes, then 5.1's seven, its tables, contributions,
+    exports and .bss, every 5.0 symbol where 5.0 has it, 5.0's .run at the start of 5.1's, then std.c,
+    stdfw.s, stdev.s and stdev.c. ELEKLOADER_CORE_50 is a core-5.0.elemod (one built from the commit before 5.1), with
     core-5.0-os1.54.elemod beside it for 1.54."""
     if not CORE_50 or not os.path.exists(CORE_50):
         raise Skip('missing ELEKLOADER_CORE_50 (a core-5.0.elemod)')
@@ -457,7 +461,7 @@ def test_digitakt_core_5_1_is_5_0_and_more():
     with open(built_core()) as fh:
         new = json.load(fh)
     check_newer(old, new, stock(), '5.0')
-    assert len(new['sites']) == len(old['sites'])
+    assert len(new['sites']) == len(old['sites']) + len(CORE_51_SITES)
     other = CORE_50.replace('core-5.0.elemod', 'core-5.0-os1.54.elemod')
     if STOCK_154 and os.path.exists(STOCK_154) and os.path.exists(other):
         with tempfile.TemporaryDirectory() as tmp:

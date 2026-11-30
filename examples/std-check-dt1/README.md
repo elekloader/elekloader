@@ -3,7 +3,7 @@
 A test for [core](../../mods/core) 5.1's standard events, the Digitakt's
 twin of [std-check-ar2](../std-check-ar2): a std1 mod (`"events": "std1"`,
 docs/ADAPTING.md, "Standard events (std1)") with one handler on each of the
-24 events core maps but `ev_idle` (digiemu's cold boot waits for the stock's
+28 events core maps but `ev_idle` (digiemu's cold boot waits for the stock's
 idle spin, as [hooks-check-dt1](../hooks-check-dt1)'s note says). Each
 handler counts its calls in `hc_counts[]` and keeps its last arguments in
 `hc_args[][]`, in the order of the comments in `std.c`, for the emulator
@@ -18,7 +18,7 @@ screen's right half) and `core_led_set` (LED 0).
 The probe's counter names, for `HCNAMES`:
 
 ```
-boot_done,tick,crash,usb,key,enc,draw,key_leds,settings,view,mode,midi_in,sysex_in,midi_cc,midi_pc,midi_out,seq_tick,pattern,mute,project,clip,render_in,voice_start,timed,posted,select,drawn
+boot_done,tick,crash,usb,key,enc,draw,key_leds,settings,view,mode,midi_in,sysex_in,midi_cc,midi_pc,midi_out,seq_tick,pattern,mute,project,clip,render_in,voice_start,timed,posted,select,drawn,param_turn,param_set,seq_midi,voice_end
 ```
 
 ```bash

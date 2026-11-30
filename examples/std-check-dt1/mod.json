@@ -36,7 +36,11 @@
   {"event": "ev_project", "fn": "sc_project", "order": 60},
   {"event": "ev_clip", "fn": "sc_clip", "order": 60},
   {"event": "ev_render_in", "fn": "sc_render_in", "order": 60},
-  {"event": "ev_voice_start", "fn": "sc_voice_start", "order": 60}
+  {"event": "ev_voice_start", "fn": "sc_voice_start", "order": 60},
+  {"event": "ev_param_turn", "fn": "sc_param_turn", "order": 60},
+  {"event": "ev_param_set", "fn": "sc_param_set", "order": 60},
+  {"event": "ev_seq_midi", "fn": "sc_seq_midi", "order": 60},
+  {"event": "ev_voice_end", "fn": "sc_voice_end", "order": 60}
  ],
  "resources": {"names": ["settings:STD CHECK"], "core": "5.1"},
  "requires": ["core"]
