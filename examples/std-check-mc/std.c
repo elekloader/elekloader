@@ -122,6 +122,13 @@ static const struct core_setting sc_row = {"STD CHECK", sc_select};
 {
     note(28, (int32_t)track, (int32_t)id, value, 0);
 }
+/* 29 */ void sc_voice_end(unsigned voice) { note(29, (int32_t)voice, 0, 0, 0); }
+/* 30 */ void sc_mode(int mode, int old, int new_) { note(30, mode, old, new_, 0); }
+/* 31 */ int sc_clip(unsigned pre, const struct core_clip *c)
+{
+    note(31, (int32_t)pre, c->kind | c->op << 8, c->track, c->slot);
+    return 0;
+}
 
 /* ev_draw: counted at 6; the pattern over the right half (x 0 the left column, y 0 the top row):
  * a frame, a filled box, four corner pixels, two texts (the second inverted, right-aligned at x

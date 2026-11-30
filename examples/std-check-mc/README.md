@@ -2,7 +2,7 @@
 
 A test for [core-mc](../../mods/core-mc) and [core-ms](../../mods/core-ms)
 0.5's standard events: a std1 mod (`"events": "std1"`, docs/ADAPTING.md,
-"Standard events (std1)") with one handler on each of the 23 events both
+"Standard events (std1)") with one handler on each of the 26 events both
 cores map but `ev_idle` (digiemu's cold boot waits for the stock's idle
 spin) and `ev_boot` (the Model:Cycles' only). Each handler counts its calls
 in `hc_counts[]` and keeps its last arguments in `hc_args[][]`, at the index
