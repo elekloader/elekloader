@@ -169,6 +169,19 @@ and the files with their sha256.
   Each shop file's `footprint` in `shop/index.json` (`build_web.footprint`)
   carries what they need, and your own files have it from the engine. The
   check as you tick still has the last word.
+- **TELOS-ready** (a pill in the card's foot) says the file loads from the
+  TELOS store of its device's TELOS build: on its own, or with other shop
+  mods beside it in the store. **TELOS + flash** says it loads there once
+  the mods the details sheet names are flashed in the build (fxkit for the
+  pedals, say). A mod the store refuses gets no pill; its sheet gives the
+  E-code the MODS page would show after the restart, and why. Each file's
+  `telos` in `shop/index.json` comes from `elekloader.telos_ready`: the
+  boot linker's host twin (`drive.py`) run on each mod against the TELOS
+  build's descriptor (`build_web.py --telos <folder>`; the shop's `telos/`
+  folder holds the descriptors, with the stock shadow's bytes zeroed, and
+  `python -m elekloader.telos_ready --targets ... --write-builds <folder>`
+  makes them from your stock files). A descriptor alone leaves the stock
+  bytes under each site to the unit.
 
 A mod built for several OS versions of a device (its files for 1.53 and
 1.54, say) is one card, which lists the OS versions it has. With a stock

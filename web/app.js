@@ -402,6 +402,7 @@ function libEntries() {
       device: e.device, category: e.category || '', author: e.author || '', license: e.license || '',
       summary: e.summary || e.description || '', oses: g.map(x => x.os).filter(Boolean),
       available: g.some(x => x.available), onUnit: e.on_unit || '', repo: e.repo,
+      telos: g.filter(x => x.telos).map(x => Object.assign({ os: x.os }, x.telos)),
       section: (sectionOf(e.repo) || {}).id || null });
   }
   const own = new Map();
@@ -1166,11 +1167,28 @@ function card(en) {
         !en.available && en.shop ? el('p', { class: 'note' }, unpublished(en.shop[0])) : ''),
       el('div', { class: 'card-foot' },
         el('span', {}, en.available && sites != null ? `${sites} patch sites` : ''),
+        (p => p ? el('span', { class: 'pill ' + p.cls, title: p.title }, p.text) : '')(en.shop ? telosPill(en) : null),
         el('span', { class: 'links' },
           el('button', { type: 'button', class: 'linkish', onclick: open }, 'Details'),
           s.mine.length && !st.busy ? el('button', { type: 'button', class: 'linkish',
             onclick: () => removeMods(s.mine.map(d => d.path)) }, 'Remove') : '',
           en.shop ? el('a', { href: en.available ? en.shop[0].homepage : en.shop[0].release_url, rel: 'noreferrer' }, 'Source') : ''))));
+}
+
+// TELOS-ready (the shop's 'telos', elekloader.telos_ready): whether the card's files load from the TELOS store,
+// a pill for the card ({cls, text, title}) or null; a mod the store refuses gets none, its sheet says why
+function telosPill(en) {
+  const t = en.telos || [];
+  const say = x => `OS ${x.os}: ${x.note}`;
+  const ready = t.filter(x => x.tag === 'TELOS-ready');
+  if (ready.length) {
+    return { cls: 'ok', title: t.map(say).join('
+'),
+      text: ready.length === t.length ? 'TELOS-ready' : `TELOS-ready on OS ${ready.map(x => x.os).join(', ')}` };
+  }
+  if (t.some(x => x.state === 'needs-flashed')) return { cls: 'warn', text: 'TELOS + flash', title: t.map(say).join('
+') };
+  return null;
 }
 
 // a card's details: what an installed file says about itself, or the catalog's
@@ -1202,6 +1220,11 @@ function openSheet(en) {
   if (en.onUnit) {
     const i = parts.findIndex(p => p && p.classList && p.classList.contains('desc'));
     parts.splice(i < 0 ? parts.length : i + 1, 0, el('h4', {}, 'On a unit'), el('p', { class: 'muted' }, en.onUnit));
+  }
+  // whether it loads from the TELOS store, per OS (the shop's 'telos')
+  if (en.telos && en.telos.length) {
+    parts.push(el('h4', {}, 'From the TELOS store'),
+      ...en.telos.map(x => el('p', { class: 'muted' }, `OS ${x.os}: ${x.note}`)));
   }
   if (s.clashing.length) parts.unshift(el('p', { class: 'note' }, clashNote(s.clashing)));
   const pic = cardPicture(en);
