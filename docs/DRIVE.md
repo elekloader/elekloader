@@ -535,7 +535,8 @@ image>` prints it.
   `DL_SITES` and `DL_REGIONS`) then takes mods' sites and regions: a site
   must be stock's on the unit, not over the flashed build's or another
   mod's, and is written when no task is stopped in it; a region may not
-  overlap a flashed or earlier mod's and must lie in a free area (FORMAT.md, codes 21 to 28). A mod's
+  overlap a flashed or earlier mod's and must lie in a free area outside core's linker area, where
+  the flashed mods and the +Drive area are (FORMAT.md, codes 21 to 28). A mod's
   stock part over a flashed site copies the shadow's bytes. Such a loader
   takes no boot-linked sites (above), and the twins skip them on a build
   with the shadow. The twins

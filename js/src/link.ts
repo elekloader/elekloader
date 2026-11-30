@@ -796,6 +796,11 @@ export function check(mods: Mod2[], image: Uint8Array): string[] {
   }
   const regs: Span<AnyMod>[] = mods.flatMap(m => m.regions.map(g => [g.lo, g.hi, m, 'region ' + g.name] as Span<AnyMod>))
   if (dev.sramCode[1] > dev.sramCode[0]) regs.push([dev.sramCode[0], dev.sramCode[1], null, 'the .fast area'])
+  const boot = mods.find(m => m.sections.has('.boot'))
+  if (boot && dev.driveAlign) {    // the mods' code, tables and .bss, and above them the +Drive area
+    const [lo, hi] = ddrFor(dev, boot.version)
+    regs.push([lo, hi, null, `the mods' area ${hex8(lo)}-${hex8(hi)}`])
+  }
   for (const [a, b] of overlaps(regs)) {
     const la = a[2] ? a[2].label() : 'the linker', lb = b[2] ? b[2].label() : 'the linker'
     bad.push(`${la} ${a[3]} and ${lb} ${b[3]} overlap`)

@@ -571,6 +571,29 @@ def test_telos_sites_and_regions():
         assert r.choices[0].state == drive.LOADED, r.choices[0].why()
 
 
+def test_a_region_in_the_mods_area_is_refused():
+    """A region inside the core's linker area (the flashed mods' RAM and the +Drive area above it) is
+    refused: by the twin 28, as dl_region_ok refuses it, and in a flashed build as an overlap. The Digitone
+    II's free 'ddr' area is that linker area, so a region there would sit on mods' code or .bss."""
+    with Bench('digitone-mk2') as B:
+        core = B.core(version='0.5', collections={'ev_tick': {'entry': 4}, 'ev_x': {'entry': 4}})
+        loader = B.other('telos', imports=['core_desc'], relocs=[['.run', 4, 'abs32', 'sym:core_desc', 0]])
+        fa = B.mod('flash-a', sites=[B.jmp_site(B.at(0x1000), 'fn_flash-a')])   # a site: the stock shadow
+        out = link.link([link.Mod2(d, d['id']) for d in (core, loader, fa)], B.img)
+        b = drive.load_build(out.image)
+        assert b.telos and b.lo < b.hi == 0x47F40000, (b.telos, b.lo, b.hi)
+        reg = lambda lo, hi: {'regions': [{'name': 'r', 'lo': hex(lo), 'hi': hex(hi)}]}
+        for lo in (b.lo, 0x47F3F000, 0x47F00000):       # the +Drive area, its top, the flashed mods' RAM
+            r = drive.check(b, files(hello(B, resources=reg(lo, lo + 0x1000))))
+            assert (r.choices[0].code, r.choices[0].detail) == (drive.CODE['outside'], '0x%08x' % lo), r.choices[0].why()
+        flashed = B.mod('flash-r', resources=reg(0x47F3F000, 0x47F40000))
+        try:
+            link.link([link.Mod2(d, d['id']) for d in (core, loader, fa, flashed)], B.img)
+            raise AssertionError('a flashed region in the mods area linked')
+        except link.ModError as e:
+            assert "the linker the mods' area 0x47f00000-0x47f40000 and flash-r 1 region r overlap" in str(e), e
+
+
 def test_each_feature_and_section_a_drive_mod_cannot_use_is_refused():
     with Bench('analog-rytm-mk2') as B:
         _out, b = built(B)

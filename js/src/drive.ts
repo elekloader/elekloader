@@ -11,7 +11,7 @@
 import * as container from './container.ts'
 import * as desc from './desc.ts'
 import { ModError, cmpVersions, formatOf, isDict, pyEq } from './elemod.ts'
-import { FORMAT2, KNOBS, Mod2, STD_SETS } from './link.ts'
+import { FORMAT2, KNOBS, Mod2, STD_SETS, ddrFor } from './link.ts'
 import * as store from './store.ts'
 import { devices } from './devices.ts'
 import { JSONDecodeError, UnicodeDecodeError, decodeUtf8, loads } from './pyjson.ts'
@@ -308,7 +308,12 @@ export class Build {
     this.shadow = d.shadow ?? []
     this.telos = this.shadow.length > 0 && !((d.flags ?? 0) & desc.F_STOCK_SHADOW)
     const dev = devices().find(x => x.key === d.deviceKey)
-    this.areas = Object.values(dev?.areas ?? {}) as [number, number][]
+    // a region must be inside one (TELOS), and outside the core's linker area (the flashed mods' RAM and this
+    // +Drive area) and the .fast area, as a flashed mod's (link.check, dl_region_ok)
+    const coreV = d.modules.find(m => m.kind === desc.KIND_CORE)?.version
+    const taken: [number, number][] = dev ? [coreV ? ddrFor(dev, coreV) : dev.ddr, dev.sramCode] : []
+    this.areas = (Object.values(dev?.areas ?? {}) as [number, number][])
+      .filter(([a, z]) => !taken.some(([x, y]) => a < y && x < z))
     this.early = (dev?.driveEarly ?? []).map(([lo, hi]) => [lo, hi] as [number, number])
     this.regions = d.claims.filter(([k]) => k === desc.CLAIM_REGION).map(([, mi, nm]) => {
       const [lo, hi] = nm.split(' ')
