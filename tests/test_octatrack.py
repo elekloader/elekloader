@@ -2463,13 +2463,14 @@ def test_core_builds_and_links():
     o = 0x4000045e - DEV.main_load
     assert new[o:o + 4] == struct.pack('>I', DEV.ddr[0] + units * PAGE)
     assert man['link']['layout']['reserve'] == {'units': units, 'end': DEV.ddr[0] + units * PAGE}
-    # the draw site calls the gate in the image (tst.b core_up), whose flag starts clear
+    # the draw site calls the gate in the image (tst.b core_up, PC-relative: the same 22 bytes
+    # from m68k-linux-gnu-as and m68k-elf-as, as released in 0.42), whose flag starts clear
     gate = 0x400c46ea
     o = 0x40013cae - DEV.main_load
     assert new[o:o + 6] == b'\x4e\xb9' + struct.pack('>I', gate)
     o = gate - DEV.main_load
-    assert new[o:o + 6] == b'\x4a\x39' + struct.pack('>I', gate + 22)
-    assert new[o + 22] == 0
+    assert new[o:o + 4] == b'\x4a\x3a\x00\x12'          # tst.b (gate + 20, pc)
+    assert new[o + 20] == 0
 
 
 def test_the_example_subscribes_to_the_bus():
