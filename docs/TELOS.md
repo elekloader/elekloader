@@ -5,7 +5,9 @@
   - the Discord thread link (Reporting a problem).
   What this page assumes is done first: elekloader v0.12.0 as Latest with every TELOS core, core-mc and
   core-ms 0.4 included (elekloader#442); telos#3 and telos#6 merged; every TELOS folder at 0.4; the web
-  TELOS view (elekloader#450) merged and deployed; the shop's TELOS-ready pills (elekloader#451). -->
+  TELOS view (elekloader#450) merged and deployed; the shop's TELOS-ready pills (elekloader#451);
+  telos#8 (the `telos` command, pip install) merged; the TELOS report form
+  (telos `.github/ISSUE_TEMPLATE/telos-report.yml`, Reporting a problem) merged. -->
 
 # TELOS, the elekloader OS
 
@@ -113,13 +115,21 @@ against the build before sending; a file that would not load is refused
 with its code, and nothing is sent. The view writes nothing but TELOS's
 store.
 
-**From the command line.** `tools/telos.py` in the TELOS repo does the same.
-It needs Python 3 and an elekloader checkout on `PYTHONPATH`.
+**From the command line.** The `telos` command does the same. It is one
+file, `tools/telos.py` in the TELOS repo, and needs Python 3.8 or newer but
+no elekloader:
 
 ```bash
-python tools/telos.py unit add MOD.elemod ...
-python tools/telos.py unit restart
+pip install git+https://github.com/elekloader/telos
+telos unit add MOD.elemod ...
+telos unit restart
 ```
+
+On Windows pip installs nothing else. On macOS and Linux it also installs
+mido and python-rtmidi; where python-rtmidi has no wheel for your Python,
+pip builds it, which needs a C++ compiler and the Python and ALSA headers.
+Without pip, run the file as `python tools/telos.py unit ...` (with those
+two packages on macOS and Linux).
 
 - `list`, `on NAME`, `off NAME`, `remove NAME`, `clear`, `info` and
   `format` do the rest. `add --off` sends a mod switched off.
@@ -141,7 +151,7 @@ can find either: unplug the other.
 
 **Octatrack:** no USB transfer. Copy the `.elemod` files to
 `/ELEKLOADER/MODS/` on the CF card (USB DISK MODE or a card reader).
-`python tools/telos.py E:/ add MOD.elemod` writes them and the `active`
+`telos E:/ add MOD.elemod` writes them and the `active`
 list for you. See the
 [Octatrack README](https://github.com/elekloader/telos/blob/main/octatrack/README.md).
 
@@ -226,7 +236,7 @@ unit.
 
 1. On the MODS (TELOS) page, switch the mod off, and APPLY & RESTART.
 2. Or, from the computer: switch it off in the web page's TELOS view, or
-   `python tools/telos.py unit off NAME`, then restart. `unit clear`
+   `telos unit off NAME`, then restart. `unit clear`
    empties the store.
 
 **If a mod crashes the unit at boot:** TELOS sets a guard before it links
@@ -238,8 +248,9 @@ once.
 
 **To put the stock OS back.** Send the stock OS file. Which way depends on
 whether the custom OS still starts. From the startup menu every device
-takes the OS over its 5-pin DIN MIDI IN only, from a MIDI interface: USB
-does not work there. In Transfer, choose "OS Upgrade via device startup
+takes the OS over DIN MIDI only, from a MIDI interface into its MIDI IN:
+USB does not work there. The Models' MIDI IN is a 3.5 mm TRS jack; the
+TRS-to-DIN cable that comes with them takes the MIDI cable. In Transfer, choose "OS Upgrade via device startup
 menu" on the SYSEX TRANSFER page.
 
 | Device | The OS starts | The OS does not start: hold **FUNC** at power-on, then |
@@ -248,7 +259,7 @@ menu" on the SYSEX TRANSFER page.
 | Digitakt mk1 | SETTINGS > SYSTEM > OS UPGRADE, Transfer over USB | **TRIG 4** (OS UPGRADE), DIN MIDI |
 | Digitakt II | SETTINGS > SYSTEM > OS UPGRADE, Transfer over USB | **TRIG 4** (OS UPGRADE), DIN MIDI |
 | Digitone II | SETTINGS > SYSTEM > OS UPGRADE, Transfer over USB | **TRIG 4** (OS UPGRADE), DIN MIDI |
-| Model:Cycles, Model:Samples | SETTINGS (the CONFIG menu) > UPGRADE, Transfer over USB | **TRIG 4** (OS UPGRADE), DIN MIDI |
+| Model:Cycles, Model:Samples | CONFIG > UPGRADE, Transfer over USB | **TRIG 4** (OS UPGRADE), DIN MIDI through the TRS-to-DIN cable |
 | Octatrack MKI, MKII | the stock `.bin` at the card's root (USB DISK MODE), then PROJECT > SYSTEM > OS UPGRADE | **TRIG 3** (MIDI UPGRADE), DIN MIDI |
 | Analog Four MKII | GLOBAL SETTINGS > SYSTEM > OS UPGRADE, Transfer over USB | **TRIG 4** (OS UPGRADE), DIN MIDI |
 | Analog Rytm MKII | GLOBAL SETTINGS > SYSTEM > OS UPGRADE, Transfer over USB | **TRIG 4** (OS UPGRADE), DIN MIDI |

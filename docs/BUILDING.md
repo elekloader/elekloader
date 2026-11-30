@@ -76,19 +76,22 @@ For the Octatrack, from the card (back it up first):
 The bootloader is never changed, so the stock OS file always
 restores the unit. If a custom OS will not start, use the startup menu:
 
-| Device | Startup menu | Then |
-|---|---|---|
-| Digitakt mk1, Digitakt II, Digitone mk1/Keys, Digitone II, Model:Cycles, Model:Samples, Analog Four MKII, Analog Rytm MKII | hold **FUNC** while powering on | **TRIG 4**, OS UPGRADE |
-| Octatrack MKI, MKII | hold **FUNC** while powering on | **TRIG 3**, MIDI UPGRADE |
+| Device | Startup menu | Then | MIDI IN |
+|---|---|---|---|
+| Digitakt mk1, Digitakt II, Digitone mk1/Keys, Digitone II, Analog Four MKII, Analog Rytm MKII | hold **FUNC** while powering on | **TRIG 4**, OS UPGRADE | 5-pin DIN |
+| Model:Cycles, Model:Samples | hold **FUNC** while powering on | **TRIG 4**, OS UPGRADE | 3.5 mm TRS jack, with the included TRS-to-DIN cable |
+| Octatrack MKI, MKII | hold **FUNC** while powering on | **TRIG 3**, MIDI UPGRADE | 5-pin DIN |
 
-Then send the stock `.syx` over **5-pin DIN MIDI** into the unit's MIDI IN,
-with Transfer's "OS Upgrade via device startup menu" mode. The manuals say
-USB MIDI does not work from the startup menu, on every device. The Digitone
+Then send the stock `.syx` over **DIN MIDI** from a MIDI interface into the
+unit's MIDI IN, with Transfer's "OS Upgrade via device startup menu" mode.
+The Models have no DIN socket: their MIDI IN is a 3.5 mm TRS jack, and the
+TRS-to-DIN cable that comes with them takes a standard MIDI cable. The
+manuals say USB MIDI does not work from the startup menu, on every device. The Digitone
 II's recovery was checked on a unit with stock 1.12 (23 Oct 2026).
 
 While the OS still starts, the stock file goes over USB as any OS update:
 Transfer, with SETTINGS > SYSTEM > OS UPGRADE (Digitakt, Digitone), GLOBAL
-SETTINGS > SYSTEM (Analog Four, Analog Rytm) or SETTINGS > UPGRADE (the
+SETTINGS > SYSTEM (Analog Four, Analog Rytm) or CONFIG > UPGRADE (the
 Models). On the Octatrack, the stock `.bin` goes at the card's root, then
 PROJECT > SYSTEM > OS UPGRADE.
 
