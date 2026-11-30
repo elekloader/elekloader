@@ -74,18 +74,23 @@ For the Octatrack, from the card (back it up first):
 ## Recovery
 
 The bootloader is never changed, so the stock OS file always
-restores the unit. If a custom OS will not start on a Digitakt mk1, a
-Digitakt II, a Digitone mk1 or a Digitone II, hold **FUNC** while powering
-on for the startup menu, and press **TRIG 4** for OS UPGRADE.
-Then send the stock `.syx` with Transfer's legacy OS upgrade mode (on the
-Digitakt II and the Digitone II, over its MIDI ports: not USB). The Digitone
-II's recovery was checked on a unit with stock 1.12 (23 Oct 2026). On the
-Octatrack: hold **FUNC** while powering on, press **TRIG 3** for MIDI
-UPGRADE, and send the stock `.syx` over 5-pin DIN MIDI (USB MIDI does not
-work for this). On the Analog Rytm MKII: hold **FUNC** while powering on for
-the STARTUP menu, press **TRIG 4** for OS UPGRADE, and send the stock `.syx`
-over 5-pin DIN MIDI (not USB). The Analog Four MKII's is the same: FUNC at
-power-on, **TRIG 4**, the stock `.syx` over 5-pin DIN MIDI.
+restores the unit. If a custom OS will not start, use the startup menu:
+
+| Device | Startup menu | Then |
+|---|---|---|
+| Digitakt mk1, Digitakt II, Digitone mk1/Keys, Digitone II, Model:Cycles, Model:Samples, Analog Four MKII, Analog Rytm MKII | hold **FUNC** while powering on | **TRIG 4**, OS UPGRADE |
+| Octatrack MKI, MKII | hold **FUNC** while powering on | **TRIG 3**, MIDI UPGRADE |
+
+Then send the stock `.syx` over **5-pin DIN MIDI** into the unit's MIDI IN,
+with Transfer's "OS Upgrade via device startup menu" mode. The manuals say
+USB MIDI does not work from the startup menu, on every device. The Digitone
+II's recovery was checked on a unit with stock 1.12 (23 Oct 2026).
+
+While the OS still starts, the stock file goes over USB as any OS update:
+Transfer, with SETTINGS > SYSTEM > OS UPGRADE (Digitakt, Digitone), GLOBAL
+SETTINGS > SYSTEM (Analog Four, Analog Rytm) or SETTINGS > UPGRADE (the
+Models). On the Octatrack, the stock `.bin` goes at the card's root, then
+PROJECT > SYSTEM > OS UPGRADE.
 
 ## What a build guarantees
 

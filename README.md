@@ -62,7 +62,7 @@ card ([docs/BUILDING.md](docs/BUILDING.md)).
 **If a custom OS will not start,** send the stock OS file from the startup
 menu: hold **FUNC** while powering on, press **TRIG 4** for OS UPGRADE
 (**TRIG 3**, MIDI UPGRADE, on the Octatrack) and send the stock `.syx`.
-Most devices need 5-pin DIN MIDI for this, not USB:
+Every device needs 5-pin DIN MIDI for this, not USB:
 [Recovery](docs/BUILDING.md#recovery) has each device's steps.
 
 ## Mods
