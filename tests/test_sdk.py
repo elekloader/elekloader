@@ -123,6 +123,42 @@ def test_build_refuses_wrong_stock_bytes():
             raise AssertionError('built with the wrong stock bytes')
 
 
+def test_exports_list_and_hidden_globals():
+    """mod.json "exports" keeps only the names listed (and the loader flags the linker reads); a
+    hidden global is never exported. Either way the mod keeps every symbol for its own relocations."""
+    tc = devices.devices()[0].toolchain
+    if not shutil.which(os.environ.get('ELEKLOADER_CROSS', tc['prefix']) + 'gcc'):
+        raise Skip('no m68k cross compiler')
+    with tempfile.TemporaryDirectory() as tmp:
+        d = os.path.join(tmp, 'vis')
+        os.makedirs(d)
+        with open(os.path.join(d, 'vis.c'), 'w') as fh:
+            fh.write('typedef unsigned long size_t;\n'
+                     'void *memcpy(void *d, const void *s, size_t n)\n'
+                     '{ char *o = d; const char *i = s; while (n--) *o++ = *i++; return d; }\n'
+                     '__attribute__((visibility("hidden"))) int vis_inner(int x) { return x + 1; }\n'
+                     'int drive_std_map;\n'
+                     'int vis_draw(int x) { return vis_inner(x); }\n')
+
+        def made(**more):
+            with open(os.path.join(d, 'mod.json'), 'w') as fh:
+                json.dump(dict({'id': 'vis', 'version': '0.1', 'device': 'digitakt-mk1', 'os': '1.53',
+                                'sources': ['vis.c']}, **more), fh)
+            return build.build(d, stock(), os.path.join(tmp, 'out'))[1]
+        m = made()
+        assert m.exports == ['drive_std_map', 'memcpy', 'vis_draw'] and 'vis_inner' in m.symbols
+        m = made(exports=['vis_draw'])
+        assert m.exports == ['drive_std_map', 'vis_draw'] and 'memcpy' in m.symbols
+        assert not m.imports                 # memcpy and vis_inner resolve inside the mod
+        for bad in (['vis_inner'], ['nothing'], 'vis_draw'):
+            try:
+                made(exports=bad)
+            except build.BuildError as e:
+                assert 'exports' in str(e)
+            else:
+                raise AssertionError('built with "exports": %r' % (bad,))
+
+
 def test_build_site_by_length_and_hash():
     # "len" and "stock_sha256" in place of "stock": the same site, the stock bytes left out of
     # the manifest; a hash that isn't the stock bytes' is refused

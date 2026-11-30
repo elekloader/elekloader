@@ -35,6 +35,7 @@ mod.json:
      "sharc_raw": "raw.json",                         optional: the Digitakt II's raw SHARC payload
                                                      (docs/FORMAT.md), a file in the mod folder
      "subscribe_dsp": [{"event", "fn", "addend", "order"}],   jsr >fn in a DSP table
+     "exports": ["my_fn"],                            optional: export only these globals
      "weak": ["name"], "copied": [...],
      "resources": {"regions": [...], "names": [...]},
      "requires": ["core"], "conflicts": [...],
@@ -115,7 +116,7 @@ import shutil
 import subprocess
 import sys
 
-from .. import devices, elemod, formats, link
+from .. import desc, devices, elemod, formats, link
 from ..mkmod import stock_parts
 from . import elf
 
@@ -263,6 +264,28 @@ def for_release(mod, dev, rel):
                      % (mod.get('device'), mod.get('os'),
                         ' (ports: %s)' % ', '.join(sorted(ports)) if ports else '',
                         dev.key, rel.version))
+
+
+# names the linker reads off a mod's exports (desc.py's loader flags, the SDK machines' step):
+# kept when "exports" leaves them out
+KEPT = desc.AREA_SYMS + (desc.STAGE_TOP, desc.PAYLOAD_SKIP, desc.STD_MAP, desc.COLLECTIONS,
+                         desc.CLAIMS, desc.STOCK_SHADOW, desc.KNOBS)
+KEPT_PREFIX = 'sdk_alpha_registration_'
+
+
+def chosen_exports(mod, names):
+    """The global names a mod exports: every global it defines (hidden ones aside), or with
+    "exports" in mod.json only those, plus the KEPT names it defines."""
+    want = mod.get('exports')
+    if want is None:
+        return names
+    if not isinstance(want, list) or not all(isinstance(x, str) for x in want):
+        raise BuildError('mod.json: "exports" is a list of symbol names')
+    missing = sorted(set(want) - set(names))
+    if missing:
+        raise BuildError('mod.json: "exports" names %s, which the mod does not define as a global'
+                         % ', '.join(missing))
+    return [x for x in names if x in want or x in KEPT or x.startswith(KEPT_PREFIX)]
 
 
 def build(mdir, stock_path, out_dir=None, extra=None):
@@ -473,8 +496,9 @@ def build(mdir, stock_path, out_dir=None, extra=None):
         if y.bind == elf.STB_LOCAL and y.name in symbols:
             continue
         symbols[y.name] = where
-        if y.bind in (elf.STB_GLOBAL, elf.STB_WEAK):
+        if y.bind in (elf.STB_GLOBAL, elf.STB_WEAK) and y.vis not in (elf.STV_HIDDEN, elf.STV_INTERNAL):
             exports.append(y.name)
+    exports = chosen_exports(mod, exports)
     def target(y, add):
         v = 0 if y.type == elf.STT_SECTION else y.value
         if y.shndx == elf.SHN_UNDEF:
