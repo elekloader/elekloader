@@ -266,7 +266,14 @@ the one a mod that uses it names in `resources.core`.
   layer's start and stop masks each block (`ev_sample_intake`), and a
   per-slot sample mute a mod stores every block (0.23; ADAPTING.md, "The
   sample intake and the sample-layer mute (core-ar2 0.23, Analog Rytm
-  MKII)").
+  MKII)"). Its companions with Modwerk's Rytm base's names, so Modwerk's
+  Rytm mods link on it (ADAPTING.md, "Modwerk's Rytm names"):
+  - [sendbus-ar2](../mods/sendbus-ar2): the send bus and its effects
+    (`mw_fx`), A-H as lockable FX-track parameters;
+  - [voices-ar2](../mods/voices-ar2): digital voices (`mw_voices`,
+    `mw_voice_run`), `ev_sound_applied` and the machine list's sections
+    (`mw_machine_sections`);
+  - [amp-ar2](../mods/amp-ar2): the amp envelope's record (`ev_amp_record`).
 - **Analog Four MKII** ([mods/core-a4mk2](../mods/core-a4mk2), a proof of
   concept): core-ar2's events and mod storage at the A4's addresses
   (ADAPTING.md, "Mod storage (core-a4mk2 0.1)"), and parameter pages, whose

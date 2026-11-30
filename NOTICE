@@ -85,6 +85,30 @@ tests/test_dn2_filter_capture.py runs DigiKit's coupled emulator from a
 checkout the user supplies (ELEKLOADER_DIGIKIT); no DigiKit code is
 included here.
 
+Modwerk's Analog Rytm MKII base
+--------------------------------
+mods/sendbus-ar2, mods/voices-ar2 and mods/amp-ar2 and the headers in
+elekloader/sdk/include/analog-rytm-mk2/modwerk come from Modwerk's Analog
+Rytm MKII base (https://github.com/repeat98/modwerk, revision
+0c070e1eccd1dbd24666d460e7b35e278c69c579,
+sdk/machines/analog-rytm-mkii/elekloader/base and .../include/modwerk),
+under the GNU GPL version 2 or (at your option) any later version. Each
+file names its origin and authors in its header; mods/sendbus-ar2/sendbus.c
+also says what was changed.
+
+  mods/sendbus-ar2/sendbus.c     base/sendbus.c, by npp1993, repeat98 and
+                                 stigmagit; its locks, storage, work area
+                                 and page ids changed by irpina
+  mods/sendbus-ar2/sendbus.s     base/sendbus.s, by repeat98 and stigmagit
+  mods/sendbus-ar2/clock.c       base/clock.c, by repeat98 and stigmagit
+  mods/sendbus-ar2/fx-tables.h   base/fx-tables.h, by repeat98 and stigmagit
+  mods/voices-ar2/voice.c, .s    base/voice.c, voice.s, by npp1993 and repeat98
+  mods/voices-ar2/sections.c     base/sections.c, by npp1993 and repeat98
+  mods/amp-ar2/amp.s             base/amp.s, by npp1993 and repeat98
+  .../analog-rytm-mk2/modwerk/   include/modwerk/fx.h (npp1993, repeat98,
+                                 stigmagit), voice.h, dsp.h, amp.h (npp1993,
+                                 repeat98)
+
 DigiSplash
 ----------
 The Splash screen maker's mod (examples/splash/splash.s, elekloader/splash.py)
