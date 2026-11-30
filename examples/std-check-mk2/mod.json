@@ -5,7 +5,7 @@
  "title": "std1 check (Digitakt II and Digitone II)",
  "category": "Examples",
  "author": "irpina",
- "description": "A test for core-dt2 1.3's and core-dn2 0.6's standard events on the Digitakt II and the Digitone II: a std1 mod with one handler on each std event both cores map but ev_idle (and ev_voice_end on the Digitone II only), which counts its calls and keeps its last arguments in hc_counts and hc_args for the emulator probe. It adds a STD CHECK row to SETTINGS with core_setting_add, which disarms and arms it; armed (from the boot) it draws a test pattern over the screen's right half with core_fill, core_px, core_text and core_blit, and lights the first trig key's LED with core_led_set. It takes nothing. It names no device: the Digitakt II's OS 1.17 builds the top level, the Digitone II's 1.12 its port.",
+ "description": "A test for core-dt2 1.3's and core-dn2 0.6's standard events on the Digitakt II and the Digitone II: a std1 mod with one handler on each std event both cores map but ev_idle (ev_mode, ev_pattern, ev_param_turn, ev_param_set and ev_clip too; and ev_voice_end on the Digitone II only), which counts its calls and keeps its last arguments in hc_counts and hc_args for the emulator probe. It adds a STD CHECK row to SETTINGS with core_setting_add, which disarms and arms it; armed (from the boot) it draws a test pattern over the screen's right half with core_fill, core_px, core_text and core_blit, and lights the first trig key's LED with core_led_set. It takes nothing. It names no device: the Digitakt II's OS 1.17 builds the top level, the Digitone II's 1.12 its port.",
  "os": "1.17",
  "events": "std1",
  "sources": [
@@ -108,6 +108,31 @@
   {
    "event": "ev_voice_start",
    "fn": "sc_voice_start",
+   "order": 60
+  },
+  {
+   "event": "ev_mode",
+   "fn": "sc_mode",
+   "order": 60
+  },
+  {
+   "event": "ev_pattern",
+   "fn": "sc_pattern",
+   "order": 60
+  },
+  {
+   "event": "ev_param_turn",
+   "fn": "sc_param_turn",
+   "order": 60
+  },
+  {
+   "event": "ev_param_set",
+   "fn": "sc_param_set",
+   "order": 60
+  },
+  {
+   "event": "ev_clip",
+   "fn": "sc_clip",
    "order": 60
   }
  ],
@@ -224,6 +249,31 @@
     {
      "event": "ev_voice_end",
      "fn": "sc_voice_end",
+     "order": 60
+    },
+    {
+     "event": "ev_mode",
+     "fn": "sc_mode",
+     "order": 60
+    },
+    {
+     "event": "ev_pattern",
+     "fn": "sc_pattern",
+     "order": 60
+    },
+    {
+     "event": "ev_param_turn",
+     "fn": "sc_param_turn",
+     "order": 60
+    },
+    {
+     "event": "ev_param_set",
+     "fn": "sc_param_set",
+     "order": 60
+    },
+    {
+     "event": "ev_clip",
+     "fn": "sc_clip",
      "order": 60
     }
    ],

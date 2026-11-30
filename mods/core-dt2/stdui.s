@@ -83,4 +83,39 @@ core_setting_label:
 core_std_led:
         jmp     LED_FN
 
+| core_std_song(settings) -> the ProjectSettings' song mode word, 0..2: the
+| firmware's getter (SONG_GET 0x4004b340 / 0x40047386; its setter
+| 0x4004b2da / 0x40047320 clamps to 0..2 and stores it at +48 of the
+| settings' data). 0 one pattern, 1 song mode, 2 a chain (the pattern
+| select's several picks, 0x400f8f30 / its twin).
+        .globl  core_std_song
+core_std_song:
+        jmp     SONG_GET
+
+| Where std.c reads the firmware (each core's mod.json):
+|   EDIT_STATE   the editor state singleton's global (0x44f370c0 /
+|                0x446488c8; its getter 0x401998c0 / 0x4018b2a4 allocates
+|                0x2f8 bytes), +0x270..+0x272 GRID, LIVE and STEP REC as
+|                their setters 0x4005ac9c, 0x4005ad5a, 0x4005ad9c /
+|                0x40055d48, 0x40055e06, 0x40055e48 write them (the
+|                Digitone mk1's +0x168..+0x16a)
+|   PROJECT_PTR  the project singleton's global (0x44f370a0 / 0x446488d0;
+|                getter 0x40198b7e / 0x4018ac5a): its ProjectSettings at
+|                +48 (0x40041d18 / 0x4003e40e)
+|   FW_PATTERN   the sequencer's active pattern pointer, as the setter
+|                0x400d756e / 0x400d93b0 stores its first argument
+|                (0x4316501c / 0x42c5b9a0; the Digitone mk1's 0x4138e214)
+|   PATTERNS, PATTERN_SIZE  the 128 live patterns: k at PATTERNS +
+|                PATTERN_SIZE k (0x41776cb8 + 121740 k / 0x4121998c +
+|                122478 k, as 0x40034056 / 0x4002f4cc index them by the
+|                pattern number, 0..127)
+|   PARAM_TABLE, PARAM_COUNT  the parameter records (60 bytes, +4 the sound
+|                slot; the slot accessor 0x400da03c / 0x400dbe28 reads it)
+|   SLOT_LAST    the setter's last slot (70 / 100)
+        .balign 4
+        .globl  core_std_addr
+core_std_addr:
+        .long   EDIT_STATE, PROJECT_PTR, FW_PATTERN, PATTERNS, PATTERN_SIZE
+        .long   PARAM_TABLE, PARAM_COUNT, SLOT_LAST
+
         .balign 4

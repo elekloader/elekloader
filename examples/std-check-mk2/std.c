@@ -4,7 +4,8 @@
 /* std-check (Digitakt II and Digitone II): core-dt2 1.3's and core-dn2 0.6's standard events (std1),
  * one mod built with "events": "std1" against elekloader/sdk/include/std1.h and the IIs' headers
  * (-DMK2_DN2 picks the Digitone II's, from mod.json's port). One handler on each std event both cores
- * map but ev_idle (the init task's spin, kept stock here), and ev_voice_end on the Digitone II only:
+ * map but ev_idle (the init task's spin, kept stock here), and ev_voice_end on the Digitone II only
+ * (ev_mode 10, ev_pattern 17, ev_param_turn 21, ev_clip 27, ev_param_set 28):
  * each counts its calls in hc_counts[] and keeps its arguments in hc_args[][], for the emulator probe to
  * read through the link map. It takes nothing.
  *
@@ -113,6 +114,26 @@ static const struct core_setting sc_row = {"STD CHECK", sc_select};
     return 0;
 }
 /* 19 */ void sc_project(int how, unsigned dropped) { note(19, how, (int32_t)dropped, 0, 0); }
+/* 10 */ void sc_mode(int mode, int old, int new_) { note(10, mode, old, new_, 0); }
+/* 17 */ int sc_pattern(unsigned pre, unsigned pattern, unsigned how)
+{
+    note(17, (int32_t)pre, (int32_t)pattern, (int32_t)how, 0);
+    return 0;
+}
+/* 21 */ int sc_param_turn(void *view, int id, int delta, int knob)
+{
+    note(21, (int32_t)(uintptr_t)view, id, delta, knob);
+    return 0;
+}
+/* 27 */ int sc_clip(unsigned pre, const struct core_clip *c)
+{
+    note(27, (int32_t)pre, c->kind, c->op, c->track | (c->slot << 8));
+    return 0;
+}
+/* 28 */ void sc_param_set(unsigned track, unsigned id, int32_t value)
+{
+    note(28, (int32_t)track, (int32_t)id, value, 0);
+}
 /* 22 */ void sc_voice_start(unsigned voice, unsigned track) { note(22, (int32_t)voice, (int32_t)track, 0, 0); }
 #ifdef MK2_DN2
 /* 20 */ void sc_voice_end(unsigned voice) { note(20, (int32_t)voice, 0, 0, 0); }

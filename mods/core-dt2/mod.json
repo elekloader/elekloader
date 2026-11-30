@@ -46,7 +46,10 @@
   "PC_RECV": "0x429368e6", "PC_CHAN": "0x429368ba", "AUTO_CHAN": "0x42936872", "PC_EXIT": "0x4011f996",
   "MIDI_SEND": "0x40121adc", "VIEW_PUSH": "0x4011c08a", "VIEW_REPLACE": "0x4011ca80", "VIEW_POP": "0x4011c36c",
   "MUTE_SET": "0x4004df88", "PARAM_SET": "0x4003be06", "PARAM_SET_A3": "1", "NEW_COPY": "0x40136388",
-  "VOICE_PER_TRACK": "1", "ROUTER_EXIT": "0x40042ae4", "MIDI_LATE": "1", "STR_NEW": "0x401e7e7a", "LED_FN": "0x400308e0"
+  "VOICE_PER_TRACK": "1", "ROUTER_EXIT": "0x40042ae4", "MIDI_LATE": "1", "STR_NEW": "0x401e7e7a", "LED_FN": "0x400308e0",
+  "EDIT_STATE": "0x44f370c0", "PROJECT_PTR": "0x44f370a0", "SONG_GET": "0x4004b340", "FW_PATTERN": "0x4316501c", "PATTERNS": "0x41776cb8", "PATTERN_SIZE": "121740",
+  "PARAM_TABLE": "0x4020f59c", "PARAM_COUNT": "275", "SLOT_LAST": "70", "TURN_SITE": "0x4006ce38", "TURN_TAKE": "0x4006cd5e",
+  "PTN_COPY": "0x40047934", "PTN_PASTE": "0x4004a572", "PTN_CLEAR": "0x4004a324"
  },
  "sites": [
   {"addr": "0x40000538", "stock": "4eb9400019b0", "op": "jsr", "target": "boot"},
@@ -84,7 +87,11 @@
   {"addr": "0x4004df88", "stock": "4e56ffd048d73c7c", "op": "jmp", "target": "core_mute"},
   {"addr": "0x4003be06", "stock": "4e56ffd448d70cfc", "op": "jmp", "target": "core_param_set"},
   {"addr": "0x400f5270", "stock": "4eb940136388", "op": "jsr", "target": "core_project_new"},
-  {"addr": "0x4002e43e", "stock": "7001e5a8206eff68", "op": "jsr", "target": "core_voice_on"}
+  {"addr": "0x4002e43e", "stock": "7001e5a8206eff68", "op": "jsr", "target": "core_voice_on"},
+  {"addr": "0x4006ce38", "stock": "2f032f0a206800ec", "op": "jmp", "target": "core_param_turn"},
+  {"addr": "0x40047934", "stock": "4e56ffd848d71c1c", "op": "jmp", "target": "core_ptn_copy"},
+  {"addr": "0x4004a572", "stock": "4e56ffc041eeffe8", "op": "jmp", "target": "core_ptn_paste"},
+  {"addr": "0x4004a324", "stock": "4e56ffc841eefff0", "op": "jmp", "target": "core_ptn_clear"}
  ],
  "subscribe": [{"event": "ev_tick", "fn": "core_fastcopy", "order": 0},
   {"event": "ev_tick", "fn": "core_std_tick", "order": -1000000}, {"event": "ev_tick", "fn": "core_std_tick_end", "order": 999999},
@@ -93,17 +100,20 @@
   {"event": "ev_mute", "fn": "core_std_mute", "order": 0},
   {"event": "ev_project_new", "fn": "core_std_project_new", "order": 0}, {"event": "ev_project_loaded", "fn": "core_std_project_loaded", "order": 0},
   {"event": "ev_midi_in", "fn": "core_std_midi_in", "order": 0}, {"event": "ev_sysex", "fn": "core_std_sysex_in", "order": 0},
-  {"event": "ev_midi_out", "fn": "core_std_midi_out", "order": 0}, {"event": "ev_view", "fn": "core_std_view", "order": 0}],
+  {"event": "ev_midi_out", "fn": "core_std_midi_out", "order": 0}, {"event": "ev_view", "fn": "core_std_view", "order": 0},
+  {"event": "ev_param_set", "fn": "core_std_param_set", "order": 0},
+  {"event": "ev_pattern_clip", "fn": "core_std_pattern_clip", "order": 0}],
  "collections": {"ev_tick": 4, "ev_draw": 4, "ev_key": 4, "ev_enc": 4, "ev_settings": 4, "ev_personalize": 4, "core_fast": 16, "ev_frame_params": 4, "ev_key_leds": 4, "core_projdata": 4, "core_kitdata": 4,
   "ev_card_ready": 4, "ev_fs_ready": 4, "ev_project_slot_write": 4, "ev_project_saved": 4, "ev_project_loaded": 4, "ev_crash": 4, "ev_sysex": 4,
   "ev_boot_ui": 4, "ev_idle": 4, "ev_usb": 4, "ev_seq_tick": 4, "ev_midi_in": 4, "ev_midi_pc": 4, "ev_midi_cc": 4, "ev_midi_out": 4,
-  "ev_view": 4, "ev_mute": 4, "ev_param_set": 4, "ev_project_new": 4, "ev_voice_on": 4,
+  "ev_view": 4, "ev_mute": 4, "ev_param_set": 4, "ev_param_turn": 4, "ev_pattern_clip": 4, "ev_project_new": 4, "ev_voice_on": 4,
   "std_key": 4, "std_enc": 4, "std_usb": 4, "std_view": 4, "std_midi_in": 4, "std_sysex_in": 4,
-  "std_midi_out": 4, "std_mute": 4, "std_project": 4},
+  "std_midi_out": 4, "std_mute": 4, "std_project": 4, "std_param_set": 4, "std_mode": 4, "std_pattern": 4, "std_clip": 4},
  "std": {"ev_boot_done": "ev_boot_ui", "ev_idle": "ev_idle", "ev_tick": "ev_tick", "ev_crash": "ev_crash",
   "ev_usb": "std_usb", "ev_key": "std_key", "ev_enc": "std_enc", "ev_draw": "ev_draw", "ev_key_leds": "ev_key_leds",
-  "ev_settings": "ev_settings", "ev_view": "std_view",
+  "ev_settings": "ev_settings", "ev_view": "std_view", "ev_mode": "std_mode", "ev_param_turn": "ev_param_turn",
+  "ev_param_set": "std_param_set",
   "ev_midi_in": "std_midi_in", "ev_sysex_in": "std_sysex_in", "ev_midi_cc": "ev_midi_cc", "ev_midi_pc": "ev_midi_pc",
-  "ev_midi_out": "std_midi_out", "ev_seq_tick": "ev_seq_tick", "ev_mute": "std_mute", "ev_project": "std_project",
+  "ev_midi_out": "std_midi_out", "ev_seq_tick": "ev_seq_tick", "ev_pattern": "std_pattern", "ev_mute": "std_mute", "ev_project": "std_project", "ev_clip": "std_clip",
   "ev_voice_start": "ev_voice_on"}
 }

@@ -17,24 +17,28 @@ STD1_H = os.path.join(ROOT, 'elekloader', 'sdk', 'include', 'std1.h')
 
 # What 1.3 / 0.6 added: taken out to build 1.2 / 0.5.
 NEW_DEFSYM = {'UI_SPAWN', 'USB_CONFIGURED', 'SEQ_TICK', 'SEQ_FRAME', 'PC_RECV', 'PC_CHAN', 'AUTO_CHAN', 'PC_EXIT',
-              'MIDI_SEND', 'VIEW_PUSH', 'VIEW_REPLACE', 'VIEW_POP', 'MUTE_SET', 'PARAM_SET', 'PARAM_SET_A3', 'NEW_COPY',
+              'MIDI_SEND', 'EDIT_STATE', 'PROJECT_PTR', 'SONG_GET', 'FW_PATTERN', 'PATTERNS',
+              'PATTERN_SIZE', 'PARAM_TABLE', 'PARAM_COUNT', 'SLOT_LAST', 'TURN_SITE', 'TURN_TAKE', 'PTN_COPY', 'PTN_PASTE', 'PTN_CLEAR', 'VIEW_PUSH', 'VIEW_REPLACE', 'VIEW_POP', 'MUTE_SET', 'PARAM_SET', 'PARAM_SET_A3', 'NEW_COPY',
               'VOICE_PER_TRACK', 'VOICE_FREE', 'MIDI_LATE', 'LEDS_LATE', 'STR_NEW', 'LED_FN'}
 NEW_TARGETS = {'core_boot_ui', 'core_usb_on', 'core_usb_off', 'core_seq_tick', 'core_midi_in_a', 'core_midi_in_b',
                'core_midi_pc', 'core_midi_out', 'core_view_push', 'core_view_replace', 'core_view_pop', 'core_mute',
-               'core_param_set', 'core_project_new', 'core_voice_on'}
+               'core_param_set', 'core_project_new', 'core_voice_on', 'core_param_turn',
+               'core_ptn_copy', 'core_ptn_paste', 'core_ptn_clear'}
 NEW_EVENTS = {'ev_boot_ui', 'ev_idle', 'ev_usb', 'ev_seq_tick', 'ev_midi_in', 'ev_midi_pc', 'ev_midi_out', 'ev_view',
-              'ev_mute', 'ev_param_set', 'ev_project_new', 'ev_voice_on'}
+              'ev_mute', 'ev_param_set', 'ev_project_new', 'ev_voice_on', 'ev_param_turn',
+              'ev_pattern_clip'}
 # each core's own additions: the Digitakt II's CC router (core-dn2 has ev_midi_cc from 0.4), the
 # Digitone II's key-LED frame (core-dt2 has ev_key_leds from 1.1) and voice frees
-OWN = {'core-dt2': ({'core_midi_cc'}, {'ev_midi_cc'}, 16),
-       'core-dn2': ({'core_key_leds', 'core_voice_free'}, {'ev_key_leds', 'ev_voice_free'}, 17)}
+OWN = {'core-dt2': ({'core_midi_cc'}, {'ev_midi_cc'}, 20),
+       'core-dn2': ({'core_key_leds', 'core_voice_free'}, {'ev_key_leds', 'ev_voice_free'}, 21)}
 # the std map: native tables (the same prototype or its first part) and thunks (std.c)
 NATIVE = {'ev_boot_done': 'ev_boot_ui', 'ev_idle': 'ev_idle', 'ev_tick': 'ev_tick', 'ev_crash': 'ev_crash',
           'ev_draw': 'ev_draw', 'ev_key_leds': 'ev_key_leds', 'ev_settings': 'ev_settings', 'ev_midi_cc': 'ev_midi_cc',
-          'ev_midi_pc': 'ev_midi_pc', 'ev_seq_tick': 'ev_seq_tick', 'ev_voice_start': 'ev_voice_on'}
-THUNKS = {'ev_key', 'ev_enc', 'ev_usb', 'ev_view', 'ev_mute', 'ev_project', 'ev_midi_in', 'ev_sysex_in', 'ev_midi_out'}
-NOT_MAPPED = {'ev_boot', 'ev_mode', 'ev_param_turn', 'ev_param_set', 'ev_seq_midi', 'ev_pattern', 'ev_clip',
-              'ev_render_in'}
+          'ev_midi_pc': 'ev_midi_pc', 'ev_seq_tick': 'ev_seq_tick', 'ev_voice_start': 'ev_voice_on',
+          'ev_param_turn': 'ev_param_turn'}
+THUNKS = {'ev_key', 'ev_enc', 'ev_usb', 'ev_view', 'ev_mute', 'ev_project', 'ev_midi_in', 'ev_sysex_in', 'ev_midi_out',
+          'ev_mode', 'ev_pattern', 'ev_param_set', 'ev_clip'}
+NOT_MAPPED = {'ev_boot', 'ev_seq_midi', 'ev_render_in'}
 
 
 def old_dir(core, version):
@@ -123,6 +127,7 @@ def check_std_map(core):
             assert re.search(r'^extern const \w+ %s\[\];' % t, csrc, re.M), e
     subs = {(x['event'], x['fn']) for x in doc['subscribe']}
     assert ('ev_key', 'core_std_key') in subs and ('ev_sysex', 'core_std_sysex_in') in subs
+    assert ('ev_param_set', 'core_std_param_set') in subs
     assert ('ev_tick', 'core_std_tick') in subs and ('ev_tick', 'core_std_tick_end') in subs
     assert [os.path.basename(x) for x in doc['sources'][-3:]] == ['events.s' if core == CORE_DN2 else 'midi.s',
                                                                    'std.c', 'stdui.s']

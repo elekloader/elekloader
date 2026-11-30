@@ -328,7 +328,11 @@ CORE_SITES = ((0x40000538, '4eb9400019b0'), (0x4002e464, '4eb94011d5d4'),
               (0x400f6c4c, '4eb940134770'),
               (0x4002c87a, '4ebafb4a2f02'),
               (0x40026a3c, '27830c00202eff98'),
-              (0x4002b06e, '4feffff0720f'))
+              (0x4002b06e, '4feffff0720f'),
+              (0x40067794, '2f032f0a206800ec'),
+              (0x40043b92, '4e56ffd848d71c1c'),
+              (0x400466ee, '4e56ffc041eeffe8'),
+              (0x400464a0, '4e56ffc841eefff0'))
 
 
 def at(img, addr, n):
@@ -418,7 +422,11 @@ CORE_HOOKS = {0x40000538: ('4eb9', 'boot'), 0x4002e464: ('4eb9', 'core_tick'),
               0x400f6c4c: ('4eb9', 'core_project_new'),
               0x4002c87a: ('4eb9', 'core_key_leds'),
               0x40026a3c: ('4eb9', 'core_voice_on'),
-              0x4002b06e: ('4ef9', 'core_voice_free')}
+              0x4002b06e: ('4ef9', 'core_voice_free'),
+              0x40067794: ('4ef9', 'core_param_turn'),
+              0x40043b92: ('4ef9', 'core_ptn_copy'),
+              0x400466ee: ('4ef9', 'core_ptn_paste'),
+              0x400464a0: ('4ef9', 'core_ptn_clear')}
 
 
 def assert_hooked(new, man):

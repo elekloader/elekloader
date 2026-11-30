@@ -428,4 +428,78 @@ core_voice_free:
         jmp     VOICE_FREE + 6
         .endif
 
+| ---- ev_param_turn (1.3 / 0.6, later) ------------------------------------------
+| ev_param_turn: f(void *view, int id, int delta, int knob), may take: core-dn1
+| 4.2's event. A parameter page's knob turn that the stock would put into the
+| track's sound: no trig is held (the held steps' lock edit, view +0x9c, is
+| not reported) and the page took none of its earlier branches. The pages'
+| knob handler (TURN_FN 0x4006cb14 / 0x40067470, one for every parameter
+| page) has asked whether steps are held (0x4005b336 / 0x400563e2, `bne` to
+| the lock edit) and is about to ask the view whether the parameter may be
+| edited (+0xec, the "Func+Press to enable" pop-up when not): the site,
+| TURN_SITE 0x4006ce38 / 0x40067794, `move.l d3,-(sp); move.l a2,-(sp);
+| movea.l 236(a0),a0` (a0 the view's vtable), the Digitone mk1's 0x400455ca.
+| There a2 is the view, d2 the parameter (the firmware's id), d3 the knob
+| (0-7 for A-H; 8 for the other encoder, not reported) and d4 the step the
+| stock would add, 8.8, acceleration in. A handler that takes it: the
+| handler's tail (TURN_TAKE 0x4006cd5e / 0x400676ba, where the stock's edit
+| joins, its edit flag at -37(fp) still clear), so the sound is not edited,
+| no CC or NRPN goes out and no pop-up shows. The UI task.
+        .globl  core_param_turn
+core_param_turn:
+        tst.l   ev_param_turn
+        beq.s   8f
+        moveq   #7, %d0
+        cmp.l   %d3, %d0
+        bcs.s   8f                      | the other encoder (d0 is free here: the
+        lea     -20(%sp), %sp           | stock's next use loads it)
+        movem.l %d0-%d1/%a0-%a2, (%sp)
+        lea     ev_param_turn, %a2
+1:      move.l  (%a2)+, %d0
+        beq.s   2f
+        movea.l %d0, %a0
+        move.l  %d3, -(%sp)             | knob
+        move.l  %d4, -(%sp)             | delta
+        move.l  %d2, -(%sp)             | id
+        move.l  28(%sp), -(%sp)         | view (the saved a2)
+        jsr     (%a0)
+        lea     16(%sp), %sp
+        tst.l   %d0
+        beq.s   1b
+        movem.l (%sp), %d0-%d1/%a0-%a2  | taken
+        lea     20(%sp), %sp
+        jmp     TURN_TAKE
+2:      movem.l (%sp), %d0-%d1/%a0-%a2
+        lea     20(%sp), %sp
+8:      move.l  %d3, -(%sp)             | the three instructions this replaced
+        move.l  %a2, -(%sp)
+        movea.l 236(%a0), %a0
+        jmp     TURN_SITE + 8
+
+| ---- ev_pattern_clip (1.3 / 0.6, later) -----------------------------------------
+| ev_pattern_clip: f(int op), op 0 copy, 1 paste, 2 clear. A pattern's copy,
+| paste or clear is about to run: the workers' entries (PTN_COPY 0x40047934 /
+| 0x40043b92, PTN_PASTE 0x4004a572 / 0x400466ee, PTN_CLEAR 0x4004a324 /
+| 0x400464a0), whose callers are the pattern view's FUNC + RECORD / PLAY /
+| STOP commands, the pattern select's (its several picks, once for all) and
+| the PTN menu's CLEAR rows (whole, kit, sequence); a paste or clear after
+| its undo check (a second press, UNDO, restores and is not reported).
+| Before it runs; it cannot stop it. The UI task.
+        .globl  core_ptn_copy, core_ptn_paste, core_ptn_clear
+core_ptn_copy:
+        CALLV   ev_pattern_clip, #0
+        link.w  %fp, #-40               | PTN_COPY's first two instructions
+        movem.l %d2-%d4/%a2-%a4, (%sp)
+        jmp     PTN_COPY + 8
+core_ptn_paste:
+        CALLV   ev_pattern_clip, #1
+        link.w  %fp, #-64               | PTN_PASTE's
+        lea     -24(%fp), %a0
+        jmp     PTN_PASTE + 8
+core_ptn_clear:
+        CALLV   ev_pattern_clip, #2
+        link.w  %fp, #-56               | PTN_CLEAR's
+        lea     -16(%fp), %a0
+        jmp     PTN_CLEAR + 8
+
         .balign 4

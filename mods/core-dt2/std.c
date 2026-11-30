@@ -7,7 +7,7 @@
  * cores build it, core-dn2 with -DCORE_DN2. The Digitone mk1 core 5.6's std.c: the IIs' framework is
  * that one's (the same KeyEvent, Bitmap, MenuItem and LED setter). mod.json's "std" map sends
  * ev_boot_done (ev_boot_ui), ev_idle, ev_tick, ev_crash, ev_draw, ev_key_leds, ev_settings,
- * ev_midi_cc, ev_midi_pc, ev_seq_tick and ev_voice_start (ev_voice_on), and on the Digitone II
+ * ev_midi_cc, ev_midi_pc, ev_seq_tick, ev_param_turn and ev_voice_start (ev_voice_on), and on the Digitone II
  * ev_voice_end (ev_voice_free), to core's native tables (the same prototype, or its first part); the
  * ones below are thunks, a handler of core's on a native event that calls a std table with the
  * arguments converted:
@@ -22,6 +22,11 @@
  *   ev_mute        std_mute        ev_mute: the global mute; a take is not honoured
  *   ev_view        std_view        ev_view: a push, and a page key's replace as a pop and a push
  *   ev_project     std_project     ev_project_new, ev_project_loaded and ev_boot_ui
+ *   ev_param_set   std_param_set   ev_param_set: the setter's commits (an id with a slot, track 0-15)
+ *   ev_clip        std_clip        ev_pattern_clip: a pattern's copy, paste or clear, pre 1 (not taken)
+ *   ev_mode        std_mode        the editor state's GRID, LIVE and STEP REC bytes and the song mode,
+ *                                  compared at each tick
+ *   ev_pattern     std_pattern     the active pattern (its pointer's index), compared at each tick: pre 0
  *
  * and core_redraw, core_post, core_timer (run from core's first ev_tick handler, in the UI task),
  * core_setting_add (ev_settings' rows; stdui.s), core_px, core_fill, core_text, core_blit (ev_draw's
@@ -57,6 +62,10 @@ typedef int (*fn_midi)(const uint8_t *msg, unsigned len, unsigned port);
 typedef int (*fn_mute)(unsigned track, unsigned muted, unsigned scope);
 typedef int (*fn_view)(int op, void *container, void *a, void *b);
 typedef void (*fn_project)(int how, unsigned dropped);
+typedef void (*fn_set)(unsigned track, unsigned id, int32_t value);
+typedef void (*fn_mode)(int mode, int old, int new_);
+typedef int (*fn_pattern)(unsigned pre, unsigned pattern, unsigned how);
+typedef int (*fn_clip)(unsigned pre, const struct core_clip *c);
 
 extern const fn_key std_key[];
 extern const fn_enc std_enc[];
@@ -67,6 +76,10 @@ extern const fn_midi std_midi_out[];
 extern const fn_mute std_mute[];
 extern const fn_view std_view[];
 extern const fn_project std_project[];
+extern const fn_set std_param_set[];
+extern const fn_mode std_mode[];
+extern const fn_pattern std_pattern[];
+extern const fn_clip std_clip[];
 
 /* fw.s's exports */
 extern void fw_fillrect(void *bmp, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t colour);
@@ -77,6 +90,17 @@ extern const char fw_font5[];
 extern void core_std_led(void *mgr, int32_t led, int32_t state, int32_t colour);
 extern void core_std_addrow(void *menu, const void *const *cbs, const void *payload);
 extern void core_setting_label(void);
+extern int32_t core_std_song(void *settings);
+/* stdui.s's table of the firmware's places (its comment gives each one's address) */
+extern const uint32_t core_std_addr[];
+#define A_EDIT_STATE (core_std_addr[0])
+#define A_PROJECT (core_std_addr[1])
+#define A_PATTERN (core_std_addr[2])
+#define A_PATTERNS (core_std_addr[3])
+#define A_PATTERN_SIZE (core_std_addr[4])
+#define A_PARAMS (core_std_addr[5])
+#define A_PARAM_COUNT (core_std_addr[6])
+#define A_SLOT_LAST (core_std_addr[7])
 
 STD_FN static unsigned short irq_mask(void)
 {
@@ -291,6 +315,138 @@ STD_FN static void usb_report(void)
         (*f)(now);
 }
 
+/* ============================== ev_param_set ============================== */
+
+/* The setter (page, id, value, track, rec, notify), at its entry (ev_param_set, native). It writes value
+ * into the sound's slot of id whatever its last two bytes say (0x4003bf72 / 0x40037be8): rec also records
+ * it into the pattern when LIVE REC is on and the sequencer plays (0x40042af0 / 0x4003f1ae, which ask the
+ * editor state), notify sends the change to the sound's listeners (SoundParamChangedInfo) in place of
+ * straight to the track's voice (0x4002d7a4 / 0x4002585a). So every call the stock goes through with is a
+ * commit to the track's sound: those are reported, with the page's id and value (8.8). A call the stock
+ * drops (an id with no slot, or past the last) or for a track past TRACK_COUNT (16, the FX's) is not. */
+#ifdef CORE_DN2
+#define REMAPPED(id) 0
+#else
+/* the Digitakt II's paired ids, which the setter folds into 205 (0x4003be42..0x4003bf54) */
+static const int16_t paired[12] STD_CONST = {200, 201, 210, 211, 219, 220, 228, 229, 237, 238, 246, 247};
+
+STD_FN static int remapped(int32_t id)
+{
+    int i;
+    for (i = 0; i < 12; i++)
+        if (paired[i] == id)
+            return 1;
+    return 0;
+}
+#define REMAPPED(id) remapped(id)
+#endif
+
+STD_FN static int slot_of(int32_t id)
+{
+    uint32_t i = (uint32_t)id;
+    if (i >= A_PARAM_COUNT)
+        i = 0;
+    return *(const int32_t *)(A_PARAMS + i * 60u + 4u);
+}
+
+STD_FN void core_std_param_set(void *page, int32_t id, int32_t value, int32_t track, int32_t rec, int32_t notify)
+{
+    const fn_set *f;
+    int slot;
+    (void)rec;
+    (void)notify;
+    if (!std_param_set[0] || !page || id < 0 || (uint32_t)track >= TRACK_COUNT)
+        return;
+    slot = slot_of(REMAPPED(id) ? 205 : id);
+    if (slot < 0 || (uint32_t)slot > A_SLOT_LAST)
+        return;
+    for (f = std_param_set; *f; f++)
+        (*f)((unsigned)track, (unsigned)id, (int32_t)(int16_t)value);
+}
+
+/* ================================= ev_mode ================================= */
+
+/* The editor state's GRID, LIVE and STEP REC bytes (+0x270..+0x272) and the ProjectSettings' song mode
+ * (MODE_SONG: 1 when the word is 1, song mode; 0 for one pattern or a chain), compared at each tick. */
+STD_DATA static uint8_t mode_last[MODE_COUNT];
+STD_DATA static uint8_t mode_seen;
+
+STD_FN static int mode_now(int m)
+{
+    const uint8_t *st;
+    uint8_t *proj;
+    if (m == MODE_SONG) {
+        proj = *(uint8_t *const *)A_PROJECT;
+        return proj ? core_std_song(proj + 48) == 1 : -1;
+    }
+    st = *(const uint8_t *const *)A_EDIT_STATE;
+    return st ? st[0x270 + (m - MODE_GRID_REC)] : -1;
+}
+
+STD_FN static void mode_poll(void)
+{
+    int m, now;
+    for (m = MODE_GRID_REC; m < MODE_COUNT; m++) {
+        now = mode_now(m);
+        if (now < 0)
+            return;
+        if (mode_seen && (uint8_t)now != mode_last[m]) {
+            const fn_mode *f;
+            for (f = std_mode; *f; f++)
+                (*f)(m, mode_last[m], now);
+        }
+        mode_last[m] = (uint8_t)now;
+    }
+    mode_seen = 1;
+}
+
+/* =============================== ev_pattern ================================ */
+
+/* the active pattern pointer is one of the 128 patterns: its index is the pattern (A01 is 0) */
+STD_DATA static unsigned pattern_last = 0x100u;
+
+STD_FN static unsigned pattern_now(void)
+{
+    uint32_t p = *(const volatile uint32_t *)A_PATTERN, off;
+    if (p < A_PATTERNS)
+        return PATTERN_NONE;
+    off = p - A_PATTERNS;
+    if (off % A_PATTERN_SIZE || off / A_PATTERN_SIZE >= 128)
+        return PATTERN_NONE;
+    return off / A_PATTERN_SIZE;
+}
+
+STD_FN static void pattern_poll(void)
+{
+    unsigned now = pattern_now();
+    const fn_pattern *f;
+    if (now == PATTERN_NONE)
+        return;
+    if (pattern_last <= 0xffu && now != pattern_last)
+        for (f = std_pattern; *f; f++)
+            if ((*f)(0, now, PATTERN_CHANGED))
+                break;
+    pattern_last = now;
+}
+
+/* ================================= ev_clip ================================= */
+
+/* ev_pattern_clip (native): a pattern's copy (0), paste (1) or clear (2), before it runs; reported as pre 1.
+ * The stock goes on whatever a handler returns (ui.h). */
+STD_FN void core_std_pattern_clip(int32_t op)
+{
+    struct core_clip c;
+    const fn_clip *f;
+    if (!std_clip[0] || (uint32_t)op > CLIP_CLEAR)
+        return;
+    c.kind = CLIP_PATTERN;
+    c.op = (uint8_t)op;
+    c.track = CLIP_NONE;
+    c.slot = CLIP_NONE;
+    for (f = std_clip; *f; f++)
+        (*f)(1, &c);
+}
+
 /* ============================ core_redraw ================================= */
 
 #define CTRL_DIRTY 0x20                 /* the view controller's "compose again" byte (core.s's ev_tick) */
@@ -364,7 +520,8 @@ out:
     return r;
 }
 
-/* ev_tick (native), before every mod: ev_usb's report, the posted calls, the timers due */
+/* ev_tick (native), before every mod: ev_usb's report, the modes, the pattern, the posted calls, the timers
+ * due */
 STD_FN void core_std_tick(void *ctrl)
 {
     unsigned t, end = post_head;        /* calls posted meanwhile wait for the next tick */
@@ -372,6 +529,10 @@ STD_FN void core_std_tick(void *ctrl)
     (void)ctrl;
     if (usb_pending && std_usb[0])
         usb_report();
+    if (std_mode[0])
+        mode_poll();
+    if (std_pattern[0])
+        pattern_poll();
     while ((t = post_tail) != end) {
         void (*fn)(void *) = posts[t & (POSTS - 1)].fn;
         void *arg = posts[t & (POSTS - 1)].arg;

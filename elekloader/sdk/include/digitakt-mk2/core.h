@@ -151,9 +151,17 @@ typedef int32_t (*ev_midi_out_fn)(int32_t len, const uint8_t *buf, int32_t port)
  * (a = &old, b = &new), 2 pop (a the matcher) */
 typedef void (*ev_view_fn)(int32_t op, void *container, void *a, void *b);
 typedef void (*ev_mute_fn)(void *self, int32_t track, int32_t muted);   /* track 0-15, before the change */
-/* the parameter setter, before it writes: value 8.8, track 0-15; a5 and a6 are bytes whose meaning on the
- * II is not settled (the Digitone mk1's: send it as MIDI, into the held steps' locks) */
-typedef void (*ev_param_set_fn)(void *page, int32_t id, int32_t value, int32_t track, int32_t a5, int32_t a6);
+/* the parameter setter, before it writes the value into the sound (it always does, for an id with a slot):
+ * value 8.8, track 0-15 (16 the FX's); the last two are bytes: rec, also recorded into the pattern when LIVE
+ * REC is on and the sequencer plays; notify, the change sent to the sound's listeners (else straight to the
+ * track's voice). The UI task. */
+typedef void (*ev_param_set_fn)(void *page, int32_t id, int32_t value, int32_t track, int32_t rec, int32_t notify);
+/* a parameter page's knob turn the stock would put into the sound (no trig held), before the stock edits:
+ * id the firmware's, delta the step it would add (8.8), knob 0-7 for A-H; nonzero takes it (no edit, no CC
+ * out, no pop-up). The UI task; core-dn1 4.2's prototype, std1's. */
+typedef int32_t (*ev_param_turn_fn)(void *view, int32_t id, int32_t delta, int32_t knob);
+/* before a pattern's copy (op 0), paste (1) or clear (2) runs; it cannot stop it. The UI task. */
+typedef void (*ev_pattern_clip_fn)(int32_t op);
 typedef void (*ev_project_new_fn)(void *project);    /* the working project was made a new one */
 /* the block interrupt starts a voice for a trig, in the frame it sends the DSP next: interrupt level */
 typedef void (*ev_voice_on_fn)(int32_t voice, int32_t track);

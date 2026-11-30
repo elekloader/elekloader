@@ -1829,7 +1829,9 @@ prototypes, and each core's README its sites.
 | `ev_midi_out(len, buf, port)`, may take | each send through the port switch: 1 MIDI CONFIG's choice, 2 USB, 3 DIN, 4 both | the sender's |
 | `ev_view(op, container, a, b)` | before the view stack changes: 0 push, 1 replace, 2 pop | UI task |
 | `ev_mute(this, track, muted)` | before a track's global mute changes | UI or MIDI task |
-| `ev_param_set(page, id, value, track, a5, a6)` | the parameter setter, before it writes (value 8.8) | UI task |
+| `ev_param_set(page, id, value, track, rec, notify)` | the parameter setter, before it writes the sound (value 8.8; rec: also recorded into the pattern under LIVE REC; notify: sent to the sound's listeners, else straight to the voice) | UI task |
+| `ev_param_turn(view, id, delta, knob)`, may take | a parameter page's knob turn the stock would put into the sound, no trig held (delta 8.8, knob 0-7) | UI task |
+| `ev_pattern_clip(op)` | before a pattern's copy (0), paste (1) or clear (2) | UI task |
 | `ev_project_new(project)` | the working project was made a new one | a worker or the UI task |
 | `ev_voice_on(voice, track)` | the block interrupt starts a voice for a trig (Digitakt II: voice = track) | interrupt |
 | `ev_voice_free(voice)` | a voice is released (Digitone II) | interrupt |
@@ -1837,20 +1839,21 @@ prototypes, and each core's README its sites.
 
 The audio is the DSP's on both IIs: `ev_voice_on` and `ev_voice_free` are
 the ColdFire's side (the frame it sends the DSP next), and there is no
-render event. `ev_param_set`'s last two arguments are bytes whose meaning
-on the II is not settled.
+render event.
 
 std1 (`"events": "std1"`): the map sends `ev_boot_done` (`ev_boot_ui`),
 `ev_idle`, `ev_tick`, `ev_crash`, `ev_draw`, `ev_key_leds`, `ev_settings`,
-`ev_midi_cc`, `ev_midi_pc`, `ev_seq_tick` and `ev_voice_start`
-(`ev_voice_on`), and on the Digitone II `ev_voice_end` (`ev_voice_free`), to
+`ev_midi_cc`, `ev_midi_pc`, `ev_seq_tick`, `ev_param_turn` and
+`ev_voice_start` (`ev_voice_on`), and on the Digitone II `ev_voice_end` (`ev_voice_free`), to
 the native tables, and `ev_key`, `ev_enc`, `ev_usb`, `ev_view`, `ev_mute`,
-`ev_project`, `ev_midi_in`, `ev_sysex_in` and `ev_midi_out` to `std_`
-tables that `mods/core-dt2/std.c`'s thunks walk from core's own handlers:
-20 of std1's 29 events on the Digitakt II, 21 on the Digitone II. Not
-mapped: `ev_boot`, `ev_mode`, `ev_param_turn`, `ev_param_set`,
-`ev_seq_midi`, `ev_pattern`, `ev_clip`, `ev_render_in`, and `ev_voice_end`
-on the Digitakt II; core-dt2's README says why for each. The helpers
+`ev_project`, `ev_midi_in`, `ev_sysex_in`, `ev_midi_out`, `ev_param_set`
+(the setter's commits), `ev_clip` (a pattern's copy, paste or clear, pre
+1, not taken), and `ev_mode` and `ev_pattern` (compared at each tick: the
+record modes and song mode, the active pattern, pre 0) to `std_` tables
+that `mods/core-dt2/std.c`'s thunks walk: 25 of std1's 29 events on the
+Digitakt II, 26 on the Digitone II (all 21 shared but `ev_render_in`). Not
+mapped: `ev_boot`, `ev_seq_midi`, `ev_render_in`, and `ev_voice_end` on
+the Digitakt II; core-dt2's README says why for each. The helpers
 `core_redraw`, `core_post`, `core_timer`, `core_setting_add` (a row after
 SYSTEM), `core_px`, `core_fill`, `core_text` (the small font, `fw_font5`)
 and `core_blit` are std1.h's; `core_led_set` is each II's `leds.h`. The

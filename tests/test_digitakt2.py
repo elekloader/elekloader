@@ -262,12 +262,16 @@ CORE_SITES = ((0x40000538, '4eb9400019b0'), (0x40032ad4, '4eb94011bc60'),
               (0x4004df88, '4e56ffd048d73c7c'),
               (0x4003be06, '4e56ffd448d70cfc'),
               (0x400f5270, '4eb940136388'),
-              (0x4002e43e, '7001e5a8206eff68'))
+              (0x4002e43e, '7001e5a8206eff68'),
+              (0x4006ce38, '2f032f0a206800ec'),
+              (0x40047934, '4e56ffd848d71c1c'),
+              (0x4004a572, '4e56ffc041eeffe8'),
+              (0x4004a324, '4e56ffc841eefff0'))
 
 
 def test_core_builds_links_and_verifies():
     """mods/core-dt2 built with the SDK, then a build with it alone: its
-    thirty-six sites, and nothing else in the image changed."""
+    forty sites, and nothing else in the image changed."""
     with tempfile.TemporaryDirectory() as tmp:
         core = built(os.path.join('mods', 'core-dt2'), tmp)
         outputs, man = patch.build(SYX, [core], version='DT03', log=lambda *a: None)

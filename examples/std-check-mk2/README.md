@@ -2,7 +2,7 @@
 
 A test for [core-dt2](../../mods/core-dt2) 1.3's and [core-dn2](../../mods/core-dn2)
 0.6's standard events: a std1 mod (`"events": "std1"`, docs/ADAPTING.md,
-"Standard events (std1)") with one handler on each of the 19 events both
+"Standard events (std1)") with one handler on each of the 24 events both
 cores map but `ev_idle` (the init task's idle spin is left stock), and
 `ev_voice_end` on the Digitone II only. Each handler counts its calls in
 `hc_counts[]` and keeps its last arguments in `hc_args[][]`, at the index in

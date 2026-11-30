@@ -206,7 +206,8 @@ the one a mod that uses it names in `resources.core`.
     OS's tasks (1.2; the core's README);
   - the firmware's moments as events (the end of the boot, idle, USB, the
     sequencer's tick, MIDI in and out, program changes and CCs, the view
-    stack, mutes, parameter sets, new projects, voice starts) and the
+    stack, mutes, parameter sets and knob turns, pattern copy, paste and
+    clear, new projects, voice starts) and the
     standard events (std1) through a `std` map (1.3; ADAPTING.md, "Events
     and std1 (core-dt2 1.3 and core-dn2 0.6, Digitakt II and Digitone II)").
 - **Digitone II** ([mods/core-dn2](../mods/core-dn2), experimental): the
