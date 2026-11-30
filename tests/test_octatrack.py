@@ -371,7 +371,8 @@ def test_the_core_moves_the_arena_past_its_reserve():
                           | {v[1] for v in LFO_CODE.values()} | {'core_popup'}
                           | {v[1] for v in RATE_SITES.values()} | {'core_pers_count', 'core_tstretch'} | set(FILE_SITES.values())
                           | {v[1] for v in OPENS_SITES.values()} | {v[1] for v in GUARD_SITES.values()}
-                          | {'core_boot_frame', 'core_dsp_state3'} | {v[1] for v in MAP041_SITES.values()} | {v[1] for v in MAP042_SITES.values()} | {v[1] for v in START_SITES.values()}), calls
+                          | {'core_boot_frame', 'core_dsp_state3'} | {v[1] for v in MAP041_SITES.values()} | {v[1] for v in MAP042_SITES.values()} | {v[1] for v in START_SITES.values()}
+                          | {v[1] for v in MAP043_SITES.values()}), calls
 
 
 def reserve_docs(img, bss, fixed=False):
@@ -563,6 +564,7 @@ def test_the_core_bus_sites():
             assert not (a < addr + n and addr < a + m), (target, hex(a))
     # ev_idle is called by the stub that calls ev_boot_done; every other event has a site of its own
     assert sorted(j['collections']) == sorted({e for _a, _s, e in BUS_SITES.values()} | {'ev_idle'}
+                                              | V043_EVENTS | {k for k in j.get('std', {}).values() if k.startswith('std_')}
                                               | {v[2] for v in STORE_SITES.values() if v[2]}
                                               | set(STORE_TABLES) | {v[2] for v in VOICE_SITES.values()}
                                               | {v[2] for v in EDIT_SITES.values()} | {'ev_mute'}
@@ -786,8 +788,8 @@ def test_the_voice_probe_links():
         return struct.unpack('>%dI' % n, ln.image[o:o + 4 * n])
 
     for _a, _s, t, _b in VOICE_SITES.values():
-        assert alone.tables[t][1] == 0, t
-    assert table(ln, 'ev_voice_start', 3) == (ln.map['pr_start'], ln.map['pr_start2'], 0)
+        assert alone.tables[t][1] == core_own().get(t, 0), t
+    assert mods_words(ln, 'ev_voice_start') == [ln.map['pr_start'], ln.map['pr_start2']]
     for t, fn in (('ev_voice_release', 'pr_release'), ('ev_voice_kill', 'pr_kill'), ('ev_voice_bind', 'pr_bind'),
                   ('ev_voice_seek', 'pr_seek'), ('ev_trig_apply', 'pr_trig'), ('ev_dsp_trig', 'pr_dsp_trig'),
                   ('ev_dsp_record', 'pr_dsp_record')):
@@ -1155,10 +1157,10 @@ def probe_tables(fixture, pairs):
         assert not m.imports, m.imports
         alone = link.link([core], img)
         ln = link.link([core, elemod.load_any(probe)], img)
+    own = core_own()
     for t, fn in pairs:
-        assert alone.tables[t][1] == 0, t
-        o = ln.layout['run_load'] + (ln.tables[t][0] - DEV.ddr[0]) - DEV.main_load
-        assert struct.unpack('>2I', ln.image[o:o + 8]) == (ln.map[fn], 0), t
+        assert alone.tables[t][1] == own.get(t, 0), t
+        assert mods_words(ln, t) == [ln.map[fn]], t
 
 
 def test_the_seq_probe_links():
@@ -1984,9 +1986,193 @@ def test_the_core_map042_sites():
                    ('ev_crossfader', 'u_xfade'), ('ev_tempo_set', 'u_tempo'), ('ev_pattern_select', 'u_psel'),
                    ('ev_pattern_edited', 'u_pedit'), ('ev_arr_mode', 'u_arrmode'), ('ev_arr_row', 'u_arrrow'),
                    ('ev_track_play', 'u_play'), ('ev_scene_knob', 'u_scene')):
-        o = ln.layout['run_load'] + (ln.tables[ev][0] - DEV.ddr[0]) - DEV.main_load
-        assert struct.unpack('>II', ln.image[o:o + 8]) == (ln.map[fn], 0), ev
+        assert mods_words(ln, ev) == [ln.map[fn]], ev
 
+
+
+# core-ot 0.43 (stdev.s, std.c): ev_crash and ev_seq_tick, and std1 through a "std" map.
+MAP043_SITES = {
+    0x4003af94: ('4fefffd448d7040c', 'core_crash', 'jmp', 0x4003af9c),     # lea -44(sp),sp ; movem.l d2-d3/a2,(sp)
+    0x400a1e68: ('4ab946107568', 'core_seq_tick', 'jsr', None),            # tst.l 0x46107568 (replayed last)
+}
+V043_SOURCES = {'stdev.s', 'std.c'}
+V043_EVENTS = {'ev_crash', 'ev_seq_tick'}
+STD1_H = os.path.join(ROOT, 'elekloader', 'sdk', 'include', 'std1.h')
+STD_CHECK_OT = os.path.join(ROOT, 'examples', 'std-check-ot')
+STD_UNMAPPED_OT = {'ev_usb', 'ev_settings', 'ev_param_turn', 'ev_param_set', 'ev_seq_midi', 'ev_voice_end'}
+
+
+def core_ot_042():
+    """mods/core-ot as 0.42 had it: a copy of the folder whose mod.json is 0.43's without its sources,
+    sites, tables, subscriptions and std map. -> the copy."""
+    d = os.path.join(tempfile.mkdtemp(), 'core-ot')
+    shutil.copytree(os.path.join(ROOT, 'mods', 'core-ot'), d, ignore=shutil.ignore_patterns('out', '*.work'))
+    with open(os.path.join(d, 'mod.json')) as fh:
+        m = json.load(fh)
+    m['version'] = '0.42'
+    m['sources'] = [x for x in m['sources'] if x not in V043_SOURCES]
+    m['sites'] = [x for x in m['sites'] if int(x['addr'], 16) not in MAP043_SITES]
+    m['collections'] = {k: v for k, v in m['collections'].items()
+                        if k not in V043_EVENTS and not k.startswith('std_')}
+    for k in ('subscribe', 'std'):
+        m.pop(k, None)
+    for f in V043_SOURCES:
+        os.remove(os.path.join(d, f))
+    with open(os.path.join(d, 'mod.json'), 'w') as fh:
+        json.dump(m, fh)
+    return d
+
+
+def _built_cores():
+    """-> (core-ot 0.43's .elemod, a 0.42 build's), built once."""
+    if 'cores043' not in _c:
+        stock()
+        if not shutil.which(os.environ.get('ELEKLOADER_CROSS', DEV.toolchain['prefix']) + 'gcc'):
+            raise Skip('no m68k cross compiler')
+        from elekloader.sdk import build
+        tmp = tempfile.mkdtemp()
+        new = build.build(os.path.join(ROOT, 'mods', 'core-ot'), SYX, os.path.join(tmp, 'new'))[0]
+        old = build.build(core_ot_042(), SYX, os.path.join(tmp, 'old'))[0]
+        _c['cores043'] = (new, old)
+    return _c['cores043']
+
+
+def _table_words(ln, table):
+    """-> the pointers a linked table holds, up to its 0."""
+    o = ln.layout['run_load'] + (ln.tables[table][0] - DEV.ddr[0]) - DEV.main_load
+    out = []
+    while True:
+        w = struct.unpack('>I', ln.image[o:o + 4])[0]
+        if w == 0:
+            return out
+        out.append(w)
+        o += 4
+
+
+def core_own():
+    """-> {event: how many handlers core-ot subscribes to it itself} (0.43's std thunks)."""
+    with open(os.path.join(ROOT, 'mods', 'core-ot', 'mod.json')) as fh:
+        subs = json.load(fh).get('subscribe', [])
+    out = {}
+    for x in subs:
+        out[x['event']] = out.get(x['event'], 0) + 1
+    return out
+
+
+def mods_words(ln, table):
+    """-> the pointers a linked table holds, up to its 0, less core-ot's own std thunks."""
+    with open(os.path.join(ROOT, 'mods', 'core-ot', 'mod.json')) as fh:
+        own = {ln.map[x['fn']] for x in json.load(fh).get('subscribe', [])}
+    return [w for w in _table_words(ln, table) if w not in own]
+
+
+def test_core_ot_0_43_is_0_42_and_more():
+    """0.42's sites, tables, symbols, .boot, .bss and .run kept as the first part of 0.43's; two sites,
+    two events and the std tables added; .run grows at its end (std.c and stdev.s are in .sdata.*)."""
+    pn, po = _built_cores()
+    st, img = stock()
+    with open(pn) as fh:
+        new = json.load(fh)
+    with open(po) as fh:
+        old = json.load(fh)
+    assert new['version'] == '0.43' and old['version'] == '0.42'
+    n = len(old['sites'])
+    assert new['sites'][:n] == old['sites'] and len(new['sites']) == n + 2
+    stds = {k for k in new['collections'] if k.startswith('std_')}
+    assert len(stds) == 12
+    assert set(new['collections']) == set(old['collections']) | V043_EVENTS | stds
+    assert all(new['collections'][k] == v for k, v in old['collections'].items())
+    assert set(old['exports']) <= set(new['exports'])
+    assert all(new['symbols'][k] == v for k, v in old['symbols'].items())
+    mo, mn = link.Mod2(old, 'old'), link.Mod2(new, 'new')
+    sec = lambda m, k: elemod.parts_bytes(m.sections[k]['parts'], img, DEV)
+    run_old, run_new = sec(mo, '.run'), sec(mn, '.run')
+    body = run_old.rstrip(b'\x00')             # 0.42's alignment padding, which 0.43's code fills
+    assert run_new[:len(body)] == body and len(run_new) > len(run_old)
+    assert sec(mn, '.boot') == sec(mo, '.boot')
+    assert mn.sections['.bss'] == mo.sections['.bss']
+
+
+def test_the_core_map043_sites():
+    """core-ot 0.43's two sites: stock, whole instructions, nothing branching inside, clear of every
+    other site of core-ot, its companions and the shop's v1.0 conversions; each stub replays them; the
+    fault routine is the one the vectors' default handler calls."""
+    with open(os.path.join(ROOT, 'mods', 'core-ot', 'mod.json')) as fh:
+        j = json.load(fh)
+    st, img = stock()
+    by = {int(x['addr'], 16): x for x in j['sites']}
+    others = [(a, len(x['stock']) // 2) for a, x in by.items() if a not in MAP043_SITES]
+    for d in glob.glob(os.path.join(ROOT, 'mods', '*-ot', 'mod.json')):
+        if 'core-ot' not in d:
+            others += [(int(x['addr'], 16), len(x['stock']) // 2) for x in json.load(open(d)).get('sites', [])]
+    others += list(V10_NEIGHBOURS) + list(V10_VOICE) + list(V10_BUILDERS) + list(V10_EDIT)
+    src = open(os.path.join(ROOT, 'mods', 'core-ot', 'stdev.s')).read()
+    inside = {}
+    for a, (h, target, op, nxt) in MAP043_SITES.items():
+        k = len(h) // 2
+        assert (by[a]['op'], by[a]['stock'], by[a]['target']) == (op, h, target)
+        assert img[a - DEV.main_load:a - DEV.main_load + k].hex() == h
+        ok, note = elemod.insn_check(img, a, k, DEV)
+        assert ok, note
+        assert not any(c < a + k and a < c + m for c, m in others), hex(a)
+        assert nxt is None or ('0x%08x' % nxt) in src, target
+        for i in range(a + 1, a + k):
+            inside[i] = target
+    assert 'tst.l   0x46107568' in src and 'movem.l %d2-%d3/%a2, (%sp)' in src
+    word = lambda a: struct.unpack('>I', img[a - DEV.main_load:a - DEV.main_load + 4])[0]
+    assert word(0x40000d88) == 0x460ba970                     # moveal 0x460ba970,a0 ; ... jsr (a0)
+    assert word(0x40000daa) == 0x460ba970                     # the setter stores its argument there
+    for a in (0x40040b84, 0x40040b9c):                        # pea 0x4003af94 (pc-relative) ; jsr 0x40000da4
+        assert img[a - DEV.main_load:a - DEV.main_load + 2].hex() == '487a'
+        assert a + 2 + struct.unpack('>h', img[a + 2 - DEV.main_load:a + 4 - DEV.main_load])[0] == 0x4003af94
+        assert word(a + 6) == 0x40000da4
+    for i in range(0, len(img) - 6, 2):
+        assert _branch_into(img, i, inside) is None, hex(DEV.main_load + i)
+
+
+def test_the_std_map_names_only_the_cores_tables():
+    """core-ot's "std" map: every key a std1.h event, every value a table the core declares; the
+    native ones are core events with the same prototype; each std_ table is walked by a thunk of
+    std.c's on a core event (core's own subscriptions); the rest of std1's events are unmapped."""
+    with open(STD1_H) as fh:
+        events = set(re.findall(r'\(\*std1_(ev_\w+)_fn\)', fh.read()))
+    with open(os.path.join(ROOT, 'mods', 'core-ot', 'mod.json')) as fh:
+        j = json.load(fh)
+    std = j['std']
+    assert set(std) <= events and len(std) == 23
+    assert all(v in j['collections'] for v in std.values())
+    native = {'ev_boot': 'ev_boot_early', 'ev_boot_done': 'ev_boot_done', 'ev_idle': 'ev_idle',
+              'ev_tick': 'ev_tick', 'ev_crash': 'ev_crash', 'ev_enc': 'ev_enc', 'ev_draw': 'ev_draw',
+              'ev_seq_tick': 'ev_seq_tick', 'ev_project': 'ev_project', 'ev_clip': 'ev_clip',
+              'ev_render_in': 'ev_frame_begin'}
+    assert {k: v for k, v in std.items() if not v.startswith('std_')} == native
+    csrc = open(os.path.join(ROOT, 'mods', 'core-ot', 'std.c')).read()
+    for k, v in std.items():
+        if v.startswith('std_'):
+            assert v == 'std_' + k[3:] and re.search(r'extern const fn_\w+ %s\[\];' % v, csrc), k
+            assert re.search(r'\b%s\[0\]' % v, csrc) or re.search(r'= %s;' % v, csrc), k
+    assert {s['event'] for s in j['subscribe']} <= set(j['collections'])
+    assert all(re.search(r'STD_FN \w+ \*?%s\(' % s['fn'], csrc) for s in j['subscribe'])
+    assert events - set(std) == STD_UNMAPPED_OT
+
+
+def test_std_check_ot_links_with_0_43_and_not_0_42():
+    """examples/std-check-ot (a std1 mod, one handler per mapped event) builds, links with core 0.43,
+    each handler in the table the map names, and is refused with 0.42 (no std map)."""
+    pn, po = _built_cores()
+    from elekloader.sdk import build
+    st, img = stock()
+    with tempfile.TemporaryDirectory() as tmp:
+        ex = build.build(STD_CHECK_OT, SYX, tmp)[0]
+        with open(os.path.join(STD_CHECK_OT, 'mod.json')) as fh:
+            subs = json.load(fh)['subscribe']
+        with open(os.path.join(ROOT, 'mods', 'core-ot', 'mod.json')) as fh:
+            std = json.load(fh)['std']
+        assert {s['event'] for s in subs} == set(std)
+        ln = link.link([elemod.load_any(pn), elemod.load_any(ex)], img)
+        for s in subs:
+            assert ln.map[s['fn']] in _table_words(ln, std[s['event']]), s
+        expect(lambda: link.link([elemod.load_any(po), elemod.load_any(ex)], img), 'maps none')
 
 # seqrows-ot: CONTROL > SEQUENCER rows, a companion (QUANTIZER v1.0 owns the same places).
 SEQ_ARRAYS = {'ot_seq_label': (0x400b27d0, [0x40065bd8]), 'ot_seq_get': (0x400b27dc, [0x40065bde]),
@@ -2131,9 +2317,8 @@ def test_the_mute_probe_links():
         assert not m.imports, m.imports
         alone = link.link([core], img)
         ln = link.link([core, elemod.load_any(probe)], img)
-    assert alone.tables['ev_mute'][1] == 0
-    o = ln.layout['run_load'] + (ln.tables['ev_mute'][0] - DEV.ddr[0]) - DEV.main_load
-    assert struct.unpack('>2I', ln.image[o:o + 8]) == (ln.map['mu_mute'], 0)
+    assert alone.tables['ev_mute'][1] == core_own()['ev_mute']
+    assert mods_words(ln, 'ev_mute') == [ln.map['mu_mute']]
 
 
 def test_the_store_probe_links():
@@ -2486,7 +2671,9 @@ def test_the_example_subscribes_to_the_bus():
         ex, m = build.build(os.path.join(ROOT, 'examples', 'hello-marker-ot'), SYX, tmp)
         assert 'hello_draw' in m.exports and not m.imports, m.imports
         ln = link.link([elemod.load_any(core), elemod.load_any(ex)], img)
-    counts = {t: ln.tables[t][1] for t in ln.tables}
+    own = core_own()
+    counts = {t: ln.tables[t][1] - own.get(t, 0) for t in ln.tables
+              if t not in V043_EVENTS and not t.startswith('std_')}
     assert counts == {'ev_draw': 1, 'ev_enc': 0, 'ev_frame': 0, 'ev_key': 0, 'ev_midi': 0,
                       'ev_tick': 0, 'ev_frame_end': 0, 'ev_midi_out': 0, 'ev_midi_out_rt': 0,
                       'ev_frame_begin': 0, 'ev_transport': 0, 'ev_boot_done': 0, 'ev_idle': 0,
@@ -2640,7 +2827,8 @@ def test_seq_events_ot_builds_and_links():
         # the lot takes at most one reserve unit past core's own (core 0.5 and later grow it)
         assert ln.layout['reserve']['units'] <= alone.layout['reserve']['units'] + 1, \
             (ln.layout['reserve'], alone.layout['reserve'])
-    counts = {t: ln.tables[t][1] for t in ln.tables}
+    own = core_own()
+    counts = {t: ln.tables[t][1] - own.get(t, 0) for t in ln.tables}
     assert counts['ev_gen_trig'] == 1 and counts['ev_tick'] == 2, counts
     assert all(counts[t] == 0 for t in tables if t != 'ev_gen_trig'), counts
     at = ln.tables['ev_gen_trig'][0]
@@ -3100,8 +3288,8 @@ def test_usb_midi_is_a_usb_function():
     assert alone.tables['ot_usb_functions'][1] == 0 and table(alone, 'ot_usb_functions', 1) == (0,)
     assert ln.tables['ot_usb_functions'][1] == 1
     assert table(ln, 'ot_usb_functions', 2) == (ln.map['usb_midi'], 0)
-    assert table(ln, 'ev_midi_out', 2) == (ln.map['usbmidi_out'], 0)
-    assert table(ln, 'ev_midi_out_rt', 2) == (ln.map['usbmidi_out_rt'], 0)
+    assert mods_words(ln, 'ev_midi_out') == [ln.map['usbmidi_out']]
+    assert mods_words(ln, 'ev_midi_out_rt') == [ln.map['usbmidi_out_rt']]
     o = 0x4001d82c - DEV.main_load
     assert ln.image[o:o + 6] == b'\x48\x79' + struct.pack('>I', ln.map['otu_dev'] + 0x08000000)
     assert any('requires usb' in p for p in link.check([core, midi], img))
@@ -3381,7 +3569,7 @@ def test_the_machine_probe_links():
         return struct.unpack('>%dI' % n, ln.image[o:o + 4 * n])
 
     assert alone.tables['ev_machine_set'][1] == 0 and alone.tables['ot_machines'][1] == 0
-    assert alone.tables['ev_tick'][1] == 0
+    assert alone.tables['ev_tick'][1] == core_own()['ev_tick']
     assert table(ln, 'ev_machine_set', 2) == (ln.map['mp_machine_set'], 0)
     assert table(ln, 'ot_machines', 2) == (ln.map['mp_machine'], 0)
 

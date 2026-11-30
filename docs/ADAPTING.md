@@ -1016,6 +1016,55 @@ value), `ev_tempo_set` (the tempo knob, TAP and the rest `ev_tempo` leaves out),
 (refusable for user picks), `ev_pattern_edited`, `ev_arr_mode`, `ev_arr_row` and `ev_track_play`
 (refusable). `ev_scene_knob` now covers SCENE B too. Probe: `tests/fixtures/octatrack-ui42`.
 
+### std1 on the Octatrack (core-ot 0.43)
+
+Two events and the standard events (std1). `ev_crash(const void *frame)`
+runs when the CPU takes an exception the OS has no handler of its own
+for, with every interrupt masked, before stock writes the frame to UART1
+and halts: `frame` is the exception frame (the format and vector word,
+then the PC). `ev_seq_tick(void)` runs on each tick of the sequencer's
+timer interrupt, playing or not (about 192 a second in octabam's
+emulator, stopped as playing), at interrupt level 2. A mod that uses either says
+`"resources": {"core": "0.43"}`.
+
+A std1 mod (`"events": "std1"`) links on the Octatrack too. The `std` map
+sends `ev_boot` (`ev_boot_early`), `ev_boot_done`, `ev_idle`, `ev_tick`,
+`ev_crash`, `ev_draw`, `ev_enc`, `ev_seq_tick`, `ev_project`, `ev_clip`
+and `ev_render_in` (`ev_frame_begin`: the ColdFire's frame interrupt; the
+audio itself is the DSP's) to core's own tables, and these to `std_`
+tables that `std.c`'s thunks walk from core's own events:
+
+| std1 event | from | what differs |
+|---|---|---|
+| `ev_key` | `ev_key` | `KEY_FUNC` while FUNC is held; no `KEY_DOUBLE` or `KEY_REPEAT` |
+| `ev_key_leds` | each tick, after every `ev_tick` handler | into core's overlay, which `ev_leds` puts over the LED map at every flush |
+| `ev_view` | `ev_window` | push after a window is made (cannot be refused), pop before it goes; container 0 |
+| `ev_mode` | ARRANGEMENT's flag, at each tick | `MODE_SONG` only |
+| `ev_midi_in`, `ev_sysex_in` | `ev_midi` | port `PORT_ANY` (USB MIDI comes in through the DIN FIFO) |
+| `ev_midi_cc` | `ev_midi` | once for each audio track on the channel, and the panel's track with `CORE_MIDI_CC_AUTO` |
+| `ev_midi_pc` | `ev_midi` | flags 0 |
+| `ev_midi_out` | `ev_midi_out`, `ev_midi_out_rt` | port `PORT_ANY`; cannot take |
+| `ev_pattern` | `ev_pattern_select` (pre 1); the playing pattern at each tick (pre 0) | pattern = bank × 16 + pattern |
+| `ev_mute` | `ev_mute` | the audio tracks, at the next tick; cannot take |
+| `ev_voice_start` | `ev_voice_start`, last | a nonzero posted command; voice = track |
+
+Not mapped:
+- `ev_settings` and `ev_usb`: on the Octatrack these live in companions
+  (settings-ot's MODS menu, usb-ot's SET_CONFIGURATION), and a `std` map
+  can name only tables every build has;
+- `ev_param_turn` and `ev_param_set`: a parameter is a page descriptor
+  and a knob, not one id;
+- `ev_seq_midi`: `ev_midi_note_sent` comes after the send, with no bytes;
+- `ev_voice_end`: `ev_voice_kill` is a reset, not every end.
+
+The device numbers are in `octatrack/keys.h` (the key codes, the 7
+encoders, `CORE_TICK_HZ` 60), `leds.h`, `params.h`, `ports.h` and `ui.h`;
+the same on the MKI and the MKII, which has the REC3 key the MKI lacks.
+`core_redraw`, `core_post` and `core_timer` run in the UI task's tick;
+`core_text` draws in the OS's own fonts (`TEXT_LARGE` in the window
+titles' 8-row font, the other sizes in the usual 6-row one).
+`examples/std-check-ot` subscribes to each mapped event.
+
 ### SEQUENCER rows on the Octatrack (seqrows 0.1)
 
 PROJECT > CONTROL > SEQUENCER works as PERSONALIZE does, with `ot_seq_label`, `ot_seq_get` and `ot_seq_set`
