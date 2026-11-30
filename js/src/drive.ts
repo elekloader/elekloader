@@ -309,11 +309,13 @@ export class Build {
     this.telos = this.shadow.length > 0 && !((d.flags ?? 0) & desc.F_STOCK_SHADOW)
     const dev = devices().find(x => x.key === d.deviceKey)
     // a region must be inside one (TELOS), and outside the core's linker area (the flashed mods' RAM and this
-    // +Drive area) and the .fast area, as a flashed mod's (link.check, dl_region_ok)
+    // +Drive area) and the .fast area, as a flashed mod's (link.check). TELOS's dl_region_ok takes DDR alone, so on
+    // a TELOS build the SRAM areas ('sram-...') hold none
     const coreV = d.modules.find(m => m.kind === desc.KIND_CORE)?.version
     const taken: [number, number][] = dev ? [coreV ? ddrFor(dev, coreV) : dev.ddr, dev.sramCode] : []
-    this.areas = (Object.values(dev?.areas ?? {}) as [number, number][])
-      .filter(([a, z]) => !taken.some(([x, y]) => a < y && x < z))
+    this.areas = (Object.entries(dev?.areas ?? {}) as [string, [number, number]][])
+      .filter(([k, [a, z]]) => !taken.some(([x, y]) => a < y && x < z) && !(this.telos && k.startsWith('sram')))
+      .map(([, az]) => az)
     this.early = (dev?.driveEarly ?? []).map(([lo, hi]) => [lo, hi] as [number, number])
     this.regions = d.claims.filter(([k]) => k === desc.CLAIM_REGION).map(([, mi, nm]) => {
       const [lo, hi] = nm.split(' ')

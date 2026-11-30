@@ -324,11 +324,13 @@ class Build:
                 self.knob_ids.append((int(a, 16), int(b, 16), d['modules'][mi]['name']))
         self.main_load = dev.main_load if dev else None
         # a region must be inside one (TELOS), and outside the core's linker area (the flashed mods'
-        # RAM and this +Drive area) and the .fast area, as a flashed mod's (link.check, dl_region_ok)
+        # RAM and this +Drive area) and the .fast area, as a flashed mod's (link.check). TELOS's
+        # dl_region_ok takes DDR alone, so on a TELOS build the SRAM areas ('sram-...') hold none
         core_v = next((m['version'] for m in self.modules if m.get('kind') == desc.KIND_CORE), None)
         taken = [dev.ddr_for(core_v) if core_v else dev.ddr, dev.sram_code] if dev else []
-        self.areas = [(a, z) for a, z in dev.areas.values()
-                      if not any(a < y and x < z for x, y in taken)] if dev else []
+        self.areas = [(a, z) for k, (a, z) in dev.areas.items()
+                      if not any(a < y and x < z for x, y in taken)
+                      and not (self.telos and k.startswith('sram'))] if dev else []
         self.early = [(lo, hi) for lo, hi, _w in dev.drive_early] if dev else []   # sites refused (23)
         # the main OS a +Drive site may change: from the device's main_load to the boot copier
         # (the site map's kind 4); 0 on a descriptor without a site map (ABI 1.0 and 1.1), and on a

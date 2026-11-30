@@ -802,8 +802,8 @@ export function check(mods: Mod2[], image: Uint8Array): string[] {
     regs.push([lo, hi, null, `the mods' area ${hex8(lo)}-${hex8(hi)}`])
   }
   for (const [a, b] of overlaps(regs)) {
-    const la = a[2] ? a[2].label() : 'the linker', lb = b[2] ? b[2].label() : 'the linker'
-    bad.push(`${la} ${a[3]} and ${lb} ${b[3]} overlap`)
+    const la = a[2] ? a[2].label() + ' ' : '', lb = b[2] ? b[2].label() + ' ' : ''   // the linker's own: '.fast area', 'mods' area'
+    bad.push(`${la}${a[3]} and ${lb}${b[3]} overlap`)
   }
   return bad
 }

@@ -306,6 +306,7 @@ def main():
         }
         extra['exchanges'] = _exchanges(B, blk)
     extra['telos'] = _telos()
+    extra['telosAreas'] = _telos_areas()
     extra['knobs'] = _knobs()
     path = os.path.join(ROOT, 'js', 'test', 'drive-vectors.json')
     with open(path, 'w') as fh:
@@ -361,6 +362,24 @@ def _telos():
                             'mainLen': B.rel.main_len},
                 'build': blk.hex(), 'abi': list(d['abi']), 'claims': [list(c) for c in d['claims']],
                 'shadow': [[a, x.hex()] for a, x in d['shadow']], 'cases': rows}
+
+
+def _telos_areas():
+    """Where a region may go on a TELOS build, device by device (test_drive.test_regions_go_where_telos_takes_them):
+    a region at the start and at the top of each of the device's areas, against a made-up TELOS build of it."""
+    out = []
+    for key, (core_v, _ok) in T.TELOS_REGIONS.items():
+        with Bench(key) as B:
+            blk = T.telos_build(B, core_v)
+            rows = []
+            for name, files in T.telos_region_sets(B):
+                r = drive.check(drive.load_build(blk), files)
+                rows.append({'name': name, 'files': [[n, _enc(raw)] for n, raw in files],
+                             'summary': drive.summary(r), 'status': drive.status_text(r), 'lines': _lines(r)})
+            out.append({'device': key, 'release': {'version': B.rel.version, 'syxSha256': B.rel.syx_sha256,
+                                                   'mainSha256': B.rel.main_sha256, 'mainLen': B.rel.main_len},
+                        'build': blk.hex(), 'cases': rows})
+    return out
 
 
 def _knobs():
