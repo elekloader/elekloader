@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
+// TELOS's store on a unit over MIDI SysEx (docs/WEB.md, "The TELOS view"). Ported from elekloader/telos's
+// tools/telos.py (GPL-2.0-or-later): the requests of its `unit` commands, byte for byte, with the same messages
+// (test/telos.test.ts replays what the Python sent and got, js/tools/telos_vectors.py). The unit's side is TELOS's
+// upload.c; it answers one request at a time, once it has carried it out.
+//
+// A request is F0 7D 54 4C, the command, a 7-bit sequence number, the body in Elektron's 7-bit groups, F7; the reply
+// has the command | 0x40, the same sequence number, then a status byte and the reply's body in 7-bit groups. A port is
+// datarpc's: send(bytes) and receive(timeout in ms) -> one whole SysEx message or null.
+import { pack7, unpack7, type Port } from './datarpc.ts'
+import { ModError } from './elemod.ts'
+import { crc32 } from './zip.ts'
+
+export const HDR = Uint8Array.of(0xf0, 0x7d, 0x54, 0x4c)
+export const C_INFO = 1, C_ENTRY = 2, C_BEGIN = 3, C_DATA = 4, C_END = 5, C_SET = 6, C_DELETE = 7, C_RESTART = 8,
+  C_ABORT = 9, C_FORMAT = 10
+export const CHUNK = 512                 // bytes a DATA carries (upload.c takes up to 512)
+export const MAX = 63                    // the store's entries
+export const DATA = 32                   // the first file sector: the store's KB are (sectors - DATA) / 2
+export const ON = 1
+export const S_BUSY = 1
+export const STATUS: Record<number, string> = {
+  1: 'busy', 2: 'a message it could not read', 3: 'no store yet (format it first)',
+  4: 'a file of that name is in the store', 5: `the store holds ${MAX} mods at most`,
+  6: 'no free run of sectors holds it', 7: 'out of order', 8: 'the CRC read back does not match',
+  9: 'the card write failed', 10: 'not in the store', 11: 'no upload in progress',
+}
+export const STATE: Record<number, string> = { 0: '', 1: 'loaded', 2: 'refused', 3: 'dropped' }
+
+/** The devices whose TELOS takes the store over USB (telos.py's STORE), with the part of their MIDI port's name its
+ * README gives `--port`. A file store (on the +Drive) waits longer for a reply: its block write. The Octatrack's
+ * store is files on its CF card, and the Rytm's and A4's are the +Drive view's (drive.js). */
+export type TelosDevice = { key: string; name: string; port: string; fileStore: boolean }
+export const DEVICES: TelosDevice[] = [
+  { key: 'digitone-mk1', name: 'Digitone mk1 / Digitone Keys', port: 'Digitone', fileStore: false },
+  { key: 'digitakt-mk1', name: 'Digitakt mk1', port: 'Digitakt', fileStore: true },
+  { key: 'digitakt-mk2', name: 'Digitakt II', port: 'Digitakt II', fileStore: true },
+  { key: 'digitone-mk2', name: 'Digitone II', port: 'Digitone II', fileStore: false },
+  { key: 'model-cycles', name: 'Model:Cycles', port: 'Model:Cycles', fileStore: true },
+  { key: 'model-samples', name: 'Model:Samples', port: 'Model:Samples', fileStore: true },
+]
+
+export function deviceOf(key: string): TelosDevice {
+  const d = DEVICES.find(x => x.key === key)
+  if (!d) throw new ModError(`TELOS has no store on ${key}`)
+  return d
+}
+
+/** The device a MIDI port's name is most likely: the one whose port text it holds, the longest such ("Digitone II"
+ * over "Digitone"), or null. */
+export function deviceForPort(name: string): TelosDevice | null {
+  const low = name.toLowerCase()
+  let best: TelosDevice | null = null
+  for (const d of DEVICES) if (low.includes(d.port.toLowerCase()) && (!best || d.port.length > best.port.length)) best = d
+  return best
+}
+
+const enc = new TextEncoder(), dec = new TextDecoder()
+const cat = (...p: Uint8Array[]) => {
+  const out = new Uint8Array(p.reduce((n, x) => n + x.length, 0))
+  let o = 0
+  for (const x of p) { out.set(x, o); o += x.length }
+  return out
+}
+const be32 = (...v: number[]) => {
+  const out = new Uint8Array(4 * v.length), dv = new DataView(out.buffer)
+  v.forEach((x, i) => dv.setUint32(4 * i, x >>> 0))
+  return out
+}
+const rd16 = (b: Uint8Array, at: number) => (b[at] << 8) | b[at + 1]
+const rd32 = (b: Uint8Array, at: number) => new DataView(b.buffer, b.byteOffset).getUint32(at)
+const hex2 = (n: number) => n.toString(16).padStart(2, '0')
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+/** A NUL-ended string -> text (telos._cstr). */
+export function cstr(b: Uint8Array): string {
+  const z = b.indexOf(0)
+  return dec.decode(z < 0 ? b : b.subarray(0, z))
+}
+
+/** A name or title in its n-byte field: at most n - 1 bytes of its UTF-8, NUL-padded (telos._name). */
+export function field(s: string, n: number): Uint8Array {
+  const out = new Uint8Array(n)
+  out.set(enc.encode(s).subarray(0, n - 1))
+  return out
+}
+
+/** One request (telos.request). */
+export function request(cmd: number, seq: number, body: Uint8Array = new Uint8Array(0)): Uint8Array {
+  return cat(HDR, Uint8Array.of(cmd, seq & 0x7f), pack7(body), Uint8Array.of(0xf7))
+}
+
+export type Reply = [cmd: number, seq: number, status: number, body: Uint8Array]
+
+/** A SysEx message -> [cmd, seq, status, body], or null if it is not a TELOS reply (telos.parse_reply). */
+export function parseReply(raw: Uint8Array): Reply | null {
+  if (raw.length < 9 || HDR.some((b, i) => raw[i] !== b) || raw[raw.length - 1] !== 0xf7 || !(raw[4] & 0x40)) return null
+  const plain = unpack7(raw.subarray(6, raw.length - 1))
+  if (!plain.length) return null
+  return [raw[4] & 0x3f, raw[5], plain[0], plain.subarray(1)]
+}
+
+export type Info = {
+  protocol: number; store: boolean; entries: number; most: number; sectors: number; free: number; largest: number
+  version: string
+}
+export type UnitEntry = { name: string; title: string; on: boolean; size: number; crc: number; state: number; code: number }
+/** A file to send: its name in the store (31 bytes at most), its title on the unit's page, on or off, its bytes. */
+export type ModEntry = { name: string; title: string; on: boolean; data: Uint8Array }
+
+/** An .elemod file -> what the store keeps of it, or a ModError: a file for another device, not an .elemod, or a name
+ * longer than the store's (telos.mod_entry; `name` is the file's name, as the Python's path). JSON's own message
+ * after "not an .elemod (" is the browser's, not Python's. */
+export function modEntry(name: string, raw: Uint8Array, deviceKey: string, on = true, nameMax = 31): ModEntry {
+  let m: unknown
+  try {
+    m = JSON.parse(dec.decode(raw))
+  } catch (e) {
+    throw new ModError(`${name}: not an .elemod (${(e as Error).message})`)
+  }
+  if (typeof m !== 'object' || m === null || Array.isArray(m)) throw new ModError(`${name}: not an .elemod`)
+  const doc = m as Record<string, any>
+  const target = doc.target && typeof doc.target === 'object' ? doc.target : {}
+  const key = target.device || doc.device || null
+  if (key !== deviceKey) throw new ModError(`${name}: made for ${key === null ? 'None' : key}, not ${deviceKey}`)
+  const base = name.slice(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1)
+  if (enc.encode(base).length > nameMax) throw new ModError(`${base}: the file name takes ${nameMax} bytes at most`)
+  let title = String(doc.title || doc.id || base).toUpperCase()
+  for (const cut of [' (', ':']) title = title.split(cut)[0]
+  return { name: base, title: Array.from(title).slice(0, 14).join(''), on, data: raw }
+}
+
+/** TELOS on a unit, through a port (telos.Unit). One request at a time: each waits for its reply. */
+export class Unit {
+  port: Port
+  dev: TelosDevice
+  timeoutMs: number
+  seq = 0
+  busyWaitMs = 50                       // between a BUSY reply and asking again
+
+  constructor(port: Port, deviceKey = 'digitone-mk1', timeoutMs?: number) {
+    this.port = port
+    this.dev = deviceOf(deviceKey)
+    this.timeoutMs = timeoutMs ?? (this.dev.fileStore ? 30000 : 5000)   // a file store's reply waits for its block write
+  }
+
+  async call(cmd: number, body: Uint8Array = new Uint8Array(0)): Promise<Uint8Array> {
+    let r: Reply | null = null
+    for (let k = 0; k < 100; k++) {      // BUSY: the last request is still being carried out
+      this.seq = (this.seq + 1) & 0x7f
+      await this.port.send(request(cmd, this.seq, body))
+      const end = Date.now() + this.timeoutMs
+      for (;;) {
+        const left = end - Date.now()
+        const raw = left > 0 ? await this.port.receive(left) : null
+        if (raw === null) throw new ModError(`no reply from the unit to command 0x${hex2(cmd)} (is TELOS flashed?)`)
+        r = parseReply(raw)
+        if (r && r[0] === cmd && r[1] === this.seq) break
+      }
+      if (r[2] !== S_BUSY) break
+      await sleep(this.busyWaitMs)
+    }
+    const [, , status, out] = r as Reply
+    if (status) throw new ModError(`the unit refused command 0x${hex2(cmd)}: ${STATUS[status] ?? status}`)
+    return out
+  }
+
+  async info(): Promise<Info> {
+    const b = await this.call(C_INFO)
+    return {
+      protocol: b[0], store: !!b[1], entries: rd16(b, 2), most: rd16(b, 4), sectors: rd32(b, 6), free: rd32(b, 10),
+      largest: rd32(b, 14), version: cstr(b.subarray(18, 26)),
+    }
+  }
+
+  /** The store's entries, with their boot state (STATE) and code (the boot linker's, drive.CODES). */
+  async read(): Promise<UnitEntry[]> {
+    const out: UnitEntry[] = []
+    const n = (await this.info()).entries
+    for (let i = 0; i < n; i++) {
+      const b = await this.call(C_ENTRY, Uint8Array.of(i))
+      out.push({ name: cstr(b.subarray(12, 44)), title: cstr(b.subarray(44, 60)), on: !!(b[0] & ON),
+        size: rd32(b, 4), crc: rd32(b, 8), state: b[1], code: b[2] })
+    }
+    return out
+  }
+
+  async format(): Promise<void> { await this.call(C_FORMAT) }
+
+  async add(e: ModEntry, progress?: (sent: number, total: number) => void): Promise<void> {
+    const data = e.data
+    await this.call(C_BEGIN, cat(be32(data.length, crc32(data)), Uint8Array.of(e.on ? 1 : 0), field(e.name, 32), field(e.title, 16)))
+    try {
+      for (let off = 0; off < data.length; off += CHUNK) {
+        await this.call(C_DATA, cat(be32(off), data.subarray(off, off + CHUNK)))
+        progress?.(Math.min(off + CHUNK, data.length), data.length)
+      }
+      await this.call(C_END)
+    } catch (err) {
+      if (err instanceof ModError) {
+        try { await this.call(C_ABORT) } catch (e2) { if (!(e2 instanceof ModError)) throw e2 }
+      }
+      throw err
+    }
+  }
+
+  async set(name: string, on: boolean): Promise<void> { await this.call(C_SET, cat(Uint8Array.of(on ? 1 : 0), field(name, 32))) }
+  async remove(name: string): Promise<void> { await this.call(C_DELETE, field(name, 32)) }
+  async restart(): Promise<void> { await this.call(C_RESTART) }
+}
+
+/** `telos.py unit add`: the store formatted first if the unit has none, a file of the same name replaced, then each
+ * sent. They load after a restart. -> whether it formatted. */
+export async function send(u: Unit, entries: ModEntry[], progress?: (e: ModEntry, sent: number, total: number) => void): Promise<boolean> {
+  const inf = await u.info()
+  if (!inf.store) await u.format()
+  const have = new Set((await u.read()).map(e => e.name))
+  for (const e of entries) {
+    if (have.has(e.name)) await u.remove(e.name)
+    await u.add(e, progress && ((d, n) => progress(e, d, n)))
+  }
+  return !inf.store
+}

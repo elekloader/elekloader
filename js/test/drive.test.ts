@@ -355,3 +355,17 @@ test('the upload room: the Rytm loader\'s stage: line and the A4 MKII loader\'s 
   assert.equal(drive.stageOf('drive-loader-a4mk2 route\nroom: 249229312 bytes in one run, 249229312 free; directory generation 0\n'), 249229312)
   assert.equal(drive.stageOf('drive-loader route\nlast: -\n'), null)
 })
+
+test('a build from a main OS image: its descriptor found as desc.find finds it', () => {
+  ANALOG_RYTM_MK2.releases.push({ ...V.release, binSha256: '' })
+  try {
+    const blk = fromHex(V.build)!, img = new Uint8Array(blk.length + 300)
+    img.set(Uint8Array.of(0x45, 0x4c, 0x4b, 0x44, 0, 1), 10)          // a false start: not a whole descriptor
+    img.set(blk, 101)
+    assert.deepEqual(desc.find(img), [101])
+    assert.equal(drive.loadBuild(img).label(), V.label)
+    assert.throws(() => drive.loadBuild(new Uint8Array(64)), /the build has no build descriptor/)
+  } finally {
+    ANALOG_RYTM_MK2.releases.pop()
+  }
+})

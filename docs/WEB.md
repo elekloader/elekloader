@@ -467,13 +467,57 @@ saved build from being deleted, checks the view never writes `/mods/active`, goe
 copy in a folder, deletes an empty folder, and moves and renames files and
 folders (its `.mv` moves them, and `/mods/active`'s lines, as the route does).
 
+## The TELOS view
+
+The page's TELOS view (`#telos`, `telos.js`) sends mods to TELOS's store on
+a unit running a build with TELOS, over Web MIDI with SysEx, as
+TELOS's `python tools/telos.py unit ...` does (elekloader/telos). It is
+for the devices whose TELOS takes the store over USB: the Digitone mk1 and
+Keys, the Digitakt mk1 and II, the Digitone II, the Model:Cycles and the
+Model:Samples. The Octatrack's TELOS reads its mods from the CF card, and
+the Analog Rytm MKII and Analog Four MKII have the
+[+Drive mods view](#the-drive-mods-view). The browser asks for MIDI the
+first time the view opens. The view writes nothing but the store, through
+TELOS's own requests (`js/src/telos.ts`, a port of `tools/telos.py`'s
+`Unit`), and `app.js` loads it only when the view first opens:
+- **Connect** takes the device and a MIDI port; a port named like a device
+  (the longest match: "Digitone II" before "Digitone") picks both. It asks
+  for INFO, and lists the store's mods.
+- **The list** gives each mod's file, title and size, what the last boot
+  did with it (loaded, refused with the boot linker's code `E<n>` and its
+  text, or dropped), and an ON/off button for the next boot. Remove takes
+  it out of the store (one press). A change loads at the next boot.
+- **Sending**, dropped or chosen: each file must be a `.elemod` for the
+  chosen device with a name of 31 bytes at most (`telos.modEntry`, as
+  `mod_entry`). The first send formats a store the unit doesn't have yet,
+  and a file of the same name is replaced. "Send them switched off" sends
+  them off. If one is refused, nothing is sent.
+- **The check**: TELOS's requests carry no build descriptor, so the view
+  checks files against a build only when it is given the build's `.syx`
+  (`drive.loadBuild` finds the descriptor in its main OS, then
+  `drive.check`, the boot linker's twin). A file that would not load is
+  refused with its code before anything is sent. Without the `.syx`, the
+  unit's boot checks it and the list shows the code. The stock bytes'
+  check (code 24) is always the unit's.
+- **Restart the unit** sends RESTART: the unit answers, then restarts into
+  the mods that are on. **Format the store** asks first, then empties the
+  store's directory.
+
+Each request waits for its reply: 5 s on the Digitone mk1 and II, 30 s on
+the stores that are a file on the +Drive (their block write). A unit that
+is busy (its MODS page writing the store) answers BUSY, and the request is
+sent again. `js/test/telos.test.ts` replays what `tools/telos.py` sent and
+read against its tests' fake unit (`js/tools/telos_vectors.py --telos
+<telos checkout>` writes `js/test/telos-vectors.json`): the same requests,
+byte for byte, and the same results and messages.
+
 ## What stays private, and how
 
 - **Nothing is sent anywhere.** No request ever carries your files. The
   page fetches only its own files (the page, the worker, Pyodide, the
   elekloader package, the engine, the cores, the shop's list and its mods),
-  all from this site. The +Drive mods view sends the files you choose to
-  the unit you connect over USB MIDI, and nowhere else. There are no
+  all from this site. The +Drive mods and TELOS views send the files you
+  choose to the unit you connect over USB MIDI, and nowhere else. There are no
   analytics, no fonts or scripts from elsewhere, and no server side.
 - **The page** carries a Content Security Policy in a `<meta>` tag:
   `default-src 'self'`, scripts from this site only, plus
@@ -503,8 +547,8 @@ folders (its `.mv` moves them, and `/mods/active`'s lines, as the route does).
 
 | path | what |
 |---|---|
-| `index.html`, `style.css`, `app.js`, `worker.js`, `bridge.py`, `drive.js` | `web/`, as committed, but for one change: index.html names `app.js?v=` and `style.css?v=` with the site's version (a hash of every other file), and the page and its worker pass that `?v=` on to every file they load, so a browser's cache never mixes two deploys |
-| `engine/<hash>/` | the TypeScript engine the [+Drive mods view](#the-drive-mods-view) loads (`js/tools/build.ts`'s output, in a folder named by its files' hash, which index.html names: a deploy never mixes two engines) |
+| `index.html`, `style.css`, `app.js`, `worker.js`, `bridge.py`, `drive.js`, `telos.js` | `web/`, as committed, but for one change: index.html names `app.js?v=` and `style.css?v=` with the site's version (a hash of every other file), and the page and its worker pass that `?v=` on to every file they load, so a browser's cache never mixes two deploys |
+| `engine/<hash>/` | the TypeScript engine the [+Drive mods view](#the-drive-mods-view) and the [TELOS view](#the-telos-view) load (`js/tools/build.ts`'s output, in a folder named by its files' hash, which index.html names: a deploy never mixes two engines) |
 | `devices.json` | the devices the engine knows (key, name, OS versions), so the page lists them all before the engine has loaded |
 | `elekloader.zip` | the elekloader package, exactly as the commit has it (`git archive HEAD elekloader`), stored, sorted, fixed dates: its sha256 follows from the commit |
 | `core/*.elemod`, `core/index.json` | the cores of the latest release, and the cores the catalog lists, with their sha256; the worker loads and checks each one, and the page lists the one a build takes |

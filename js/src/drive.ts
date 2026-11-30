@@ -13,6 +13,7 @@ import * as desc from './desc.ts'
 import { ModError, cmpVersions, formatOf, isDict, pyEq } from './elemod.ts'
 import { FORMAT2, KNOBS, Mod2, STD_SETS } from './link.ts'
 import * as store from './store.ts'
+import * as syx from './syx.ts'
 import { devices } from './devices.ts'
 import { JSONDecodeError, UnicodeDecodeError, decodeUtf8, loads } from './pyjson.ts'
 import { pyInt as pyIntOf, repr, str, truthy } from './py.ts'
@@ -358,12 +359,22 @@ export class Build {
   }
 }
 
-/** A build from `/mods/.build`'s bytes: the descriptor alone, or in a data container. drive.load_build (a built image
- * is the Python's). */
-export function loadBuild(raw: Uint8Array): Build {
+/** A build from a file: `/mods/.build`'s bytes (the descriptor alone), a built .syx (of the device `key`, or the one
+ * whose SysEx id it carries) or main OS image, or either in a data container. drive.load_build, without the image:
+ * the stock bytes' check (code 24) is left to the unit. */
+export function loadBuild(raw: Uint8Array, key?: string): Build {
   if (raw.length >= 4 && new DataView(raw.buffer, raw.byteOffset).getUint32(0) === container.MAGIC) raw = container.parse(raw)[1]
   if (raw.length >= 4 && raw[0] === 0x45 && raw[1] === 0x4c && raw[2] === 0x4b && raw[3] === 0x44) return new Build(desc.decode(raw))
-  throw new ModError('the build has no build descriptor: it was linked without the Drive Loader')
+  let img = raw
+  if (raw[0] === 0xf0) {                  // desc._main_image
+    const s = new syx.Syx(raw)
+    const devs = devices().filter(d => d.container === 'ele3' && (key ? d.key === key : d.sysexId === s.deviceId))
+    if (!devs.length) throw new ModError('no device for this .syx (give --device)')
+    img = s.section(devs[0].mainSection)
+  }
+  const found = desc.find(img)
+  if (!found.length) throw new ModError('the build has no build descriptor: it was linked without the Drive Loader')
+  return new Build(desc.decode(img, found[0]))
 }
 
 // ---- the chosen files --------------------------------------------------------------------------------------------

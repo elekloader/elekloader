@@ -37,6 +37,8 @@
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 3.5 6.5 13h5l-1 7.5 7-9.5h-5z"/></svg>Build Firmware<span class="badge" id="nav-count">0</span></a>
     <a class="nav-link" id="nav-drive" href="#drive" title="The +Drive mods on a unit running a build with the Drive Loader, over USB MIDI">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>+Drive mods</a>
+    <a class="nav-link" id="nav-telos" href="#telos" title="The mods in TELOS's store on a unit running a build with TELOS, over USB MIDI">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M12 6v13M8 19h8"/></svg>TELOS mods</a>
     <a class="nav-link" id="nav-make" href="#make">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>Make your own mod!</a>
     <a class="nav-link shop-only" id="nav-submit" href="#submit">
@@ -701,6 +703,50 @@ python -m elekloader.patch --stock Digitakt_OS1.53.syx --mod mods/core/out/core-
       </section>
     </div>
   </section>
+  <section class="view" id="view-telos" aria-labelledby="telos-title" hidden>
+    <header class="page-head">
+      <p class="eyebrow">TELOS mods</p>
+      <h1 id="telos-title">Send mods to TELOS</h1>
+      <p class="sub">For a unit running a build with TELOS, the elekloader OS: a Digitone mk1 or Keys, a Digitakt mk1 or II,
+        a Digitone II, a Model:Cycles or a Model:Samples. This view lists the mods in TELOS's store over USB MIDI, sends
+        <code>.elemod</code> files into it, switches them on and off for the next boot, and restarts the unit into them.
+        It writes nothing outside the store, and never flashes firmware. The Octatrack's TELOS takes its mods from the
+        CF card; the Analog Rytm MKII and Analog Four MKII use <a href="#drive">+Drive mods</a>.</p>
+    </header>
+    <div class="dm">
+      <section class="dm-card">
+        <div class="dm-row">
+          <label>Device <select id="tm-device" aria-label="Device"></select></label>
+          <label>Port <select id="tm-port" aria-label="MIDI port"></select></label>
+          <button type="button" class="btn primary" id="tm-connect-btn">Connect</button>
+          <span id="tm-conn" class="muted small" role="status"></span>
+        </div>
+        <p class="muted small">Close Elektron Transfer and Overbridge first: they hold the port.</p>
+      </section>
+
+      <section class="dm-card" id="tm-store" hidden>
+        <h2>The store</h2>
+        <dl class="dm-kv" id="tm-info"></dl>
+        <div class="dm-drop" id="tm-drop" tabindex="0">Drop <code>.elemod</code> files here, or
+          <label class="linkish">choose them<input type="file" id="tm-pick" accept=".elemod" multiple hidden></label>,
+          to send them to the store. A file of the same name is replaced.</div>
+        <div class="dm-row">
+          <label class="small"><input type="checkbox" id="tm-off"> Send them switched off</label>
+          <label class="small">Check them against your build (optional):
+            <label class="linkish">choose its .syx<input type="file" id="tm-build-pick" accept=".syx" hidden></label></label>
+          <span id="tm-build" class="muted small mono"></span>
+        </div>
+        <p id="tm-msg" class="small" role="status"></p>
+        <div class="dm-pane"><table class="dm-t" id="tm-list"></table></div>
+        <p class="muted small">A change loads at the next boot. States are the last boot's: <b>loaded</b>, <b>refused E<i>n</i></b>
+          (the boot linker's code) or <b>dropped</b> (with a mod that was refused).</p>
+        <div class="dm-row">
+          <button type="button" class="btn primary" id="tm-restart-btn">Restart the unit</button>
+          <button type="button" class="dm-mini dm-danger" id="tm-format-btn">Format the store…</button>
+        </div>
+      </section>
+    </div>
+  </section>
   <section class="view" id="view-build" aria-labelledby="build-title" hidden>
     <header class="page-head head-build">
       <div class="tile" id="build-cover"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 3.5 6.5 13h5l-1 7.5 7-9.5h-5z"/></svg></div>
@@ -809,6 +855,8 @@ python -m elekloader.patch --stock Digitakt_OS1.53.syx --mod mods/core/out/core-
     <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 3.5 6.5 13h5l-1 7.5 7-9.5h-5z"/></svg>Build Firmware<span class="badge" id="tab-count">0</span></a>
   <a class="tab" id="tab-drive" href="#drive">
     <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>+Drive</a>
+  <a class="tab" id="tab-telos" href="#telos">
+    <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M12 6v13M8 19h8"/></svg>TELOS</a>
   <a class="tab" id="tab-make" href="#make">
     <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>Make</a>
   <a class="tab shop-only" id="tab-submit" href="#submit">

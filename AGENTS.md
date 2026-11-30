@@ -83,7 +83,7 @@ python -m elekloader.patch --stock <stock.syx> --mod <core.elemod> --mod <mod.el
 | `packaging/`, `.github/workflows/windows-build.yml`, `macos-build.yml` | the apps: `elekloader-<version>-windows.exe`, and `elekloader-<version>-macos.dmg` (signed and notarized), with core built in (`elekloader/bundled`, never committed) |
 | `js/` | the engine in TypeScript (GPL-3.0-or-later; js/README.md): the formats, the checks, the linker, the build and the web bridge, ported from the Python and matching it byte for byte, messages included (`js/tools/parity.ts` checks with your stock files) |
 | `js/src/kit/`, `js/tools/kit.ts`, `js/examples/minimal/`, `packaging/build_kit.py`, `.github/workflows/kit-build.yml` | the kit for websites (docs/INTEGRATING.md): the builder worker, the page's client, the catalog format and elekloader's curated catalog, the lock and its checks. It names no website |
-| `web/`, `packaging/build_web.py`, `.github/workflows/pages.yml` | the web page (GitHub Pages): elekloader in Pyodide, in a worker; `drive.js`, its +Drive mods view (Web MIDI), on js/'s engine; `bridge.py` is its only Python, a thin layer over `gui.LoaderModel` and `patch`; its mod shop's curated list is elekloader/shop's `catalog.json` (docs/WEB.md, "Where the list is"); `upstream/` holds the upstream lists for the to-do list (`sdk.octabam --sites`: the stock code octabam's newer modules hook). Everything it loads comes from the site itself |
+| `web/`, `packaging/build_web.py`, `.github/workflows/pages.yml` | the web page (GitHub Pages): elekloader in Pyodide, in a worker; `drive.js`, `telos.js`: its +Drive, TELOS views (Web MIDI) on js/'s engine; `bridge.py` is its only Python, a thin layer over `gui.LoaderModel` and `patch`; its mod shop's curated list is elekloader/shop's `catalog.json` (docs/WEB.md, "Where the list is"); `upstream/` holds the upstream lists for the to-do list (`sdk.octabam --sites`: the stock code octabam's newer modules hook). Everything it loads comes from the site itself |
 | `packaging/submit_mod.py`, `packaging/shop_updates.py`, `packaging/thumbs.py`, `elekloader/sdk/publish.py` (the forms and the workflows that run them are elekloader/shop's) | the shop's Submit a mod and Remove a mod forms, its daily updates, and the authors' publish command (docs/SHOP.md): the check reads a release's files, refuses a mod whose core or required mods the site can't supply (cores only from elekloader's releases), and opens the pull request that writes `web/catalog.json` in its own layout; an author's newer files of mods already in the shop merge by themselves, unless an entry is `hold` or `SHOP_AUTO_MERGE` is false (docs/WEB.md, "Submitting a mod"); a card's thumbnail (`thumb-<mod id>.png` or `thumb.png`, 128x64 in two colours) never merges by itself |
 
 Tests:
@@ -144,8 +144,8 @@ Rules:
   pass.
 - **The web page stays on its own site.** It loads nothing from anywhere
   else (no CDN, fonts, analytics or package downloads), sends the user's
-  files nowhere but to their unit's `/mods` folder (Web MIDI; docs/WEB.md,
-  "The +Drive mods view"), and never flashes. Its Python
+  files nowhere but to their unit's `/mods` or TELOS store (Web MIDI;
+  docs/WEB.md), and never flashes. Its Python
   goes through `elekloader` unchanged. The site never holds firmware or a
   build; the only mods on it are the cores and the shop's
   (elekloader/shop's `catalog.json`), each from its author's release, pinned by sha256,
