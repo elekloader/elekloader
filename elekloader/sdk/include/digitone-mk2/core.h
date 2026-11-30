@@ -80,4 +80,32 @@ extern void core_restart_now(void) __attribute__((noreturn));   /* at once: from
 struct core_task { unsigned long tcb, stack, size; };
 struct core_tasks { unsigned long n, init, sp_at; struct core_task t[16]; };
 extern const struct core_tasks core_tasks;
+/* ---- core 0.6: the firmware's moments as events (mods/core-dt2/events.s; the core's README, "The firmware's
+ * moments") and the standard events (std1) through mod.json's "std" map. Handlers get the routine's own
+ * arguments; one that may take returns nonzero and the stock does not run. */
+typedef void (*ev_boot_ui_fn)(void);            /* the init task, before it starts the UI task */
+typedef void (*ev_idle_fn)(void);               /* the init task's idle spin, over and over: never block */
+typedef void (*ev_usb_fn)(int32_t configured);  /* the USB stack: may be interrupt level */
+typedef void (*ev_seq_tick_fn)(void);           /* the sequencer's tick: interrupt level */
+/* the MIDI task: every message dispatched, source 8/0x10 DIN, 2/4 USB (0x10, 4: the auto channel) */
+typedef int32_t (*ev_midi_in_fn)(const uint8_t *msg, int32_t len, int32_t source);
+/* a program change; flags bit 0 the auto channel, bit 1 the stock would apply it */
+typedef int32_t (*ev_midi_pc_fn)(int32_t channel, int32_t program, int32_t flags);
+/* the port switch: port 1 MIDI CONFIG's choice, 2 USB, 3 DIN, 4 both; the caller's task */
+typedef int32_t (*ev_midi_out_fn)(int32_t len, const uint8_t *buf, int32_t port);
+/* before the view stack changes (the UI task): op 0 push (a = &the view's shared_ptr, b the flag), 1 replace
+ * (a = &old, b = &new), 2 pop (a the matcher) */
+typedef void (*ev_view_fn)(int32_t op, void *container, void *a, void *b);
+typedef void (*ev_mute_fn)(void *self, int32_t track, int32_t muted);   /* track 0-15, before the change */
+/* the parameter setter, before it writes: value 8.8, track 0-15; a5 and a6 are bytes whose meaning on the
+ * II is not settled (the Digitone mk1's: send it as MIDI, into the held steps' locks) */
+typedef void (*ev_param_set_fn)(void *page, int32_t id, int32_t value, int32_t track, int32_t a5, int32_t a6);
+typedef void (*ev_project_new_fn)(void *project);    /* the working project was made a new one */
+/* the block interrupt starts a voice for a trig, in the frame it sends the DSP next: interrupt level */
+typedef void (*ev_voice_on_fn)(int32_t voice, int32_t track);
+/* voice 0-15, track 0-15; ev_voice_free: a voice is released (the block interrupt) */
+typedef void (*ev_voice_free_fn)(int32_t voice);
+/* ev_key_leds: the LED frame, before the views set theirs (core-dt2's leds.s at the Digitone II's twin) */
+typedef void (*ev_key_leds_fn)(void *mgr);
+
 #endif

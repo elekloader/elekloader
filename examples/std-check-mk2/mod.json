@@ -1,0 +1,238 @@
+{
+ "id": "std-check",
+ "version": "0.1",
+ "license": "GPL-2.0-or-later",
+ "title": "std1 check (Digitakt II and Digitone II)",
+ "category": "Examples",
+ "author": "irpina",
+ "description": "A test for core-dt2 1.3's and core-dn2 0.6's standard events on the Digitakt II and the Digitone II: a std1 mod with one handler on each std event both cores map but ev_idle (and ev_voice_end on the Digitone II only), which counts its calls and keeps its last arguments in hc_counts and hc_args for the emulator probe. It adds a STD CHECK row to SETTINGS with core_setting_add, which disarms and arms it; armed (from the boot) it draws a test pattern over the screen's right half with core_fill, core_px, core_text and core_blit, and lights the first trig key's LED with core_led_set. It takes nothing. It names no device: the Digitakt II's OS 1.17 builds the top level, the Digitone II's 1.12 its port.",
+ "os": "1.17",
+ "events": "std1",
+ "sources": [
+  "std.c"
+ ],
+ "cflags": [
+  "-DMK2_DT2"
+ ],
+ "subscribe": [
+  {
+   "event": "ev_boot_done",
+   "fn": "sc_boot_done",
+   "order": 60
+  },
+  {
+   "event": "ev_tick",
+   "fn": "sc_tick",
+   "order": 60
+  },
+  {
+   "event": "ev_crash",
+   "fn": "sc_crash",
+   "order": 60
+  },
+  {
+   "event": "ev_usb",
+   "fn": "sc_usb",
+   "order": 60
+  },
+  {
+   "event": "ev_key",
+   "fn": "sc_key",
+   "order": 60
+  },
+  {
+   "event": "ev_enc",
+   "fn": "sc_enc",
+   "order": 60
+  },
+  {
+   "event": "ev_draw",
+   "fn": "sc_draw",
+   "order": 60
+  },
+  {
+   "event": "ev_key_leds",
+   "fn": "sc_key_leds",
+   "order": 60
+  },
+  {
+   "event": "ev_settings",
+   "fn": "sc_settings",
+   "order": 60
+  },
+  {
+   "event": "ev_view",
+   "fn": "sc_view",
+   "order": 60
+  },
+  {
+   "event": "ev_midi_in",
+   "fn": "sc_midi_in",
+   "order": 60
+  },
+  {
+   "event": "ev_sysex_in",
+   "fn": "sc_sysex_in",
+   "order": 60
+  },
+  {
+   "event": "ev_midi_cc",
+   "fn": "sc_midi_cc",
+   "order": 60
+  },
+  {
+   "event": "ev_midi_pc",
+   "fn": "sc_midi_pc",
+   "order": 60
+  },
+  {
+   "event": "ev_midi_out",
+   "fn": "sc_midi_out",
+   "order": 60
+  },
+  {
+   "event": "ev_seq_tick",
+   "fn": "sc_seq_tick",
+   "order": 60
+  },
+  {
+   "event": "ev_mute",
+   "fn": "sc_mute",
+   "order": 60
+  },
+  {
+   "event": "ev_project",
+   "fn": "sc_project",
+   "order": 60
+  },
+  {
+   "event": "ev_voice_start",
+   "fn": "sc_voice_start",
+   "order": 60
+  }
+ ],
+ "resources": {
+  "names": [
+   "settings:STD CHECK"
+  ],
+  "core": "1.3"
+ },
+ "requires": [
+  "core"
+ ],
+ "ports": {
+  "1.12": {
+   "cflags": [
+    "-DMK2_DN2"
+   ],
+   "subscribe": [
+    {
+     "event": "ev_boot_done",
+     "fn": "sc_boot_done",
+     "order": 60
+    },
+    {
+     "event": "ev_tick",
+     "fn": "sc_tick",
+     "order": 60
+    },
+    {
+     "event": "ev_crash",
+     "fn": "sc_crash",
+     "order": 60
+    },
+    {
+     "event": "ev_usb",
+     "fn": "sc_usb",
+     "order": 60
+    },
+    {
+     "event": "ev_key",
+     "fn": "sc_key",
+     "order": 60
+    },
+    {
+     "event": "ev_enc",
+     "fn": "sc_enc",
+     "order": 60
+    },
+    {
+     "event": "ev_draw",
+     "fn": "sc_draw",
+     "order": 60
+    },
+    {
+     "event": "ev_key_leds",
+     "fn": "sc_key_leds",
+     "order": 60
+    },
+    {
+     "event": "ev_settings",
+     "fn": "sc_settings",
+     "order": 60
+    },
+    {
+     "event": "ev_view",
+     "fn": "sc_view",
+     "order": 60
+    },
+    {
+     "event": "ev_midi_in",
+     "fn": "sc_midi_in",
+     "order": 60
+    },
+    {
+     "event": "ev_sysex_in",
+     "fn": "sc_sysex_in",
+     "order": 60
+    },
+    {
+     "event": "ev_midi_cc",
+     "fn": "sc_midi_cc",
+     "order": 60
+    },
+    {
+     "event": "ev_midi_pc",
+     "fn": "sc_midi_pc",
+     "order": 60
+    },
+    {
+     "event": "ev_midi_out",
+     "fn": "sc_midi_out",
+     "order": 60
+    },
+    {
+     "event": "ev_seq_tick",
+     "fn": "sc_seq_tick",
+     "order": 60
+    },
+    {
+     "event": "ev_mute",
+     "fn": "sc_mute",
+     "order": 60
+    },
+    {
+     "event": "ev_project",
+     "fn": "sc_project",
+     "order": 60
+    },
+    {
+     "event": "ev_voice_start",
+     "fn": "sc_voice_start",
+     "order": 60
+    },
+    {
+     "event": "ev_voice_end",
+     "fn": "sc_voice_end",
+     "order": 60
+    }
+   ],
+   "resources": {
+    "names": [
+     "settings:STD CHECK"
+    ],
+    "core": "0.6"
+   }
+  }
+ }
+}

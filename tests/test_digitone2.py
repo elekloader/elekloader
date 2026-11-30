@@ -19,6 +19,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, HERE)
 
 from elekloader import devices, elemod, formats, link, patch, syx   # noqa: E402
 from elekloader.codec import elz, transport                         # noqa: E402
@@ -309,7 +310,25 @@ CORE_SITES = ((0x40000538, '4eb9400019b0'), (0x4002e464, '4eb94011d5d4'),
               (0x40025e9e, '4eb9400cf922'), (0x4003f106, '2a2f0028b083'),
               # core 0.5: the system's moments (core-dt2's system.s)
               (0x400cf0f2, '23c04243989c'), (0x40040190, '4fefffcc48d77c1c'),
-              (0x40042e6e, '4fefffdc48d7043c'), (0x4011ee16, '4eb940001986'))
+              (0x40042e6e, '4fefffdc48d7043c'), (0x4011ee16, '4eb940001986'),
+              # core 0.6: the firmware's moments (core-dt2's events.s and leds.s)
+              (0x400cf24e, '4eb94002e8d0'),
+              (0x400042e0, '23c04058f220'),
+              (0x40004336, '42b94058f220'),
+              (0x400d99de, '4fefff7048d77fff'),
+              (0x40120aec, '20720c004e90'),
+              (0x40120b56, '20721c004e90'),
+              (0x401212a2, '4ab942432b2d'),
+              (0x40123484, '4feffff448d7001c'),
+              (0x4011d9fe, '4fefffd848d77c1c'),
+              (0x4011e3f4, '4e56ffd448d73c04'),
+              (0x4011dce0, '4fefffd048d77c7c'),
+              (0x40049746, '4e56ffd048d73c7c'),
+              (0x40037b74, '4e56ffd848d704fc'),
+              (0x400f6c4c, '4eb940134770'),
+              (0x4002c87a, '4ebafb4a2f02'),
+              (0x40026a3c, '27830c00202eff98'),
+              (0x4002b06e, '4feffff0720f'))
 
 
 def at(img, addr, n):
@@ -382,7 +401,24 @@ CORE_HOOKS = {0x40000538: ('4eb9', 'boot'), 0x4002e464: ('4eb9', 'core_tick'),
               0x400cf0f2: ('4eb9', 'core_card_ready'),
               0x40040190: ('4ef9', 'core_slot_save'),
               0x40042e6e: ('4ef9', 'core_project_load'),
-              0x4011ee16: ('4eb9', 'core_crash_install')}
+              0x4011ee16: ('4eb9', 'core_crash_install'),
+              0x400cf24e: ('4eb9', 'core_boot_ui'),
+              0x400042e0: ('4eb9', 'core_usb_on'),
+              0x40004336: ('4eb9', 'core_usb_off'),
+              0x400d99de: ('4ef9', 'core_seq_tick'),
+              0x40120aec: ('4eb9', 'core_midi_in_a'),
+              0x40120b56: ('4eb9', 'core_midi_in_b'),
+              0x401212a2: ('4eb9', 'core_midi_pc'),
+              0x40123484: ('4ef9', 'core_midi_out'),
+              0x4011d9fe: ('4ef9', 'core_view_push'),
+              0x4011e3f4: ('4ef9', 'core_view_replace'),
+              0x4011dce0: ('4ef9', 'core_view_pop'),
+              0x40049746: ('4ef9', 'core_mute'),
+              0x40037b74: ('4ef9', 'core_param_set'),
+              0x400f6c4c: ('4eb9', 'core_project_new'),
+              0x4002c87a: ('4eb9', 'core_key_leds'),
+              0x40026a3c: ('4eb9', 'core_voice_on'),
+              0x4002b06e: ('4ef9', 'core_voice_free')}
 
 
 def assert_hooked(new, man):
@@ -425,8 +461,9 @@ def test_the_example_links_with_core():
         outputs, man = patch.build(SYX, [core, hello], version='HM01', log=lambda *a: None)
         tables = man['link']['tables']
         assert tables['ev_draw']['entries'] == 1
-        assert all(tables[t]['entries'] == 0
-                   for t in ('ev_tick', 'ev_key', 'ev_enc', 'ev_settings', 'ev_personalize'))
+        assert all(tables[t]['entries'] == 0 for t in ('ev_settings', 'ev_personalize'))
+        # 0.6: only core's own std1 thunks on these
+        assert {t: tables[t]['entries'] for t in ('ev_tick', 'ev_key', 'ev_enc')} == {'ev_tick': 2, 'ev_key': 1, 'ev_enc': 1}
         st, img = stock()
         new = formats.main_image(formats.parse(outputs['syx'], DEV), DEV)
         changed = {i for i in range(len(img)) if new[i] != img[i]}
@@ -467,19 +504,20 @@ def test_hooks_check_links_with_core():
         tables = man['link']['tables']
         assert {t: tables[t]['entries'] for t in ('ev_tick', 'ev_draw', 'ev_key', 'ev_enc',
                                                   'ev_settings', 'ev_personalize')} == {
-            'ev_tick': 1, 'ev_draw': 1, 'ev_key': 2, 'ev_enc': 1, 'ev_settings': 1, 'ev_personalize': 1}
+            'ev_tick': 3, 'ev_draw': 1, 'ev_key': 3, 'ev_enc': 2, 'ev_settings': 1, 'ev_personalize': 1}
+        # (0.6: core's own std1 thunks on ev_tick, ev_key and ev_enc, order 0 and the ends)
         o = formats.parse(outputs['syx'], DEV)
         new = formats.main_image(o, DEV)
         assert_hooked(new, man)
         key = int(tables['ev_key']['at'], 16)
         lay = man['link']['layout']
         run = new[lay['run_load'] - DEV.main_load:]                     # the DDR image as loaded
-        entries = [int.from_bytes(run[key - DEV.ddr[0] + 4 * i:][:4], 'big') for i in range(3)]
+        entries = [int.from_bytes(run[key - DEV.ddr[0] + 4 * i:][:4], 'big') for i in range(4)]
         with open(hc) as fh:
             doc = json.load(fh)
         first, second = (lay['sections']['hooks-check .run'] + doc['symbols'][f][1]
                          for f in ('hc_first', 'hc_key'))
-        assert entries == [first, second, 0]                             # order 40, then 60
+        assert entries == [man['_map']['core_std_key'], first, second, 0]   # core's (0), then 40, 60
         tick = [c for c in doc['contribute'] if c['to'] == 'ev_tick'][0]
         d = dict(doc, contribute=doc['contribute'] + [dict(tick, to='ev_render_in')])
         d.pop('signature', None)
@@ -714,6 +752,38 @@ def test_remote_input_uses_the_stock_panel_queue_and_periodic_callback():
     assert at(img, 0x40121978, 8) == '204947f940207f9e'
     assert at(img, 0x401236d2, 22) == '42004fefffe848d70c1c282f001c242f0020246f0024'
     assert mod['collections']['ev_sysex'] == 4 and sym['NO_DTIM0'] == 1
+
+
+# ---- 0.6: the firmware's moments as events, and std1 (tests/mk2_std.py) ----------------------------
+
+def mk2_tools():
+    import shutil
+    from elekloader import lint
+    from elekloader.sdk import build as sdkbuild
+    import mk2_std
+    stock()
+    if not shutil.which(os.environ.get('ELEKLOADER_CROSS', DEV.toolchain['prefix']) + 'as'):
+        raise Skip('no cross assembler (ELEKLOADER_CROSS)')
+    return sdkbuild, lint, mk2_std
+
+
+def test_core_0_6_is_0_5_and_more():
+    """core 0.6: 0.5's sites, tables, exports, symbols, .boot, .bss and .run kept (0.5 built from the
+    same mod.json without what 0.6 added); the new sites each a jsr or jmp over the image's own bytes; the
+    events and the std tables added; .run growing at its end."""
+    sdkbuild, _lint, m = mk2_tools()
+    _st, img = stock()
+    m.check_new_keeps_old(sdkbuild, link, elemod, m.CORE_DN2, SYX, DEV, img, '0.6', '0.5')
+
+
+def test_the_std_map_names_only_the_cores_tables():
+    _b, _l, m = mk2_tools()
+    m.check_std_map(m.CORE_DN2)
+
+
+def test_std_check_links_with_0_6_and_is_refused_by_0_5():
+    sdkbuild, lint, m = mk2_tools()
+    m.check_std_check(sdkbuild, lint, m.CORE_DN2, SYX, '0.5')
 
 
 if __name__ == '__main__':
