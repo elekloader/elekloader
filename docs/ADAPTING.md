@@ -34,6 +34,9 @@ monolithic build; section 4 says how to go from A to B.
   your tools have another prefix. The profiles' C flags pin `-std=gnu17`,
   so a gcc that defaults to C23 (15 and later) compiles the same code; a
   mod's own `cflags` may name another standard after it.
+  The SDK also adds `-fno-fold-mem-offsets` when the compiler takes it
+  (GCC 14 and later): that pass can miscompile memory-to-memory moves on
+  m68k (#448). GCC 13 has no such pass and builds as before.
 - For linkable mods: the **core** mod for your device (`core-*.elemod`).
   It owns the shared hook sites, copies every mod's code into RAM at boot,
   and turns the shared sites into events your mod subscribes to. Every
