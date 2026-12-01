@@ -756,8 +756,10 @@ def test_digitone_core_builds_and_links():
         # engine's two appends (ev_seq_midi); and 5.1's 6 besides its 4 table moves: the
         # pattern's lock rows saved and loaded, and the note builders' four calls; and
         # 5.2's 4: the LFO destination list's name, compact name, group and DEST box; and 5.3's 2:
-        # the live note-on and note-off routines' entries (ev_live_note).
-        assert dn['target']['device'] == 'digitone-mk1' and len(dn['sites']) == 166
+        # the live note-on and note-off routines' entries (ev_live_note); and 5.5's 6: project save and
+        # new project hooked at their 5 + 3 calls in place of their 2 entries (PROJ_ENTRIES_54).
+        assert dn['target']['device'] == 'digitone-mk1' and len(dn['sites']) == 172
+        assert not {int(str(s['addr']), 0) for s in dn['sites']} & PROJ_ENTRIES_54
         assert sorted(dn['collections']) == sorted(
             HOOK_BUS + ['core_menu', 'core_pages', 'core_params', 'core_projdata',
                         'ev_hold', 'ev_voice_on', 'core_param_override', 'ev_render_voices',
@@ -769,7 +771,7 @@ def test_digitone_core_builds_and_links():
         assert sorted(dn['build']['sources']) == ['audio.s', 'block.s', 'core.s', 'edit.s', 'events.s', 'fw.s',
                                                   'lanes.c', 'lanes.s',
                                                   'leds.s', 'lists.c', 'menu.s', 'midi.s', 'names.s', 'notes.s', 'pages.s', 'params.s',
-                                                  'projdata.s', 'queue.s', 'render.s', 'rows.s',
+                                                  'projdata.s', 'projlist.c', 'queue.s', 'render.s', 'rows.s',
                                                   'seqmidi.s', 'settings.s', 'system.s', 'track.s',
                                                   'voice.s', 'voices.s']
         assert dn['build']['sources']['core.s'] == dt['build']['sources']['core.s']
@@ -835,6 +837,16 @@ CORE_DN3 = ['core_note_queue', 'core_audio_caps', 'core_key_leds', 'core_menu_op
             'core_voices_gate']
 
 
+# core-dn1 2.1 to 5.4 hooked project save and new project at their routines' entries; 5.5 hooks their
+# calls instead (projdata.s), so a mod may patch the entries (KitBank).
+PROJ_ENTRIES_54 = {0x4000eb10, 0x4001570e}
+
+
+def kept_sites(old):
+    """An older core-dn1's sites that 5.5 keeps: all but the two project entries."""
+    return [s for s in old['sites'] if int(str(s['addr']), 0) not in PROJ_ENTRIES_54]
+
+
 def check_dn_superset(old_path, new_path):
     """core-dn1 keeps all of 2.3: its sites, tables, contributions,
     resources and exports, and every symbol in the same section; it adds
@@ -853,8 +865,8 @@ def check_dn_superset(old_path, new_path):
     assert old['version'] == '2.3' and new['version'] == DN_VERSION
     for k in ('target', 'contribute', 'resources'):
         assert new[k] == old[k], k
-    assert all(s in new['sites'] for s in old['sites'])
-    assert len(new['sites']) == len(old['sites']) + 9 + 5 + 4
+    assert all(s in new['sites'] for s in kept_sites(old))
+    assert len(new['sites']) == len(old['sites']) + 9 + 5 + 4 + 6
     assert sorted(set(new['collections']) - set(old['collections'])) == sorted([
         'core_audio', 'core_param_override', 'ev_key_leds', 'ev_midi_cc', 'ev_midi_pc', 'ev_note_queue',
         'ev_render_params', 'ev_render_voices'] + COLL_DN42)
@@ -1039,7 +1051,7 @@ def check_dn_41(old_path, new_path):
     assert old['version'] == '4.1' and new['version'] == DN_VERSION
     for k in ('target', 'contribute', 'resources'):
         assert new[k] == old[k], k
-    assert all(s in new['sites'] for s in old['sites']) and len(new['sites']) == len(old['sites']) + 5 + 4
+    assert all(s in new['sites'] for s in kept_sites(old)) and len(new['sites']) == len(old['sites']) + 5 + 4 + 6
     assert sorted(set(new['collections']) - set(old['collections'])) == sorted(COLL_DN42)
     assert all(new['collections'][k] == v for k, v in old['collections'].items())
     assert sorted(set(new['exports']) - set(old['exports'])) == sorted(CORE_DN411 + CORE_DN42 + CORE_DN52)
@@ -1709,7 +1721,7 @@ def test_digitone_core_port_to_144_is_the_same_core():
 
         def what(d):                # each site's new bytes and targets, not where it is
             return [(s['len'], s['kind'], s['new'], s.get('relocs')) for s in d['sites']]
-        assert len(new['sites']) == 166 and what(new) == what(old)
+        assert len(new['sites']) == 172 and what(new) == what(old)
         rc, r = lint_json(path, '--stock', DN_STOCK_144)
         assert rc == 0, r['problems']
         rc, r = lint_json(old_path, '--stock', DN_STOCK_144)

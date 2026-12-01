@@ -44,9 +44,10 @@ the Digitone needs it. On its own it changes nothing the unit does.
   whether it is on screen (docs/ADAPTING.md, "Mod pages").
 - **From 2.1, project data** ([projdata.s](projdata.s)): mods' blocks
   saved and loaded with the project, in the 480 bytes of its storage
-  header the OS leaves alone. The serializer's entry puts them there for
-  every save; the loads and the new project's builder take them out, or
-  tell the mod there are none (docs/ADAPTING.md, "Project data").
+  header the OS leaves alone. Every save puts them there; the loads and
+  the new project's builder take them out, or tell the mod there are none
+  (docs/ADAPTING.md, "Project data"). The list is shared with mods
+  that keep their own records there ([projlist.c](projlist.c)).
 - **From 2.2, the Mod Menu** ([menu.s](menu.s)): hold a track key on its
   own and core opens a menu of what mods contributed to `core_menu` (a name
   and an `open` function each), unless a handler of `ev_hold` takes the
@@ -366,15 +367,21 @@ the Digitone needs it. On its own it changes nothing the unit does.
 - **5.4, for a +Drive loader** (TELOS; [params.s](params.s)), no new site:
   `core_param_install`, `core_stock_info` (the OS image, copied to 0x44200000
   before the OS runs) and `core_tasks`; core3.h describes them.
+- **5.5, project data beside mods that patch it** ([projdata.s](projdata.s),
+  [projlist.c](projlist.c)): core takes project save and new project at
+  each call of their routines (the sites are in mod.json), not at their
+  entries, so a mod that patches those entries (KitBank, by ZOGV) links
+  beside it, and the list at +0x1c is shared (docs/ADAPTING.md, "Project
+  data").
 - **OS 1.44:** every site has its port (`ports` in mod.json): the same
   code, moved, and RAM 0x1000 further on.
 
 Build it with the SDK (it needs m68k binutils):
 
 ```bash
-python -m elekloader.sdk.build mods/core-dn1 --stock Digitone_and_Digitone_Keys_OS1.43.syx   # out/core-5.4.elemod
-python -m elekloader.sdk.build mods/core-dn1 --stock Digitone_and_Digitone_Keys_OS1.44.syx   # out/core-5.4-os1.44.elemod
-python -m elekloader.lint mods/core-dn1/out/core-5.4-os1.44.elemod --stock Digitone_and_Digitone_Keys_OS1.44.syx
+python -m elekloader.sdk.build mods/core-dn1 --stock Digitone_and_Digitone_Keys_OS1.43.syx   # out/core-5.5.elemod
+python -m elekloader.sdk.build mods/core-dn1 --stock Digitone_and_Digitone_Keys_OS1.44.syx   # out/core-5.5-os1.44.elemod
+python -m elekloader.lint mods/core-dn1/out/core-5.5-os1.44.elemod --stock Digitone_and_Digitone_Keys_OS1.44.syx
 ```
 
 The LFO name hooks have ColdFire ABI probes (stock fallback, first answer,
@@ -385,9 +392,9 @@ file is needed:
 ELEKLOADER_CROSS=m68k-elf- python tests/test_digitone_lfo_names.py
 ```
 
-A release names them `core-dn1-5.4.elemod` and `core-dn1-5.4-os1.44.elemod`.
-5.4 and 5.3 are on main, not released; 5.2.1's are in the latest release,
-4.1.1's in v0.9.0, and 5.1, 4.1, 4.0, 3.2 and 2.3 each on its
+A release names them `core-dn1-5.5.elemod` and `core-dn1-5.5-os1.44.elemod`.
+5.5 is on main, not released; 5.4's are in the latest release (v0.11.0),
+5.2.1's in v0.10.0, 4.1.1's in v0.9.0, and 5.1, 4.1, 4.0, 3.2 and 2.3 each on its
 `core-dn1-v<version>` pre-release ([releases](https://github.com/elekloader/elekloader/releases));
 the others were not released.
 
@@ -402,14 +409,6 @@ every stage passes, and every screen is identical. It is the same code with
 each routine it calls was found again by its own code, with the addresses
 in it masked, and checked against the code that calls it. It lints and
 links, and a build with it verifies, depacking in place.
-
-3.1 was checked the same way on 1.43 and 1.44: every stage passes and every
-screen is identical. With the machines mod, SINE and digitables 1.4, on both
-versions, SINE plays at the note through the filter and the AMP envelope
-while the other tracks stay FM ([../machines-dn1](../machines-dn1)). Its two
-new sites are the same code in 1.44 (the voices' site calls the routine
-it calls at its new address), and the setter's last step, `SOUND_LIVE`, was
-found again by its own code.
 
 3.2 was checked the same way on 1.43 and 1.44: every stage passes, every
 screen is identical, and the audio is identical up to PLAY. With THRU
