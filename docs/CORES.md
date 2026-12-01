@@ -310,6 +310,15 @@ the one a mod that uses it names in `resources.core`.
     `.boot` has invalidated the caches the bootstrap leaves on (0.3;
     ADAPTING.md, "Boot (core-mc 0.3, Model:Cycles)").
 
+  Both cores (core-ms builds core-mc's `fw.s` and `system.s` with its own
+  addresses) also have what a mod that links more mods on the unit
+  needs (TELOS): `ev_fs_ready`, the file system's write side (`fw_fs_open`,
+  `fw_fs_write`, ...), `ev_sysex` and `fw_sysex_send`, `ev_crash`,
+  `core_restart`, `ev_project_saved`, `ev_project_loaded`,
+  `fw_project_slot` and the OS's tasks (`core_tasks`), with the screen
+  calls on core-ms too; `elekloader/sdk/include/model-cycles/core.h`
+  describes them.
+
 The companion seq-events gives the Digitone mk1
 ([mods/seq-events-dn1](../mods/seq-events-dn1)), the Digitakt mk1
 ([mods/seq-events-dt1](../mods/seq-events-dt1)) and the Octatrack

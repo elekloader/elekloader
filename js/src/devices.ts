@@ -238,6 +238,8 @@ export const MODEL_CYCLES: Device = {
     'sram-chord-a': [0x80001c5c, 0x800074b4], 'sram-chord-b': [0x8000cac0, 0x8000eae0],
     bulk: [0x42800000, 0x47e00000] },
   ddr: [0x47e00000, 0x47e40000],
+  driveAlign: 0x1000,                              // +Drive mods' area (TELOS): what the flashed build leaves of ddr's, from a 4 KB boundary
+  driveShadow: true,                               // TELOS copies stock parts from RAM (desc.ts, shadow)
   recovery: 'hold FUNC while powering on for the STARTUP MENU, press TRIG 4 (OS UPGRADE), '
     + 'then send the stock .syx over 5-pin MIDI (not USB)',
 }

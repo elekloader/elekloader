@@ -1,24 +1,133 @@
 {
- "id": "core", "version": "0.1",
+ "id": "core",
+ "version": "0.4",
  "license": "GPL-2.0-or-later",
- "title": "core", "category": "Framework", "author": "drumkilla",
- "description": "The boot copier and the hook bus for Model:Samples: every other mod needs it. On its own it changes nothing the unit does.",
- "device": "model-samples", "os": "1.13",
- "sources": ["../core/core.s"],
+ "title": "core",
+ "category": "Framework",
+ "author": "drumkilla",
+ "description": "The boot copier and the hook bus for Model:Samples: every other mod needs it. From 0.4 the firmware locations a mod that links more mods on the unit needs (TELOS), as core-mc 0.4 has them: the screen calls (fw_fill, fw_text, the fonts), ev_fs_ready and the file system's routines (fw_fs_*), ev_sysex and fw_sysex_send, ev_crash, core_restart, the OS's tasks (core_tasks), and project saves and loads (ev_project_saved, ev_project_loaded, fw_project_slot). On its own it changes nothing the unit does.",
+ "device": "model-samples",
+ "os": "1.13",
+ "sources": [
+  "../core/core.s",
+  "../core-mc/fw.s",
+  "../core-mc/system.s",
+  "tasks.s"
+ ],
  "defsym": {
   "DRAWALL": "0x40075c7a",
   "KEYDISP": "0x40006364",
   "ENCDISP": "0x400063be",
   "NO_DTIM0": "1",
   "VBR_FN": "0x4000045c",
-  "VBR_FN2": "0x400004b2"
+  "VBR_FN2": "0x400004b2",
+  "FW_PROJECT": "0x400cb534",
+  "FW_KEY_HELD": "0x4007eb54",
+  "FW_FILL": "0x40070126",
+  "FW_TEXT": "0x40070a64",
+  "FW_FONT_MAKE": "0x400712c0",
+  "FW_FONT_DROP": "0x400710e0",
+  "FW_FONT_SMALL": "0x4013cd00",
+  "FW_FONT_MEDIUM": "0x4013d45c",
+  "FW_VIEW_REDRAW": "0x40075c4e",
+  "FW_FS_MOUNTED": "0x40cd7440",
+  "FW_FS_LOCK": "0x40001cc4",
+  "FW_FS_UNLOCK": "0x40001df6",
+  "FW_FS_READ": "0x4007ab0a",
+  "FS_MOUNTED": "0x40cd7440",
+  "BOOTFLAGS": "0x4013a720",
+  "CRASH_SET": "0x400020aa",
+  "SOFT_RESET": "0x40004d10",
+  "SYSEX_IN": "0x40080356",
+  "FW_SYSEX_SEND": "0x4008194a",
+  "PROJ_SAVE": "0x40010bf6",
+  "PROJ_LOAD": "0x40010eae",
+  "FW_PROJECT_SLOT": "0x40046288",
+  "FW_FS_OPEN": "0x4007acbe",
+  "FW_FS_WRITE": "0x4007ab6a",
+  "FW_FS_CLOSE": "0x4007ac7c",
+  "FW_FS_UNLINK": "0x400799ca",
+  "FW_FS_MKDIR": "0x40079ca6",
+  "FW_FS_RENAME": "0x400797a4",
+  "FW_FS_STAT": "0x40079ad8"
  },
  "sites": [
-  {"addr": "0x4000052c", "stock": "4ebaff2e4ebaff80", "op": "jsr", "target": "boot"},
-  {"addr": "0x40007e04", "stock": "4eb940075c44", "op": "jsr", "target": "core_tick"},
-  {"addr": "0x40007e70", "stock": "4eb940075c7a", "op": "jsr", "target": "core_draw"},
-  {"addr": "0x4000899a", "stock": "4eb940006364", "op": "jsr", "target": "core_key"},
-  {"addr": "0x400089ee", "stock": "4eb9400063be", "op": "jsr", "target": "core_enc"}
+  {
+   "addr": "0x4000052c",
+   "stock": "4ebaff2e4ebaff80",
+   "op": "jsr",
+   "target": "boot"
+  },
+  {
+   "addr": "0x40007e04",
+   "stock": "4eb940075c44",
+   "op": "jsr",
+   "target": "core_tick"
+  },
+  {
+   "addr": "0x40007e70",
+   "stock": "4eb940075c7a",
+   "op": "jsr",
+   "target": "core_draw"
+  },
+  {
+   "addr": "0x4000899a",
+   "stock": "4eb940006364",
+   "op": "jsr",
+   "target": "core_key"
+  },
+  {
+   "addr": "0x400089ee",
+   "stock": "4eb9400063be",
+   "op": "jsr",
+   "target": "core_enc"
+  },
+  {
+   "addr": "0x400056da",
+   "stock": "20394013a720",
+   "op": "jsr",
+   "target": "core_fs_ready"
+  },
+  {
+   "addr": "0x40039cbe",
+   "stock": "4eb940010bf6",
+   "op": "jsr",
+   "target": "core_project_save"
+  },
+  {
+   "addr": "0x40039e04",
+   "stock": "4eb940010bf6",
+   "op": "jsr",
+   "target": "core_project_save"
+  },
+  {
+   "addr": "0x40039d82",
+   "stock": "4eb940010eae",
+   "op": "jsr",
+   "target": "core_project_load"
+  },
+  {
+   "addr": "0x40077ee4",
+   "stock": "4ef9400020aa",
+   "op": "jmp",
+   "target": "core_crash_install"
+  },
+  {
+   "addr": "0x40080356",
+   "stock": "4feffff048d70c0c",
+   "op": "jmp",
+   "target": "core_sysex"
+  }
  ],
- "collections": {"ev_tick": 4, "ev_draw": 4, "ev_key": 4, "ev_enc": 4}
+ "collections": {
+  "ev_tick": 4,
+  "ev_draw": 4,
+  "ev_key": 4,
+  "ev_enc": 4,
+  "ev_fs_ready": 4,
+  "ev_sysex": 4,
+  "ev_crash": 4,
+  "ev_project_saved": 4,
+  "ev_project_loaded": 4
+ }
 }
