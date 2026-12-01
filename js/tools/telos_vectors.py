@@ -137,9 +137,9 @@ for raw in (telos.HDR + bytes((0x41, 3)) + pack7(b'\x00' + lcg(7, 30)) + b'\xf7'
 
 
 # ---- sessions: the CLI's commands and Unit's calls, against the fake unit ----------------------------------------
-def session(name, unit, steps, noise=False):
+def session(name, unit, steps, noise=False, device='digitone-mk1'):
     rec = Recorder(unit, noise)
-    u = telos.Unit(rec)
+    u = telos.Unit(rec, device_key=device)
     res = []
     for step in steps:
         try:
@@ -148,7 +148,8 @@ def session(name, unit, steps, noise=False):
             res.append({'ok': v})
         except ModError as e:
             res.append({'error': str(e)})
-    out['sessions'].append({'name': name, 'steps': [s.args for s in steps], 'results': res, 'log': rec.log})
+    out['sessions'].append({'name': name, 'device': device, 'steps': [s.args for s in steps], 'results': res,
+                            'log': rec.log})
 
 
 def cli(cmd, **kw):
@@ -196,6 +197,40 @@ wf.store = True
 session('a write that fails: the upload is aborted', wf, [cli('add', mods=['hello.elemod']), call('read')])
 open('e.img', 'wb').close()
 session('no store yet', FakeUnit('e.img'), [call('read'), cli('on', name='hello.elemod')])
+
+# ---- the Analog Rytm MKII: its Drive Loader answers TELOS on /mods (tests/test_telos.py's FakeRytm) --------------
+RYTM = 'analog-rytm-mk2'
+files['rytm-hello.elemod'] = mod('rytm-hello.elemod', device=RYTM, pad=300)
+files['rytm-solo.elemod'] = mod('rytm-solo.elemod', device=RYTM, title='Solo', pad=1500)
+files['rytm-big.elemod'] = mod('rytm-big.elemod', device=RYTM, pad=3000)
+files['rytm-pfill.elemod'] = mod('rytm-pfill.elemod', device=RYTM, title='Payload fill')
+from test_telos import FakeRytm                            # noqa: E402
+r = FakeRytm()
+session('the Rytm: add with no format or removal, off, remove, restart, and the refusals', r, [
+    call('info'),
+    cli('add', mods=['rytm-hello.elemod', 'rytm-solo.elemod'], device=RYTM),
+    call('read'),
+    cli('add', mods=['rytm-solo.elemod'], device=RYTM),     # the same name again: over the file, no DELETE
+    cli('remove', name='rytm-solo.elemod', device=RYTM),    # refused S_IN_USE: in /mods/active
+    cli('off', name='rytm-hello.elemod', device=RYTM),
+    cli('remove', name='rytm-hello.elemod', device=RYTM),
+    cli('restart', device=RYTM),
+    cli('format', device=RYTM),                             # refused S_RUNNING
+    call('read'),
+], device=RYTM)
+r = FakeRytm()
+r.misfit['rytm-pfill.elemod'] = (33, 64, '')
+r.misfit['rytm-big.elemod'] = (17, 0, 'ram 12 KB')
+session('the Rytm: a file the build would not load with is saved and left off', r, [
+    cli('add', mods=['rytm-hello.elemod', 'rytm-pfill.elemod', 'rytm-big.elemod'], device=RYTM),
+    call('read'),
+    call('set', 'rytm-pfill.elemod', True),
+], device=RYTM)
+session('the Rytm: a file over the stage is refused before anything is sent', FakeRytm(largest=2), [
+    cli('add', mods=['rytm-hello.elemod', 'rytm-big.elemod'], device=RYTM),
+    call('read'),
+], device=RYTM)
+
 sil = Silent()
 out['silent'] = err(lambda: telos.Unit(sil, timeout=0.01).info())
 

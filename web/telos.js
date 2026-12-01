@@ -3,7 +3,9 @@
 // this module the first time the view opens, and calls open() each time it does. The engine is js/'s TypeScript as
 // the site serves it (engine/): telos.js, TELOS's tools/telos.py `unit` commands byte for byte, and drive.js, the
 // build-checker. TELOS's protocol carries no build descriptor, so a file is checked against a build only when the
-// user gives this view the build's .syx; the unit's boot checks every file again and shows its code (E<n>).
+// user gives this view the build's .syx; the unit's boot checks every file again and shows its code (E<n>). On the
+// Analog Rytm MKII (telos.DEVICES' `drive`) TELOS is the Drive Loader, which answers the same requests on the +Drive's
+// /mods: no store to format first, a file replaced where it is, and an on its build would not load with refused.
 
 const V = new URL(import.meta.url).search;
 const ENGINE = document.querySelector('meta[name="engine"]')?.content || 'engine';
@@ -25,7 +27,7 @@ function el(tag, attrs = {}, ...kids) {
 const kb = n => (n >= 10240 ? `${Math.round(n / 1024)} KB` : n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n} B`);
 const say = (id, text, cls = '') => { const e = $(id); e.textContent = text; e.className = `small ${cls}`; };
 
-// ---- the port: as drive.js's -----------------------------------------------------------------------------------
+// ---- the port ------------------------------------------------------------------------------------------------
 
 /** A Web MIDI input and output as telos.Unit's port: SysEx messages only, whole (F0 to F7). */
 class MidiPort {
@@ -151,12 +153,16 @@ function stateText(e) {
 }
 
 function render() {
-  const i = S.info;
+  const i = S.info, onDrive = S.unit.dev.drive;
   $('tm-store').hidden = false;
+  $('tm-store-title').textContent = onDrive ? 'The mods in /mods' : 'The store';
   $('tm-info').replaceChildren(
     el('dt', {}, 'TELOS'), el('dd', {}, i.version),
-    el('dt', {}, 'Store'), el('dd', {}, i.store ? `${i.entries} of ${i.most} mods` : 'none yet: the first send formats it'),
-    ...(i.store ? [el('dt', {}, 'Free'), el('dd', {}, `${kb(i.free * 512)} of ${kb((i.sectors - telos.DATA) * 512)} (largest run ${kb(i.largest * 512)})`)] : []));
+    ...(onDrive ? [
+      el('dt', {}, 'Mods'), el('dd', {}, `${i.entries} .elemod files below the +Drive's /mods`),
+      el('dt', {}, 'Uploads'), el('dd', {}, `up to ${kb(i.largest * 512)} each`)] : [
+      el('dt', {}, 'Store'), el('dd', {}, i.store ? `${i.entries} of ${i.most} mods` : 'none yet: the first send formats it'),
+      ...(i.store ? [el('dt', {}, 'Free'), el('dd', {}, `${kb(i.free * 512)} of ${kb((i.sectors - telos.DATA) * 512)} (largest run ${kb(i.largest * 512)})`)] : [])]));
   const rows = S.entries.map(e => el('tr', { 'data-name': e.name },
     el('td', { title: e.title }, el('code', {}, e.name)),
     el('td', {}, e.title),
@@ -165,7 +171,7 @@ function render() {
     el('td', {},
       el('button', { type: 'button', class: 'dm-mini', 'aria-label': `Switch ${e.name} ${e.on ? 'off' : 'on'}`, onclick: () => toggle(e) }, e.on ? 'ON' : 'off'), ' ',
       el('button', { type: 'button', class: 'dm-mini dm-danger', 'aria-label': `Remove ${e.name}`, onclick: () => remove(e) }, 'Remove'))));
-  if (!rows.length) rows.push(el('tr', {}, el('td', { colspan: 5, class: 'muted' }, 'No mods in the store yet.')));
+  if (!rows.length) rows.push(el('tr', {}, el('td', { colspan: 5, class: 'muted' }, onDrive ? 'No mods in /mods yet.' : 'No mods in the store yet.')));
   $('tm-list').replaceChildren(
     el('tr', {}, el('th', {}, 'File'), el('th', {}, 'Title'), el('th', { class: 'dm-num' }, 'Size'), el('th', {}, 'Last boot'), el('th', {}, 'Next boot')),
     ...rows);
@@ -179,7 +185,7 @@ async function toggle(e) {
   });
 }
 
-/** Remove a mod from the store at once, as the drive view's Delete (no second press). */
+/** Remove a mod from the store at once (no second press). */
 async function remove(e) {
   await busy(async () => {
     try { await S.unit.remove(e.name); } catch (x) { say('tm-msg', `${e.name}: ${x.message}`, 'bad'); return; }
@@ -189,21 +195,27 @@ async function remove(e) {
 }
 
 async function restart() {
+  const onDrive = S.unit?.dev.drive;
   await busy(async () => {
     try { await S.unit.restart(); } catch (x) { say('tm-msg', x.message, 'bad'); return; }
     $('tm-store').hidden = true;
     if (S.port) S.port.close();
     S.port = S.unit = null;
-    say('tm-conn', 'The unit restarts and links the store\'s mods that are on. Connect again once it is up to see what loaded.', 'ok');
+    say('tm-conn', onDrive
+      ? 'The unit restarts as the MODS page\'s APPLY & RESTART does, keeping the working project. Connect again once it is up to see what loaded.'
+      : 'The unit restarts and links the store\'s mods that are on. Connect again once it is up to see what loaded.', 'ok');
   });
 }
 
 async function format() {
-  if (!window.confirm(`Format TELOS's store on ${S.portName}? Every mod in it is gone (the unit keeps running the ones it loaded until it restarts).`)) return;
+  const onDrive = S.unit?.dev.drive;
+  if (!window.confirm(onDrive
+    ? `Remove everything under /mods on ${S.portName}? Every mod file and folder in it is gone, and /mods/active with them. The unit refuses while +Drive mods run: switch them off and restart first.`
+    : `Format TELOS's store on ${S.portName}? Every mod in it is gone (the unit keeps running the ones it loaded until it restarts).`)) return;
   await busy(async () => {
     try { await S.unit.format(); } catch (x) { say('tm-msg', x.message, 'bad'); return; }
     await refresh();
-    say('tm-msg', 'Formatted the store: it is empty.', 'ok');
+    say('tm-msg', onDrive ? 'Removed everything under /mods: it is empty.' : 'Formatted the store: it is empty.', 'ok');
   });
 }
 
@@ -243,16 +255,22 @@ async function send(list) {
         return;
       }
     }
+    const progress = (e, d, n) => say('tm-msg', `Sending ${e.name}: ${Math.round(100 * d / n)}%`);
+    let left = [];
     try {
-      await telos.send(S.unit, entries, (e, d, n) => say('tm-msg', `Sending ${e.name}: ${Math.round(100 * d / n)}%`));
+      if (S.unit.dev.drive) left = await telos.sendDrive(S.unit, entries, progress);
+      else await telos.send(S.unit, entries, progress);
     } catch (e) {
       say('tm-msg', e.message, 'bad');
       try { await refresh(); } catch { /* the message above says enough */ }
       return;
     }
     await refresh();
-    say('tm-msg', `Sent ${entries.map(e => `${e.name} (${e.on ? 'on' : 'off'})`).join(', ')}${S.build ? ', each checked against the build' : ''}. ` +
-      `${entries.length === 1 ? 'It loads' : 'They load'} after a restart.`, 'ok');
+    const leftOff = new Set(left.map(l => l.name)), sent = entries.filter(e => !leftOff.has(e.name));
+    const text = (sent.length ? `Sent ${sent.map(e => `${e.name} (${e.on ? 'on' : 'off'})`).join(', ')}${S.build ? ', each checked against the build' : ''}. ` +
+      `${sent.length === 1 ? 'It loads' : 'They load'} after a restart.` : '') +
+      (left.length ? `${sent.length ? ' ' : ''}Sent but left off, the build would not load with ${left.length === 1 ? 'it' : 'them'}: ${left.map(l => `${l.name} (${l.why})`).join('; ')}.` : '');
+    say('tm-msg', text, left.length ? 'bad' : 'ok');
   });
 }
 

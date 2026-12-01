@@ -47,9 +47,15 @@ const files: Record<string, Uint8Array> = Object.fromEntries(Object.entries<stri
 
 /** `telos.py unit CMD` (_unit_run) on telos.ts: what the view does for each. Each command is a new Unit, as
  * unit_main's, so its sequence numbers start again. */
-async function cli(port: Replay, a: { cmd: string; mods?: string[]; name?: string; off?: boolean }) {
-  const u = new telos.Unit(port, 'digitone-mk1')
+async function cli(port: Replay, a: { cmd: string; mods?: string[]; name?: string; off?: boolean; device?: string }) {
+  const u = new telos.Unit(port, a.device ?? 'digitone-mk1')
   u.busyWaitMs = 0
+  if (a.cmd === 'add' && u.dev.drive) {
+    // _drive_run: no format, no removal first; files left off end in one message
+    const left = await telos.sendDrive(u, (a.mods ?? []).map(n => telos.modEntry(n, files[n], u.dev.key, !a.off)))
+    if (left.length) throw new ModError(telos.leftOffMessage(left))
+    return
+  }
   if (a.cmd === 'add') {
     // _unit_run reads the files after its info and format; the entries are the same either way
     await telos.send(u, (a.mods ?? []).map(n => telos.modEntry(n, files[n], u.dev.key, !a.off)))
@@ -65,7 +71,7 @@ async function cli(port: Replay, a: { cmd: string; mods?: string[]; name?: strin
 
 test('sessions: the same requests and results as telos.py, call for call', async () => {
   for (const s of V.sessions) {
-    const port = new Replay(s.log), u = new telos.Unit(port, 'digitone-mk1')
+    const port = new Replay(s.log), u = new telos.Unit(port, s.device ?? 'digitone-mk1')
     u.busyWaitMs = 0
     for (let i = 0; i < s.steps.length; i++) {
       const step = s.steps[i], want = s.results[i]
@@ -109,7 +115,8 @@ test('the port names: the longest device name a port holds', () => {
   assert.equal(telos.deviceForPort('Digitone II MIDI 1')?.key, 'digitone-mk2')
   assert.equal(telos.deviceForPort('Elektron Digitakt II')?.key, 'digitakt-mk2')
   assert.equal(telos.deviceForPort('Model:Samples')?.key, 'model-samples')
-  assert.equal(telos.deviceForPort('Analog Rytm MKII'), null)
+  assert.equal(telos.deviceForPort('Elektron Analog Rytm MKII')?.key, 'analog-rytm-mk2')
+  assert.equal(telos.deviceForPort('Analog Four MKII'), null)
   assert.throws(() => telos.deviceOf('octatrack'), /TELOS has no store on octatrack/)
 })
 
@@ -139,4 +146,14 @@ test('send counts the old copy\'s room, and says when a replaced file was lost',
   assert.deepEqual(ok.calls, ['remove a.elemod', 'add a.elemod'])
   const bad = fakeUnit(8, [{ name: 'a.elemod', size: 512 }], true)
   await assert.rejects(telos.send(bad.u, [entry('a.elemod', 512)]), /port lost \(the unit's old a.elemod was removed first: send it again\)/)
+})
+
+test('S_NO_FIT: the refusal named, as telos.refusal', () => {
+  const body = new Uint8Array(36)
+  body.set([33, 0, 0, 64])
+  assert.equal(telos.refusal(body), `E33 payloads 64 (${telos.HINT[33]})`)
+  body.set([17, 0, 0, 0])
+  body.set(new TextEncoder().encode('ram 12 KB'), 4)
+  assert.equal(telos.refusal(body), 'E17 room: ram 12 KB')
+  assert.equal(telos.refusal(new Uint8Array(2)), '')
 })
