@@ -3392,6 +3392,28 @@ saved sound finds its machine in the next build. Choosing a machine
 writes each `def` of a knob with `min < max` into the sound
 (`core_param_set`).
 
+### Modwerk's Rytm names (sendbus-ar2, voices-ar2, amp-ar2, Analog Rytm MKII)
+
+Modwerk's Rytm mods are built for its Analog Rytm MKII base, core-ar2 0.7
+with more of its own, and some take names only that base has. Three
+companions give those names on core-ar2, with the base's records and calls
+(the headers in `elekloader/sdk/include/analog-rytm-mk2/modwerk/`, Modwerk's
+`modwerk/*.h` as they are), so the mods link and run unchanged:
+
+| a mod that | adds to or imports | needs |
+|---|---|---|
+| is a send effect (chorus, flanger, phaser, wavefolder) | `mw_fx`, `mw_fx_rate`, `mw_fx_onepole`, `mw_fx_tempo`, `mw_fx_clock` | [sendbus-ar2](../mods/sendbus-ar2) |
+| is a digital voice machine (analog-bd, rave-stab, mono-synth) | `mw_voices`, `mw_voice_run`, `ev_sound_applied`, `mw_machine_sections` | [voices-ar2](../mods/voices-ar2) |
+| rewrites or follows the amp record (improved-amp, mono-synth) | `ev_amp_record` | [amp-ar2](../mods/amp-ar2) |
+
+Modwerk's mods list only `core` in `requires`, so add the companion to the
+build yourself: without it the link names the table or the name it lacks.
+A new mod in this shape lists the companion in `requires`. Projects saved
+by a Modwerk build don't carry their send effect's settings or A-H's locks
+over: sendbus-ar2 keeps them in core-ar2's lockable kit fields and lock
+rows, in this build's layout (its README, "What differs from Modwerk's
+builds").
+
 ### Machines (core-ar2 0.5, Analog Rytm MKII)
 
 The Rytm has 53 machine slots. 34..52 hold hidden factory machines: stock

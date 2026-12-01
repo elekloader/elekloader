@@ -1,0 +1,18 @@
+{
+ "id": "amp-record",
+ "version": "0.1",
+ "title": "Amp record",
+ "category": "Framework",
+ "license": "GPL-2.0-or-later",
+ "author": "npp1993, repeat98, irpina",
+ "description": "The amp envelope's record as an event on the Analog Rytm MKII, with Modwerk's Rytm base's name, so Modwerk's improved-amp and mono-synth link on core-ar2. Each audio block stock works out every voice's amp record, a rate word and a level word, and stores it for the amp; this mod takes those four stores and calls each entry of ev_amp_record (modwerk/amp.h) once a voice first, lowest order first, so mods that rewrite or follow the record combine. With no entry a voice costs one table read and one test more than stock.",
+ "device": "analog-rytm-mk2",
+ "os": "1.74",
+ "requires": ["core"],
+ "resources": {"core": "0.13"},
+ "sources": ["amp.s"],
+ "sites": [
+  {"addr": "0x40109c24", "stock": "274000ac274000ec7008274200a8274200e8", "op": "jmp", "target": "mw_amp_record"}
+ ],
+ "collections": {"ev_amp_record": 4}
+}

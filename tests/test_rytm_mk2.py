@@ -698,6 +698,88 @@ def test_core_ar2_usb_in_gain():
         patch.build(SYX, [core, app], version='1.74', log=lambda *a: None)
 
 
+# What Modwerk's Rytm mods (repeat98/modwerk 0c070e1, their .elemod files) take from its Rytm base: the
+# names each imports and the tables each adds to, which sendbus-ar2, voices-ar2 and amp-ar2 provide.
+MW_MODS = {
+    'chorus': (['mw_fx_onepole', 'mw_fx_rate'], ['mw_fx'], ['sendbus-ar2']),
+    'flanger': (['mw_fx_onepole', 'mw_fx_rate'], ['mw_fx'], ['sendbus-ar2']),
+    'phaser': (['mw_fx_rate'], ['mw_fx'], ['sendbus-ar2']),
+    'wavefolder': ([], ['mw_fx'], ['sendbus-ar2']),
+    'analog-bd': (['mw_voice_run'], ['mw_voices', 'mw_machine_sections'], ['voices-ar2']),
+    'rave-stab': (['mw_voice_run'], ['mw_voices', 'mw_machine_sections'], ['voices-ar2']),
+    'mono-synth': (['mw_voice_run'], ['mw_voices', 'mw_machine_sections', 'ev_amp_record'],
+                   ['voices-ar2', 'amp-ar2']),
+    'improved-amp': ([], ['ev_amp_record'], ['amp-ar2']),
+}
+MW_COMPANIONS = ('sendbus-ar2', 'voices-ar2', 'amp-ar2')
+
+
+def test_modwerk_companions():
+    """sendbus-ar2, voices-ar2 and amp-ar2 carry Modwerk's Rytm base's names on core-ar2: their sites are
+    stock's bytes, they export what Modwerk's send effects and voice machines import and declare the
+    tables those add to, and they link with core and each other (the build needs the cross toolchain).
+    With ELEKLOADER_MW_MODS, a folder of Modwerk's Rytm .elemod files, each of the eight links with what
+    it needs, and all eight together."""
+    import glob
+    import shutil
+    import tempfile
+    from elekloader import patch
+    from elekloader.sdk import build as sdkbuild
+    js = {}
+    for m in MW_COMPANIONS:
+        with open(os.path.join(ROOT, 'mods', m, 'mod.json')) as fh:
+            js[m] = json.load(fh)
+    want = {('sendbus-ar2', '0x4010ee66'): ('jmp', 'a93c00000020'),
+            ('voices-ar2', '0x4011f654'): ('jsr', '41f98000ea0c'),
+            ('voices-ar2', '0x400df664'): ('jmp', '7221202f0004'),
+            ('voices-ar2', '0x400bdc5e'): ('jmp', '4e56ffdc48d70c04'),
+            ('voices-ar2', '0x400bde1c'): ('jmp', '4e56ffdc48d70c04'),
+            ('amp-ar2', '0x40109c24'): ('jmp', '274000ac274000ec7008274200a8274200e8')}
+    got = {(m, x['addr']): (x['op'], x['stock']) for m in MW_COMPANIONS for x in js[m]['sites']}
+    assert got == want, got
+    # A-H are lockable kit fields (the FX track's parameters), 62 of the kit's 64 bits with the effect's id
+    kit = [x for x in js['sendbus-ar2']['storage'] if x['scope'] == 'kit']
+    assert sum(x['bits'] for x in kit) == 62 and sum(1 for x in kit if x.get('lock')) == 8, kit
+    _r, _s, img = stock()
+    if REL.version != '1.74':
+        raise Skip('the Modwerk companions are for 1.74')
+    for (m, addr), (_op, b) in want.items():
+        o = int(addr, 16) - DEV.main_load
+        assert img[o:o + len(b) // 2].hex() == b, (m, addr)
+    if not shutil.which(os.environ.get('ELEKLOADER_CROSS', DEV.toolchain['prefix']) + 'as'):
+        raise Skip('no cross assembler (ELEKLOADER_CROSS)')
+    with tempfile.TemporaryDirectory() as tmp:
+        core = sdkbuild.build(os.path.join(ROOT, 'mods', 'core-ar2'), SYX, tmp)[0]
+        built = {m: sdkbuild.build(os.path.join(ROOT, 'mods', m), SYX, os.path.join(tmp, m))[0]
+                 for m in MW_COMPANIONS}
+        man = {}
+        for m, f in built.items():
+            with open(f) as fh:
+                man[m] = json.load(fh)
+        for mod, (imports, tables, needs) in MW_MODS.items():
+            for name in imports:
+                assert any(name in man[n]['exports'] for n in needs), (mod, name)
+            for t in tables:
+                assert any(t in man[n].get('collections', {}) for n in needs), (mod, t)
+        patch.build(SYX, [core] + list(built.values()), version='1.74', log=lambda *a: None)
+        folder = os.environ.get('ELEKLOADER_MW_MODS', '')
+        if not folder:
+            return
+        files = {}
+        for f in sorted(glob.glob(os.path.join(folder, '**', '*.elemod'), recursive=True)):
+            with open(f, encoding='utf-8') as fh:
+                j = json.load(fh)
+            if j.get('id') in MW_MODS and j.get('target', {}).get('device') == DEV.key:
+                files[j['id']] = f            # the last by name: the newest version
+        for mod, (_i, _t, needs) in MW_MODS.items():
+            if mod in files:
+                patch.build(SYX, [core] + [built[n] for n in needs] + [files[mod]], version='1.74',
+                            log=lambda *a: None)
+        if len(files) == len(MW_MODS):
+            patch.build(SYX, [core] + list(built.values()) + list(files.values()), version='1.74',
+                        log=lambda *a: None)
+
+
 if __name__ == '__main__':
     import traceback
     ok = skipped = failed = 0
