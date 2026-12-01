@@ -1,6 +1,6 @@
 # smpl-machines
 
-SMPL machines for the Analog Rytm MKII (core-ar2 0.15 or later, OS 1.74): a second
+SMPL machines for the Analog Rytm MKII (core-ar2 0.23 or later, OS 1.74): a second
 machine layer on the SMPL page, the way machine-pages is the Digitakt mk1's
 page companion. Stock's SMPL page (the sound's indices 17..24, records
 39..46: TUN, FIN, SMP, BR, STA, END, LOP, LEV) is one sample layer that
@@ -15,8 +15,9 @@ list TRK + SMPL opens.
 
 | | |
 |---|---|
-| needs | core-ar2 0.15 or later, with knob faces (`core_knob_faces`) and `core_param_set` |
-| sites | 4: the render's call of the sample layer's trig intake, 0x40121134 (`jsr 0x4011c1e0`), where it calls each machine's engine and holds back the trigs of voices a machine runs; the entry of the audio side's routine that puts a sound on a track, 0x4011f60a (the kit's sound, or a sound lock's pool sound); the sound setup menu's build, 0x400ef184, after its MACHINE row; and stock's SRC machine setter's entry, 0x400bd1ba, which it wraps |
+| needs | core-ar2 0.23 or later, with knob faces (`core_knob_faces`), `core_param_set` and `ev_sample_intake` |
+| sites | 3: the entry of the audio side's routine that puts a sound on a track, 0x4011f60a (the kit's sound, or a sound lock's pool sound); the sound setup menu's build, 0x400ef184, after its MACHINE row; and stock's SRC machine setter's entry, 0x400bd1ba, which it wraps |
+| events | `ev_sample_intake` (order 50), where it calls each machine's engine and holds back the trigs of voices a machine runs; `ev_tick` and `ev_key` (order 40) |
 | exports | `smpl_track_machine`; `smpl_face`, `smpl_text`, `smpl_c_get` and `smpl_c_delta` for smpl-knob-c |
 | imports | `smpl_knob_c`, weakly: smpl-knob-c's record (below) |
 | declares | `smpl_machines`, the machines (`elekloader/sdk/include/analog-rytm-mk2/smpl.h`); the id pool `smpl_machines`, ids 0..29 |
@@ -84,12 +85,14 @@ none of these bits, and knob C stays SMP's word.
   waveform, is shown only for stock's layer and machines with
   `SMPL_WAVEFORM` (a `core_view_pages` entry with a shown on the stock
   page, core-ar2 0.15).
-- **The sound.** At 0x40121134 the render hands the sample layer the trig
-  mask (D3) and the stop mask (D5). For each voice whose owner track runs
-  a machine, smpl-machines calls the engine with the track's engine words
-  for indices 17..24 and the trig bit, then clears the voice's trig bit and
-  sets its stop bit, so stock's sample stays silent there. The same masks
-  reach the sample layer's second call (0x4011c6b8), which reads them again.
+- **The sound.** Each block core's `ev_sample_intake`
+  (`analog-rytm-mk2/voice.h`) hands the handlers the sample layer's trig
+  mask and stop mask before the voices' machines run. For each voice whose
+  owner track runs a machine, smpl-machines calls the engine with the
+  track's engine words for indices 17..24 and the trig bit, then clears
+  the voice's trig bit and sets its stop bit, so stock's sample stays
+  silent there. Core passes the changed masks to both of the sample
+  layer's calls.
 - **Which sound plays.** Stock's audio side puts a sound on a track with
   one routine, 0x4011f60a: the kit's sound, or a sound lock's pool sound
   for its step. smpl-machines notes the sound there, and the render runs

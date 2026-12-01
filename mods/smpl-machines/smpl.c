@@ -227,8 +227,9 @@ const struct smpl_machine *smpl_track_machine(int32_t track)
     return e > 0 && e <= n_machines ? smpl_machines[e - 1] : 0;
 }
 
-/* gate.s, at the render's call of the sample layer's trig intake: masks[0]
- * the voices that start a sample this block, masks[1] those that stop */
+/* ev_sample_intake (core-ar2 0.23), at the render's call of the sample
+ * layer's trig intake: masks[0] the voices that start a sample this block,
+ * masks[1] those that stop */
 void smpl_gate(uint32_t *masks)
 {
     int v;
