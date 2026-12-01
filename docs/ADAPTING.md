@@ -176,6 +176,20 @@ map lacks is refused at link time, and by the Drive Loader at boot for a
 The core's own events never change, so a mod without the flag builds as
 before.
 
+To see which devices a std1 mod links on, give the checker the stock files you
+have (or a folder of them):
+
+```
+python -m elekloader.portable mods/my-mod --stock-dir ~/stock
+```
+
+For each device and OS it copies the mod, points the copy there, builds it and
+links it with that device's core (the tree's, or a `--core` file): `ok`,
+`missing` (the core's map lacks events the mod subscribes to, named),
+`refused` (the linker's reasons, such as a table that core has not), `build`
+or `no core`. It proves the events, tables and resources line up; what the mod
+does on each device is for that device's emulator or a unit.
+
 ### Remote panel input and SysEx (core-dn2 0.1, Digitone II)
 
 Include `digitone-mk2/core.h` and require `resources.core: "0.1"`.

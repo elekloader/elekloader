@@ -99,12 +99,10 @@ the same pull requests as the code.
     for the Analog Rytm MKII, one using the other;
   - `perform-direct`, a real Digitakt II mod: [PRESET] toggles PERFORM
     without [FUNC];
-  - `sine-machine`, an SRC machine for core 3.0 that names no firmware
-    address, so its OS 1.54 port is empty;
+  - `sine-machine`, an SRC machine for core 3.0 with an empty OS 1.54 port;
   - `linked-knobs`, a silent SRC machine whose SHAPE knob draws by its
     FORM knob, read with `cm_src_shown` (machine-pages 1.5);
-  - `dn-sine-machine`, the same for the Digitone mk1: a machine for the
-    machines mod and core-dn1 3.1, with an empty OS 1.44 port;
+  - `dn-sine-machine`, the same on the Digitone mk1's machines mod (3.1);
   - `dn-thru`, the smallest Digitone mk1 mod that takes the whole output
     (core-dn1 3.2): the audio inputs straight through, the synths silent;
   - `dn-tremolo`, the smallest one that takes it as an insert (core-dn1
@@ -118,7 +116,9 @@ the same pull requests as the code.
     steps of every 16, with an empty OS 1.44 port; `euclid` the same on the
     Digitakt mk1, with an empty OS 1.54 port, and `euclid-ot` on the Octatrack;
   - `dsp-tone-ot`, the smallest mod with code on the Octatrack's DSP: a quiet
-    sawtooth in place of input A, through the DSP bus.
+    sawtooth in place of input A, through the DSP bus;
+  - `std-hello`, one std1 mod for every device whose core maps its events
+    (`python -m elekloader.portable` says which).
 
 ## Building firmware on your own site
 
@@ -145,5 +145,4 @@ the same pull requests as the code.
   in the workflows, and the signing secrets.
 - **[Tests](TESTS.md)**: each suite and the files it needs.
 - **[Doc hygiene](../.claude/skills/doc-hygiene/SKILL.md)**: where each
-  kind of fact goes, the bloat these docs grow, and an audit of their size,
-  links and section references.
+  kind of fact goes, and the docs' audit.
