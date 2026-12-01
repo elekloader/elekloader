@@ -1183,7 +1183,7 @@ different graphics; `examples/look-check-ar2` draws one of each. A mod that kept
 machines' records keeps their look by setting `look` to the record it used:
 COMP MIX's 94 (the same UI record as 191 and 82 other ids) for duck's and
 fx-sends' knobs, CB TEST's 457, a switch, for voice-dac's POL.
-## Skips and submenus (0.16)
+## Skips, mute, submenus
 
 [SKIPS.md](SKIPS.md).
 

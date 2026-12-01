@@ -2901,6 +2901,23 @@ internals in `mods/core-ar2/pads.c`'s header). Both run in the UI task. `example
   back. `led` is stock's LED number: `CORE_LED_TRIG(k)` the trig keys,
   `CORE_LED_PAD(p)` the pads.
 
+### The sample intake and the sample-layer mute (core-ar2 0.23, Analog Rytm MKII)
+
+Both run in the audio interrupt (`analog-rytm-mk2/voice.h`; ask for
+`"core": "0.23"` in `resources`).
+
+- **`ev_sample_intake`**, `void f(uint32_t *masks)`, once a block before
+  the voices' engines and the sample player: `masks[CORE_INTAKE_START]`
+  holds bit v for each voice slot whose sample starts this block,
+  `masks[CORE_INTAKE_STOP]` for each that stops. Clear a start bit and the
+  sample doesn't start; set a stop bit and stock stops it as it stops any
+  sample. Handlers run in `order`, each seeing the last one's masks.
+- **`core_sample_mute[8]`**: store 1 into slot v's byte in every block its
+  sample layer should be silent, from an `ev_sample_intake` handler or a
+  machine's engine. Core clears the byte once used, so never store 0; the
+  slot is unmuted in the first block nobody stores 1. A hard cut, whatever
+  the skip settings (mods/core-ar2/SKIPS.md, "The sample-layer mute (0.23)").
+
 ### USB input gain (core-ar2 0.15, Analog Rytm MKII)
 
 Stock cuts the USB input before it mixes it in, by the step AUDIO

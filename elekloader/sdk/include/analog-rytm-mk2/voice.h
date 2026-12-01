@@ -48,8 +48,8 @@ extern volatile uint32_t core_sample_skips;
 
 /* ---- ev_sample_intake (0.23) ----
  * void f(uint32_t *masks), the audio interrupt, once per audio block, at the
- * render's call of the sample layer's trig intake (0x40121134; README, "The
- * sample intake (0.23)"), after the track trig intake (so after
+ * render's call of the sample layer's trig intake (0x40121134; mods/core-ar2/SKIPS.md,
+ * "The sample intake (0.23)"), after the track trig intake (so after
  * ev_voice_start and ev_voice_end) and before the voices' machine engines
  * and the sample player. Subscribe in mod.json,
  * {"event": "ev_sample_intake", "fn": "my_intake"}; ask for "core": "0.23".
@@ -66,5 +66,26 @@ extern volatile uint32_t core_sample_skips;
  * nothing that waits. */
 #define CORE_INTAKE_START 0
 #define CORE_INTAKE_STOP 1
+
+/* ---- the sample-layer mute (0.23) ----
+ * core_sample_mute[v] nonzero: in this block, voice slot v's sample layer
+ * is silent whatever stock plays there, whatever core_sample_skip_want and
+ * core_voice_skip_hold say (mods/core-ar2/SKIPS.md, "The sample-layer mute
+ * (0.23)"). Core stops the slot (its playing flag), clears its filter
+ * history and leaves out its resample, filter and output stage, so the
+ * output is zeros from that block: a hard cut, no fade. It changes the
+ * sound; it is a mod's decision, not a skip.
+ * The rule, so that several mods compose:
+ *   - store 1, a plain byte store, in every block the slot should stay
+ *     muted, from the audio interrupt before the sample player: in an
+ *     ev_sample_intake handler or a machine's engine;
+ *   - core clears the byte once the sample player has used it, so a slot
+ *     no mod stores 1 for is unmuted in the next block;
+ *   - never store 0, and never read-modify-write it.
+ * After an unmute the slot stays silent until its next trig. */
+extern volatile uint8_t core_sample_mute[8];
+
+/* the slot-blocks the mute has silenced, since boot */
+extern volatile uint32_t core_sample_mutes;
 
 #endif

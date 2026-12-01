@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """core-ar2 0.23's sample-layer code, run in unicorn (ColdFire V4e): ev_sample_intake's site
 (mods/core-ar2/intake.s, intake.c) with the render's side of 0x40121134 and a stub for stock's
-intake (tests/fixtures/core-ar2-sample). Needs the m68k-linux-gnu toolchain (or ELEKLOADER_CROSS)
+intake, and the mute in the slot loop's h1 and h2 (sample.s) on a slot struct in RAM at stock's
+addresses (tests/fixtures/core-ar2-sample). Needs the m68k-linux-gnu toolchain (or ELEKLOADER_CROSS)
 and the unicorn module; without them every test is skipped, not passed."""
 import os
 import shutil
@@ -17,6 +18,9 @@ INCLUDE = os.path.join(ROOT, 'elekloader', 'sdk', 'include')
 CROSS = os.environ.get('ELEKLOADER_CROSS', 'm68k-linux-gnu-')
 BASE = 0x10000
 STACK = 0x80000
+SLOT = 0x80005b30               # slot 0's struct; + 0x5c x slot
+OUT = 0x800067f8                # + 0x80 x slot
+AFTER_RESAMPLE, NEXT_SLOT = 0x4011ccc2, 0x4011cf5e
 
 try:
     import unicorn
@@ -72,6 +76,14 @@ class Image:
         uc.reg_write(R.UC_M68K_REG_A7, STACK)
         return uc
 
+    def stock(self, uc):
+        """stock's RAM the slot loop's sites read, and `bra.s .` at the two places they go on at"""
+        uc.mem_map(0x4011c000, 0x1000)
+        uc.mem_map(0x40291000, 0x1000)
+        uc.mem_map(0x80000000, 0x10000)
+        for a in (AFTER_RESAMPLE, NEXT_SLOT):
+            uc.mem_write(a, b'\x60\xfe')
+
     def run(self, uc, start='_start', until='done'):
         uc.emu_start(self.sym[start], self.sym[until], count=20000)
 
@@ -121,6 +133,93 @@ class SampleIntake(unittest.TestCase):
         self.assertEqual(img.get(uc, 'b_saw', 2), (0x101, 0x12))
         self.assertEqual((img.get(uc, 'seen_starts'), img.get(uc, 'seen_stops')), (0x105, 0x12))
         self.assertEqual(img.get(uc, 'out_d3', 4), (0x105, 0x12, 0x105, 0x12))
+
+
+@unittest.skipUnless(_tools(), 'needs unicorn and the m68k-linux-gnu toolchain')
+class SampleMute(unittest.TestCase):
+    """h1's mute (0.23): ahead of the skip's tests, a set core_sample_mute byte is used once,
+    clears the slot's +0x28 and filter history and takes the skip's path; h2 then writes the
+    gain word and the zeros"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.img = Image([os.path.join(FIX, 'slot.s'), os.path.join(CORE, 'sample.s')])
+
+    def slot(self, v, muted, playing=1, want=0, hold=1):
+        img = self.img
+        uc = img.machine()
+        img.stock(uc)
+        a3 = SLOT + 0x5c * v
+        uc.mem_write(a3, bytes(range(1, 0x5d)))         # every word nonzero
+        uc.mem_write(a3 + 0x0c, struct.pack('>i', 0x12345))  # the rate
+        uc.mem_write(a3 + 0x28, bytes([playing, 0]))    # playing, not fading
+        uc.mem_write(OUT + 0x80 * v, b'\x55' * 0x80)
+        uc.mem_write(0x40291138 + v, bytes([v]))        # owner track
+        uc.mem_write(0x8000f7ca + 0x54 * v + 0x0c, struct.pack('>hh', 0, 100))  # no loop, level 100
+        if muted:
+            uc.mem_write(img.sym['core_sample_mute'] + v, b'\x01')
+        uc.mem_write(img.sym['core_sample_skip_want'], bytes([want]))
+        img.put(uc, 'core_voice_skip_hold', hold)
+        uc.reg_write(R.UC_M68K_REG_A3, a3)
+        uc.reg_write(R.UC_M68K_REG_A0, 0x1000)
+        sp = STACK - 0x80
+        uc.mem_write(sp, struct.pack('>I', v).rjust(0x5c, b'\0'))  # the frame: 0x58 the slot
+        uc.reg_write(R.UC_M68K_REG_A7, sp)
+        return uc, a3
+
+    def go(self, uc, start):
+        uc.emu_start(self.img.sym[start], 0xffffffff, count=400)
+        return uc.reg_read(R.UC_M68K_REG_PC)
+
+    def test_a_muted_slot_stops_clears_its_history_and_its_byte_and_skips(self):
+        img = self.img
+        for v in (0, 3, 7):
+            uc, a3 = self.slot(v, True)
+            self.assertEqual(self.go(uc, 'call_h1'), AFTER_RESAMPLE, v)
+            self.assertEqual(uc.reg_read(R.UC_M68K_REG_A7), STACK - 0x80, v)   # its return address dropped
+            st = bytes(uc.mem_read(a3, 0x5c))
+            self.assertEqual(st[0x28], 0, v)
+            self.assertEqual(st[0x2c:0x5c], bytes(48), v)
+            self.assertEqual(bytes(uc.mem_read(img.sym['core_sample_mute'], 8)), bytes(8), v)
+            self.assertEqual(img.get(uc, 'core_sample_mutes'), 1)
+            self.assertEqual(img.get(uc, 'core_sample_skips'), 0)
+            # the phase: + rate << 10 over (0 : +0x1c), as the skip writes it
+            lo = (0x1d1e1f20 + (0x12345 << 10)) & 0xffffffff
+            hi = (0x12345 >> 22) + ((0x1d1e1f20 + (0x12345 << 10)) >> 32)
+            self.assertEqual(struct.unpack('>I', st[0x1c:0x20])[0], lo)
+            self.assertEqual(struct.unpack('>I', st[0x20:0x24])[0], hi)
+            # h2 for the same slot: the gain word for a stopped slot, and the zeros
+            uc.reg_write(R.UC_M68K_REG_A7, STACK - 0x80)
+            self.assertEqual(self.go(uc, 'call_h2'), NEXT_SLOT, v)
+            self.assertEqual(bytes(uc.mem_read(OUT + 0x80 * v, 0x80)), bytes(0x80), v)
+            self.assertEqual(struct.unpack('>i', bytes(uc.mem_read(a3 + 0x10, 4)))[0], 100 * 100 * 2)
+
+    def test_the_mute_ignores_the_hold_and_the_setting_and_only_its_own_slot(self):
+        img = self.img
+        for want, hold in ((0, 0), (1, 0), (0, 3), (1, 3)):
+            uc, a3 = self.slot(5, True, want=want, hold=hold)
+            uc.mem_write(img.sym['core_sample_mute'] + 2, b'\x01')   # another slot's
+            self.assertEqual(self.go(uc, 'call_h1'), AFTER_RESAMPLE, (want, hold))
+            self.assertEqual(bytes(uc.mem_read(img.sym['core_sample_mute'], 8)), b'\0\0\1\0\0\0\0\0')
+
+    def test_an_unmuted_playing_slot_runs_stocks_instructions(self):
+        img = self.img
+        for want, hold in ((0, 0), (1, 0), (1, 1)):
+            uc, a3 = self.slot(2, False, want=want, hold=hold)
+            self.assertEqual(self.go(uc, 'call_h1'), img.sym['back'])
+            self.assertEqual(uc.reg_read(R.UC_M68K_REG_D0), 0x25262728)      # move.l 0x24(%a3),%d0
+            self.assertEqual(uc.reg_read(R.UC_M68K_REG_A0), 0x1000 + 2 * 0x25262728 & 0xffffffff)
+            self.assertEqual(bytes(uc.mem_read(a3 + 0x28, 1)), b'\x01')
+            self.assertEqual(img.get(uc, 'core_sample_mutes'), 0)
+
+
+    def test_a_quiet_slot_is_still_skipped_and_counted_as_a_skip(self):
+        img = self.img
+        uc, a3 = self.slot(6, False, playing=0, want=1, hold=0)
+        uc.mem_write(a3 + 0x2c, bytes(48))
+        uc.mem_write(0x80005868, bytes(8))              # no trig this block or the last
+        self.assertEqual(self.go(uc, 'call_h1_mac'), AFTER_RESAMPLE)
+        self.assertEqual((img.get(uc, 'core_sample_skips'), img.get(uc, 'core_sample_mutes')), (1, 0))
 
 
 if __name__ == '__main__':

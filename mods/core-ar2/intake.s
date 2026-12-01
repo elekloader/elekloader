@@ -2,7 +2,7 @@
 | Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
 | Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-ar2 0.23: ev_sample_intake, at the render's call of the sample
-| layer's trig intake (0x40121134, `jsr 0x4011c1e0`, OS 1.74; README,
+| layer's trig intake (0x40121134, `jsr 0x4011c1e0`, OS 1.74; SKIPS.md,
 | "The sample intake (0.23)"). The render ORs the voices whose sample layer
 | starts this block into %d3 and those that stop into %d5 (0x401210ee,
 | 0x401210f8), pushes %d5 then %d3 and calls 0x4011c1e0, which takes voice 0

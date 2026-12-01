@@ -259,7 +259,11 @@ the one a mod that uses it names in `resources.core`.
   used core storage, handed to its mod once as it loads (0.20,
   `ev_store_adopt`; ADAPTING.md, "Mod storage (core-ar2 0.2, Analog Rytm
   MKII)"). The mods' area above stock's USB feedback ring (0.21;
-  DEVICES.md, "The Analog Rytm MKII (1.73, 1.74)").
+  DEVICES.md, "The Analog Rytm MKII (1.73, 1.74)"). The sample
+  layer's start and stop masks each block (`ev_sample_intake`), and a
+  per-slot sample mute a mod stores every block (0.23; ADAPTING.md, "The
+  sample intake and the sample-layer mute (core-ar2 0.23, Analog Rytm
+  MKII)").
 - **Analog Four MKII** ([mods/core-a4mk2](../mods/core-a4mk2), a proof of
   concept): core-ar2's events and mod storage at the A4's addresses
   (ADAPTING.md, "Mod storage (core-a4mk2 0.1)"), and parameter pages, whose
