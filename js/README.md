@@ -5,7 +5,8 @@ elekloader's mod manager as a TypeScript package with no dependencies, for web p
 - the `.elemod` checks and the linker;
 - the build with its verification;
 - the web page's bridge;
-- +Drive mods: the build-checker (`drive.ts`), the data container (`container.ts`) and the unit's Data router over any MIDI port (`datarpc.ts`).
+- +Drive mods: the build-checker (`drive.ts`), the data container (`container.ts`) and the unit's Data router over any MIDI port (`datarpc.ts`);
+- TELOS's store on a unit over any MIDI port (`telos.ts`).
 
 The Python package in this repository is the reference. For the same stock file and mods, this engine writes the same files byte for byte (the `.syx`, the `.bin`, the manifest, the symbol map). It refuses the same things with the same messages and says the same about each mod. `tools/parity.ts` checks all of that against the Python.
 
@@ -35,7 +36,7 @@ The calls are `web/bridge.py`'s: the same names and arguments, and the same resu
 
 Each `src/` file says which Python module it ports.
 
-Nothing here touches the network, and files stay in memory (`Store`). Only `datarpc.ts` talks to a device, through a port its caller gives it.
+Nothing here touches the network, and files stay in memory (`Store`). Only `datarpc.ts` and `telos.ts` (TELOS's store, ported from elekloader/telos's `tools/telos.py`) talk to a device, through a port their caller gives them.
 
 ## The kit, for websites
 

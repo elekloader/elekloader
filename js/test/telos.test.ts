@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// TELOS's store over SysEx against what TELOS's tools/telos.py sent and got (test/telos-vectors.json, from
+// tools/telos_vectors.py, against its tests' fake unit): the same requests byte for byte, in the same order, the same
+// results and the same messages, for the `unit` commands and Unit's calls. Also its requests, reply parsing and
+// mod_entry.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fromHex, toHex } from '../src/bytes.ts'
+import { ModError } from '../src/elemod.ts'
+import * as telos from '../src/telos.ts'
+
+const V = JSON.parse(readFileSync(new URL('./telos-vectors.json', import.meta.url), 'utf8'))
+const hex = (s: string) => fromHex(s)!
+
+test('requests and replies: telos.request and telos.parse_reply', () => {
+  assert.equal(telos.CHUNK, V.chunk)
+  assert.deepEqual(Object.fromEntries(Object.entries(telos.HINT)), V.hint)          // the refusal codes' hints
+  for (const r of V.requests) assert.equal(toHex(telos.request(r.cmd, r.seq, hex(r.body))), r.raw)
+  for (const r of V.replies) {
+    const p = telos.parseReply(hex(r.raw))
+    assert.deepEqual(p && [p[0], p[1], p[2], toHex(p[3])], r.parsed, r.raw)
+  }
+})
+
+/** A port that plays a recorded session back: each request must be the one the Python sent, and the replies read after
+ * it are the ones the Python read. */
+class Replay {
+  log: { send: string; replies: (string | null)[] }[]
+  at = -1; got = 0
+  constructor(log: Replay['log']) { this.log = log }
+  send(raw: Uint8Array) {
+    this.at++
+    assert.ok(this.at < this.log.length, `request ${this.at} past the recording: ${toHex(raw)}`)
+    assert.equal(toHex(raw), this.log[this.at].send, `request ${this.at}`)
+    this.got = 0
+  }
+  async receive(_ms: number) {
+    const r = this.log[this.at].replies[this.got++]
+    assert.notEqual(r, undefined, `request ${this.at}: more replies read than the Python read`)
+    return r === null ? null : hex(r)
+  }
+  done() { assert.equal(this.at + 1, this.log.length, 'every request the Python sent') }
+}
+
+const files: Record<string, Uint8Array> = Object.fromEntries(Object.entries<string>(V.files).map(([n, h]) => [n, hex(h)]))
+
+/** `telos.py unit CMD` (_unit_run) on telos.ts: what the view does for each. Each command is a new Unit, as
+ * unit_main's, so its sequence numbers start again. */
+async function cli(port: Replay, a: { cmd: string; mods?: string[]; name?: string; off?: boolean }) {
+  const u = new telos.Unit(port, 'digitone-mk1')
+  u.busyWaitMs = 0
+  if (a.cmd === 'add') {
+    // _unit_run reads the files after its info and format; the entries are the same either way
+    await telos.send(u, (a.mods ?? []).map(n => telos.modEntry(n, files[n], u.dev.key, !a.off)))
+    return
+  }
+  await u.info()
+  if (a.cmd === 'format') await u.format()
+  else if (a.cmd === 'on' || a.cmd === 'off') await u.set(a.name!, a.cmd === 'on')
+  else if (a.cmd === 'remove') await u.remove(a.name!)
+  else if (a.cmd === 'restart') await u.restart()
+  else throw new Error(a.cmd)
+}
+
+test('sessions: the same requests and results as telos.py, call for call', async () => {
+  for (const s of V.sessions) {
+    const port = new Replay(s.log), u = new telos.Unit(port, 'digitone-mk1')
+    u.busyWaitMs = 0
+    for (let i = 0; i < s.steps.length; i++) {
+      const step = s.steps[i], want = s.results[i]
+      let got: any
+      try {
+        const v = step.call ? await (u as any)[step.call](...step.args) : await cli(port, step)
+        got = { ok: v ?? null }
+      } catch (e) {
+        if (!(e instanceof ModError)) throw e
+        got = { error: e.message }
+      }
+      assert.deepEqual(got, want, `${s.name}, step ${i} (${JSON.stringify(step)})`)
+    }
+    port.done()
+  }
+})
+
+test('no reply: the same message', async () => {
+  const silent = { send() {}, receive: async () => null }
+  await assert.rejects(new telos.Unit(silent, 'digitone-mk1', 10).info(), (e: Error) => e.message === V.silent)
+})
+
+test('mod_entry: the same names, titles and refusals', () => {
+  for (const c of V.entries) {
+    let got: any
+    try {
+      const e = telos.modEntry(c.name, hex(c.raw), c.device)
+      got = { name: e.name, title: e.title, on: e.on }
+    } catch (e) {
+      got = { error: (e as Error).message }
+    }
+    assert.deepEqual(got, c.result, `${c.name} on ${c.device}`)
+  }
+  // JSON's own message is the browser's; the rest is the Python's
+  assert.throws(() => telos.modEntry('bad.elemod', Uint8Array.from([0x7b, 0x78]), 'digitone-mk1'),
+    (e: Error) => e.message.startsWith(V.bad_json.split(' (')[0] + ' ('))
+})
+
+test('the port names: the longest device name a port holds', () => {
+  assert.equal(telos.deviceForPort('Elektron Digitone')?.key, 'digitone-mk1')
+  assert.equal(telos.deviceForPort('Digitone II MIDI 1')?.key, 'digitone-mk2')
+  assert.equal(telos.deviceForPort('Elektron Digitakt II')?.key, 'digitakt-mk2')
+  assert.equal(telos.deviceForPort('Model:Samples')?.key, 'model-samples')
+  assert.equal(telos.deviceForPort('Analog Rytm MKII'), null)
+  assert.throws(() => telos.deviceOf('octatrack'), /TELOS has no store on octatrack/)
+})
+
+/** A store-side stand-in for send(): what it asked, and a failing add when told to. */
+function fakeUnit(free: number, have: { name: string; size: number }[], failAdd = false) {
+  const calls: string[] = []
+  const u = {
+    info: async () => ({ store: true, free }),
+    format: async () => { calls.push('format') },
+    read: async () => have,
+    remove: async (n: string) => { calls.push(`remove ${n}`) },
+    add: async (e: { name: string }) => { calls.push(`add ${e.name}`); if (failAdd) throw new Error('port lost') },
+  }
+  return { u: u as unknown as telos.Unit, calls }
+}
+const entry = (name: string, bytes: number) => ({ name, title: name, on: true, data: new Uint8Array(bytes) }) as telos.ModEntry
+
+test('send refuses a file with no room before it removes the old copy', async () => {
+  const { u, calls } = fakeUnit(2, [{ name: 'a.elemod', size: 1024 }])
+  await assert.rejects(telos.send(u, [entry('a.elemod', 8192)]), /needs 8 KB and the store has 2 KB free; nothing was sent/)
+  assert.deepEqual(calls, [])
+})
+
+test('send counts the old copy\'s room, and says when a replaced file was lost', async () => {
+  const ok = fakeUnit(2, [{ name: 'a.elemod', size: 2048 }])
+  await telos.send(ok.u, [entry('a.elemod', 3072)])
+  assert.deepEqual(ok.calls, ['remove a.elemod', 'add a.elemod'])
+  const bad = fakeUnit(8, [{ name: 'a.elemod', size: 512 }], true)
+  await assert.rejects(telos.send(bad.u, [entry('a.elemod', 512)]), /port lost \(the unit's old a.elemod was removed first: send it again\)/)
+})

@@ -143,6 +143,22 @@ export type Decoded = Omit<DescFields, 'modules'> & {
   modules: (DescModule & { index: number })[]
 }
 
+/** Every offset in `image` where a whole, valid build descriptor starts. desc.find. */
+export function find(image: Uint8Array): number[] {
+  const out: number[] = []
+  for (let at = 0; at + 4 <= image.length; at++) {
+    if (image[at] !== 0x45 || image[at + 1] !== 0x4c || image[at + 2] !== 0x4b || image[at + 3] !== 0x44) continue
+    try {
+      decode(image, at)
+      out.push(at)
+    } catch (e) {
+      if (!(e instanceof ModError || e instanceof RangeError)) throw e
+    }
+    at += 3
+  }
+  return out
+}
+
 /** The block at `at` of `blk` -> its fields. ModError on a bad block (or a RangeError on a block cut inside a
  * record, as desc.py's struct.error). desc.decode. */
 export function decode(blk: Uint8Array, at = 0): Decoded {
