@@ -33,8 +33,9 @@
 | 0.23, the mute (SKIPS.md, "The sample-layer mute (0.23)"): h1 tests the
 | slot's byte in core_sample_mute first, whatever core_sample_skip_want and
 | core_voice_skip_hold say. A set byte is cleared (mods store 1 again in each
-| block the slot stays muted), the slot's playing flag +0x28 and filter
-| history +0x2c..+0x5b are cleared, and the slot takes the skip's path, so
+| block the slot stays muted), the slot's playing flag +0x28, its fade flag
+| +0x29 and filter history +0x2c..+0x5b are cleared (stock's stopped state,
+| with the history a trig would clear), and the slot takes the skip's path, so
 | its output in that block is zeros (a hard cut, no fade). Not bit-exact:
 | it changes the sound, as the mod that sets it means to.
 
@@ -89,10 +90,12 @@ core_sample_h1:
         addq.l  #1,core_sample_skips
         bra.s   8f
 
-| muted (0.23): the byte is used, so cleared; the slot stops playing and its
-| filter history goes to 0, then the skip's path, whose output is zeros
+| muted (0.23): the byte is used, so cleared; the slot stops as stock stops it
+| (0x4011c7de clears +0x28, the next fetch setup +0x29) and its filter history
+| goes to 0 as a trig's bzero does; then the skip's path, whose output is zeros
 7:      clr.b   (%a1,%d1.l)
-        clr.b   0x28(%a3)               | not playing
+        clr.b   0x28(%a3)               | not playing: stock's stop
+        clr.b   0x29(%a3)               | not fading, as the fetch setup after a stop leaves it
         moveq   #0,%d2
         move.l  %d2,0x2c(%a3)           | FIR history
         move.l  %d2,0x30(%a3)

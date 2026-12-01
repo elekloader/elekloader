@@ -152,7 +152,7 @@ class SampleMute(unittest.TestCase):
         a3 = SLOT + 0x5c * v
         uc.mem_write(a3, bytes(range(1, 0x5d)))         # every word nonzero
         uc.mem_write(a3 + 0x0c, struct.pack('>i', 0x12345))  # the rate
-        uc.mem_write(a3 + 0x28, bytes([playing, 0]))    # playing, not fading
+        uc.mem_write(a3 + 0x28, bytes([playing, playing]))  # playing, and fading if so
         uc.mem_write(OUT + 0x80 * v, b'\x55' * 0x80)
         uc.mem_write(0x40291138 + v, bytes([v]))        # owner track
         uc.mem_write(0x8000f7ca + 0x54 * v + 0x0c, struct.pack('>hh', 0, 100))  # no loop, level 100
@@ -178,7 +178,7 @@ class SampleMute(unittest.TestCase):
             self.assertEqual(self.go(uc, 'call_h1'), AFTER_RESAMPLE, v)
             self.assertEqual(uc.reg_read(R.UC_M68K_REG_A7), STACK - 0x80, v)   # its return address dropped
             st = bytes(uc.mem_read(a3, 0x5c))
-            self.assertEqual(st[0x28], 0, v)
+            self.assertEqual(st[0x28:0x2a], b'\0\0', v)      # stock's stopped state
             self.assertEqual(st[0x2c:0x5c], bytes(48), v)
             self.assertEqual(bytes(uc.mem_read(img.sym['core_sample_mute'], 8)), bytes(8), v)
             self.assertEqual(img.get(uc, 'core_sample_mutes'), 1)
