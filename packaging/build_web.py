@@ -514,6 +514,8 @@ def main(argv=None):
                     help="the page: the whole shop (default), or elekloader's builder for your own files, whose shop "
                          "links go to --shop-url")
     ap.add_argument('--shop-url', default=SHOP_URL, help="the shop's own site, for the builder's links (%(default)s)")
+    ap.add_argument('--telos', metavar='DIR', help="the TELOS builds' descriptors (the shop's telos/ folder, "
+                    "elekloader.telos_ready): each shop mod gets 'telos', whether it loads from the TELOS store")
     ap.add_argument('--out', help='the site folder to write (emptied first)')
     a = ap.parse_args(argv)
     if a.catalog is None and os.environ.get('ELEKLOADER_CATALOG'):
@@ -542,6 +544,9 @@ def main(argv=None):
         if not same_name:
             cs.append((c, raw))
     cs.sort(key=lambda x: x[0]['file'])
+    if a.telos:                              # TELOS-ready: each mod against its device's TELOS build
+        from elekloader import telos_ready
+        telos_ready.annotate([e for e, _ in items], a.telos, {e['sha256']: raw for e, raw in items if raw})
     if os.path.exists(a.out):
         shutil.rmtree(a.out)
     site = {}
