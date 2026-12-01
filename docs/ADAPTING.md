@@ -2763,7 +2763,13 @@ const struct core_param_scale my_scale = {449, 450, 0, 0, 0}; /* core's linear m
 
 - `show(id, field value)` answers the dial's 8.8 and `unshow(id, dial)`
   the field's value; with both 0 core maps round((v - min) * 127 / (max -
-  min)) and back. A turn with a trig held still moves a whole field step.
+  min)) and back. Give both or neither: `show` must not decrease, and core
+  clamps the dial to `[show(min), show(max)]` before your `unshow` (0.23).
+- A turn with a trig or a scene's pad held moves a whole field step on
+  core's map. With your own `show` and `unshow` (0.23) it moves whole dial
+  steps through them, keeping the result only if it moves the way the turn
+  goes (else one field step): a knob whose `show` is a zone index and
+  `unshow` the zone's lowest value moves a zone a detent.
 - With a performance's pad held the page gets the depth in dial steps, and
   core writes its text as a signed number unless `flags` has
   `CORE_SCALE_DEPTHS`. `core_held_kind(view)` (`pages.h`) tells a knob you

@@ -80,7 +80,25 @@ int core_scale_show(const struct core_lock_param *p, int v)
     return div_round((v - core_lock_min(p)) * 127, s) << 8;
 }
 
-/* a dial value (8.8) as the field's, not clamped */
+/* (0.23) an entry with its own show and unshow: a held trig's or scene's
+ * turn goes through the dial (core_scale_turn) */
+int core_scale_custom(const struct core_lock_param *p)
+{
+    const struct core_param_scale *e = scale_of(p);
+    return e && e->show && e->unshow;
+}
+
+/* (0.23) a dial value inside [show(min), show(max)], show non-decreasing */
+static int dial_in(const struct core_param_scale *e, const struct core_lock_param *p, int dial)
+{
+    int id = core_lock_id(p), lo = e->show(id, core_lock_min(p)), hi = e->show(id, core_lock_max(p));
+    return dial < lo ? lo : dial > hi ? hi : dial;
+}
+
+/* a dial value (8.8) as the field's, not clamped to the field; (0.23) an
+ * entry's own unshow gets the dial clamped to [show(min), show(max)] first,
+ * so a table it indexes is never read past its end (MIDI in, the lock set,
+ * the text and the turn all come here) */
 int core_scale_unshow(const struct core_lock_param *p, int dial)
 {
     const struct core_param_scale *e = scale_of(p);
@@ -88,7 +106,7 @@ int core_scale_unshow(const struct core_lock_param *p, int dial)
     if (!e)
         return dial >> 8;
     if (e->unshow)
-        return e->unshow(core_lock_id(p), dial);
+        return e->unshow(core_lock_id(p), e->show ? dial_in(e, p, dial) : dial);
     if (!(s = span_of(p)))
         return dial >> 8;
     return core_lock_min(p) + div_round(dial * s, 127 * 256);
@@ -114,4 +132,29 @@ int core_scale_depths_own(const struct core_lock_param *p)
 {
     const struct core_param_scale *e = scale_of(p);
     return e && (e->flags & CORE_SCALE_DEPTHS);
+}
+
+/* (0.23) a held trig's or scene's turn on an entry with its own show and
+ * unshow (core_scale_custom): field value v, delta 8.8, unit the field
+ * step the caller moves by today (1, or a coarse step) -> the new field
+ * value in [min, max]. The delta is rounded to whole dial steps away from
+ * zero, as core rounds field steps, n = ceil(|delta| / 256); the dial goes
+ * from show(v) by n steps, clamped to [show(min), show(max)], and back
+ * through unshow. That is kept only if it moves the way the turn goes;
+ * otherwise (a show finer than a field step, or the end of the range) one
+ * unit, so a turn always moves when it can. A turn down from inside a zone
+ * lands on the previous zone's value. Delta 0 leaves v. */
+int core_scale_turn(const struct core_lock_param *p, int v, int delta, int unit)
+{
+    int lo = core_lock_min(p), hi = core_lock_max(p), n, w;
+    if (!delta)
+        return v;
+    n = delta > 0 ? (delta + 255) >> 8 : -((255 - delta) >> 8);
+    w = core_scale_unshow(p, core_scale_show(p, v) + n * 256);
+    w = w < lo ? lo : w > hi ? hi : w;
+    if (delta > 0 ? w <= v : w >= v) {
+        w = v + (delta > 0 ? unit : -unit);
+        w = w < lo ? lo : w > hi ? hi : w;
+    }
+    return w;
 }

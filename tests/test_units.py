@@ -2763,6 +2763,19 @@ def test_core_ar2_0_21_starts_the_mods_area_above_the_usb_feedback_ring():
     assert tuple(map(int, version.split('.'))) >= (0, 21), version     # main's core-ar2 gets the new area
 
 
+def test_core_ar2_0_23_turns_through_the_dial():
+    """core-ar2 0.23's scale.c (issue 449): a held trig's or scene's turn through an entry's own
+    show and unshow, the dial clamped before its unshow, the linear map unchanged. Built for the
+    computer and run by tests/test_core_ar2_scale.py, whose cases this runs."""
+    import shutil
+    if not shutil.which('cc') or not os.path.exists(os.path.join(HERE, 'core_ar2_scale_host.c')):
+        print('  skipped: no cc, or not the repository\'s folders')
+        return
+    sys.path.insert(0, HERE)
+    import test_core_ar2_scale
+    assert test_core_ar2_scale.main() == 0
+
+
 if __name__ == '__main__':
     import traceback
     ok = failed = 0

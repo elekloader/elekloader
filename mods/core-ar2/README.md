@@ -1087,26 +1087,27 @@ lockable parameter narrower than the dial, whose knob the mod's
 `core_params` get answers on 0..127, shown on that scale everywhere else
 too (docs/ADAPTING.md, "Dial scale and held pads (core-ar2 0.11, Analog
 Rytm MKII)"; `core_param_scales` in `elekloader/sdk/include/analog-rytm-mk2/lock.h`).
-Opt-in, by the knob's id; a parameter without an entry is as in 0.10.
+Opt-in, by the knob's id.
 
 | where a value meets the page | what core does with an entry |
 |---|---|
-| a held trig's lock: get (vtable +60), set (+64), turn (+72) | get and turn answer `show(lock)`; set stores `unshow(value)`; a turn still moves a whole field step |
-| a held scene's lock (`core_held_get`) | `show(lock)` |
+| a held trig's lock: get (vtable +60), set (+64), turn (+72) | get and turn answer `show(lock)`; set stores `unshow(value)`; turn: below |
+| a held scene's lock (`core_held_get`, `core_scene_turn`) | `show(lock)`; turn: below |
 | a held performance's depth (`core_held_get`) | the depth in dial steps, `show(min + d) - show(min)`; and core writes the text as the signed depth first (`core_held_text`, param_value_text's first word) unless the entry has `CORE_SCALE_DEPTHS` |
 | the NRPN and CC in (midi.c `set`) | `unshow(value)`: 127 is the top of the dial |
 | PARAM OUTPUT (midi.c `core_midi_knob`) | sends `show(value)`, so the value comes back the same |
 | core's number text (`core_lock_text`) | prints `unshow(value)`, the field's value, except a depth |
 
 - **Field values stay field values** wherever no page reads them: the
-  ledger, stock's copy and paste of locks (the copy list), the scene turn
-  and push (they step and seed in field units), RANDOMIZE and RELOAD PAGE,
+  ledger, stock's copy and paste of locks (the copy list), the scene push,
+  RANDOMIZE and RELOAD PAGE,
   live recording, `core_lock_value`, `core_scene_value`,
   `core_perf_offset` and `core_param_value`.
+- **Turns (0.23)**: with its own `show` and `unshow`, a held trig's or
+  scene's turn goes through the dial (`core_scale_turn`), and
+  `core_scale_unshow` clamps the dial to `[show(min), show(max)]` first.
 - **`core_held_kind(view)`**: 0, `CORE_HELD_SCENE` or `CORE_HELD_PERF`,
-  for a mod that draws its knob. The text is drawn just after the value,
-  so a depth's get notes its id and DMA timer 0's count, and the text
-  within 4 ms takes it, as `core_held_step` does.
+  for a mod that draws its knob.
 
 ## Room for +Drive mods (0.12)
 

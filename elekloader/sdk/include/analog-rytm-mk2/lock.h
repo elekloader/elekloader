@@ -64,9 +64,13 @@ struct core_lock_param {
  * show(id, field value) answers the dial's 8.8 value, unshow(id, dial 8.8)
  * the field's value; with both 0 core uses its linear map,
  * round((v - min) * 127 / (max - min)) and back to the nearest field value
- * (none for a field 127 wide or wider). Core then converts where a value
- * meets the page: a held trig's lock (get, set and turn, a turn still a
- * whole field step at least), a held scene's lock, the NRPN or CC in and
+ * (none for a field 127 wide or wider). Give both or neither, with show
+ * non-decreasing: (0.23) core clamps the dial to [show(min), show(max)]
+ * before an own unshow, and a held trig's or scene's turn on an entry with
+ * both moves whole dial steps through them (kept only if it moves the way
+ * of the turn, else a field step); on the linear map a turn moves a whole
+ * field step. Core then converts where a value
+ * meets the page: a held trig's lock (get, set and turn), a held scene's lock, the NRPN or CC in and
  * PARAM OUTPUT, and core's number text (the field's value); a performance's
  * depth reaches the page in dial steps (show(min + d) - show(min)), and core
  * writes its text as a signed number unless flags has CORE_SCALE_DEPTHS.
