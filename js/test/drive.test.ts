@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { ANALOG_FOUR_MK2, ANALOG_RYTM_MK2, DIGITONE_MK1 } from '../src/devices.ts'
+import { ANALOG_FOUR_MK2, ANALOG_RYTM_MK2, DIGITONE_MK1, devices } from '../src/devices.ts'
 import { fromHex, toHex } from '../src/bytes.ts'
 import * as container from '../src/container.ts'
 import * as datarpc from '../src/datarpc.ts'
@@ -56,6 +56,25 @@ test('TELOS: sites and regions on a build with the stock shadow, as drive.py che
     }
   } finally {
     DIGITONE_MK1.releases.pop()
+  }
+})
+
+test('TELOS: where a region may go on each device, as drive.py says', () => {
+  for (const D of V.telosAreas) {
+    const dev = devices().find(x => x.key === D.device)!
+    dev.releases.push({ ...D.release, binSha256: '' })
+    try {
+      const build = drive.loadBuild(fromHex(D.build)!)
+      assert.ok(build.telos, D.device)
+      for (const c of D.cases) {
+        const r = drive.check(build, c.files.map(([n, f]: [string, any]) => [n, file(f)]))
+        assert.deepEqual(drive.summary(r), c.summary, `${D.device}: ${c.name}`)
+        assert.equal(drive.statusText(r), c.status, `${D.device}: ${c.name}`)
+        assert.deepEqual(drive.resultLines(r), c.lines, `${D.device}: ${c.name}`)
+      }
+    } finally {
+      dev.releases.pop()
+    }
   }
 })
 

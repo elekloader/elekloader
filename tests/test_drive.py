@@ -571,6 +571,83 @@ def test_telos_sites_and_regions():
         assert r.choices[0].state == drive.LOADED, r.choices[0].why()
 
 
+def test_a_region_in_the_mods_area_is_refused():
+    """A region inside the core's linker area (the flashed mods' RAM and the +Drive area above it) is
+    refused: by the twin 28, as dl_region_ok refuses it, and in a flashed build as an overlap. The Digitone
+    II's free 'ddr' area is that linker area, so a region there would sit on mods' code or .bss."""
+    with Bench('digitone-mk2') as B:
+        core = B.core(version='0.5', collections={'ev_tick': {'entry': 4}, 'ev_x': {'entry': 4}})
+        loader = B.other('telos', imports=['core_desc'], relocs=[['.run', 4, 'abs32', 'sym:core_desc', 0]])
+        fa = B.mod('flash-a', sites=[B.jmp_site(B.at(0x1000), 'fn_flash-a')])   # a site: the stock shadow
+        out = link.link([link.Mod2(d, d['id']) for d in (core, loader, fa)], B.img)
+        b = drive.load_build(out.image)
+        assert b.telos and b.lo < b.hi == 0x47F40000, (b.telos, b.lo, b.hi)
+        reg = lambda lo, hi: {'regions': [{'name': 'r', 'lo': hex(lo), 'hi': hex(hi)}]}
+        for lo in (b.lo, 0x47F3F000, 0x47F00000):       # the +Drive area, its top, the flashed mods' RAM
+            r = drive.check(b, files(hello(B, resources=reg(lo, lo + 0x1000))))
+            assert (r.choices[0].code, r.choices[0].detail) == (drive.CODE['outside'], '0x%08x' % lo), r.choices[0].why()
+        flashed = B.mod('flash-r', resources=reg(0x47F3F000, 0x47F40000))
+        try:
+            link.link([link.Mod2(d, d['id']) for d in (core, loader, fa, flashed)], B.img)
+            raise AssertionError('a flashed region in the mods area linked')
+        except link.ModError as e:
+            assert "the mods' area 0x47f00000-0x47f40000 and flash-r 1 region r overlap" in str(e), e
+
+
+# Where TELOS's dl_region_ok (telos.c) lets a region go, per device, and the core it is built on: DDR
+# alone, outside core's linker area. The rest of each device's areas (SRAM, and the linker area) take none.
+TELOS_REGIONS = {'digitone-mk1': ('5.4', ['ddr', 'bulk']), 'digitakt-mk1': ('4.5', []),
+                 'digitakt-mk2': ('1.2', ['ddr-low']), 'digitone-mk2': ('0.5', []),
+                 'model-cycles': ('0.4', ['bulk']), 'model-samples': ('0.4', [])}
+
+
+def telos_build(B, core_version):
+    """A made-up TELOS build of B's device (a loader importing core_desc, and a flashed site, so the
+    descriptor carries the stock shadow) -> its build descriptor's bytes. A device whose profile has
+    no +Drive area yet (drive_align 0: the Digitakt mk1 before core 4.5, the Models before core-mc/ms
+    0.4) gets what those cores' profiles give it (drive_align 4 KB, drive_shadow), for the link alone."""
+    core = B.core(version=core_version, collections={'ev_tick': {'entry': 4}, 'ev_x': {'entry': 4}})
+    loader = B.other('telos', imports=['core_desc'], relocs=[['.run', 4, 'abs32', 'sym:core_desc', 0]])
+    fa = B.mod('flash-a', sites=[B.jmp_site(B.at(0x1000), 'fn_flash-a')])
+    align, shadow = B.dev.drive_align, B.dev.drive_shadow
+    if not align:
+        B.dev.drive_align, B.dev.drive_shadow = 0x1000, True
+    try:
+        out = link.link([link.Mod2(d, d['id']) for d in (core, loader, fa)], B.img)
+    finally:
+        B.dev.drive_align, B.dev.drive_shadow = align, shadow
+    at = desc.find(out.image)[0]
+    return out.image[at:at + desc.decode(out.image, at)['size']]
+
+
+def telos_region_sets(B):
+    """(name, files) for a region at the start of each of B's device's areas, and one ending at its top."""
+    reg = lambda lo, hi: {'regions': [{'name': 'r', 'lo': hex(lo), 'hi': hex(hi)}]}
+    out = []
+    for k, (a, z) in B.dev.areas.items():
+        out += [('a region at the start of %s' % k, files(hello(B, resources=reg(a, a + 0x10)))),
+                ('a region at the top of %s' % k, files(hello(B, resources=reg(z - 0x10, z))))]
+    return out
+
+
+def test_regions_go_where_telos_takes_them():
+    """On a TELOS build the twin takes a region where dl_region_ok does, device by device: DDR outside
+    core's linker area. The SRAM areas (DT1/DT2 sram-block and sram-tail, the Models' sram-...) are
+    refused 28, as the unit refuses them; a build that is no TELOS refuses every region 7 first."""
+    for key, (core_v, ok) in TELOS_REGIONS.items():
+        with Bench(key) as B:
+            b = drive.load_build(telos_build(B, core_v))
+            assert b.telos, key
+            assert [k for k, az in B.dev.areas.items() if az in b.areas] == ok, (key, b.areas)
+            for name, fs in telos_region_sets(B):
+                c = drive.check(b, fs).choices[0]
+                if name.split(' of ')[1] in ok:
+                    assert c.state == drive.LOADED, (key, name, c.why())
+                else:
+                    lo = json.loads(fs[0][1])['resources']['regions'][0]['lo']
+                    assert (c.code, c.detail) == (drive.CODE['outside'], '0x%08x' % int(lo, 16)), (key, name, c.why())
+
+
 def test_each_feature_and_section_a_drive_mod_cannot_use_is_refused():
     with Bench('analog-rytm-mk2') as B:
         _out, b = built(B)

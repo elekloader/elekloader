@@ -581,7 +581,7 @@ external('check', '<> has DSP code for payload <>, which needs a mod that frees 
          '(one that claims <>)', 'tests/test_octatrack.py', 'which needs a mod that frees DSP memory')
 
 
-@row('check', '<> <> and <> <> overlap')
+@row('check', '<><> and <><> overlap')
 def _(B):
     lo = B.dev.areas['ddr'][0]
 

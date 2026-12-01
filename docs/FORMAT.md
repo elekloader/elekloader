@@ -288,8 +288,8 @@ Nothing is built unless all of these pass:
 - **Bytes.** No two mods touch the same bytes. That covers sites and the
   bytes that table entries `claim`: for example, the image bytes a run-time
   fix-up rewrites in a copy.
-- **Memory.** No two regions overlap, and every region lies inside the
-  device's free areas. The RAM and fast-SRAM budgets hold.
+- **Memory.** Regions do not overlap and lie in free areas; with +Drive,
+  not in core's linker area. RAM and fast-SRAM budgets hold.
 - **Names.** No named resource is claimed twice, and no symbol is exported
   twice.
 - **Links.** Every import resolves, and every contribution goes to a

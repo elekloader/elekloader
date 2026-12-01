@@ -851,10 +851,14 @@ def check(mods, image):
     regs = [(g['lo'], g['hi'], m, 'region ' + g['name']) for m in mods for g in m.regions]
     if dev.sram_code[1] > dev.sram_code[0]:
         regs.append((dev.sram_code[0], dev.sram_code[1], None, 'the .fast area'))
+    boot = [m for m in mods if '.boot' in m.sections]
+    if boot and dev.drive_align:    # the mods' code, tables and .bss, and above them the +Drive area
+        lo, hi = dev.ddr_for(boot[0].version)
+        regs.append((lo, hi, None, "the mods' area 0x%08x-0x%08x" % (lo, hi)))
     for a, b in overlaps(regs):
-        la = a[2].label() if a[2] else 'the linker'
-        lb = b[2].label() if b[2] else 'the linker'
-        bad.append('%s %s and %s %s overlap' % (la, a[3], lb, b[3]))
+        la = a[2].label() + ' ' if a[2] else ''         # the linker's own: '.fast area', 'mods' area'
+        lb = b[2].label() + ' ' if b[2] else ''
+        bad.append('%s%s and %s%s overlap' % (la, a[3], lb, b[3]))
     return bad
 
 
