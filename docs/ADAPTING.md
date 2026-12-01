@@ -92,8 +92,11 @@ what you see when it is broken (section 5 has the fixes).
    32/16-bit PC-relative references. Use the device's compiler flags (the
    SDK does) and 32-bit addressing for your own symbols. Firmware addresses
    are plain numbers and need no relocation. *"relocation type N"*.
-8. **One namespace.** Every global symbol is visible to every mod: prefix
-   yours with your mod's id (`hello_draw`), and make internals `static`.
+8. **One namespace.** Every global symbol a mod defines is an export, seen
+   by every mod: prefix yours with your mod's id (`hello_draw`), and make
+   internals `static`. `"exports": ["hello_draw"]` in mod.json exports only
+   the names listed; a hidden global (`-fvisibility=hidden`,
+   `__attribute__((visibility("hidden")))`, `.hidden`) is never exported.
    *"both export ..."*.
 9. **Claim what you use.** List named resources in `resources.names`: SysEx
    device ids (`sysex:0x7d`), SETTINGS rows (`settings:MY ROW`), +Drive
@@ -1399,10 +1402,9 @@ A name marked 3.1, 3.2, 3.3, 4.0, 4.1, 4.2, 5.0.1, 5.1 or 5.2 needs that core-dn
 mods/core-dn1/README.md.
 
 gcc calls libgcc's `__ashldi3`, `__lshrdi3` and `__ashrdi3` for a 64-bit value shifted by a
-variable count, and a mod links no libgcc. From core-dn1 3.3, core exports the firmware's
-copies under those names, so such calls link with nothing more in the mod. A mod that needs that
-core-dn1 must not define these names itself: every global a mod defines is an export, and the linker refuses two
-exports of one name (*"... both export __ashldi3"*). With an older core, a mod still brings its
+variable count, and a mod links no libgcc. core-dn1 3.3 and newer export the firmware's
+copies under those names, so such calls link with nothing more in the mod, which must not export
+these names itself (rule 8; *"... both export __ashldi3"*). With an older core, a mod brings its
 own.
 
 Each 1.44 value was found by the code that uses it, which is the same in
