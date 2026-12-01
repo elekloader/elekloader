@@ -90,7 +90,7 @@ of the CPU): `lc_ring`, `lc_init` and `lc_batch` get a record every 8th
 block, each with its block number, so the ring holds 512 records over 4096
 blocks.
 
-Knob E of LOCK CHECK is Z (id 6, core 0.23), 0..127 in 7 zones shown as
-the zone's index, with its own `show` and `unshow` (a table): a held
+Knob E of LOCK CHECK is Z (id 6, core 0.23), 0..127 in 7 zones (dial: the
+zone's index; text: its lowest value), own `show` and `unshow`: a held
 trig's or scene's detent moves a zone. `lc_zone` (after `ZONE`) holds the
 block and Z's sound value, playing lock and scene lock (-1 for none).

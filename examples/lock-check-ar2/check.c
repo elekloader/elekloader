@@ -71,8 +71,9 @@ const struct core_lock_param lc_param_n = {STORE(lc_n), 4, 0, 127, "LCN", "Lock 
                                            CORE_LOCK_CATEGORY("LCHK")};
 
 /* 1.14 (core 0.23): Z, 0..127 in 7 zones, a stepped knob as issue 449's:
- * knob E of the LOCK CHECK page (id 6, an Error record as ids 1..5) shows
- * the zone's index, 0..6, and its own show and unshow make a held trig's or
+ * knob E of the LOCK CHECK page (id 6, an Error record as ids 1..5): its
+ * dial is the zone's index, 0..6, its number text (core's, the field's
+ * value) the zone's lowest value, and its own show and unshow make a held trig's or
  * scene's turn move a zone a detent (show = the zone of a value, unshow =
  * the zone's lowest value). A table read, as a mod's would be: core clamps
  * the dial before unshow, so CC 127 doesn't read past its end. */
