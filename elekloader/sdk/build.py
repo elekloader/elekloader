@@ -181,8 +181,9 @@ def run(cmd):
 
 # Flags a compiler gets only when it takes them, asked once per compiler (#448). GCC 14 added the
 # fold-mem-offsets pass, on at -O2; on m68k it can fold the add that sets an address register and miss
-# the destination of a memory-to-memory move through it, so that store lands too low (core-ar2's rows.c
-# put()). GCC 13 has no such pass and rejects the option, so its command line and output stay the same.
+# the destination of a memory-to-memory move through it, so that store lands too low (core-a4mk2's
+# dests.c core_dst_push_routes() with GCC 14 and later). GCC 13 has no such pass and rejects the
+# option, so its command line and output stay the same.
 PROBED_CFLAGS = ('-fno-fold-mem-offsets',)
 _probed = {}                                # compiler command -> the PROBED_CFLAGS it takes
 
