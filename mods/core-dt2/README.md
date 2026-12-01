@@ -143,3 +143,108 @@ On a unit (4 Oct 2026), core with [examples/perform-direct](../../examples/perfo
 works: it boots, and the key swap through `ev_key` and (in an earlier
 version of that mod) a PERSONALIZE checkbox row through `ev_personalize`
 work. The other events have run in the emulator only.
+
+## The firmware's moments (1.3)
+
+Core has the firmware's moments as events, at twenty sites
+([events.s](events.s), and core-dn2's [midi.s](../core-dn2/midi.s) for the
+CC router): core-dn1 5.0's routines at the Digitakt II's twins of the
+Digitone mk1's sites (the II's framework is the mk1's), each found with our
+hook map's twin search and read whole in the 1.17 image: the bytes are
+`mod.json`'s `stock`, no branch lands inside them, the arguments are the
+mk1's. core-dn2 builds the same file. It sits in `.sdata.*`, after 1.2's
+code, data and symbols, which keep their places; `.bss` is 1.2's (1812
+bytes), `.run` 9504 bytes (4996 of them these). A mod on them says
+`"resources": {"core": "1.3"}`; `digitakt-mk2/core.h` has the prototypes,
+docs/ADAPTING.md ("Events and std1 (core-dt2 1.3 and core-dn2 0.6, Digitakt
+II and Digitone II)") the contexts.
+
+| site | was | event |
+|---|---|---|
+| 0x400cce4a | `jsr 0x4003324e`: the init task starts the UI task, then spins (0x400cce3c) | `ev_boot_ui()`, then `ev_idle()` |
+| 0x400042e0, 0x40004336 | `move.l d0,0x409659d8` (1), `clr.l 0x409659d8`: USB configured or dropped | `ev_usb(configured)` |
+| 0x400d7b92 | the sequencer tick interrupt's entry | `ev_seq_tick()` |
+| 0x4011f178, 0x4011f1e2 | `movea.l (a2,dN.l*4),a0; jsr (a0)`: the MIDI task's status handler call, DIN and USB | `ev_midi_in(msg, len, source)` |
+| 0x4011f92e | `tst.l 0x429368e6` in the program change handler 0x4011f922 | `ev_midi_pc(channel, program, flags)` |
+| 0x40042a48 | `move.l 40(sp),d5; cmp.l d3,d0` in the CC router 0x40042a2e | `ev_midi_cc(track, cc, value, flags)` |
+| 0x40121adc | the port switch's entry (len, buf, port) | `ev_midi_out(len, buf, port)` |
+| 0x4011c08a, 0x4011ca80, 0x4011c36c | the view stack's push, replace and pop | `ev_view(op, container, a, b)` |
+| 0x4004df88 | the global mute's setter: bit `track` of the word at +36 | `ev_mute(this, track, muted)` |
+| 0x4003be06 | the parameter setter, a virtual (vtable word 0x401f2ee4) | `ev_param_set(page, id, value, track, rec, notify)` |
+| 0x400f5270 | `jsr 0x40136388`: slot -1's load copies the empty project over the working one | `ev_project_new(project)` |
+| 0x4002e43e | `moveq #1,d0; lsl.l d2,d0; movea.l -152(fp),a0`: the block interrupt sets track d2's start bit | `ev_voice_on(voice, track)` |
+| 0x4006ce38 | in the pages' knob handler 0x4006cb14, no trig held | `ev_param_turn(view, id, delta, knob)`, may take |
+| 0x40047934, 0x4004a572, 0x4004a324 | the entries of the pattern copy, paste and clear workers | `ev_pattern_clip(op)` |
+
+- The mute: our hook map's table names 0x4004dd98, a level setter
+  (0..0x7f00); the mk1's code says 0x4004df88 (its word at +36, the mk1's at
+  +28; the solo's setter 0x4004e130 follows, at +40). FUNC + TRIG 2 calls it
+  with track 1, muted 1.
+- `ev_param_set`: the setter always writes the sound's slot (0x4003bf72);
+  `rec` also records it under LIVE REC while playing (0x40042af0), `notify`
+  sends it to the sound's listeners instead of straight to the voice. The
+  wrapper 0x4003b570 passes its fifth and seventh arguments as those two
+  (lead: digikit ports/fw/param.toml). A MIDI CC does not go through it.
+- `ev_param_turn`, `ev_pattern_clip`: events.s's comments give the
+  registers, the take's exit and the workers' callers.
+- `ev_voice_on` is the ColdFire's start of a voice, in the frame the block
+  interrupt (vector 191) sends the DSP next; voice = track. A sound type
+  the stock does not start (+0x68 = 3, 0x4002e89c) has its bit cleared
+  later in the same pass.
+
+Leads: the idle spin (0x400cce4a), the MIDI receive call (0x4011f1e2), the
+MIDI send (0x40121adc), the view push (0x4011c08a) and the setter's wrapper
+0x4003b570 are also anchors in digikit's `ports/dt2-1.17.toml` (lead:
+digikit ports/dt2-1.17.toml). digikit by Em D -
+https://github.com/ElekLabs/digikit - was a source of leads; every address
+was read and confirmed in the stock image.
+
+## Standard events (1.3)
+
+The `std` map serves 25 of std1's 29 events (20 of the 21 shared ones) ("Standard events (std1)" in
+docs/ADAPTING.md), with core-dn1 5.6's thunks and helpers in [std.c](std.c)
+and [stdui.s](stdui.s) and the numbers in `digitakt-mk2/keys.h`, `leds.h`,
+`params.h`, `ports.h` and `ui.h`:
+
+- native: `ev_boot_done` (`ev_boot_ui`), `ev_idle`, `ev_tick`, `ev_crash`,
+  `ev_draw`, `ev_key_leds`, `ev_settings`, `ev_midi_cc`, `ev_midi_pc`,
+  `ev_seq_tick`, `ev_voice_start` (`ev_voice_on`), `ev_param_turn`;
+- thunks: `ev_key` and `ev_enc` (flags as std1's; encoders A-H as 0-7,
+  LEVEL/DATA not reported), `ev_usb` (at the next tick, once per change),
+  `ev_view` (a push; a page key's replace as a pop and a push), `ev_mute`
+  (the global mute; a take is not honoured), `ev_project` (on
+  `ev_project_new`, `ev_project_loaded`, `ev_boot_ui`), `ev_midi_in`,
+  `ev_sysex_in` (an observer underneath: a take is not honoured) and
+  `ev_midi_out` (ports as `PORT_*`), `ev_param_set` (the setter's calls for
+  an id with a slot and track 0-15), `ev_clip` (on `ev_pattern_clip`:
+  `CLIP_PATTERN`, pre 1, a take not honoured), and, compared at each tick,
+  `ev_mode` (the editor state's GRID, LIVE and STEP REC bytes; `MODE_SONG`
+  when the song mode word is 1, a chain being 2) and `ev_pattern` (pre 0:
+  the active pattern pointer's index in the 128 patterns); stdui.s lists
+  the firmware places they read;
+- not mapped: `ev_boot` (an early call would move 1.2's `.boot`),
+  `ev_seq_midi` (no MIDI tracks' send site read), `ev_render_in` (the DSP
+  renders; no ColdFire moment is it), `ev_voice_end` (a track is its voice;
+  the DSP's release ends it). Not reported yet: `ev_pattern`'s requests
+  (pre 1), the other clipboards (track, page, trig, parameter pages,
+  sound).
+
+Helpers: `core_redraw`, `core_post`, `core_timer`, `core_setting_add` (a
+row after SYSTEM), `core_px`, `core_fill`, `core_text` (`fw_font5`, with
+`fw_textf`'s alignment, clear and invert flags), `core_blit` and
+`core_led_set`. [examples/std-check-mk2](../../examples/std-check-mk2)
+subscribes to each event.
+
+In digikit's emulator (ColdFire only), with std-check-mk2, `ev_boot_ui`,
+`ev_tick`, `ev_draw` (the test pattern where std1 puts it), `ev_key_leds`,
+`ev_settings` (the row, selected), `ev_view`, `ev_key`, `ev_enc`,
+`ev_midi_in`, `ev_sysex_in`, `ev_midi_cc`, `ev_midi_pc`, `ev_midi_out` (a
+SysEx reply), `ev_mute` and `ev_project` fired as std1 says. Later in 1.3:
+`ev_mode` (RECORD on and off; SONG, TRIG 1, YES: `MODE_SONG` 0 to 1),
+`ev_pattern` (PTN + TRIG 2: pre 0, pattern 1) and `ev_clip` (FUNC +
+RECORD, STOP, PLAY: pre 1, ops 0, 1, 2). Its sequencer and block
+interrupts do not run (stock's routines are not reached either), so
+`ev_seq_tick` and `ev_voice_on` were not; `ev_usb` needs a USB host. No
+knob turn there reached the turn site or the setter (nor the stock's
+edit: its step accumulator returns 0), so `ev_param_turn` and
+`ev_param_set` were not exercised. Not run on a unit.

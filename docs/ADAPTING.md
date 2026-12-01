@@ -276,10 +276,13 @@ The sites core owns (do not patch them):
   0x400ea41c;
 - Digitakt II 1.17: 0x40000538, 0x40032ad4, 0x40032b3a, 0x40033d94,
   0x40033dde, 0x400a5eac, 0x4009e2a2, 0x4002e90c, 0x400311a2,
-  0x400dbee4, 0x400db8be, 0x400df932, 0x400df99c and 0x40136388;
+  0x400dbee4, 0x400db8be, 0x400df932, 0x400df99c and 0x40136388, the
+  six of core-dt2's README's TELOS table and the sixteen of its "The
+  firmware's moments (1.3)";
 - Digitone II 1.12: 0x40000538, 0x4002e464, 0x4002e4ca, 0x4002f20c,
   0x4002f256, 0x4009ff88, 0x400987a2, 0x4011fc8c, 0x4011f8c4,
-  0x4012197a;
+  0x4012197a, and the others core-dn2's README lists (its TELOS table and
+  "The firmware's moments and std1 (0.6)");
 - Analog Rytm MKII 1.73: 0x400008c0, 0x400a2bee, 0x400a2c56, 0x400a47cc,
   0x400a4816, 0x400db87e, 0x4011fb02, 0x40121656;
 - Analog Rytm MKII 1.74: 0x400008c0, 0x400a2c5a, 0x400a2cc2, 0x400a4838,
@@ -1806,6 +1809,64 @@ The sites, each a whole instruction the core runs too (jsr, except
 `ev_key_leds` 0x400311a2, kit save 0x400dbee4, kit load 0x400db8be,
 project save 0x400df932, project load 0x400df99c, `memcpy` 0x40136388.
 mods/core-dt2/README.md has what each was.
+
+### Events and std1 (core-dt2 1.3 and core-dn2 0.6, Digitakt II and Digitone II)
+
+core-dt2 1.3 and core-dn2 0.6 add the firmware's moments as events
+(`mods/core-dt2/events.s`, built by both cores with each II's addresses;
+core-dn2's `midi.s` for the Digitakt II's CC router, core-dt2's `leds.s` for
+the Digitone II's LED frame) and the standard events (std1) through a `std`
+map, so a std1 mod links on both IIs as on the other cores. Each site is the
+II's twin of core-dn1 5.0's on the Digitone mk1, read in its own image. A
+mod on them says `"resources": {"core": "1.3"}` (Digitakt II) or `"0.6"`
+(Digitone II); `digitakt-mk2/core.h` and `digitone-mk2/core.h` have the
+prototypes, and each core's README its sites.
+
+| event | when | context |
+|---|---|---|
+| `ev_boot_ui()` | the init task's end: the working project loaded, before the UI task starts | init task |
+| `ev_idle()` | over and over where the init task spun | init task, never block |
+| `ev_usb(configured)` | the USB stack configured (1) or dropped (0) the device | its callbacks |
+| `ev_seq_tick()` | each sequencer tick, before it runs | interrupt |
+| `ev_midi_in(msg, len, source)`, may take | every message the MIDI task dispatches; source 8 or 0x10 DIN, 2 or 4 USB | MIDI task |
+| `ev_midi_pc(channel, program, flags)`, may take | a program change, before the stock looks at it | MIDI task |
+| `ev_midi_cc(track, cc, value, flags)`, may take | a CC at the CC router | MIDI task |
+| `ev_midi_out(len, buf, port)`, may take | each send through the port switch: 1 MIDI CONFIG's choice, 2 USB, 3 DIN, 4 both | the sender's |
+| `ev_view(op, container, a, b)` | before the view stack changes: 0 push, 1 replace, 2 pop | UI task |
+| `ev_mute(this, track, muted)` | before a track's global mute changes | UI or MIDI task |
+| `ev_param_set(page, id, value, track, rec, notify)` | the parameter setter, before it writes the sound (value 8.8; rec: also recorded into the pattern under LIVE REC; notify: sent to the sound's listeners, else straight to the voice) | UI task |
+| `ev_param_turn(view, id, delta, knob)`, may take | a parameter page's knob turn the stock would put into the sound, no trig held (delta 8.8, knob 0-7) | UI task |
+| `ev_pattern_clip(op)` | before a pattern's copy (0), paste (1) or clear (2) | UI task |
+| `ev_project_new(project)` | the working project was made a new one | a worker or the UI task |
+| `ev_voice_on(voice, track)` | the block interrupt starts a voice for a trig (Digitakt II: voice = track) | interrupt |
+| `ev_voice_free(voice)` | a voice is released (Digitone II) | interrupt |
+| `ev_key_leds(mgr)` | each LED frame, before the views set theirs | UI task |
+
+The audio is the DSP's on both IIs: `ev_voice_on` and `ev_voice_free` are
+the ColdFire's side (the frame it sends the DSP next), and there is no
+render event.
+
+std1 (`"events": "std1"`): the map sends `ev_boot_done` (`ev_boot_ui`),
+`ev_idle`, `ev_tick`, `ev_crash`, `ev_draw`, `ev_key_leds`, `ev_settings`,
+`ev_midi_cc`, `ev_midi_pc`, `ev_seq_tick`, `ev_param_turn` and
+`ev_voice_start` (`ev_voice_on`), and on the Digitone II `ev_voice_end` (`ev_voice_free`), to
+the native tables, and `ev_key`, `ev_enc`, `ev_usb`, `ev_view`, `ev_mute`,
+`ev_project`, `ev_midi_in`, `ev_sysex_in`, `ev_midi_out`, `ev_param_set`
+(the setter's commits), `ev_clip` (a pattern's copy, paste or clear, pre
+1, not taken), and `ev_mode` and `ev_pattern` (compared at each tick: the
+record modes and song mode, the active pattern, pre 0) to `std_` tables
+that `mods/core-dt2/std.c`'s thunks walk: 25 of std1's 29 events on the
+Digitakt II, 26 on the Digitone II (all 21 shared but `ev_render_in`). Not
+mapped: `ev_boot`, `ev_seq_midi`, `ev_render_in`, and `ev_voice_end` on
+the Digitakt II; core-dt2's README says why for each. The helpers
+`core_redraw`, `core_post`, `core_timer`, `core_setting_add` (a row after
+SYSTEM), `core_px`, `core_fill`, `core_text` (the small font, `fw_font5`)
+and `core_blit` are std1.h's; `core_led_set` is each II's `leds.h`. The
+device numbers are in `digitakt-mk2/` and `digitone-mk2/` `keys.h` (the
+firmware's key codes, shared to 49; 50 is the Digitakt II's SAMPLING and the
+Digitone II's VOICE, 51-54 the Digitone II's ARP, PLUS, STACK, MINUS),
+`leds.h`, `params.h`, `ports.h` and `ui.h`. `examples/std-check-mk2`
+subscribes to each and builds for both IIs.
 
 ### Mod storage (core-ar2 0.2, Analog Rytm MKII)
 

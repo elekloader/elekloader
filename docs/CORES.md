@@ -30,7 +30,7 @@ older ones people still have:
 | Digitone mk1, Digitone Keys | 1.43, 1.44 | `core-dn1-5.4.elemod`, `core-dn1-5.4-os1.44.elemod` | the [v0.11.0](https://github.com/elekloader/elekloader/releases/tag/v0.11.0) release, built into its apps, and the web page |
 | Digitone mk1, Digitone Keys | 1.43, 1.44 | `core-dn1-2.0a.elemod`, `core-dn1-2.0a-os1.44.elemod` | the v0.4.0 release, built into its apps |
 | Digitakt II | 1.17 | `core-dt2-1.0.elemod` | the [v0.11.0](https://github.com/elekloader/elekloader/releases/tag/v0.11.0) release, built into its apps, and the web page |
-| Digitakt II | 1.17 | `core-dt2-1.2.elemod` | on main, not released: build it ([below](#building-a-core)) |
+| Digitakt II | 1.17 | `core-dt2-1.3.elemod` | on main: build it ([below](#building-a-core)) |
 | Digitone II | 1.12 | `core-dn2-0.4.elemod` | the [v0.11.0](https://github.com/elekloader/elekloader/releases/tag/v0.11.0) release, built into its apps, and the web page (experimental) |
 | Analog Rytm MKII | 1.74 | `core-ar2-0.14.elemod` | build it ([below](#building-a-core)). Drive Loader 0.5 needs it: +Drive storage at boot (`ev_boot_drive`, `core_store_gens`) |
 | Analog Rytm MKII | 1.74 | `core-ar2-0.13.elemod` | the [v0.11.0](https://github.com/elekloader/elekloader/releases/tag/v0.11.0) release, built into its apps, and the web page. The Drive Loader needs 0.12 or newer: the +Drive mods' spare entries in its tables. Mods with pages built for 0.3 (rytm2_mods v1.2's lfo-rnd, voice-dac, euclid-accents, velocity-humanise, comp-preview) do not link with it: their sites overlap core's page sites |
@@ -204,7 +204,13 @@ the one a mod that uses it names in `resources.core`.
     and copied with the kits, and value rows (ADAPTING.md, "Project data, kit data and value rows (core-dt2 1.1, Digitakt II)").
   - what a +Drive loader needs (TELOS): the card and its file system ready, the
     +Drive's files, project saves and loads, crashes, restart, SysEx and the
-    OS's tasks (1.2; the core's README).
+    OS's tasks (1.2; the core's README);
+  - the firmware's moments as events (the end of the boot, idle, USB, the
+    sequencer's tick, MIDI in and out, program changes and CCs, the view
+    stack, mutes, parameter sets and knob turns, pattern copy, paste and
+    clear, new projects, voice starts) and the
+    standard events (std1) through a `std` map (1.3; ADAPTING.md, "Events
+    and std1 (core-dt2 1.3 and core-dn2 0.6, Digitakt II and Digitone II)").
 - **Digitone II** ([mods/core-dn2](../mods/core-dn2), experimental): the
   Digitakt II's events and rows, without `.fast`; remote panel input and
   SysEx observers (ADAPTING.md, "Remote panel input and SysEx"); and SHARC
@@ -215,7 +221,10 @@ the one a mod that uses it names in `resources.core`.
   stock applies them (`ev_midi_cc`) and words posted to DSP code
   (`core_dsp_post`, ADAPTING.md, "The DSP peek"); and what a +Drive loader
   needs (TELOS): the card ready and its sectors, project saves and loads,
-  crashes, restart and the OS's tasks (the core's README). The optional
+  crashes, restart and the OS's tasks (the core's README); and
+  core-dt2's events and std map (0.6), with the key-LED frame and voice
+  frees (ADAPTING.md, "Events and std1 (core-dt2 1.3 and core-dn2 0.6,
+  Digitakt II and Digitone II)"). The optional
   [dspbusy-dn2 companion](../mods/dspbusy-dn2/README.md) enables the busy
   measure for a build with a SHARC mod. The
   [machines companion](MACHINES-DN2.md) adds
