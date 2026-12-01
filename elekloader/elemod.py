@@ -21,7 +21,8 @@ from . import devices
 
 FORMAT = 1
 KEY, LEGACY_KEY = 'elemod', 'dtmod'        # the format marker; files from before 0.2 say dtmod
-EXTS = ('.elemod', '.dtmod')               # what the loader lists; the SDK writes .elemod
+EXTS = ('.elemod', '.modwerk', '.dtmod')   # what the loader lists; the SDK writes .elemod. Modwerk's
+                                           # .modwerk is the same format 2 file under another name
 
 
 def format_of(doc):
@@ -32,7 +33,7 @@ def format_of(doc):
 
 
 def mod_files(folder):
-    """-> the mod files in a folder, sorted: .elemod, and legacy .dtmod."""
+    """-> the mod files in a folder, sorted: .elemod, .modwerk, and legacy .dtmod."""
     import glob
     out = []
     for ext in EXTS:

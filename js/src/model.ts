@@ -39,7 +39,7 @@ export class Store {
   version(path: string): number { return this.versions.get(path) ?? 0 }
 }
 
-/** elemod.mod_files: the mod files in a folder, sorted (.elemod, and legacy .dtmod). */
+/** elemod.mod_files: the mod files in a folder, sorted (.elemod, .modwerk, and legacy .dtmod). */
 export function modFiles(store: Store, folder: string): string[] {
   const out: string[] = []
   for (const ext of EXTS) out.push(...store.list(folder).filter(p => basename(p).endsWith(ext)))

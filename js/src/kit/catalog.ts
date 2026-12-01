@@ -23,7 +23,7 @@ export type Catalog = { schema: 1; kind: 'elekloader-catalog'; revision: string;
 export class CatalogError extends Error {}
 
 const HEX64 = /^[0-9a-f]{64}$/, COMMIT = /^[0-9a-f]{40}$/
-const FILE = /^[\w.-]+\.(elemod|dtmod)$/, REPO = /^[\w.-]+\/[\w.-]+$/, PATH = /^[\w.-]+(\/[\w.-]+)*$/
+const FILE = /^[\w.-]+\.(elemod|modwerk|dtmod)$/, REPO = /^[\w.-]+\/[\w.-]+$/, PATH = /^[\w.-]+(\/[\w.-]+)*$/
 const text = (v: unknown) => typeof v === 'string' && v !== ''
 
 /** Versions in order, numbers as numbers (2.10 after 2.9): the order the page and the engine use. */
@@ -34,7 +34,7 @@ export function cmpVersion(a: string, b: string) {
 function pin(v: unknown, at: string): Pin {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new CatalogError(`${at}: not an object`)
   const p = v as Record<string, unknown>
-  if (!text(p.file) || !FILE.test(p.file as string)) throw new CatalogError(`${at}: "file" is a plain .elemod or .dtmod file name`)
+  if (!text(p.file) || !FILE.test(p.file as string)) throw new CatalogError(`${at}: "file" is a plain .elemod, .modwerk or .dtmod file name`)
   const where = `${at} (${p.file})`
   if (!text(p.sha256) || !HEX64.test(p.sha256 as string)) throw new CatalogError(`${where}: "sha256" is 64 lowercase hex digits`)
   for (const k of ['id', 'version', 'device', 'os']) if (!text(p[k])) throw new CatalogError(`${where}: no "${k}"`)

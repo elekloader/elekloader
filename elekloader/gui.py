@@ -1108,7 +1108,7 @@ class LoaderWindow:
     def install(self):
         from tkinter import filedialog, messagebox
         ps = filedialog.askopenfilenames(parent=self.win, title='Install mods',
-                                         filetypes=[('elekloader mods', '*.elemod *.dtmod')])
+                                         filetypes=[('elekloader mods', '*.elemod *.modwerk *.dtmod')])
         for p in ps:
             try:
                 dst = self.model.install(p)

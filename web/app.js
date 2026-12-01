@@ -2360,7 +2360,7 @@ async function takeFiles(list) {
   if (!st.ready) { note('The build engine is still loading. Try again in a moment.'); return; }
   if (st.busy) { note('Wait for the build to finish.'); return; }
   const files = [...list];
-  const exts = (st.info.exts || ['.elemod', '.dtmod']);
+  const exts = (st.info.exts || ['.elemod', '.modwerk', '.dtmod']);
   const mods = files.filter(f => exts.some(x => f.name.toLowerCase().endsWith(x)));
   const rest = files.filter(f => !mods.includes(f));
   const big = mods.filter(f => f.size > MOD_MAX).concat(rest.filter(f => f.size > STOCK_MAX));
