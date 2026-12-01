@@ -179,6 +179,30 @@ def run(cmd):
     return r.stdout
 
 
+# Flags a compiler gets only when it takes them, asked once per compiler (#448). GCC 14 added the
+# fold-mem-offsets pass, on at -O2; on m68k it can fold the add that sets an address register and miss
+# the destination of a memory-to-memory move through it, so that store lands too low (core-ar2's rows.c
+# put()). GCC 13 has no such pass and rejects the option, so its command line and output stay the same.
+PROBED_CFLAGS = ('-fno-fold-mem-offsets',)
+_probed = {}                                # compiler command -> the PROBED_CFLAGS it takes
+
+
+def probed_cflags(gcc):
+    """The PROBED_CFLAGS that gcc accepts, asked once per compiler command."""
+    if gcc not in _probed:
+        took = []
+        for f in PROBED_CFLAGS:
+            try:
+                r = subprocess.run([gcc, f, '-Werror', '-S', '-x', 'c', '-o', os.devnull, '-'],
+                                   input='int x;\n', capture_output=True, text=True, timeout=30)
+            except (OSError, subprocess.TimeoutExpired):
+                continue                    # no gcc: run() reports it on the real compile
+            if r.returncode == 0:
+                took.append(f)
+        _probed[gcc] = took
+    return list(_probed[gcc])
+
+
 DSP_JSR = b'\x80\xf0\x0b'                    # jsr >xxxx (0x0bf080, little-endian); its address follows
 DSP_ORGS = (0x100000, 0x200000)             # a DSP source is assembled at both
 
@@ -401,7 +425,8 @@ def build(mdir, stock_path, out_dir=None, extra=None):
     for s in srcs:
         o = os.path.join(work, os.path.basename(s) + '.o')
         if s.endswith('.c'):
-            run([prefix + 'gcc'] + tc['cflags'] + mod.get('cflags', []) + extra.get('cflags', [])
+            run([prefix + 'gcc'] + tc['cflags'] + probed_cflags(prefix + 'gcc')
+                + mod.get('cflags', []) + extra.get('cflags', [])
                 + ['-I', mdir, '-I', INCLUDE, '-c', s, '-o', o])
         else:
             run([prefix + 'as'] + tc['asflags'] + ['-I', mdir, '-I', INCLUDE] + defs + ['-o', o, s])

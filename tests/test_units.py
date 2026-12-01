@@ -2737,6 +2737,33 @@ def test_core_ar2_0_21_starts_the_mods_area_above_the_usb_feedback_ring():
     assert tuple(map(int, version.split('.'))) >= (0, 21), version     # main's core-ar2 gets the new area
 
 
+
+def test_probed_cflags_go_in_only_when_the_compiler_takes_them():
+    """Issue #448: -fno-fold-mem-offsets is added for a gcc that takes it (14 and later), asked once
+    per compiler; a gcc that rejects it (13) or a missing one gets nothing, so its build is unchanged."""
+    from elekloader.sdk import build
+    with tempfile.TemporaryDirectory() as d:
+        log = os.path.join(d, 'calls')
+
+        def fake(name, code):
+            path = os.path.join(d, name)
+            with open(path, 'w') as fh:
+                fh.write('#!/bin/sh\necho "$@" >> %s\ncat > /dev/null\nexit %d\n' % (log, code))
+            os.chmod(path, 0o755)
+            return path
+
+        takes, rejects = fake('gcc14', 0), fake('gcc13', 1)
+        build._probed.clear()
+        assert build.probed_cflags(takes) == ['-fno-fold-mem-offsets']
+        assert build.probed_cflags(takes) == ['-fno-fold-mem-offsets']
+        assert build.probed_cflags(rejects) == []
+        assert build.probed_cflags(os.path.join(d, 'no-such-gcc')) == []
+        with open(log) as fh:
+            calls = fh.read().splitlines()
+        assert len(calls) == 2, calls                       # once per compiler, not per file
+        assert all(c.startswith('-fno-fold-mem-offsets -Werror') for c in calls), calls
+        build._probed.clear()
+
 if __name__ == '__main__':
     import traceback
     ok = failed = 0
