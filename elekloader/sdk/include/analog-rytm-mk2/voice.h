@@ -46,4 +46,25 @@ extern volatile uint8_t core_sample_skip_want;
 /* the slot-blocks the sample-layer skip has left out, since boot */
 extern volatile uint32_t core_sample_skips;
 
+/* ---- ev_sample_intake (0.23) ----
+ * void f(uint32_t *masks), the audio interrupt, once per audio block, at the
+ * render's call of the sample layer's trig intake (0x40121134; README, "The
+ * sample intake (0.23)"), after the track trig intake (so after
+ * ev_voice_start and ev_voice_end) and before the voices' machine engines
+ * and the sample player. Subscribe in mod.json,
+ * {"event": "ev_sample_intake", "fn": "my_intake"}; ask for "core": "0.23".
+ *   masks[CORE_INTAKE_START]  bit v: voice slot v (0..7) starts its sample
+ *                             layer this block (its trig)
+ *   masks[CORE_INTAKE_STOP]   bit v: voice slot v stops its sample layer
+ *                             this block (stock's own stop)
+ * Change them in place: clear a start bit and the sample does not start; set
+ * a stop bit and stock stops the slot as it stops any sample. Bits above 7
+ * are stock's: leave them. Handlers run in `order`, each seeing what the
+ * ones before it changed, and what the last leaves is what stock acts on, in
+ * both of its routines (0x4011c1e0 for voice 0, 0x4011c6b8 for 1..7). With
+ * no handler the site is stock's call. Keep it short: no firmware calls,
+ * nothing that waits. */
+#define CORE_INTAKE_START 0
+#define CORE_INTAKE_STOP 1
+
 #endif

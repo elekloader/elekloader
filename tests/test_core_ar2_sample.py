@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""core-ar2 0.23's sample-layer code, run in unicorn (ColdFire V4e): ev_sample_intake's site
+(mods/core-ar2/intake.s, intake.c) with the render's side of 0x40121134 and a stub for stock's
+intake (tests/fixtures/core-ar2-sample). Needs the m68k-linux-gnu toolchain (or ELEKLOADER_CROSS)
+and the unicorn module; without them every test is skipped, not passed."""
+import os
+import shutil
+import struct
+import subprocess
+import tempfile
+import unittest
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+CORE = os.path.join(ROOT, 'mods', 'core-ar2')
+FIX = os.path.join(ROOT, 'tests', 'fixtures', 'core-ar2-sample')
+INCLUDE = os.path.join(ROOT, 'elekloader', 'sdk', 'include')
+CROSS = os.environ.get('ELEKLOADER_CROSS', 'm68k-linux-gnu-')
+BASE = 0x10000
+STACK = 0x80000
+
+try:
+    import unicorn
+    from unicorn import m68k_const as R
+except ImportError:          # pragma: no cover
+    unicorn = None
+
+
+def _tools():
+    return unicorn is not None and shutil.which(CROSS + 'gcc') and shutil.which(CROSS + 'ld')
+
+
+class Image:
+    """sources assembled or compiled with core-ar2's flags (devices/analog_rytm_mk2.py), linked
+    at BASE; symbols from nm"""
+
+    def __init__(self, sources, defsym=()):
+        self.dir = tempfile.mkdtemp()
+        objs = []
+        for s in sources:
+            o = os.path.join(self.dir, os.path.basename(s) + '.o')
+            if s.endswith('.c'):
+                cmd = [CROSS + 'gcc', '-mcpu=54455', '-std=gnu17', '-O2', '-ffreestanding', '-fno-builtin',
+                       '-nostdlib', '-I', INCLUDE, '-c', s, '-o', o]
+            else:
+                cmd = [CROSS + 'as', '-mcpu=54455', '-I', CORE] + \
+                      [a for k, v in defsym for a in ('--defsym', '%s=%s' % (k, v))] + ['-o', o, s]
+            subprocess.run(cmd, check=True, capture_output=True)
+            objs.append(o)
+        elf = os.path.join(self.dir, 'img.elf')
+        subprocess.run([CROSS + 'ld', '-Ttext=0x%x' % BASE, '-Tdata=0x%x' % (BASE + 0x8000),
+                        '-Tbss=0x%x' % (BASE + 0xc000), '-e', '_start', '-o', elf] + objs,
+                       check=True, capture_output=True)
+        out = subprocess.run([CROSS + 'nm', elf], check=True, capture_output=True, text=True).stdout
+        self.sym = {}
+        for line in out.splitlines():
+            p = line.split()
+            if len(p) == 3:
+                self.sym[p[2]] = int(p[0], 16)
+        self.secs = []
+        for sec in ('.text', '.data'):
+            b = os.path.join(self.dir, sec[1:] + '.bin')
+            subprocess.run([CROSS + 'objcopy', '-O', 'binary', '-j', sec, elf, b], check=True, capture_output=True)
+            with open(b, 'rb') as fh:
+                self.secs.append((BASE if sec == '.text' else BASE + 0x8000, fh.read()))
+
+    def machine(self):
+        uc = unicorn.Uc(unicorn.UC_ARCH_M68K, unicorn.UC_MODE_BIG_ENDIAN)
+        uc.ctl_set_cpu_model(R.UC_CPU_M68K_CFV4E)
+        uc.mem_map(0, 0x100000)
+        for at, data in self.secs:
+            uc.mem_write(at, data)
+        uc.reg_write(R.UC_M68K_REG_A7, STACK)
+        return uc
+
+    def run(self, uc, start='_start', until='done'):
+        uc.emu_start(self.sym[start], self.sym[until], count=20000)
+
+    def put(self, uc, name, *words, off=0):
+        uc.mem_write(self.sym[name] + off, struct.pack('>%dI' % len(words), *words))
+
+    def get(self, uc, name, n=1, off=0):
+        w = struct.unpack('>%dI' % n, bytes(uc.mem_read(self.sym[name] + off, 4 * n)))
+        return w if n > 1 else w[0]
+
+
+@unittest.skipUnless(_tools(), 'needs unicorn and the m68k-linux-gnu toolchain')
+class SampleIntake(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.img = Image([os.path.join(FIX, 'harness.s'), os.path.join(CORE, 'intake.s'),
+                         os.path.join(CORE, 'intake.c'), os.path.join(FIX, 'handlers.c')])
+
+    def go(self, handlers, starts, stops):
+        img = self.img
+        uc = img.machine()
+        img.put(uc, 'ev_sample_intake', *([img.sym[h] for h in handlers] + [0] * (4 - len(handlers))))
+        img.put(uc, 'in_starts', starts)
+        img.put(uc, 'in_stops', stops)
+        uc.reg_write(R.UC_M68K_REG_D2, 0x2222)
+        uc.reg_write(R.UC_M68K_REG_D4, 0x4444)
+        uc.reg_write(R.UC_M68K_REG_A2, 0xa2a2)
+        img.run(uc)
+        self.assertEqual(img.get(uc, 'out_sp'), STACK)
+        self.assertEqual(img.get(uc, 'seen_calls'), 1)
+        for r, v in ((R.UC_M68K_REG_D2, 0x2222), (R.UC_M68K_REG_D4, 0x4444), (R.UC_M68K_REG_A2, 0xa2a2)):
+            self.assertEqual(uc.reg_read(r), v)
+        return img, uc
+
+    def test_no_handler_is_stocks_call(self):
+        img, uc = self.go([], 0x111, 0x2)
+        self.assertEqual((img.get(uc, 'seen_starts'), img.get(uc, 'seen_stops')), (0x111, 0x2))
+        self.assertEqual(img.get(uc, 'out_d3', 4), (0x111, 0x2, 0x111, 0x2))
+
+    def test_a_handler_changes_both_registers_and_both_pushed_copies(self):
+        img, uc = self.go(['a'], 0x111, 0x2)           # voice 4 starts; a takes it
+        self.assertEqual((img.get(uc, 'seen_starts'), img.get(uc, 'seen_stops')), (0x101, 0x12))
+        self.assertEqual(img.get(uc, 'out_d3', 4), (0x101, 0x12, 0x101, 0x12))
+
+    def test_handlers_run_in_order_each_seeing_the_last(self):
+        img, uc = self.go(['a', 'b'], 0x111, 0x2)
+        self.assertEqual(img.get(uc, 'b_saw', 2), (0x101, 0x12))
+        self.assertEqual((img.get(uc, 'seen_starts'), img.get(uc, 'seen_stops')), (0x105, 0x12))
+        self.assertEqual(img.get(uc, 'out_d3', 4), (0x105, 0x12, 0x105, 0x12))
+
+
+if __name__ == '__main__':
+    unittest.main()
