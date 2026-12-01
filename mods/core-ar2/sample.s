@@ -29,6 +29,15 @@
 |
 | Off (core_sample_skip_want 0, the boot's value, or core_voice_skip_hold
 | above 0) both sites are stock's instructions and a few tests.
+|
+| 0.23, the mute (SKIPS.md, "The sample-layer mute (0.23)"): h1 tests the
+| slot's byte in core_sample_mute first, whatever core_sample_skip_want and
+| core_voice_skip_hold say. A set byte is cleared (mods store 1 again in each
+| block the slot stays muted), the slot's playing flag +0x28, its fade flag
+| +0x29 and filter history +0x2c..+0x5b are cleared (stock's stopped state,
+| with the history a trig would clear), and the slot takes the skip's path, so
+| its output in that block is zeros (a hard cut, no fade). Not bit-exact:
+| it changes the sound, as the mod that sets it means to.
 
         .equ    MASK_NOW, 0x8000586c    | this block's trig bits, by slot
         .equ    MASK_LAST, 0x80005868   | last block's (the setup acts on these)
@@ -45,6 +54,10 @@
 | %d1, %d2, %d3, %d5 and %a1 are free here (stock writes them before it reads
 | them); %d0 and %a0 are stock's.
 core_sample_h1:
+        move.l  0x58+4(%sp),%d1         | the slot
+        lea     core_sample_mute,%a1
+        tst.b   (%a1,%d1.l)
+        bne.w   7f                      | muted, whatever the skip setting
         tst.b   core_sample_skip_want
         beq.w   9f
         tst.l   core_voice_skip_hold
@@ -74,11 +87,34 @@ core_sample_h1:
         or.l    0x54(%a3),%d2
         or.l    0x58(%a3),%d2
         bne.w   9f
+        addq.l  #1,core_sample_skips
+        bra.s   8f
+
+| muted (0.23): the byte is used, so cleared; the slot stops as stock stops it
+| (0x4011c7de clears +0x28, the next fetch setup +0x29) and its filter history
+| goes to 0 as a trig's bzero does; then the skip's path, whose output is zeros
+7:      clr.b   (%a1,%d1.l)
+        clr.b   0x28(%a3)               | not playing: stock's stop
+        clr.b   0x29(%a3)               | not fading, as the fetch setup after a stop leaves it
+        moveq   #0,%d2
+        move.l  %d2,0x2c(%a3)           | FIR history
+        move.l  %d2,0x30(%a3)
+        move.l  %d2,0x34(%a3)
+        move.l  %d2,0x38(%a3)
+        move.l  %d2,0x3c(%a3)
+        move.l  %d2,0x40(%a3)
+        move.l  %d2,0x44(%a3)
+        move.l  %d2,0x48(%a3)
+        move.l  %d2,0x4c(%a3)           | IIR history
+        move.l  %d2,0x50(%a3)
+        move.l  %d2,0x54(%a3)
+        move.l  %d2,0x58(%a3)
+        addq.l  #1,core_sample_mutes
 
 | skipped: the resample's phase, as 0x4011cc1a..0x4011ccbe leaves it, which
 | adds 64 x (rate << 4) to (0 : +0x1c) in 64 bits: rate << 10, with its high
 | word rate asr 22 (the rate +0x0c is already negated for reverse)
-        move.l  0x0c(%a3),%d2
+8:      move.l  0x0c(%a3),%d2
         move.l  %d2,%d3
         moveq   #22,%d5
         asr.l   %d5,%d3                 | high
@@ -93,7 +129,6 @@ core_sample_h1:
         add.l   %d3,0x04(%a3)           | position
         moveq   #1,%d1
         move.b  %d1,core_sample_skip_now
-        addq.l  #1,core_sample_skips
         addq.l  #4,%sp
         jmp     AFTER_RESAMPLE
 
@@ -153,9 +188,13 @@ core_sample_h2:
 
         .bss
         .balign 4
-        .globl  core_sample_skip_want, core_sample_skips
+        .globl  core_sample_skip_want, core_sample_skips, core_sample_mute, core_sample_mutes
 core_sample_skips:
         .space  4
+core_sample_mutes:
+        .space  4
+core_sample_mute:
+        .space  8
 core_sample_skip_now:
         .space  1
 core_sample_skip_want:

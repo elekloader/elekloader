@@ -1,4 +1,4 @@
-# core-ar2: the skips and submenus (0.16)
+# core-ar2: the skips, the sample-layer mute and submenus
 
 Work the Analog Rytm MKII's OS 1.74 does every block or every UI tick that
 changes nothing, skipped while a mod asks for it, and submenus from a
@@ -103,6 +103,44 @@ What still runs for every slot: the fetch and its DMA (shared by all
 slots in one pipeline), the per-slot rate (0x4011c1e0) and the amp envelope
 (0x40109940, not part of the sample layer). In the emulator the three steps
 the skip leaves out cost about 1 point of render load per idle slot.
+
+## The sample-layer mute (0.23)
+
+Not a skip: a mod's decision that a voice slot's sample layer is silent,
+which changes the sound. Off unless a mod asks for it, in every block,
+for each slot (`analog-rytm-mk2/voice.h`):
+
+| symbol | what |
+|---|---|
+| `core_sample_mute[8]` | `uint8_t` per slot. A mod stores 1 in every block the slot should be muted, from the audio interrupt before the sample player (`ev_sample_intake`, or a machine's engine); core clears it once used; nobody stores 0 |
+| `core_sample_mutes` | the slot-blocks muted since boot |
+
+`sample.s`'s h1 tests the slot's byte before any of the skip's tests, so
+neither `core_sample_skip_want` nor `core_voice_skip_hold` changes it, and a
+trig in a muted block is cut too. A muted slot: its byte cleared, its
+playing and fade flags (+0x28, +0x29) cleared, which is the state stock's
+stop leaves, and its filter history (+0x2c..+0x5b) zeroed, as a trig does;
+then the skip's path, whose output is 32 zeros, a hard cut with no fade.
+History is cleared in every muted block, 12 stores, no state. Once no mod
+stores 1, the slot is silent until its next trig, and a trig in the last
+muted block sounds from the first unmuted one (stock sets a slot up a block
+after its trig). Every trig source (the sequencer, pads, MIDI, the host's
+notes, a shared voice's other track) reaches the slot through the intake's
+start mask. Stock's UI shows a muted slot as not playing, with no
+playhead. Any number of mods may mute one slot; a mod that stops storing
+unmutes it within a block.
+
+## The sample intake (0.23)
+
+`intake.s` and `intake.c`, at 0x40121134, the render's `jsr 0x4011c1e0`,
+after the track trig intake and before the engines and the sample player:
+each `ev_sample_intake` handler in order gets the start and stop masks,
+and the last one's go to both of stock's routines (`intake.s` has the
+registers). With no handler the site is stock's call.
+What a handler may change, when a start takes effect and the MAC rule:
+`analog-rytm-mk2/voice.h`.
+smpl-machines silences its voices' samples there (`smpl_gate`).
+`tests/test_core_ar2_sample.py` runs the site and the mute in unicorn.
 
 ## The UI skip (0.16)
 

@@ -224,8 +224,8 @@ def test_core_ar2_sites():
     # and the sequencer's note post), and std1's voice events' 2 (0.17, stdvoice.s: the audio
     # interrupt's trig and release), and the knob flags' five (0.17, flags.s: the flags getter, the
     # turn's two reads, the push's and the list's creation), and the USB-MIDI sender's entry
-    # (0.19, usbring.s)
-    assert len(mod['sites']) == 194
+    # (0.19, usbring.s), and the sample intake's call (0.23, intake.s: ev_sample_intake)
+    assert len(mod['sites']) == 195
     # (0.17) the UI, MIDI and voice events' sites give "len" and "stock_sha256", no stock bytes,
     # the knob flags' and the sender's entry's too
     ui = [x for x in mod['sites'] if 'stock_sha256' in x]

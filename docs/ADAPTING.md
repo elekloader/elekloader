@@ -2766,7 +2766,13 @@ const struct core_param_scale my_scale = {449, 450, 0, 0, 0}; /* core's linear m
 
 - `show(id, field value)` answers the dial's 8.8 and `unshow(id, dial)`
   the field's value; with both 0 core maps round((v - min) * 127 / (max -
-  min)) and back. A turn with a trig held still moves a whole field step.
+  min)) and back. Give both or neither: `show` must not decrease, and core
+  clamps the dial to `[show(min), show(max)]` before your `unshow` (0.23).
+- A turn with a trig or a scene's pad held moves a whole field step on
+  core's map. With your own `show` and `unshow` (0.23) it moves whole dial
+  steps through them, keeping the result only if it moves the way the turn
+  goes (else one field step): a knob whose `show` is a zone index and
+  `unshow` the zone's lowest value moves a zone a detent.
 - With a performance's pad held the page gets the depth in dial steps, and
   core writes its text as a signed number unless `flags` has
   `CORE_SCALE_DEPTHS`. `core_held_kind(view)` (`pages.h`) tells a knob you
@@ -2903,6 +2909,23 @@ internals in `mods/core-ar2/pads.c`'s header). Both run in the UI task. `example
   until a frame in which no handler sets it; then stock's colours come
   back. `led` is stock's LED number: `CORE_LED_TRIG(k)` the trig keys,
   `CORE_LED_PAD(p)` the pads.
+
+### The sample intake and the sample-layer mute (core-ar2 0.23, Analog Rytm MKII)
+
+Both run in the audio interrupt (`analog-rytm-mk2/voice.h`; ask for
+`"core": "0.23"` in `resources`).
+
+- **`ev_sample_intake`**, `void f(uint32_t *masks)`, once a block before
+  the voices' engines and the sample player: `masks[CORE_INTAKE_START]`
+  holds bit v for each voice slot whose sample starts this block,
+  `masks[CORE_INTAKE_STOP]` for each that stops. Clear a start bit and the
+  sample doesn't start; set a stop bit and stock stops it as it stops any
+  sample. Handlers run in `order`, each seeing the last one's masks.
+- **`core_sample_mute[8]`**: store 1 into slot v's byte in every block its
+  sample layer should be silent, from an `ev_sample_intake` handler or a
+  machine's engine. Core clears the byte once used, so never store 0; the
+  slot is unmuted in the first block nobody stores 1. A hard cut, whatever
+  the skip settings (mods/core-ar2/SKIPS.md, "The sample-layer mute (0.23)").
 
 ### USB input gain (core-ar2 0.15, Analog Rytm MKII)
 

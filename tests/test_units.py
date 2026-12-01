@@ -2411,6 +2411,32 @@ def test_core_ar2_0_17_voice_sites():
     assert 'stdvoice.c' in doc['sources'] and 'stdvoice.s' in doc['sources']
 
 
+def test_core_ar2_0_23_sample_intake():
+    """core-ar2 0.23's ev_sample_intake (intake.s, intake.c): the render's jsr to the sample
+    layer's trig intake (0x40121134) becomes core's, a render table declares the event, the stub
+    is stock's call when the table is empty and otherwise writes the masks back into %d3/%d5 and
+    the pushed copies; voice.h gives the prototype's indices. tests/test_core_ar2_sample.py runs it."""
+    import re
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+    mdir = os.path.join(root, 'mods', 'core-ar2')
+    if not os.path.exists(os.path.join(mdir, 'mod.json')):
+        return      # under Pyodide (tests/test_web.mjs): a few of the repository's files, not its folders
+    with open(os.path.join(mdir, 'mod.json'), encoding='utf-8') as fh:
+        doc = json.load(fh)
+    site = [x for x in doc['sites'] if x['addr'] == '0x40121134']
+    assert site == [{'addr': '0x40121134', 'stock': '4eb94011c1e0', 'op': 'jsr', 'target': 'core_sample_intake_s'}]
+    assert doc['defsym']['SAMPLE_INTAKE'] == '0x4011c1e0'
+    assert doc['collections']['ev_sample_intake'] == {'entry': 4, 'render': True, 'spare': 256}
+    assert 'intake.c' in doc['sources'] and 'intake.s' in doc['sources']
+    with open(os.path.join(mdir, 'intake.s'), encoding='utf-8') as fh:
+        asm = fh.read()
+    assert re.search(r'tst\.l\s+ev_sample_intake\n\s+beq\.s\s+9f', asm)
+    assert re.search(r'move\.l\s+%d3,4\(%sp\)[^\n]*\n\s+move\.l\s+%d5,8\(%sp\)\n9:\s+jmp\s+SAMPLE_INTAKE', asm)
+    with open(os.path.join(root, 'elekloader', 'sdk', 'include', 'analog-rytm-mk2', 'voice.h'), encoding='utf-8') as fh:
+        h = fh.read()
+    assert '#define CORE_INTAKE_START 0' in h and '#define CORE_INTAKE_STOP 1' in h
+
+
 def test_core_a4mk2_0_7_std_map():
     """core-a4mk2 0.7 serves std1 at the sites it owns: each map entry is a std1.h event and one
     of core's tables, the native table for the same prototype or its first part, a std_ table of
@@ -2735,6 +2761,19 @@ def test_core_ar2_0_21_starts_the_mods_area_above_the_usb_feedback_ring():
     with open(path, encoding='utf-8') as fh:
         version = json.load(fh)['version']
     assert tuple(map(int, version.split('.'))) >= (0, 21), version     # main's core-ar2 gets the new area
+
+
+def test_core_ar2_0_23_turns_through_the_dial():
+    """core-ar2 0.23's scale.c (issue 449): a held trig's or scene's turn through an entry's own
+    show and unshow, the dial clamped before its unshow, the linear map unchanged. Built for the
+    computer and run by tests/test_core_ar2_scale.py, whose cases this runs."""
+    import shutil
+    if not shutil.which('cc') or not os.path.exists(os.path.join(HERE, 'core_ar2_scale_host.c')):
+        print('  skipped: no cc, or not the repository\'s folders')
+        return
+    sys.path.insert(0, HERE)
+    import test_core_ar2_scale
+    assert test_core_ar2_scale.main() == 0
 
 
 def test_probed_cflags_go_in_only_when_the_compiler_takes_them():

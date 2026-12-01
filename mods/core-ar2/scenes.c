@@ -76,6 +76,8 @@ unsigned core_lock_field(const struct core_lock_param *p);
 int core_lock_min(const struct core_lock_param *p);
 int core_lock_max(const struct core_lock_param *p);
 int core_lock_shift(const struct core_lock_param *p);
+int core_scale_custom(const struct core_lock_param *p);           /* scale.c (0.23) */
+int core_scale_turn(const struct core_lock_param *p, int v, int delta, int unit);
 int core_lock_code(unsigned field);
 const struct core_lock_param *core_lock_by_code(unsigned code);
 unsigned core_store_get(unsigned field, void *item, int index);
@@ -210,7 +212,9 @@ static int clamp(int v, int lo, int hi)
 
 /* 0x400385f8 (view, id, delta 8.8), a turn: 1 when core took it, -1 for
  * stock. A scene's lock moves a whole (coarse) step at least, in the
- * parameter's range; a performance's depth the same, either way. */
+ * parameter's range; a performance's depth the same, either way. (0.23) A
+ * scene's lock on an entry with its own show and unshow moves through the
+ * dial (scale.c core_scale_turn), as a held trig's; a depth doesn't. */
 int core_scene_turn(void *view, int id, int delta)
 {
     void *o = held(view);
@@ -233,6 +237,8 @@ int core_scene_turn(void *view, int id, int delta)
     if (rel) {
         int span = (core_lock_max(p) - core_lock_min(p)) >> sh;
         v = clamp(v + step, -(span > 127 ? 127 : span), span > 127 ? 127 : span);
+    } else if (core_scale_custom(p)) {         /* (0.23) through the dial, as a trig's */
+        v = core_scale_turn(p, v << sh, delta, 1 << sh) >> sh;
     } else {
         v = clamp(v + step, core_lock_min(p) >> sh, core_lock_max(p) >> sh);
     }

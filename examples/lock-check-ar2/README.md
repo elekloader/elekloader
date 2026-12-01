@@ -66,16 +66,14 @@ writes to `lc_batch`, after the magic `BTCH`: that call's cost in DMA timer
 the three differed from its own `core_param_value` read in the same block
 (0 when the batch read gives the same values).
 
-The screen's y counts from the bottom row (y 0 is the bottom edge). 1.0
-drew its bars at y 57..63, which is the top edge, over the stock header's
-top rows; 1.0.1 and later draw them from y 0 (1.2's third bar at y 8..9).
+The screen's y counts from the bottom row (y 0 is the bottom edge).
 
 ```bash
 python -m elekloader.sdk.build mods/core-ar2 --stock Analog-Rytm_MKII_OS1.74.syx
 python -m elekloader.sdk.build examples/lock-check-ar2 --stock Analog-Rytm_MKII_OS1.74.syx
 python -m elekloader.patch --stock Analog-Rytm_MKII_OS1.74.syx \
-    --mod mods/core-ar2/out/core-0.10.elemod --mod examples/lock-check-ar2/out/lock-check-1.10.elemod \
-    --out rytm-lock.syx --version LK10
+    --mod mods/core-ar2/out/core-0.23.elemod --mod examples/lock-check-ar2/out/lock-check-1.14.elemod \
+    --out rytm-lock.syx --version LK14
 ```
 
 Core labels the knobs with the parameters' short names, LCA and LCC, in place
@@ -87,9 +85,12 @@ shown on the dial's 0..127: its get answers round(v * 127 / 15) and its
 scene's pad held, on NRPN 4/1 and in its text, B agrees with the knob
 (mods/core-ar2/README.md, "Dial scale (0.11)").
 
-From 1.13 `lc_render` runs every 8th audio block (`LC_STRIDE`), not every
-block: `lc_ring`, `lc_init` and `lc_batch` get a record every 8th block,
-each with its block number, so the ring holds 512 records over 4096 blocks.
-On the unit the per-block reads took 59 us of the 667 us block, 8.8 % of
-the CPU, which with core 0.11 left the UI task no time (remote keys
-expired, CPU 100 %).
+`lc_render` runs every 8th audio block (`LC_STRIDE`; every block cost 8.8 %
+of the CPU): `lc_ring`, `lc_init` and `lc_batch` get a record every 8th
+block, each with its block number, so the ring holds 512 records over 4096
+blocks.
+
+Knob E of LOCK CHECK is Z (id 6, core 0.23), 0..127 in 7 zones (dial: the
+zone's index; text: its lowest value), own `show` and `unshow`: a held
+trig's or scene's detent moves a zone. `lc_zone` (after `ZONE`) holds the
+block and Z's sound value, playing lock and scene lock (-1 for none).

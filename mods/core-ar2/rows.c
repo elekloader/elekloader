@@ -1020,6 +1020,8 @@ static const struct core_lock_param *ours(void *set, int id, unsigned *code, uns
 
 int core_scale_show(const struct core_lock_param *p, int v);       /* scale.c (0.11) */
 int core_scale_unshow(const struct core_lock_param *p, int dial);
+int core_scale_custom(const struct core_lock_param *p);           /* (0.23) */
+int core_scale_turn(const struct core_lock_param *p, int v, int delta, int unit);
 
 static int clamp(const struct core_lock_param *p, int v)
 {
@@ -1205,7 +1207,9 @@ int core_lock_clear_vt(void *set, int id, int step) { return lock_clear(set, id,
 int core_fx_lock_clear_vt(void *set, int id, int step) { return lock_clear(set, id, step, FX_LOCK_CLEAR); }
 
 /* +72: (set, id, delta 8.8, step) -> the new lock (8.8): a whole step at
- * least, from the lock or, on the first turn, the item's value. Stock's
+ * least, from the lock or, on the first turn, the item's value; (0.23) for
+ * an entry with its own show and unshow, whole dial steps through the
+ * scale (scale.c core_scale_turn), a field step when that wouldn't move. Stock's
  * sound and FX sets share the routine, so one site each takes this. */
 int core_lock_turn_vt(void *set, int id, int delta, int step)
 {
@@ -1227,7 +1231,10 @@ int core_lock_turn_vt(void *set, int id, int delta, int step)
         return -1;
     if ((v = get(a, code)) < 0)
         v = core_store_get(core_lock_field(p), s, 0);
-    v = clamp(p, v + (delta > 0 ? (delta + 255) >> 8 : delta < 0 ? -((255 - delta) >> 8) : 0));
+    if (core_scale_custom(p))                  /* (0.23) through the dial */
+        v = core_scale_turn(p, v, delta, 1);
+    else
+        v = clamp(p, v + (delta > 0 ? (delta + 255) >> 8 : delta < 0 ? -((255 - delta) >> 8) : 0));
     put(a, code, v);
     return core_scale_show(p, v);
 }
