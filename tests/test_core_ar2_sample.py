@@ -222,5 +222,54 @@ class SampleMute(unittest.TestCase):
         self.assertEqual((img.get(uc, 'core_sample_skips'), img.get(uc, 'core_sample_mutes')), (1, 0))
 
 
+@unittest.skipUnless(_tools(), 'needs unicorn and the m68k-linux-gnu toolchain')
+class MuteCheckMod(unittest.TestCase):
+    """examples/sample-mute-check-ar2 against a model of the sample player that follows SKIPS.md:
+    a muted slot is cleared, stopped and silent; otherwise a start sets the slot up a block later.
+    A correct player gives no violations and every B window's trig sounding; a player that
+    ignores the mute gives violations."""
+
+    def play(self, honour, period=60, blocks=1200, slots=(0, 4)):
+        img = Image([os.path.join(FIX, 'mutecheck.s'),
+                     os.path.join(ROOT, 'examples', 'sample-mute-check-ar2', 'mute.c')])
+        uc = img.machine()
+        img.stock(uc)
+        last = 0
+        for b in range(blocks):
+            starts = sum(1 << v for v in slots if b % period == 7 * v % period)
+            img.put(uc, 'masks', starts, 0)
+            uc.emu_start(img.sym['call_smc'], img.sym['back'], count=20000)
+            mute = bytes(uc.mem_read(img.sym['core_sample_mute'], 8))
+            for v in range(8):
+                a3 = SLOT + 0x5c * v
+                if last >> v & 1:                       # the setup from MASK_LAST
+                    uc.mem_write(a3 + 0x28, b'\x01\x00')
+                if mute[v] and honour:
+                    uc.mem_write(img.sym['core_sample_mute'] + v, b'\0')
+                    uc.mem_write(a3 + 0x28, b'\0\0')
+                    img.put(uc, 'core_sample_mutes', img.get(uc, 'core_sample_mutes') + 1)
+                playing = bytes(uc.mem_read(a3 + 0x28, 1))[0]
+                uc.mem_write(OUT + 0x80 * v, (b'\0\0\0\x07' if playing else b'\0' * 4) * 32)
+            last = starts
+        words = img.get(uc, 'smc', 5 + 8 * 9)
+        return words[:5], [words[5 + 9 * v:14 + 9 * v] for v in range(8)]
+
+    def test_a_player_that_honours_the_mute_passes(self):
+        head, slots = self.play(True)
+        self.assertEqual(head[0], 0x534d4331)
+        muted = 0
+        for v in (0, 4):
+            starts, a, b, mb, bad, res, miss, loud, _ = slots[v]
+            self.assertEqual((bad, miss), (0, 0), v)
+            self.assertTrue(starts >= 19 and a >= 6 and b >= 6 and res >= 5 and loud > 0, slots[v])   # 3 starts a cycle: A, B open, B close
+            muted += mb
+        self.assertEqual(head[3] - head[2], muted - head[4])
+        self.assertEqual(slots[1][:8], (0,) * 8)
+
+    def test_a_player_that_ignores_it_is_caught(self):
+        _, slots = self.play(False)
+        self.assertTrue(all(slots[v][4] > 0 for v in (0, 4)), slots)
+
+
 if __name__ == '__main__':
     unittest.main()
