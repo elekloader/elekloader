@@ -46,8 +46,8 @@ the Digitone needs it. On its own it changes nothing the unit does.
   saved and loaded with the project, in the 480 bytes of its storage
   header the OS leaves alone. Every save puts them there; the loads and
   the new project's builder take them out, or tell the mod there are none
-  (docs/ADAPTING.md, "Project data"). From 5.5 the list is shared with
-  mods that keep their own records there ([projlist.c](projlist.c)).
+  (docs/ADAPTING.md, "Project data"). The list is shared with mods
+  that keep their own records there ([projlist.c](projlist.c)).
 - **From 2.2, the Mod Menu** ([menu.s](menu.s)): hold a track key on its
   own and core opens a menu of what mods contributed to `core_menu` (a name
   and an `open` function each), unless a handler of `ev_hold` takes the
@@ -368,23 +368,11 @@ the Digitone needs it. On its own it changes nothing the unit does.
   `core_param_install`, `core_stock_info` (the OS image, copied to 0x44200000
   before the OS runs) and `core_tasks`; core3.h describes them.
 - **5.5, project data beside mods that patch it** ([projdata.s](projdata.s),
-  [projlist.c](projlist.c)). Until 5.4 core took project save and new
-  project by a jump at the entries of their routines (0x4000eb10,
-  0x4001570e), the same bytes a mod that saves its own data patches
-  (KitBank, by ZOGV, written for 2.0a), so the two could not link. 5.5
-  takes each call of those routines instead, five and three, the same
-  calls in both OSes but the last two (1.43: 0x40017204, 0x40024ede,
-  0x400277b2, 0x40084f4c, 0x40084f9e and 0x400256e2, 0x40028a34,
-  0x40084f66; 1.44: 0x40084f6c, 0x40084fbe and 0x40084f86 for the last
-  ones), and calls the routines through whatever a mod put at their
-  entries. Six sites more, two fewer. The list moves to +0x1c, where
-  KitBank keeps it, and is shared: a save replaces only `core_projdata`'s
-  records and keeps every other tag's where it is; a load still reads the
-  list of 2.1 to 5.4 at +0x20, and the next save moves it down. With no
-  block in `core_projdata` a save leaves the header as stock does.
-  Checked in digiemu on 1.44 with KitBank 0.2.0 and a test block: SAVE
-  PROJECT AS writes one list with both records, LOAD PROJECT gives each
-  mod its own back, CREATE NEW gives both their defaults.
+  [projlist.c](projlist.c)): core takes project save and new project at
+  each call of their routines (the sites are in mod.json), not at their
+  entries, so a mod that patches those entries (KitBank, by ZOGV) links
+  beside it, and the list at +0x1c is shared (docs/ADAPTING.md, "Project
+  data").
 - **OS 1.44:** every site has its port (`ports` in mod.json): the same
   code, moved, and RAM 0x1000 further on.
 
@@ -421,14 +409,6 @@ every stage passes, and every screen is identical. It is the same code with
 each routine it calls was found again by its own code, with the addresses
 in it masked, and checked against the code that calls it. It lints and
 links, and a build with it verifies, depacking in place.
-
-3.1 was checked the same way on 1.43 and 1.44: every stage passes and every
-screen is identical. With the machines mod, SINE and digitables 1.4, on both
-versions, SINE plays at the note through the filter and the AMP envelope
-while the other tracks stay FM ([../machines-dn1](../machines-dn1)). Its two
-new sites are the same code in 1.44 (the voices' site calls the routine
-it calls at its new address), and the setter's last step, `SOUND_LIVE`, was
-found again by its own code.
 
 3.2 was checked the same way on 1.43 and 1.44: every stage passes, every
 screen is identical, and the audio is identical up to PLAY. With THRU

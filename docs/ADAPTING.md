@@ -1736,13 +1736,13 @@ project saved this way loads on the stock OS, which ignores the gap, and the
 stock OS keeps a gap it loaded when it saves. The macro mod keeps its 16
 tables there (`TBL1`, 320 bytes).
 
-From core-dn1 5.5 the list starts at +0x1c (until 5.4, +0x20) and is shared:
+The list starts at +0x1c and is shared:
 a mod that keeps its own record there, written from a patch of the
 serializer as KitBank does, keeps it, since each save replaces only the
 records of `core_projdata`'s tags and leaves every other tag where it is.
 A tool that writes there itself should do the same: rewrite only its own
 tag, and start a list (`ELKP`, a zero tag) only where the gap holds none.
-A load still finds a list saved at +0x20 by cores 2.1 to 5.4, and the next
+A load also finds a list at +0x20, where older cores put it, and the next
 save moves it down. Core takes save and new project at each call of their
 routines, so a mod may patch those routines' entries.
 
