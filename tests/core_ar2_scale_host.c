@@ -7,6 +7,8 @@
  *   unshow P DIAL          core_scale_unshow
  *   show P V               core_scale_show
  *   custom P               core_scale_custom
+ *   scene P V DELTA SH     a held scene's turn, as scenes.c core_scene_turn
+ *                          makes it: V in scene units (the field >> SH)
  *
  * P names one of the parameters below. Z's unshow indexes a table and
  * exits 3 when asked past its end, as a mod's table read would go wrong. */
@@ -59,14 +61,29 @@ static int32_t f_unshow(int32_t id, int32_t dial) { (void)id; return (dial + 4 *
 /* M: show of its own, unshow 0 (core's linear unshow): not custom */
 static int32_t m_show(int32_t id, int32_t v) { (void)id; return v << 8; }
 
+/* W: a field wider than 7 bits, 0..255 (a scene's shift 1), one dial step
+ * a value below 64 and one per three values above */
+static int32_t w_show(int32_t id, int32_t v)
+{
+    (void)id;
+    return (v < 64 ? v : 64 + (v - 64) / 3) << 8;
+}
+static int32_t w_unshow(int32_t id, int32_t dial)
+{
+    int d = dial >> 8;
+    (void)id;
+    return d < 64 ? d : 64 + (d - 64) * 3;
+}
+
 static const struct core_param_scale s_z = {10, 10, z_show, z_unshow, 0};
 static const struct core_param_scale s_f = {11, 11, f_show, f_unshow, 0};
 static const struct core_param_scale s_m = {12, 12, m_show, 0, 0};
 static const struct core_param_scale s_b = {13, 13, 0, 0, 0};    /* lock-check's B, core's linear map */
-const struct core_param_scale *const core_param_scales[] = {&s_z, &s_f, &s_m, &s_b, 0};
+static const struct core_param_scale s_w = {15, 15, w_show, w_unshow, 0};
+const struct core_param_scale *const core_param_scales[] = {&s_z, &s_f, &s_m, &s_b, &s_w, 0};
 
 static const struct core_lock_param P_Z = {10, 0, 127}, P_F = {11, 0, 15}, P_M = {12, 0, 15},
-                                     P_B = {13, 0, 15}, P_X = {14, 0, 127};
+                                     P_B = {13, 0, 15}, P_X = {14, 0, 127}, P_W = {15, 0, 255};
 
 static const struct core_lock_param *param(const char *n)
 {
@@ -76,6 +93,7 @@ static const struct core_lock_param *param(const char *n)
     case 'M': return &P_M;
     case 'B': return &P_B;
     case 'X': return &P_X;
+    case 'W': return &P_W;
     }
     exit(2);
 }
@@ -92,6 +110,8 @@ int main(void)
             printf("%d\n", core_scale_unshow(p, a));
         else if (!strcmp(op, "show") && scanf("%d", &a) == 1)
             printf("%d\n", core_scale_show(p, a));
+        else if (!strcmp(op, "scene") && scanf("%d %d %d", &a, &b, &c) == 3)
+            printf("%d\n", core_scale_turn(p, a << c, b, 1 << c) >> c);   /* scenes.c's call */
         else if (!strcmp(op, "custom"))
             printf("%d\n", core_scale_custom(p));
         else

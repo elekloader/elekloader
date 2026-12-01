@@ -137,6 +137,8 @@ after the track trig intake and before the engines and the sample player:
 each `ev_sample_intake` handler in order gets the start and stop masks,
 and the last one's go to both of stock's routines (`intake.s` has the
 registers). With no handler the site is stock's call.
+What a handler may change, when a start takes effect and the MAC rule:
+`analog-rytm-mk2/voice.h`.
 smpl-machines silences its voices' samples there (`smpl_gate`).
 `tests/test_core_ar2_sample.py` runs the site and the mute in unicorn.
 

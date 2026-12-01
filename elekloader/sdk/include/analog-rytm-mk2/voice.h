@@ -58,12 +58,18 @@ extern volatile uint32_t core_sample_skips;
  *   masks[CORE_INTAKE_STOP]   bit v: voice slot v stops its sample layer
  *                             this block (stock's own stop)
  * Change them in place: clear a start bit and the sample does not start; set
- * a stop bit and stock stops the slot as it stops any sample. Bits above 7
- * are stock's: leave them. Handlers run in `order`, each seeing what the
- * ones before it changed, and what the last leaves is what stock acts on, in
- * both of its routines (0x4011c1e0 for voice 0, 0x4011c6b8 for 1..7). With
- * no handler the site is stock's call. Keep it short: no firmware calls,
- * nothing that waits. */
+ * a start bit and the slot starts as if it had a trig; set a stop bit and
+ * stock stops the slot as it stops any sample. A start takes effect a block
+ * later: stock sets the slot up in the next block (this block's start mask
+ * becomes its last-block mask, 0x80005868), so to drop a trig clear its
+ * start bit here; muting this block (core_sample_mute) doesn't drop it.
+ * Bits above 7 are stock's: leave them. Handlers run in `order`, each
+ * seeing what the ones before it changed, and what the last leaves is what
+ * stock acts on, in both of its routines (0x4011c1e0 for voice 0,
+ * 0x4011c6b8 for 1..7). With no handler the site is stock's call. Keep it
+ * short: no firmware calls, nothing that waits. Leave MACSR and the MAC
+ * accumulators as you found them: the sample player after the site runs
+ * in stock's MAC mode and core doesn't save them. */
 #define CORE_INTAKE_START 0
 #define CORE_INTAKE_STOP 1
 

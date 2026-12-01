@@ -140,9 +140,11 @@ int core_scale_depths_own(const struct core_lock_param *p)
  * value in [min, max]. The delta is rounded to whole dial steps away from
  * zero, as core rounds field steps, n = ceil(|delta| / 256); the dial goes
  * from show(v) by n steps, clamped to [show(min), show(max)], and back
- * through unshow. That is kept only if it moves the way the turn goes;
- * otherwise (a show finer than a field step, or the end of the range) one
- * unit, so a turn always moves when it can. A turn down from inside a zone
+ * through unshow. That is kept only if it moves at least one unit the way
+ * the turn goes; otherwise (a show finer than a unit, or the end of the
+ * range) one unit, so a turn always moves when it can. A scene's turn
+ * shifts the result down by its unit (scenes.c core_scene_turn), so a move
+ * of less than a unit would be lost there. A turn down from inside a zone
  * lands on the previous zone's value. Delta 0 leaves v. */
 int core_scale_turn(const struct core_lock_param *p, int v, int delta, int unit)
 {
@@ -152,7 +154,7 @@ int core_scale_turn(const struct core_lock_param *p, int v, int delta, int unit)
     n = delta > 0 ? (delta + 255) >> 8 : -((255 - delta) >> 8);
     w = core_scale_unshow(p, core_scale_show(p, v) + n * 256);
     w = w < lo ? lo : w > hi ? hi : w;
-    if (delta > 0 ? w <= v : w >= v) {
+    if (delta > 0 ? w < v + unit : w > v - unit) {
         w = v + (delta > 0 ? unit : -unit);
         w = w < lo ? lo : w > hi ? hi : w;
     }
