@@ -20,6 +20,7 @@
 
 /* ---- keys ---- */
 #define KEYID_SMPL 0x32                 /* [unit] smpl-machines */
+#define KEYID_YES 0x44                  /* [unit] the Sidecar's remote-ui; the Drive Loader's prompts */
 #define KEYID_NO 0x45                   /* [read] the Drive Loader's skip key */
 #define KEYID_FUNC 0x80                 /* [read] pads.c */
 #define KEYID_TRK 0x86                  /* [unit] smpl-machines */
