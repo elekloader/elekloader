@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The MODS page's build list label (mods/drive-loader-ar2/clip.inc), built for the computer with a
 made-up proportional font: a mod's path below /mods is clipped to the room left of the state
-column, keeping its tail (the file's name) behind the cut mark, so it never runs into KEEP / ADD.
+column, keeping its tail (the file's name) behind the cut mark, so it never runs into ON / +ON.
 
     python tests/test_drive_page.py
 
@@ -15,6 +15,7 @@ import unittest
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+LIB = os.path.join(os.path.dirname(HERE), 'mods', 'drive-loader-ar2', 'lib.c')   # the library (lib.h)
 SDK = os.path.join(os.path.dirname(HERE), 'elekloader', 'sdk', 'include')
 sys.path.insert(0, os.path.dirname(HERE))
 from elekloader import drive_store as ds   # noqa: E402
@@ -82,7 +83,7 @@ class BuildRows(unittest.TestCase):
     def setUpClass(cls):
         cls.work = tempfile.TemporaryDirectory()
         cls.exe = os.path.join(cls.work.name, 'drive_build_rows_host')
-        subprocess.run(['cc', '-O1', '-w', '-no-pie', '-I', SDK, '-o', cls.exe, os.path.join(HERE, 'drive_build_rows_host.c'),
+        subprocess.run(['cc', '-O1', '-w', '-no-pie', '-I', SDK, '-o', cls.exe, os.path.join(HERE, 'drive_build_rows_host.c'), LIB,
                         '-Wl,--unresolved-symbols=ignore-all'], check=True)
 
     @classmethod
@@ -130,19 +131,20 @@ class BuildRows(unittest.TestCase):
         got = self.run_page(['boot ~T FCR/~T SRC/~T fnm-02-0.1.elemod|' + FCR_ACTIVE[0][:27], 'build'])
         self.assertEqual(got, [NAMES])   # a long path's prefix is no id either
 
-    def test_files_in_use_show_their_update_and_lost_payload_and_refuse_delete(self):
+    def test_files_in_use_show_their_update_and_refuse_delete(self):
         """drive-loader 0.12: a loaded mod whose payload the table keeps is in use. An upload over it
-        waits as <name>.new (UPDATE in both lists, a line in INFO), one whose payload found the table
-        full reads LOST, and DELETE refuses a file in use even after it left the saved build."""
+        waits as <name>.new (UPDATE in both lists, a line in INFO), and DELETE refuses a file in use
+        even after it left the saved build. No LOST state (decided 2026-11-30): a payload the table
+        has no room for is a boot refusal, "!" with PAYLOAD TABLE FULL."""
         tree, active = ['a.elemod', 'b.elemod', 'c.elemod'], ['a.elemod', 'c.elemod']
         setup = ['boot a.elemod|a', 'boot b.elemod|b', 'boot c.elemod|c', 'inuse a.elemod', 'inuse b.elemod',
-                 'update a.elemod', 'lost c.elemod', 'open']
-        self.assertEqual(self.lines(setup + ['drive'], 'DRIVE', tree, active), ['a=UPDATE|b=|c='])
-        self.assertEqual(self.lines(setup + ['bcols'], 'BCOLS', tree, active), ['a=UPDATE|c=LOST|b=DROP'])
+                 'update a.elemod', 'open']
+        self.assertEqual(self.lines(setup + ['drive'], 'DRIVE', tree, active), ['a=|b=|c='])
+        self.assertEqual(self.lines(setup + ['bcols'], 'BCOLS', tree, active), ['a=ON|c=ON|b=-OFF'])
         self.assertEqual(self.lines(setup + ['delwhy a.elemod', 'delwhy b.elemod', 'delwhy c.elemod'], 'DELWHY',
                                     tree, active), ['MOD IN USE', 'IN USE: RESTART FIRST', 'MOD IN USE'])
         self.assertEqual(self.lines(setup + ['binfo 0', 'binfo 1'], 'INFO', tree, active),
-                         ['/mods~a.elemod~UPDATE AT NEXT RESTART', '/mods~c.elemod~PAYLOAD LOST: TABLE FULL'])
+                         ['/mods~a.elemod~UPDATE AT NEXT RESTART', '/mods~c.elemod'])
         self.assertEqual(self.lines(['boot b.elemod|b', 'open', 'delwhy b.elemod'], 'DELWHY', tree, active),
                          ['ok'])         # loaded, no payload kept: deletable as before
 
@@ -173,9 +175,22 @@ class BuildRows(unittest.TestCase):
         self.assertEqual(got, ['..=(D)|~T SRC=(2)|~T MKA=(D)|~T fnm-01-0.1=', '..=(D)|~T MKB=(D)'])
 
     def test_a_file_shows_its_size_once_checked(self):
-        # T230 (2026-11-09): the folder's read opens no file, so the size waits for the check
+        # T230 (2026-11-09): the folder's read opens no file, so the size waits for the check; the file
+        # list keeps the size, the state words are the build list's (decided 2026-12-01)
         got = self.lines(['open ~T FCR', 'drive', 'checked ~T FCR/~T fnm-01-0.1.elemod', 'drive'], 'DRIVE')
         self.assertEqual([g.split('|')[-1] for g in got], ['~T fnm-01-0.1=', '~T fnm-01-0.1=0KB'])
+
+    def test_pointers_show_their_mod_once_whatever_folder(self):
+        """drive-loader 0.14 (decision 23): the folders hold pointers to the library's entries. A row
+        shows the pointer's own name; a mod in two folders is one mod (its tick,
+        its folder counts), and the build list and INFO name it once, INFO by its first pointer."""
+        tree = ['.lib/', '.lib/a.elemod', '.lib/b.elemod', '.lib/b-2.elemod', 'x/', 'x/a.elemod@',
+                'x/b.elemod@b-2.elemod', 'y/', 'y/a.elemod@', 'b.elemod@']
+        active = ['.lib/a.elemod']
+        got = self.lines(['drive', 'open x', 'drive', 'open y', 'drive'], 'DRIVE', tree, active)
+        self.assertEqual(got, ['x=(1)|y=(1)|b=', '..=(D)|a=|b=', '..=(D)|a='])
+        self.assertEqual(self.lines(['build'], 'BUILD', tree, active), ['a'])
+        self.assertEqual(self.lines(['info 0'], 'INFO', tree, active), ['/mods/x~a.elemod'])
 
     def test_the_check_count_goes_to_the_status_not_the_screen(self):
         # decided 2026-11-09: /mods/.status's "check: n/N FOLDER", nothing drawn
@@ -199,7 +214,7 @@ class Parked(unittest.TestCase):
     def setUpClass(cls):
         cls.work = tempfile.TemporaryDirectory()
         cls.exe = os.path.join(cls.work.name, 'drive_build_rows_host')
-        subprocess.run(['cc', '-O1', '-w', '-no-pie', '-I', SDK, '-o', cls.exe, os.path.join(HERE, 'drive_build_rows_host.c'),
+        subprocess.run(['cc', '-O1', '-w', '-no-pie', '-I', SDK, '-o', cls.exe, os.path.join(HERE, 'drive_build_rows_host.c'), LIB,
                         '-Wl,--unresolved-symbols=ignore-all'], check=True)
         with open(os.path.join(HERE, '..', 'js', 'test', 'drivestore-vectors.json'), encoding='utf-8') as fh:
             runs = json.load(fh)['runs']
@@ -281,13 +296,13 @@ class Parked(unittest.TestCase):
         h = next(h for h in self.stores if ds.decode(bytes.fromhex(h))['parked'])
         mods = self.parked_mods(ds.decode(bytes.fromhex(h)))
         got = self.lines(['id x.elemod|' + mods[0], 'store ' + h, 'build'], 'BUILD', active=['x.elemod'])
-        self.assertEqual(got[0].split('|'), [mods[0] + '=* ADD'] + ['%s=*' % m for m in mods[1:]])
+        self.assertEqual(got[0].split('|'), [mods[0] + '=* +ON'] + ['%s=*' % m for m in mods[1:]])
 
     def test_live_data_stars_a_build_row_and_none_without_data(self):
         h, live = next((h, f['mod']) for h in self.stores for f in ds.decode(bytes.fromhex(h))['fields'])
         mods = self.parked_mods(ds.decode(bytes.fromhex(h)))
         got = self.lines(['id x.elemod|' + live, 'store ' + h, 'build'], 'BUILD', active=['x.elemod'])
-        self.assertEqual(got[0].split('|')[0], live + '=* ADD')
+        self.assertEqual(got[0].split('|')[0], live + '=* +ON')
         got = self.lines(['id x.elemod|nobody', 'store ' + h, 'build'], 'BUILD', active=['x.elemod'])
         self.assertEqual(got[0].split('|'), ['nobody'] + ['%s=*' % m for m in mods])
 
@@ -317,7 +332,7 @@ class CheckTick(unittest.TestCase):
     def setUpClass(cls):
         cls.work = tempfile.TemporaryDirectory()
         cls.exe = os.path.join(cls.work.name, 'drive_check_tick_host')
-        subprocess.run(['cc', '-O1', '-w', '-no-pie', '-I', SDK, '-o', cls.exe, os.path.join(HERE, 'drive_check_tick_host.c'),
+        subprocess.run(['cc', '-O1', '-w', '-no-pie', '-I', SDK, '-o', cls.exe, os.path.join(HERE, 'drive_check_tick_host.c'), LIB,
                         '-Wl,--unresolved-symbols=ignore-all'], check=True)
 
     @classmethod
@@ -360,7 +375,7 @@ class Reader(unittest.TestCase):
     def setUpClass(cls):
         cls.work = tempfile.TemporaryDirectory()
         cls.exe = os.path.join(cls.work.name, 'drive_reader_host')
-        subprocess.run(['cc', '-O1', '-w', '-no-pie', '-I', SDK, '-o', cls.exe, os.path.join(HERE, 'drive_reader_host.c'),
+        subprocess.run(['cc', '-O1', '-w', '-no-pie', '-I', SDK, '-o', cls.exe, os.path.join(HERE, 'drive_reader_host.c'), LIB,
                         '-Wl,--unresolved-symbols=ignore-all'], check=True)
 
     @classmethod

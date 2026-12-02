@@ -78,7 +78,9 @@ static struct clo *file_clo(const char *name)
     memset(&c, 0, sizeof c);
     c.what = C_FILE;
     strcpy(c.name, name);
-    path_of(path, name, "");
+    if (!dl_lib_entry(name, -1, c.entry))    /* a pointer reads its library entry, as dl_entry */
+        c.entry[0] = 0;
+    path_of(path, c.entry[0] ? c.entry : name, "");
     size = dl_fs_file_size(path);
     c.size = size < 0 ? 0 : (unsigned)size;
     return &c;
@@ -282,10 +284,53 @@ int dl_list_dir(const char *rel, struct dl_ent *out, int max)
         if (out && k < max) {
             strcpy(out[k].name, p + a + 1);
             out[k].dir = (unsigned char)fsn[i].dir;
+            out[k].size = fsn[i].dir ? 0 : (int)fsn[i].n;
         }
         k++;
     }
     return out ? (k < max ? k : max) : k + 2;   /* the count: an upper bound, with . and .. */
+}
+
+/* what lib.c (the library, lib.h) takes from the boot side */
+void *dl_alloc(unsigned n) { return calloc(1, n ? n : 1); }
+void dl_free(void *p) { free(p); }
+void dl_memcpy(void *d, const void *s, unsigned n) { memmove(d, s, n); }
+void dl_memset(void *d, int c, unsigned n) { memset(d, c, n); }
+unsigned dl_strlen(const char *s) { return (unsigned)strlen(s); }
+int dl_strcmp(const char *a, const char *b) { return strcmp(a, b); }
+int dl_read_active(char **text)
+{
+    int i = find(DL_DIR "/active");
+    *text = 0;
+    if (i < 0 || !fsn[i].n)
+        return 0;
+    *text = calloc(1, fsn[i].n + 1);
+    memcpy(*text, fsn[i].data, fsn[i].n);
+    return (int)fsn[i].n;
+}
+/* /mods/active's lines: "name crc", "#" comments (dlink.c's rule, short) */
+struct host_choice { char name[128]; unsigned crc; };
+int dl_parse_active(const char *text, unsigned len, struct host_choice *out)
+{
+    int n = 0;
+    unsigned i = 0;
+    while (i < len) {
+        unsigned e = i, sp;
+        while (e < len && text[e] != '\n')
+            e++;
+        for (sp = e; sp > i && text[sp - 1] != ' '; sp--)
+            ;
+        if (text[i] != '#' && sp > i + 1) {
+            if (out) {
+                memset(&out[n], 0, sizeof out[n]);
+                memcpy(out[n].name, text + i, sp - 1 - i);
+                out[n].crc = (unsigned)strtoul(text + sp, 0, 16);
+            }
+            n++;
+        }
+        i = e + 1;
+    }
+    return n;
 }
 
 static int cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
@@ -366,8 +411,9 @@ int main(void)
         } else if (!strncmp(line, "entry ", 6)) {
             int size, perm = 0;
             const char *why;
+            char ent[DL_NAME_MAX + 1];
             path_of(path, line + 6, "");
-            size = dl_fs_file_size(path);
+            size = file_size(line + 6, dl_fs_file_size(path), ent);   /* as dl_entry: a pointer's entry */
             why = file_perm(line + 6, &size, &perm);
             if (why)
                 printf("%s\n", why);
@@ -418,7 +464,11 @@ int main(void)
             for (k = 0; k < size && k < dl_stage_len; k++)
                 dl_stage_at[k] = (unsigned char)(k % 251 + 1);
             dl_change(&f, h);
-            path_of(path, line + 4, "");
+            {
+                char ent[DL_NAME_MAX + 1];       /* the size of what the name reads: its entry's */
+                dl_lib_entry(line + 4, -1, ent);
+                path_of(path, ent, "");
+            }
             printf("%s %d", dl_note, dl_fs_file_size(path));
             guard();
             printf("\n");

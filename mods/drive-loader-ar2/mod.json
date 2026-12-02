@@ -1,16 +1,17 @@
 {
  "id": "drive-loader",
- "version": "0.12",
+ "version": "0.15",
  "title": "Drive Loader",
  "category": "Framework",
  "license": "GPL-2.0-or-later",
  "author": "Iced-Cream",
- "description": "The +Drive mods loader's flashed part (core-ar2 0.18 and newer, OS 1.74). The boot linker, run in core's ev_boot_drive, which links the mods chosen in /mods/active into the +Drive mods' area at boot (skip with [NO] held; a crash guard skips once after a start that didn't get 10 s in), and the /mods route: a top-level /mods in the unit's Data root listing, holding the .elemod files in the +Drive's /mods folder, which a client such as elekloader lists, reads, uploads and deletes over USB; /mods/.build is the build descriptor (core_desc), /mods/.status the loader's status in plain text; and the MODS page at the bottom of SETTINGS > GLOBAL, a SAMPLES-style file browser: the ticked files are the build, and LOAD TO BUILD saves them to /mods/active only when the boot linker's checks pass them. While the saved build differs from the running one, APPLY & RESTART keeps the working project and reboots the unit onto it. A mod's .payload stays on the +Drive: the boot keeps a table of the loaded mods' payloads for sidecar-core (analog-rytm-mk2/drivepay.h), and such a file is not deleted or moved until the next boot, which puts an upload over it in place.",
+ "description": "The +Drive mods loader's flashed part (core-ar2 0.24 and newer, OS 1.74). The boot linker, run in core's ev_boot_drive, which links the mods chosen in /mods/active into the +Drive mods' area at boot (skip with [NO] held; a crash guard skips once after a start that didn't get 10 s in), and the /mods route: a top-level /mods in the unit's Data root listing, holding the .elemod files in the +Drive's /mods folder, which a client such as elekloader lists, reads, uploads and deletes over USB; /mods/.build is the build descriptor (core_desc), /mods/.status the loader's status in plain text; every mod stored once in the hidden library /mods/.lib, the folders holding pointers to it and /mods/active naming its entries (the boot moves older files in); and the MODS page at the bottom of SETTINGS > GLOBAL, a SAMPLES-style file browser: the ticked files are the build, and LOAD TO BUILD saves them to /mods/active only when the boot linker's checks pass them. While the saved build differs from the running one, APPLY & RESTART keeps the working project and reboots the unit onto it. A mod's .payload stays on the +Drive: the boot keeps a table of the loaded mods' payloads for sidecar-core (analog-rytm-mk2/drivepay.h), and such a file is not deleted or moved until the next boot, which puts an upload over it in place; a mod whose payload the table has no room for is refused. And TELOS's SysEx transfer (telos.c): INFO, ENTRY, BEGIN, DATA, END, SET, DELETE, RESTART, ABORT and FORMAT over USB or DIN MIDI, mapped onto /mods, so tools/telos.py and TELOS's web view list, send, switch and remove mods as on the other boxes. Per-project mods and storage (PROJECTS.md): each project slot keeps its mod list and its own +Drive layout in /mods/.projects; loading a project whose list or layout isn't the running one asks, in stock's confirm window, LOAD PROJECT MODS (or LOAD PROJECT MOD DATA when only the layout differs or the project was saved before) AND RESTART?, YES making them live and restarting, NO keeping the running mods with the project's saved mod data guarded; sounds and kits of another known layout convert into the live one; CCs and knob ids stay unit-wide in /mods/.units.",
  "device": "analog-rytm-mk2",
  "os": "1.74",
  "sources": [
   "fs.c",
   "route.c",
+  "lib.c",
   "route.s",
   "flush.s",
   "boot.c",
@@ -21,7 +22,11 @@
   "sha256.c",
   "dstore.c",
   "page.c",
+  "telos.c",
   "park.c",
+  "proj.c",
+  "projunit.c",
+  "win.c",
   "page.s"
  ],
  "sites": [
@@ -57,10 +62,35 @@
    "event": "ev_enc",
    "fn": "dl_enc",
    "order": 1
+  },
+  {
+   "event": "ev_sysex_in",
+   "fn": "dl_telos_sysex",
+   "order": 50
+  },
+  {
+   "event": "ev_project",
+   "fn": "dl_project",
+   "order": 50
+  },
+  {
+   "event": "ev_project_save",
+   "fn": "dl_project_save",
+   "order": 50
+  },
+  {
+   "event": "ev_project_slot",
+   "fn": "dl_project_slot",
+   "order": 50
+  },
+  {
+   "event": "ev_store_adopt",
+   "fn": "dl_store_adopt",
+   "order": 50
   }
  ],
  "resources": {
-  "core": "0.18",
+  "core": "0.24",
   "names": [
    "data-route:mods"
   ]

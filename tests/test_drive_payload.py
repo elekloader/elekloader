@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The Drive payload table (drive-loader-ar2 0.12; docs/DRIVE.md, "Payloads on the +Drive"): its
 versioned API for sidecar-core (analog-rytm-mk2/drivepay.h), the files in use the route and the
-MODS page protect, the lost entries .status shows, and the boot's swap of an update that waited as
+MODS page protect, the table kept to pass 2's living mods, and the boot's swap of an update that waited as
 <name>.new. tests/drive_payload_host.c builds payload.c and boot.c for the computer over a made-up
 ekFS.
 
@@ -55,7 +55,7 @@ class Table(unittest.TestCase):
 
     def test_the_api_walks_the_loaded_mods_payloads(self):
         out = self.run_(*self.SET, 'count', 'at 0', 'at 1', 'at 2', 'find modA', 'find modE', 'find modB')
-        self.assertEqual(out, ['COUNT 2 LOST 0',
+        self.assertEqual(out, ['COUNT 2',
                                'AT %08x 1000 /mods/a.elemod shaok' % fnv('modA'),
                                'AT %08x 40 /mods/d/e.elemod shaok' % fnv('modE'),
                                'AT none', 'FIND /mods/a.elemod', 'FIND /mods/d/e.elemod', 'FIND none'])
@@ -103,28 +103,36 @@ class Table(unittest.TestCase):
     def test_status_lists_entries_and_pending_updates_within_its_size(self):
         out = self.run_(*self.SET, 'status', 'file a.elemod.new NEW', 'status')
         self.assertEqual(out, [
-            'STATUS payloads: 2 kept, 0 lost~payload %08x 1000 /mods/a.elemod~payload %08x 40 /mods/d/e.elemod~'
+            'STATUS payloads: 2 kept~payload %08x 1000 /mods/a.elemod~payload %08x 40 /mods/d/e.elemod~'
             % (fnv('modA'), fnv('modE')),
-            'STATUS payloads: 2 kept, 0 lost~payload %08x 1000 /mods/a.elemod~payload %08x 40 /mods/d/e.elemod~'
+            'STATUS payloads: 2 kept~payload %08x 1000 /mods/a.elemod~payload %08x 40 /mods/d/e.elemod~'
             'pending /mods/a.elemod~' % (fnv('modA'), fnv('modE'))])
 
-    def test_lost_entries_count_once_and_only_for_loaded_mods(self):
+    def test_pass_2_notes_alone_fill_the_table(self):
+        """No lost payloads (decided 2026-11-30): pass 1 stages every chosen file and may fill the
+        table with refused mods' payloads; each round's pass 2 starts the notes again (dl_payload_round)
+        and stages only the living mods, which the checks keep within 64 (DL_R_PAYLOADS), so every
+        loaded mod's payload is kept."""
         names = ['m%02d.elemod' % i for i in range(70)]
         reqs = []
         for n in names:
-            reqs += ['hexfile %s 4' % n, 'note %s 4' % n]
-        reqs += ['note %s 4' % n for n in names]                     # pass 2: nothing counts twice
+            reqs += ['hexfile %s 4' % n, 'note %s 4' % n]          # pass 1: the table fills at 64
         reqs.append('count')
-        keep = ['%s=id%02d=%s' % (n, i, 'R' if i in (0, 66) else 'L') for i, n in enumerate(names)]
-        reqs += ['keep ' + ' '.join(keep), 'count', 'lostof m65.elemod', 'lostof m66.elemod',
-                 'lostof m01.elemod', 'status', 'reset', 'count']
+        living = [n for i, n in enumerate(names) if i % 10 != 0][:64]   # the checks kept 63 of them
+        reqs.append('round')
+        reqs += ['note %s 4' % n for n in living]                     # pass 2: the living mods only
+        reqs.append('round')                                          # a pass-2 refusal: again
+        reqs += ['note %s 4' % n for n in living]
+        keep = ['%s=id%02d=%s' % (n, i, 'L' if n in living else 'R') for i, n in enumerate(names)]
+        reqs += ['count', 'keep ' + ' '.join(keep), 'count', 'status', 'reset', 'count']
         out = self.run_(*reqs)
-        self.assertEqual(out[0], 'COUNT 64 LOST 6')
-        self.assertEqual(out[1], 'COUNT 63 LOST 5')        # m00 refused: 63 kept; m66 refused: 5 lost
-        self.assertEqual(out[2:5], ['LOSTOF 1', 'LOSTOF 0', 'LOSTOF 0'])
-        self.assertTrue(out[5].startswith('STATUS payloads: 63 kept, 5 lost~payload '))
-        self.assertNotIn('OVER', out[5])
-        self.assertEqual(out[6], 'COUNT 0 LOST 0')
+        self.assertEqual(out[0], 'COUNT 64')
+        self.assertEqual(out[1], 'COUNT %d' % len(living))
+        self.assertEqual(out[2], 'COUNT %d' % len(living))       # every loaded mod's payload kept
+        self.assertTrue(out[3].startswith('STATUS payloads: %d kept~payload ' % len(living)))
+        self.assertNotIn('OVER', out[3])
+        self.assertNotIn('lost', out[3])
+        self.assertEqual(out[4], 'COUNT 0')
 
     def test_the_boot_swaps_each_lines_update_and_keeps_the_old_on_failure(self):
         crc = lambda t: '%08x' % zlib.crc32(t.encode())

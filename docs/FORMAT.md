@@ -356,7 +356,7 @@ nothing loads.
 | 0 | `ok` | |
 | 1 | `missing` | the file is not in `/mods` |
 | 2 | `changed` | its CRC-32 is not the one `/mods/active` has |
-| 3 | `too-big` | too large for the boot to read in |
+| 3 | `too-big` | too large for the boot |
 | 4 | `json` | not a JSON object |
 | 5 | `format` | not a format-2 mod the loader reads |
 | 6 | `target` | made for another device or OS |
@@ -368,7 +368,7 @@ nothing loads.
 | 12 | `export` | detail: the name |
 | 13 | `claim` | detail: the name |
 | 14 | `import` | detail: the name |
-| 15 | `table` | a table +Drive mods cannot add to, or not whole entries (detail: the table) |
+| 15 | `table` | a table +Drive mods can't add to, or part entries (detail: the table) |
 | 16 | `full` | argument: the table's spare entries; detail: the table |
 | 17 | `room` | argument: KB over the area, rounded up |
 | 18 | `range` | a `pc16` or `abs16` out of range |
@@ -382,9 +382,10 @@ nothing loads.
 | 27 | `region` | regions overlap |
 | 28 | `outside` | no free area |
 | 29 | `store` | storage room short (detail: what, need, have) |
-| 30 | `clash` | a site, copied block or claim clashes (DRIVE.md; detail: address) |
+| 30 | `clash` | a site, copied block or claim clashes (detail: address) |
 | 31 | `std` | an event not in the core's `std` map |
 | 32 | `ids` | knob ids taken, none free |
+| 33 | `payloads` | payload table full (argument: 64) |
 
 When nothing is linked, the loader keeps why:
 
@@ -394,10 +395,10 @@ When nothing is linked, the loader keeps why:
 | 1 | `key` ([NO] held at power-on) |
 | 2 | `armed` (the last start failed: `/mods/.armed`) |
 | 3 | `drive` (no eMMC or no ekFS) |
-| 4 | `abi` (another descriptor ABI major) |
-| 5 | `unstable` (the check never settled, or a merge passed the loader's room) |
+| 4 | `abi` (another ABI major) |
+| 5 | `unstable` (the check never settled, or a merge passed the room) |
 | 6 | `count` |
-| 7 | `memory` (the heap had no room for the records or the link) |
+| 7 | `memory` (no heap room for the records or the link) |
 
 #### The data container
 

@@ -4,7 +4,7 @@
     python -m elekloader.patch --stock Digitakt_OS1.53.syx \
         --mod core-2.1.elemod --mod sysinfo-2.0a.elemod ... --out CUSTOM.syx \
         [--version 2.0a] [--check] [--lockfile FILE] [--lockfile-from OLD.syx]
-        [--drive-store FILE|none]
+        [--drive-store FILE|none] [--drive-units FILE]
 
 In this order, stopping at the first failure:
   1. the stock file must be a release elekloader knows (by its sha256), and
@@ -38,7 +38,9 @@ A unit with the Drive Loader keeps its +Drive mods' storage in /mods/.store
 (`elekloader mods get .store`), and the build keeps the lock codes and CCs
 it holds free and says which scopes the loader repacks at the next boot. The
 lockfile keeps it for later builds, until another .store replaces it, or
---drive-store none drops it.
+--drive-store none drops it. A loader with per-project mods keeps the CCs in
+/mods/.units instead (mods/drive-loader-ar2/PROJECTS.md, "The files"): give that file
+too with --drive-units FILE (`elekloader mods get .units`).
 
 --check stops after step 4 and writes nothing. Nothing here talks to a
 device: you flash the file yourself, as with any OS update, and the stock
@@ -237,9 +239,7 @@ def lock_from_build(path):
     return None
 
 
-def read_drive_store(path):
-    """The unit's /mods/.store (as `elekloader mods get .store` writes it, or in its data container) ->
-    what the +Drive keeps (drive_store.reserve). Raises PatchError."""
+def _read_store_file(path):
     try:
         with open(path, 'rb') as fh:
             raw = fh.read()
@@ -250,11 +250,20 @@ def read_drive_store(path):
             raw = container.parse(raw)[1]
         except elemod.ModError as e:
             raise PatchError('%s: %s' % (path, e))
-    st = drive_store.decode(raw)
-    if st is None:
-        raise PatchError('%s is not a .store the Drive Loader wrote (its magic, format, size or CRC); '
+    if drive_store.decode(raw) is None:
+        raise PatchError('%s is not a .store or .units the Drive Loader wrote (its magic, format, size or CRC); '
                          'the loader places afresh from such a file: give --drive-store none' % path)
-    return drive_store.reserve(st)
+    return raw
+
+
+def read_drive_store(path, units=None):
+    """The unit's /mods/.store (as `elekloader mods get .store` writes it, or in its data container), and
+    its /mods/.units when the loader keeps one (per-project layouts) -> what the +Drive keeps
+    (drive_store.reserve). Raises PatchError."""
+    raw = _read_store_file(path)
+    if units:
+        raw = drive_store.merge_units(raw, _read_store_file(units))
+    return drive_store.reserve(drive_store.decode(raw))
 
 
 def default_lockfile(stock_path, out):
@@ -285,6 +294,8 @@ def main(argv=None):
     ap.add_argument('--drive-store', metavar='FILE', help='the unit\'s /mods/.store (elekloader mods get '
                     '.store): keep the lock codes and CCs its +Drive mods hold free; "none" drops the '
                     'lockfile\'s')
+    ap.add_argument('--drive-units', metavar='FILE', help='with --drive-store: the unit\'s /mods/.units '
+                    '(elekloader mods get .units), which holds the CCs on a loader with per-project mods')
     a = ap.parse_args(argv)
     if not a.check and not a.out:
         ap.error('--out is required (or --check)')
@@ -325,7 +336,7 @@ def main(argv=None):
         drive = False
     elif a.drive_store:
         try:
-            drive = read_drive_store(a.drive_store)
+            drive = read_drive_store(a.drive_store, a.drive_units)
         except PatchError as e:
             print('REFUSED: %s' % e)
             return 1
