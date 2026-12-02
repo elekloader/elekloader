@@ -1,6 +1,5 @@
 <!-- [OWNER] marks left (settle before publishing):
   - hardware status per device (the Devices table): which rows are "on hardware" after your runs;
-  - the A4 MKII and Rytm MKII rows: in 0.4 or not (Iced-Cream's folders, their call);
   - the TELOS 0.4 release link (Install, and the file table);
   - the Discord thread link (Reporting a problem).
   What this page assumes is done first: elekloader v0.12.0 as Latest with every TELOS core, core-mc and
@@ -54,13 +53,15 @@ uses elekloader's cores and its boot linker.
 | Model:Cycles | 1.13 | `telos-0.4-mc-1.13.elemod` | core-mc 0.4 | beta [OWNER: hardware] |
 | Model:Samples | 1.13 | `telos-0.4-ms-1.13.elemod` | core-ms 0.4 | beta [OWNER: hardware] |
 | Octatrack MKI, MKII | 1.40C | `telos-0.4-ot-1.40c.elemod` | core-ot 0.42, with settings-ot | beta [OWNER: hardware] |
-| Analog Four MKII | 1.56 | | core-a4mk2 0.10 or newer | coming [OWNER: in 0.4?] |
-| Analog Rytm MKII | 1.74 | | core-ar2 0.18 or newer | coming [OWNER: in 0.4?] |
+| Analog Four MKII | 1.56 | | core-a4mk2 | coming in 0.5 |
+| Analog Rytm MKII | 1.74 | | core-ar2 0.24 or newer | coming in 0.5 |
 
-The Analog Four MKII and Analog Rytm MKII have TELOS under its name: it is
-elekloader's Drive Loader, with the same SETTINGS row. Mods go in the
-+Drive's `/mods` folder, and the MODS page is the Drive Loader's. Projects do
-not keep their mods there yet. Their READMEs:
+The Analog Four MKII and Analog Rytm MKII get TELOS in 0.5, under its name:
+elekloader's Drive Loader, with the same SETTINGS row, answering TELOS's
+SysEx on the +Drive's `/mods` folder, so `telos` and the web page's TELOS
+view drive them as the other boxes. There are no 0.4 files for them; until
+0.5 the Drive Loader covers them (`/mods` through Elektron Transfer,
+Elektroid or `elekloader mods`). Their READMEs:
 [a4mk2](https://github.com/elekloader/telos/blob/main/a4mk2/README.md),
 [ar2](https://github.com/elekloader/telos/blob/main/ar2/README.md).
 
@@ -155,9 +156,9 @@ can find either: unplug the other.
 list for you. See the
 [Octatrack README](https://github.com/elekloader/telos/blob/main/octatrack/README.md).
 
-**Analog Four MKII, Analog Rytm MKII:** upload the files to the `/mods`
-folder with Elektron Transfer, Elektroid or the web page's
-[+Drive mods view](WEB.md#the-drive-mods-view).
+**Analog Four MKII, Analog Rytm MKII:** coming in 0.5. Until then, upload
+the files to the +Drive's `/mods` folder with Elektron Transfer, Elektroid
+or `elekloader mods`.
 
 The files go as published. The unit links them against its own OS at boot.
 A mod in TELOS's store must be one the boot linker accepts. A mod that
