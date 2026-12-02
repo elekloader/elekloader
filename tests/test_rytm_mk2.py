@@ -224,8 +224,9 @@ def test_core_ar2_sites():
     # and the sequencer's note post), and std1's voice events' 2 (0.17, stdvoice.s: the audio
     # interrupt's trig and release), and the knob flags' five (0.17, flags.s: the flags getter, the
     # turn's two reads, the push's and the list's creation), and the USB-MIDI sender's entry
-    # (0.19, usbring.s), and the sample intake's call (0.23, intake.s: ev_sample_intake)
-    assert len(mod['sites']) == 195
+    # (0.19, usbring.s), and the sample intake's call (0.23, intake.s: ev_sample_intake), and the
+    # project manager's COPY and LOAD PROJECT's slot load (0.24)
+    assert len(mod['sites']) == 197
     # (0.17) the UI, MIDI and voice events' sites give "len" and "stock_sha256", no stock bytes,
     # the knob flags' and the sender's entry's too
     ui = [x for x in mod['sites'] if 'stock_sha256' in x]
@@ -267,11 +268,16 @@ def test_core_ar2_sites():
     body = open(os.path.join(ROOT, 'mods', 'core-ar2', 'moments.s')).read()
     for target, addr, n in (('core_sysex_site', 0x40083dd8, 8), ('core_kit_select', 0x400a65f6, 8),
                             ('core_kit_push', 0x4011f90a, 8), ('core_slot_clear', 0x40034bd2, 6),
-                            ('core_slot_paste', 0x400351d2, 8)):
+                            ('core_slot_paste', 0x400351d2, 8), ('core_slot_copy', 0x4003502c, 8)):
         x = [x for x in mod['sites'] if x.get('target') == target][0]
         assert x['op'] == 'jmp' and int(x['addr'], 16) == addr and len(x['stock']) == 2 * n, x
         assert img[addr - DEV.main_load:addr + n - DEV.main_load].hex() == x['stock'], x
         assert 'jmp     0x%08x' % (addr + n) in body, target
+    # (0.24) LOAD PROJECT's job (0x400b3e8c) calls the slot load 0x40034f62 once, and the
+    # slot load's call of the project load (0x4000cd2e) is st_file_load's site inside it
+    x = [x for x in mod['sites'] if x.get('target') == 'core_slot_load'][0]
+    assert (x['addr'], x['op'], x['stock']) == ('0x400b3f3a', 'keep2', '4eb940034f62'), x
+    assert img[0x40035000 - DEV.main_load:0x40035006 - DEV.main_load].hex() == '4eb94000cd2e'
     x = [x for x in mod['sites'] if x.get('target') == 'st_proj_save'][0]
     assert (x['addr'], x['op'], x['stock']) == ('0x400b07a4', 'jmp', '4fefffd048d77c1c'), x
     assert img[0x400b07a4 - DEV.main_load:0x400b07ac - DEV.main_load].hex() == x['stock'], x

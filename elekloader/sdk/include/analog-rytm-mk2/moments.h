@@ -90,13 +90,16 @@ const char *core_project_name(void);
  *                      slot clear (Transfer's, slot -1): ev_project 0 came
  *                      first; slot is the slot that was active, 255 for
  *                      none. LOAD PROJECT's CREATE NEW gives no slot event
- *   CORE_SLOT_PASTED   a copied project pasted into slot
+ *   CORE_SLOT_PASTED   a copied project pasted into slot; (core-ar2 0.24)
+ *                      CORE_SLOT_FROM(how) is the slot it was copied
+ *                      from, 255 when unknown
  * with CORE_SLOT_FAILED set when stock reported a failure. */
 #define CORE_SLOT_CLEARED 1
 #define CORE_SLOT_INIT 2
 #define CORE_SLOT_PASTED 3
 #define CORE_SLOT_FAILED 0x10000
 #define CORE_SLOT_KIND(how) ((how) & 255)
+#define CORE_SLOT_FROM(how) ((how) >> 8 & 255)
 
 /* every handle field's value in the live project ("handle": true in a
  * storage field's declaration; 0 is none): fn(field, item, index, value)

@@ -103,6 +103,25 @@
  * same bytes, so a handler should give the same result each time. */
 typedef void (*ev_store_adopt_fn)(unsigned scope, void *live, const unsigned char *src, unsigned id);
 
+/* core-ar2 0.24: per-project layouts (mods/core-ar2/store.c, its "per-project
+ * state" comment), for a Drive Loader that gives each project slot its own
+ * +Drive layout.
+ * core_project_slot: the live project's slot, 0..127, or -1 (none); in
+ *   ev_project already the slot just loaded.
+ * core_project_layout_id: the layout ID the last loaded project image
+ *   carried; 0 for none.
+ * core_store_guard(1) / (0): the live project's saved mod data stays as
+ *   saved while on; off writes the live layout's header into the stored
+ *   project. core_store_guarded: on or not.
+ * core_store_guard_auto(1), from ev_boot_drive: a load of a project whose
+ *   layout this build can't read turns the guard on before ev_project;
+ *   its sounds and kits reach their mods through ev_store_adopt. */
+extern int core_project_slot(void);
+extern unsigned core_project_layout_id(void);
+extern void core_store_guard(int on);
+extern int core_store_guarded(void);
+extern void core_store_guard_auto(int on);
+
 unsigned core_store_get(unsigned field, void *item, int index);
 void core_store_set(unsigned field, void *item, int index, unsigned value);
 

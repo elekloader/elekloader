@@ -1019,7 +1019,7 @@ Analog Rytm MKII)"; `elekloader/sdk/include/analog-rytm-mk2/moments.h`).
   NEW on the live project (0x400b3bd6), INIT, which the manager never
   passes (LOAD PROJECT's CREATE NEW reaches 0x400b3bd6 another way, with
   no slot event: `ev_project` and `ev_kit` tell it). Paste is the job
-  "Project Paste" (0x4005180e). There is no SysEx project dump;
+  "Project Paste" (0x4005180e); COPY 0x4003502c gives it its source (0.24). There is no SysEx project dump;
   Transfer's other slot commands read a project or write items into one
   (kits, patterns, sounds: item 11's copy events), not a whole slot.
 - **Handles** walk the live project: the 128 kits as edited and as last
@@ -1467,7 +1467,7 @@ finds two values, sum 11, one of each field. Slot 121: INIT NEW (empty
 slot), CLEAR and a paste of itself (copy, paste, YES) give CLEARED,
 CLEARED, PASTED for slot 120; LOAD FROM loads it (`ev_kit`, no slot
 event); CLEAR of it while active gives CLEARED and leaves the live
-project; LOAD PROJECT's CREATE NEW gives no slot event. Finding 2 (the
+project. Finding 2 (the
 FX LFO keeps its destination after a stopped kit change) is stock's, so
 core keeps it: on stock 1.74 alone, kit 2's FX LFO on a stock destination
 (SPD, set in the stored kit, then RELOAD KIT) puts 5 in the FX track's

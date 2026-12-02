@@ -7,6 +7,7 @@
         .text
         .globl  core_sysex_site
         .globl  core_kit_select_body, core_kit_push_body, core_slot_clear_body, core_slot_paste_body
+        .globl  core_slot_copy_body
         .align  2
 
 | 0x40083dd8, the SysEx router (data, len, iface), MIDI task: `lea
@@ -41,3 +42,7 @@ core_slot_paste_body:                   | 0x400351d2 (store, slot, from a file)
         link.w  %a6,#-56
         movem.l %d2-%d6/%a2,(%sp)
         jmp     0x400351da
+core_slot_copy_body:                    | 0x4003502c (store, slot), 0.24
+        link.w  %a6,#-28
+        movem.l %d2-%d3/%a2,(%sp)
+        jmp     0x40035034
