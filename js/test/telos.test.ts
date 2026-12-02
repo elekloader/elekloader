@@ -116,7 +116,7 @@ test('the port names: the longest device name a port holds', () => {
   assert.equal(telos.deviceForPort('Elektron Digitakt II')?.key, 'digitakt-mk2')
   assert.equal(telos.deviceForPort('Model:Samples')?.key, 'model-samples')
   assert.equal(telos.deviceForPort('Elektron Analog Rytm MKII')?.key, 'analog-rytm-mk2')
-  assert.equal(telos.deviceForPort('Analog Four MKII'), null)
+  assert.equal(telos.deviceForPort('Elektron Analog Four MKII')?.key, 'analog-four-mk2')
   assert.throws(() => telos.deviceOf('octatrack'), /TELOS has no store on octatrack/)
 })
 

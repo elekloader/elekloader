@@ -4,8 +4,9 @@
 // the site serves it (engine/): telos.js, TELOS's tools/telos.py `unit` commands byte for byte, and drive.js, the
 // build-checker. TELOS's protocol carries no build descriptor, so a file is checked against a build only when the
 // user gives this view the build's .syx; the unit's boot checks every file again and shows its code (E<n>). On the
-// Analog Rytm MKII (telos.DEVICES' `drive`) TELOS is the Drive Loader, which answers the same requests on the +Drive's
-// /mods: no store to format first, a file replaced where it is, and an on its build would not load with refused.
+// Analog Rytm MKII and Analog Four MKII (telos.DEVICES' `drive`) TELOS is the Drive Loader, which answers the same
+// requests on the +Drive's /mods: no store to format first, a file replaced where it is, and an on its build would not
+// load with refused. The A4's (`driveStore`) is over the loader's own store: INFO gives its free room and largest run.
 
 const V = new URL(import.meta.url).search;
 const ENGINE = document.querySelector('meta[name="engine"]')?.content || 'engine';
@@ -160,7 +161,9 @@ function render() {
     el('dt', {}, 'TELOS'), el('dd', {}, i.version),
     ...(onDrive ? [
       el('dt', {}, 'Mods'), el('dd', {}, `${i.entries} .elemod files below the +Drive's /mods`),
-      el('dt', {}, 'Uploads'), el('dd', {}, `up to ${kb(i.largest * 512)} each`)] : [
+      ...(S.unit.dev.driveStore
+        ? [el('dt', {}, 'Free'), el('dd', {}, `${kb(i.free * 512)} of ${kb(i.sectors * 512)} (largest run ${kb(i.largest * 512)}, the largest upload)`)]
+        : [el('dt', {}, 'Uploads'), el('dd', {}, `up to ${kb(i.largest * 512)} each`)])] : [
       el('dt', {}, 'Store'), el('dd', {}, i.store ? `${i.entries} of ${i.most} mods` : 'none yet: the first send formats it'),
       ...(i.store ? [el('dt', {}, 'Free'), el('dd', {}, `${kb(i.free * 512)} of ${kb((i.sectors - telos.DATA) * 512)} (largest run ${kb(i.largest * 512)})`)] : [])]));
   const rows = S.entries.map(e => el('tr', { 'data-name': e.name },
@@ -261,7 +264,11 @@ async function send(list) {
       if (S.unit.dev.drive) left = await telos.sendDrive(S.unit, entries, progress);
       else await telos.send(S.unit, entries, progress);
     } catch (e) {
-      say('tm-msg', e.message, 'bad');
+      // no free run for it (the A4's store): the view's own words, not telos.py's command line
+      say('tm-msg', e instanceof telos.NoRoom
+        ? `${e.file} not sent: no free run on the unit holds its ${e.kb} KB. Nothing was removed: remove a mod you no longer need below, then send again.` +
+          (e.sent.length ? ` Sent before it: ${e.sent.join(', ')}.` : '')
+        : e.message, 'bad');
       try { await refresh(); } catch { /* the message above says enough */ }
       return;
     }

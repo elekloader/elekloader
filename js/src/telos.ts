@@ -20,7 +20,7 @@ export const CHUNK = 512                 // bytes a DATA carries (upload.c takes
 export const MAX = 63                    // the store's entries
 export const DATA = 32                   // the first file sector: the store's KB are (sectors - DATA) / 2
 export const ON = 1
-export const S_BUSY = 1, S_NO_FIT = 12, S_IN_USE = 13, S_RUNNING = 14
+export const S_BUSY = 1, S_DIR_FULL = 5, S_NO_ROOM = 6, S_NO_FIT = 12, S_IN_USE = 13, S_RUNNING = 14
 export const STATUS: Record<number, string> = {
   1: 'busy', 2: 'a message it could not read', 3: 'no store yet (format it first)',
   4: 'a file of that name is in the store', 5: `the store holds ${MAX} mods at most`,
@@ -36,7 +36,7 @@ export const STATE: Record<number, string> = { 0: '', 1: 'loaded', 2: 'refused',
  * entries; the unit gives the code, not the table's name. */
 export const HINT: Record<number, string> = {
   15: 'it adds to a table or event the flashed build does not have: flash the companion mod that adds it (or a newer core) in your OS with TELOS',
-  33: 'the payload table is full (64 entries): switch off another mod that has a payload',
+  33: 'the payload table is full: switch off another mod that has a payload',
 }
 /** The boot's refusal codes by name (docs/FORMAT.md, "+Drive refusal codes"), as telos.py's REFUSAL: ENTRY's code and
  * S_NO_FIT's. */
@@ -75,9 +75,11 @@ export class UnitRefused extends ModError {
  * README gives `--port`. A file store (on the +Drive) waits longer for a reply: its block write. `drive`: the Drive
  * Loader answers TELOS on the +Drive's /mods (telos.py's DRIVE; elekloader's mods/drive-loader-ar2/TELOS.md): no store
  * of TELOS's own, INFO's sectors are the largest upload, a same-name upload replaces the file where it is, and SET,
- * DELETE and FORMAT can be refused (S_NO_FIT, S_IN_USE, S_RUNNING). The Octatrack's store is files on its CF card; the
- * A4 MKII follows once its loader has the handler. */
-export type TelosDevice = { key: string; name: string; port: string; fileStore: boolean; drive?: boolean }
+ * DELETE and FORMAT can be refused (S_NO_FIT, S_IN_USE, S_RUNNING). `driveStore`: the same over the loader's own store
+ * (telos.py's DRIVE_STORE: the A4 MKII, mods/drive-loader-a4mk2/TELOS.md), so INFO's sectors, free and largest are
+ * that store's, and an upload needs a free run that long even when it replaces a file (S_NO_ROOM). The Octatrack's
+ * store is files on its CF card. */
+export type TelosDevice = { key: string; name: string; port: string; fileStore: boolean; drive?: boolean; driveStore?: boolean }
 export const DEVICES: TelosDevice[] = [
   { key: 'digitone-mk1', name: 'Digitone mk1 / Digitone Keys', port: 'Digitone', fileStore: false },
   { key: 'digitakt-mk1', name: 'Digitakt mk1', port: 'Digitakt', fileStore: true },
@@ -86,6 +88,7 @@ export const DEVICES: TelosDevice[] = [
   { key: 'model-cycles', name: 'Model:Cycles', port: 'Model:Cycles', fileStore: true },
   { key: 'model-samples', name: 'Model:Samples', port: 'Model:Samples', fileStore: true },
   { key: 'analog-rytm-mk2', name: 'Analog Rytm MKII', port: 'Rytm', fileStore: true, drive: true },
+  { key: 'analog-four-mk2', name: 'Analog Four MKII', port: 'Analog Four', fileStore: true, drive: true, driveStore: true },
 ]
 
 export function deviceOf(key: string): TelosDevice {
@@ -184,6 +187,7 @@ export class Unit {
   dev: TelosDevice
   timeoutMs: number
   seq = 0
+  most = MAX                            // INFO's: the names the unit lists at most (S_DIR_FULL's message on a drive)
   busyWaitMs = 50                       // between a BUSY reply and asking again
 
   constructor(port: Port, deviceKey = 'digitone-mk1', timeoutMs?: number) {
@@ -211,6 +215,7 @@ export class Unit {
     const [, , status, out] = r as Reply
     if (status) {
       let why = String(STATUS[status] ?? status)
+      if (status === S_DIR_FULL && this.dev.drive) why = `the unit lists ${this.most} mods at most`
       if (status === S_NO_FIT && refusal(out)) why = `${why}: ${refusal(out)}`
       throw new UnitRefused(`the unit refused command 0x${hex2(cmd)}: ${why}`, status, out)
     }
@@ -219,6 +224,7 @@ export class Unit {
 
   async info(): Promise<Info> {
     const b = await this.call(C_INFO)
+    this.most = rd16(b, 4)
     return {
       protocol: b[0], store: !!b[1], entries: rd16(b, 2), most: rd16(b, 4), sectors: rd32(b, 6), free: rd32(b, 10),
       largest: rd32(b, 14), version: cstr(b.subarray(18, 26)),
@@ -294,24 +300,42 @@ export async function send(u: Unit, entries: ModEntry[], progress?: (e: ModEntry
 /** A file sendDrive saved whose SET on the unit refused (S_NO_FIT): its name and why. */
 export type LeftOff = { name: string; why: string }
 
+/** An upload no free run on the unit holds (S_NO_ROOM on a drive store): nothing was removed to make room. `sent`: the
+ * files sent before it. */
+export class NoRoom extends ModError {
+  file: string
+  kb: number
+  sent: string[]
+  constructor(name: string, kb: number, sent: string[], device: string, prog = 'telos') {
+    super(`${name} not sent: no free run on the unit holds its ${kb} KB. Nothing was removed; remove a mod you no longer need (${prog} unit --device ${device} remove NAME), then add again. Sent before it: ${sent.join(', ') || 'none'}`)
+    this.file = name
+    this.kb = kb
+    this.sent = sent
+  }
+}
+
 /** `telos.py unit add` on a device whose Drive Loader answers TELOS on /mods (_drive_run): each file must fit INFO's
- * largest upload, checked before anything is sent; no format and no removal first (a same-name upload goes over the
- * file where it is). A file the unit saved but whose SET on it refused is left off -> those files, each with why. */
+ * largest upload (on a drive store its largest free run), checked before anything is sent; no format and no removal
+ * first (a same-name upload goes over the file where it is). A file the unit saved but whose SET on it refused is left
+ * off -> those files, each with why. An upload the store has no run for stops the send (NoRoom). */
 export async function sendDrive(u: Unit, entries: ModEntry[], progress?: (e: ModEntry, sent: number, total: number) => void): Promise<LeftOff[]> {
-  const inf = await u.info()
-  for (const e of entries) {                // the stage takes one upload: each must fit it on its own
+  const inf = await u.info(), store = !!u.dev.driveStore
+  const kb = (e: ModEntry) => Math.floor((e.data.length + 1023) / 1024)
+  for (const e of entries) {                // each must fit the stage (or the store's largest run) on its own
     if (e.data.length > inf.largest * 512) {
-      throw new ModError(`${e.name} is ${Math.floor((e.data.length + 1023) / 1024)} KB and the unit takes uploads up to ${Math.floor(inf.largest / 2)} KB; nothing was sent`)
+      throw new ModError(`${e.name} is ${kb(e)} KB and the unit takes uploads up to ${Math.floor(inf.largest / 2)} KB${store ? " (its store's largest free run)" : ''}; nothing was sent`)
     }
   }
-  const left: LeftOff[] = []
+  const left: LeftOff[] = [], sent: string[] = []
   for (const e of entries) {
     try {
       await u.add(e, progress && ((d, n) => progress(e, d, n)))
     } catch (err) {
+      if (err instanceof UnitRefused && err.status === S_NO_ROOM) throw new NoRoom(e.name, kb(e), sent, u.dev.key)
       if (!(err instanceof UnitRefused) || err.status !== S_NO_FIT) throw err
       left.push({ name: e.name, why: refusal(err.body) || STATUS[S_NO_FIT] })
     }
+    sent.push(e.name)
   }
   return left
 }

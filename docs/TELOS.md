@@ -53,7 +53,7 @@ uses elekloader's cores and its boot linker.
 | Model:Cycles | 1.13 | `telos-0.4-mc-1.13.elemod` | core-mc 0.4 | beta [OWNER: hardware] |
 | Model:Samples | 1.13 | `telos-0.4-ms-1.13.elemod` | core-ms 0.4 | beta [OWNER: hardware] |
 | Octatrack MKI, MKII | 1.40C | `telos-0.4-ot-1.40c.elemod` | core-ot 0.42, with settings-ot | beta [OWNER: hardware] |
-| Analog Four MKII | 1.56 | | core-a4mk2 | coming in 0.5 |
+| Analog Four MKII | 1.56 | | core-a4mk2 0.12 or newer | coming in 0.5 |
 | Analog Rytm MKII | 1.74 | | core-ar2 0.24 or newer | coming in 0.5 |
 
 The Analog Four MKII and Analog Rytm MKII get TELOS in 0.5, under its name:

@@ -1341,7 +1341,7 @@ const cpage = () => {
 };
 
 function route() {
-  // the +Drive mods view's old address: the Rytm's mods are in the TELOS view now
+  // the +Drive mods view's old address: the Rytm's and A4's mods are in the TELOS view now
   if (location.hash === '#drive') history.replaceState(null, '', '#telos');
   if (BUILDER) {
     // the shop's pages are on its own site; anything else that isn't the builder's opens the build

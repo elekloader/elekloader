@@ -30,6 +30,7 @@ import telos                                               # noqa: E402
 from test_telos import FakeUnit                            # noqa: E402
 
 telos.time.sleep = lambda s: None                          # BUSY's wait: the replay has no clock
+telos.prog = lambda: 'telos'                               # how a hint names the tool: as installed
 
 
 def lcg(seed, n):
@@ -230,6 +231,39 @@ session('the Rytm: a file over the stage is refused before anything is sent', Fa
     cli('add', mods=['rytm-hello.elemod', 'rytm-big.elemod'], device=RYTM),
     call('read'),
 ], device=RYTM)
+
+# ---- the Analog Four MKII: the same handler over its loader's own store (tests/test_telos.py's FakeA4) -----------
+A4 = 'analog-four-mk2'
+files['a4-hello.elemod'] = mod('a4-hello.elemod', device=A4, pad=300)
+files['a4-solo.elemod'] = mod('a4-solo.elemod', device=A4, title='Solo', pad=6000)
+files['a4-new.elemod'] = mod('a4-new.elemod', device=A4, title='New', pad=6000)
+from test_telos import FakeA4                              # noqa: E402
+r = FakeA4()
+session('the A4: add, the same name over its file, off, remove, restart and the refusals', r, [
+    call('info'),
+    cli('add', mods=['a4-hello.elemod', 'a4-solo.elemod'], device=A4),
+    call('read'),
+    cli('add', mods=['a4-solo.elemod'], device=A4),         # the same name again: over the file, no DELETE
+    cli('remove', name='a4-solo.elemod', device=A4),        # refused S_IN_USE: in /mods/active
+    cli('off', name='a4-hello.elemod', device=A4),
+    cli('remove', name='a4-hello.elemod', device=A4),
+    cli('restart', device=A4),
+    cli('format', device=A4),                               # refused S_RUNNING
+    call('info'),
+], device=A4)
+r = FakeA4(sectors=60)
+session('the A4: no free run for a replacement stops the send, nothing removed', r, [
+    cli('add', mods=['a4-solo.elemod'], device=A4),
+    cli('add', mods=['a4-new.elemod', 'a4-solo.elemod'], device=A4),
+    call('read'),
+], device=A4)
+session('the A4: a file over the largest free run is refused before anything is sent', FakeA4(sectors=8), [
+    cli('add', mods=['a4-hello.elemod', 'a4-solo.elemod'], device=A4),
+], device=A4)
+r = FakeA4(most=1)
+session('the A4: past the names it lists', r, [
+    cli('add', mods=['a4-hello.elemod', 'a4-new.elemod'], device=A4),
+], device=A4)
 
 sil = Silent()
 out['silent'] = err(lambda: telos.Unit(sil, timeout=0.01).info())

@@ -415,10 +415,8 @@ a unit running a build with TELOS, over Web MIDI with SysEx, as
 TELOS's `python tools/telos.py unit ...` does (elekloader/telos). It is
 for the devices whose TELOS takes the store over USB: the Digitone mk1 and
 Keys, the Digitakt mk1 and II, the Digitone II, the Model:Cycles, the
-Model:Samples and the Analog Rytm MKII. The Octatrack's TELOS reads its mods
-from the CF card. The Analog Four MKII's TELOS doesn't answer over SysEx yet:
-its mods go to the Data router's `/mods` with Elektron Transfer, Elektroid or
-`elekloader mods`. The browser asks for MIDI the
+Model:Samples, the Analog Rytm MKII and the Analog Four MKII. The
+Octatrack's TELOS reads its mods from the CF card. The browser asks for MIDI the
 first time the view opens. `#drive`, the old +Drive mods view's address,
 opens this view. The view writes nothing but the store, through
 TELOS's own requests (`js/src/telos.ts`, a port of `tools/telos.py`'s
@@ -445,8 +443,9 @@ TELOS's own requests (`js/src/telos.ts`, a port of `tools/telos.py`'s
 - **Restart the unit** sends RESTART: the unit answers, then restarts into
   the mods that are on. **Format the store** asks first, then empties the
   store's directory.
-- **On the Analog Rytm MKII** TELOS is the Drive Loader, which answers the
-  same requests on the +Drive's `/mods` (`mods/drive-loader-ar2/TELOS.md`;
+- **On the Analog Rytm MKII and Analog Four MKII** TELOS is the Drive
+  Loader, which answers the same requests on the +Drive's `/mods`
+  (`mods/drive-loader-ar2/TELOS.md`, `mods/drive-loader-a4mk2/TELOS.md`;
   `telos.DEVICES`' `drive`, as `tools/telos.py`'s `DRIVE`). The list is
   every `.elemod` file below `/mods` by file name, and INFO gives the
   largest upload, not a store's room. Sending (`telos.sendDrive`) formats
@@ -459,6 +458,14 @@ TELOS's own requests (`js/src/telos.ts`, a port of `tools/telos.py`'s
   while +Drive mods run (`S_RUNNING`, 14). Restart is the MODS page's APPLY
   & RESTART, the working project kept. Folders, moves and renames are the
   unit's MODS page's.
+- **On the Analog Four MKII** the Drive Loader keeps its own store on the
+  +Drive (`telos.DEVICES`' `driveStore`, as `tools/telos.py`'s
+  `DRIVE_STORE`), so INFO gives that store's free room and its largest free
+  run, the largest upload. A same-name upload is written next to the old
+  file, which is freed only once the new one is in, so it needs a free run
+  that long too: when the unit has none (`S_NO_ROOM`, 6) the send stops
+  there, names the files sent before it, and removes nothing to make room
+  (`telos.NoRoom`).
 
 Each request waits for its reply: 5 s on the Digitone mk1 and II, 30 s on
 the stores that are a file on the +Drive (their block write). A unit that
@@ -467,8 +474,9 @@ sent again. `js/test/telos.test.ts` replays what `tools/telos.py` sent and
 read against its tests' fake unit (`js/tools/telos_vectors.py --telos
 <telos checkout>` writes `js/test/telos-vectors.json`): the same requests,
 byte for byte, and the same results and messages, the Rytm's against its
-`FakeRytm`. `tests/test_telos_view.mjs` runs the view in Chromium
-(Playwright) against a mocked MIDI port answering as the Rytm's handler.
+`FakeRytm` and the A4's against its `FakeA4`. `tests/test_telos_view.mjs`
+runs the view in Chromium (Playwright) against a mocked MIDI port answering
+as the Rytm's handler, then as the A4's.
 
 ## What stays private, and how
 

@@ -110,7 +110,7 @@ ELEKLOADER_RELEASES=<folder of stock files> python tests/test_releases.py   # ev
 ELEKLOADER_STOCK=... ELEKLOADER_OT_SYX=... ELEKLOADER_MODS=... python tests/test_gui.py   # the window, hidden (Tk)
 python packaging/build_web.py --pyodide pyodide-core-<v>.tar.bz2 --core core-*.elemod --out build/site
 node tests/test_web.mjs build/site                           # the web page's engine, in Pyodide
-node tests/test_telos_view.mjs                               # the TELOS view in Chromium, a mocked Rytm (Playwright)
+node tests/test_telos_view.mjs                               # the TELOS view in Chromium, a mocked Rytm and A4 (Playwright)
 ```
 
 A test whose files are not given is skipped, not passed. Say which ran.
