@@ -40,8 +40,9 @@ def test_a4_store_test_folder():
 # shared source; later Rytm fixes are ported by hand). A difference here is a fix to port, or a
 # change to make on purpose: then take the file off this list. dstore.c, dstore.h and dlink.c left it
 # for the A4's lock codes per track kind and its CV track (tests/test_drive_a4_dstore_host.py); park.c
-# and park.h for the store's format 2 (tests/test_drive_a4_park.py).
-SAME_AS_RYTM = ('json.c', 'json.h', 'sha256.c', 'names.inc')
+# and park.h for the store's format 2 (tests/test_drive_a4_park.py); names.inc for the Rytm's
+# /mods/.units (drive-loader-ar2 0.15), which the A4 loader doesn't have yet.
+SAME_AS_RYTM = ('json.c', 'json.h', 'sha256.c')
 
 
 def test_portable_files_are_the_rytms():
