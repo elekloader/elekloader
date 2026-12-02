@@ -1,16 +1,18 @@
 # drive-loader (Analog Rytm MKII)
 
-The +Drive mods loader's flashed part, for core-ar2 0.14 and newer on OS 1.74. It imports
+The +Drive mods loader's flashed part, for core-ar2 0.24 and newer on OS 1.74. It imports
 `core_desc`, so the linker writes the build descriptor into every build that has it
 (docs/DRIVE.md, "The build descriptor"). It exports its staging buffer's floor as
 `drive_staging` and `drive_staging_size` (64 KB, its `.bss`; `DL_STAGING_SIZE` in `fs.h` and
 the `.space` in `route.s`, which change together), which the descriptor's area record names,
 and `drive_stage_top`, which sets the descriptor's `F_STAGE_TOP` (ABI 1.3). The boot reads
-each file into the +Drive area itself, and after it the route and the MODS page use the
-area's free tail (STAGE.md), so a mod file may be as large as the area.
+each file into the +Drive area itself, then the route and the MODS page use the area's free
+tail (STAGE.md), so a mod file may be as large as the area.
 
 It holds the `/mods` route, links the mods `/mods/active` names into the +Drive
-mods' area at boot, and adds the MODS page in SETTINGS > GLOBAL, which writes `/mods/active`.
+mods' area at boot, adds the MODS page in SETTINGS > GLOBAL, which writes `/mods/active`, and
+answers TELOS's SysEx transfer ([TELOS.md](TELOS.md)). Mods are stored once, in the
+hidden library `/mods/.lib`, the folders holding pointers ([LIBRARY.md](LIBRARY.md)).
 What a +Drive mod may hold, the refusal codes and skip reasons are docs/FORMAT.md's,
 "+Drive mods"; the link's checks and order are docs/DRIVE.md's, "The boot link".
 
@@ -21,14 +23,15 @@ a third `RouteTypeHandler`, so the unit's Data root listing shows `mods`:
 
 | path | what |
 |---|---|
-| `/mods` | the folders and files in the +Drive's `/mods` folder (`DL_DIR` in `fs.h`), then `.build`, `.status` and `.store` |
-| `/mods/<folder>`... | one folder's folders and files, to 3 folders below `/mods` (`DL_DEPTH`). A folder inside a third-level one (made over USB) is left out of its listing and off the MODS page, and no route reaches it or its files (`tests/drive_depth_host.c`, `tests/test_drive_route.py`) |
-| `/mods/<name>`, `/mods/<folder>/.../<name>` | read, upload or Clear one file, in `/mods` or a folder up to 3 deep. Uploads take `*.elemod` (at any depth) and `active` (in `/mods` only); an upload makes the folders it needs. Other files can be read and cleared. A Clear of a folder removes it when it is empty, as SAMPLES' DELETE DIR |
-| `/mods/<folder>/.../.dir` | upload only: an upload (of nothing, `elekloader mods mkdir`) makes the folder, and any parents not there yet, empty, up to 3 deep. No file is written, and a folder already there is kept |
+| `/mods` | the folders and files in the +Drive's `/mods` folder (`DL_DIR` in `fs.h`), then `.build`, `.status`, `.store` and `.units` |
+| `/mods/<folder>`... | one folder's folders and files, to 3 folders below `/mods` (`DL_DEPTH`). A folder inside a third-level one (made over USB) is left out of its listing and off the MODS page, and no route reaches it or its files |
+| `/mods/<name>`, `/mods/<folder>/.../<name>` | read, upload or Clear one file, in `/mods` or a folder up to 3 deep. Uploads take `*.elemod` (at any depth) and `active` (in `/mods` only); an upload makes the folders it needs. An `.elemod` is a pointer (LIBRARY.md, "Who changes what"). A Clear of a folder removes it when it is empty, as SAMPLES' DELETE DIR |
+| `/mods/<folder>/.../.dir` | upload only: an upload (of nothing, `elekloader mods mkdir`) makes the folder and its parents, empty, up to 3 deep. No file is written, and a folder already there is kept |
 | `/mods/.mv` | upload only: an upload of `FROM\nTO` (paths below `/mods`; `elekloader mods mv`) moves or renames a `.elemod` file or a folder with everything in it, and rewrites `/mods/active`'s lines naming FROM or a file below it. No file is written |
 | `/mods/.build` | read only: the build descriptor, byte for byte (`python -m elekloader.desc dump`) |
-| `/mods/.status` | read only: plain text, the route's last commit, the MODS page's check, the boot's time, payloads, then the boot linker's records |
+| `/mods/.status` | read only: plain text, the route's last commit, the MODS page's check, the boot's time, the library's migration, payloads, then the boot linker's records |
 | `/mods/.store` | read only, when there is one: docs/DRIVE.md, "+Drive storage" |
+| `/mods/.units` | read only: unit-wide CCs, knob runs (PROJECTS.md) |
 
 Each transfer goes through stock's data container (31-byte header, body, 12-byte footer with
 CRC-32). An upload's header must say family 2, file type `0x454d4f44` (`'EMOD'`), not
@@ -42,13 +45,13 @@ tmp file is renamed over it (over a file in use, `<name>.new`: docs/DRIVE.md, "P
 The files live on the +Drive's sample file system (ekFS), and stock's SAMPLES browser lists
 every folder there, `/mods` too: its root is ekFS's `/`, and its directory scan
 (`Directory`, vtable `0x401d7cbc`, filled by `0x4007e950` through readdir `0x4007c0b4`) keeps
-every entry, so no name or node flag hides a folder (a `/.mods` shows like any other). LOAD TO
+every entry, so no name hides a folder. LOAD TO
 PROJECT reads a file's first 16 bytes as FsSample's own header. A raw `.elemod` there hangs
 stock, and a project that holds one stalls the next OS upgrade in PREPARING until a CREATE NEW.
-So every file the loader writes starts with 16 zero bytes, which stock loads as an
-empty sample. `fs.c` writes the
+So every file the loader writes starts with 16 zero bytes, an empty sample to stock.
+`fs.c` writes the
 header at each open for writing and skips it at each open for reading; stock's node size
-(`0x4007d9ec`, the length less 16) is then the data's size. A file without the header doesn't
+(`0x4007d9ec`, the length less 16) is then the data's size. A file without it doesn't
 open. The header is the loader's storage only: the route, the
 `.elemod` files on the computer and `/mods/active`'s CRCs are of the data after it.
 
@@ -58,20 +61,14 @@ A unit test build may also set `-DDL_TEST_ARMED`, which lets the route take an u
 test can plant the crash flag (`elekloader mods`' clients do this on purpose only). Without it, the name is
 refused like any other dot file. Neither flag is set by default.
 
-### The stage
-
-The boot reads files into the +Drive area, and the route and the MODS page use its free tail
-after the link: [STAGE.md](STAGE.md).
-
 ### How it hooks stock
 
 - One site, `0x400a005e`, in the resolver's getter (`0x4009febc`): after stock adds its two
   handlers, `dl_route_site` sets the getter's guard (the instruction it displaces) and adds the
-  loader's handler with stock's `0x4002da4a`, which takes a `shared_ptr` to it (one with no control block: the handler is never freed). That calls the handler's `register_route`, which
+  loader's handler with stock's `0x4002da4a`, which takes a `shared_ptr` to it (never freed). That calls the handler's `register_route`, which
   adds one pattern a depth to each table: `/mods` to `/mods/*/*/*` to the list table and
   `/mods/*` to `/mods/*/*/*/*` to the entry table. Stock's matcher (`0x4002f29c`) takes only a
-  path of its pattern's segment count, each `*` one segment, so `/mods/*` never matches
-  `/mods/a/b`; `/soundbanks` registers its depths the same way (`0x40030708`). The route joins
+  path of its pattern's segment count (each `*` one segment), as `/soundbanks` (`0x40030708`). The route joins
   the captures into the path below `/mods`. A path is at most 127 bytes (`DL_NAME_MAX`), a
   folder or file name at most 63 (`DL_SEG_MAX`), no folder name starts with `.`, and no
   folder or file name starts with a space (`/mods/active`'s reader trims a
@@ -102,10 +99,9 @@ after the link: [STAGE.md](STAGE.md).
   stays a `.elemod` in a folder up to 3 deep; a folder with its deepest folder within 3 and its
   longest path within 127 bytes, never into itself), that FROM is there, TO isn't (no overwrite)
   and TO's folder is (none is made), and that folder's entry count (stock's rename skips ekFS's
-  2000). Stock's rename (`0x4007bcd2`, a link then an unlink) moves a file to any folder but a
-  folder only within its parent, so a folder going to another parent is made there with mkdir, its
-  contents moved in one by one and the emptied folder removed, as SAMPLES' MOVE moves each item
-  (`0x400ea92a`); a failure part way leaves what moved where it went. Then `/mods/active`'s lines
+  2000). Stock's rename moves a folder only within its parent, so a folder going to another
+  parent is made there, its contents moved in one by one and the emptied folder removed, as
+  SAMPLES' MOVE (`0x400ea92a`); a failure part way leaves what moved where it went. Then `/mods/active`'s lines
   follow (`keep_active`, written as an upload's commit is), and the MODS page renames its own
   files and open folder at its next tick (`dl_move_from`, `dl_move_to`); a next move waits for it
   (`Busy: the MODS page`). The page also reads its folder again after any change the route makes
@@ -131,7 +127,7 @@ All addresses are OS 1.74's. They were read in Ghidra.
 | operator new, delete | `0x40082a40`, `0x40082a4c` |
 | ekFS file ctor (0x2c bytes; 0 read, 1 write), dtor, read, write, node, node size (less 16, for FsSample's own header) | `0x4007dcfa`, `0x4007d956`, `0x4007d822`, `0x4007d860`, `0x4007d9d2`, `0x4007d9ec` |
 | ekFS delete (files only), rename (the bool wrapper of `0x4007bcd2`: a file to any folder, a folder within its parent; never over a name there), rmdir (an empty folder only; `0x4007daa4` is its bool wrapper), mkdir (one folder, its parent there; called by SAMPLES' CREATE DIR, `0x400ea5b6`) | `0x4007da78`, `0x4007da8c`, `0x4007bef8`, `0x4007c1dc` |
-| Directory ctor (0x130 bytes), dtor, count, child, shared_ptr release | `0x4007ed48`, `0x4007ee02`, `0x4007e1bc`, `0x4007e794`, `0x40170bd8` |
+| Directory ctor (0x130 bytes), dtor, count, child (+0 its node, +0x14 its name), shared_ptr release | `0x4007ed48`, `0x4007ee02`, `0x4007e1bc`, `0x4007e794`, `0x40170bd8` |
 | mutex lock, unlock | `0x400010bc`, `0x400011ee` |
 
 ## Linking at boot
@@ -193,6 +189,7 @@ background checks and firmware calls are in [PAGE.md](PAGE.md).
 
 ## Files and tests
 
+- `lib.c`, `lib.h`: the library; tests in LIBRARY.md.
 - `route.c`, `route.s`, `names.inc` (the name rules), `fs.c` (ekFS calls and the mutex): the
   route. Tests: `tests/drive_route_names_host.c`, `tests/drive_depth_host.c` (the 3-deep
   limit), `tests/drive_move_host.c` (moves on a made-up ekFS, the stage in a guarded arena),
@@ -200,17 +197,18 @@ background checks and firmware calls are in [PAGE.md](PAGE.md).
 - `flush.s`, `boot.c`, `dlink.c`, `json.c`, `sha256.c`: the boot link. Tests: `tests/drive_link_host.c`,
   `tests/test_drive_link.py`, `tests/test_drive_top_stage.py`.
 - `skip.c`, `payload.c`: payloads. Tests: `tests/test_drive_payload_skip.py`, `tests/test_drive_payload.py`.
+- `telos.c`: TELOS. Tests: `tests/drive_telos_host.c`, `tests/test_drive_telos.py`.
+- `proj.c`, `projunit.c`, `proj.h`, `win.c`: [PROJECTS.md](PROJECTS.md).
 - `page.c`, `page.s`, `clip.inc` (the build list's label clip), `park.c` (parked data, the build list's saved data `*`): the
   MODS page. Tests: `tests/drive_page_clip_host.c`, `tests/drive_build_rows_host.c` (the build
   list after folder changes and moves over USB, parked data against `elekloader/drive_store.py`),
   `tests/drive_check_tick_host.c`, `tests/drive_reader_host.c` (a file over the stage),
   `tests/test_drive_page.py`.
 
-`tools/modsrpc.py` is a small Data RPC client (list, get, put, rm) for checking the route in an
-emulator through its `--usb-midi-tcp` port.
+`tools/modsrpc.py`: a Data RPC client (list, get, put, rm) for an emulator's `--usb-midi-tcp` port.
 
 ```bash
 python -m elekloader.sdk.build mods/core-ar2 --stock Analog-Rytm_MKII_OS1.74.syx
 python -m elekloader.sdk.build mods/drive-loader-ar2 --stock Analog-Rytm_MKII_OS1.74.syx
-python -m elekloader.patch --stock Analog-Rytm_MKII_OS1.74.syx --mod core-0.14.elemod --mod drive-loader-0.12.elemod --out dl.syx --version 1.74
+python -m elekloader.patch --stock Analog-Rytm_MKII_OS1.74.syx --mod core-0.24.elemod --mod drive-loader-0.15.elemod --out dl.syx --version 1.74
 ```

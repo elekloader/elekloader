@@ -44,6 +44,7 @@ SITE_MAIN_LO = 0x40000400      # dl.h DL_MAIN_LO: the Rytm MKII's main_load, whe
 
 # states and refusal codes (docs/FORMAT.md, "+Drive refusal codes"): the boot linker's numbers
 NONE, LOADED, REFUSED, DROPPED = 0, 1, 2, 3
+PAYLOADS = 64                  # dl.h DL_PAYLOADS: the Drive payload table's entries
 STATES = {NONE: 'none', LOADED: 'loaded', REFUSED: 'refused', DROPPED: 'dropped'}
 CODES = {
     0: ('ok', 'loaded'),
@@ -81,6 +82,8 @@ CODES = {
     31: ('std', 'subscribes to {detail}, which the core does not map'),
     # +Drive knob ids (F_KNOBS, the A4's dlink.c): a fixed id the rules refuse, or no run left
     32: ('ids', 'knob ids {detail}'),
+    # the payload table (F_PAYLOAD_SKIP): more mods with a skipped .payload than it holds
+    33: ('payloads', 'the payload table is full ({arg} mods with a payload at most)'),
 }
 # DL_R_CLASH's kind (its argument's high byte; the low byte is the other mod's line for SITE_MOD)
 SITE_CORE, SITE_MOD, SITE_PRELINK, SITE_STOCK = 1, 2, 3, 4
@@ -447,6 +450,7 @@ class Choice:
         self.drive_sites = []                   # [(lo, hi, is_site)]: its sites, then its copied blocks
         self.drive_claims = []                  # [(lo, hi)]: its contributions' claims (F_CLAIMS)
         self.knob_fixed = []                    # the knob ids its entries name (+Drive knob ids): [(table, a, b)]
+        self.payload = False                    # it has a skipped .payload: an entry in the payload table
         self.alive = False
 
     def refuse(self, code, detail='', arg=0, note='', state=REFUSED):
@@ -702,6 +706,7 @@ def pass1(build, c, state):
         if s == '.payload' and build.payload_skip:
             if not _skipped_payload(secs[s]):       # bytes the stage didn't skip
                 return c.refuse('feature', s)
+            c.payload = True
         elif s not in ('.run', '.bss'):
             return c.refuse('feature', s)
     res = doc.get('resources')
@@ -1174,6 +1179,13 @@ def _round(build, order):
             if total <= t['capacity']:
                 break
             last.refuse('full', t['name'], t['capacity'] - t['count'])
+            refused += 1
+    if build.payload_skip:                      # the payload table: the last living mod with one goes
+        while True:
+            have = [c for c in order if c.alive and c.payload]
+            if len(have) <= PAYLOADS:
+                break
+            have[-1].refuse('payloads', '', PAYLOADS)
             refused += 1
     return refused
 

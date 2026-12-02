@@ -475,6 +475,58 @@ int ds_forget(struct ds_state *st, const char *mod)
     return a != st->npk || b != st->nfcd || c != st->nfcc;
 }
 
+/* ---- /mods/.units (drive_store.split_units, merge_units) ---------------------------------- */
+int ds_units_split(const u8 *p, u32 n, u8 **lay, u32 *nlay, u8 **units, u32 *nunits)
+{
+    struct ds_state *st = ds_decode(p, n);
+    u32 keep[6];
+    *lay = *units = 0;
+    if (!st)
+        return -1;
+    keep[0] = st->ncc, keep[1] = st->nfcc, keep[2] = st->nkn, keep[3] = st->nfkn, keep[4] = st->next_knob;
+    st->ncc = st->nfcc = st->nkn = st->nfkn = st->next_knob = 0;
+    *lay = ds_encode(st, nlay);
+    st->ncc = keep[0], st->nfcc = keep[1], st->nkn = keep[2], st->nfkn = keep[3], st->next_knob = keep[4];
+    keep[0] = st->nf, keep[1] = st->npk, keep[2] = st->ncd, keep[3] = st->nfcd;
+    st->nf = st->npk = st->ncd = st->nfcd = 0;
+    *units = ds_encode(st, nunits);
+    ds_state_free(st);
+    if (!*lay || !*units) {
+        dl_free(*lay);
+        dl_free(*units);
+        *lay = *units = 0;
+        return -1;
+    }
+    return 0;
+}
+
+u8 *ds_units_merge(const u8 *lay, u32 nlay, const u8 *units, u32 nunits, u32 *n)
+{
+    struct ds_state *a = lay ? ds_decode(lay, nlay) : 0, *u = units ? ds_decode(units, nunits) : 0;
+    u8 *out = 0;
+    u32 i;
+    if (a && u) {
+        a->ncc = u->ncc;
+        a->nfcc = u->nfcc;
+        for (i = 0; i < u->ncc; i++)
+            a->cc[i] = u->cc[i];
+        for (i = 0; i < u->nfcc; i++)
+            a->fcc[i] = u->fcc[i];
+        a->nkn = u->nkn;
+        a->nfkn = u->nfkn;
+        a->next_knob = u->next_knob;
+        for (i = 0; i < u->nkn; i++)
+            a->kn[i] = u->kn[i];
+        for (i = 0; i < u->nfkn; i++)
+            a->fkn[i] = u->fkn[i];
+    }
+    if (a || u)
+        out = ds_encode(a ? a : u, n);   /* the names stay in u's arena until after this */
+    ds_state_free(a);
+    ds_state_free(u);
+    return out;
+}
+
 /* ---- the layout ID (drive_store.layout_id) ---------------------------------------------- */
 struct item { u32 scope, off; const void *p; };
 

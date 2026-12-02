@@ -13,6 +13,7 @@
  * pass to these functions as their first argument. */
 
 #include "fs.h"
+#include "lib.h"
 
 /* std::string: copy-on-write, one pointer to the chars */
 #ifndef STR_NEW                                /* tests/drive_move_host.c: its own */
@@ -32,6 +33,8 @@
 #define SP_RELEASE ((void (*)(void *))0x40170bd8)     /* (&ctrl) */
 #define NODE_KIND 4                            /* u16, 1: a folder */
 #define NODE_NAME 0x14
+#define NODE_INODE 0                               /* u32: the inode, as a file's +8 holds it */
+#define INODE_SIZE ((int (*)(unsigned))0x4007d9ec)   /* (inode) -> its length less 16, as dl_fs_size */
 
 /* the resolver's route tables and their vector calls (move-construct, realloc-insert) */
 #define PATTERN ((int (*)(void *, void *))0x4002f1d0)     /* (&pattern, &segments) */
@@ -101,6 +104,9 @@ extern volatile int dl_check_all __attribute__((weak)); /* ... of the open folde
 extern char dl_check_dir[] __attribute__((weak));       /* ... that folder, below DL_DIR */
 extern unsigned char dl_store_io __attribute__((weak)); /* /mods/.store: 0 none, 1 kept, 2 written, 3 failed */
 extern unsigned dl_store_info[] __attribute__((weak));  /* ... the live layout ID, fields, parked fields */
+extern unsigned char pj_mode __attribute__((weak));     /* per-project mods (proj.h) */
+extern unsigned char pj_not_loaded __attribute__((weak));
+extern unsigned pj_stats[] __attribute__((weak));       /* known layouts, entries, migrated, writes failed */
 
 /* the live stage (fs.h): the floor until the boot gives it the area's free tail */
 unsigned char *volatile dl_stage_at = drive_staging;
@@ -120,7 +126,7 @@ static unsigned dl_upload_epoch;               /* dl_staging_epoch when the uplo
 int dl_last_io[4];                             /* the last commit's raw results, for .status */                       /* the route's last commit or delete */
 static char *dl_status_text;                  /* from the heap, sized to the boot's records */
 static unsigned dl_status_cap;
-#define STATUS_HEAD 640                        /* the lines before the records */
+#define STATUS_HEAD 768                        /* the lines before the records */
 #define STATUS_LINE 84                         /* id 28, state, code, arg, detail 32, at most */
 #define STATUS_SITE 56                         /* "site ", id 28, " 0x", 8 digits, " ", len */
 static unsigned dl_dir_obj[0x130 / 4];         /* under dl_lock */
@@ -255,6 +261,7 @@ struct clo {
     int what;
     int reading;                          /* set by the fill: counted in dl_reads */
     char name[DL_NAME_MAX + 1];           /* a path below DL_DIR */
+    char entry[DL_NAME_MAX + 1];          /* the library entry it reads (lib.h): name itself for no pointer */
     unsigned size;                        /* a file's size when its entry was made */
     int big;                              /* over the stage then: the entry's size is 0 (entry_size) */
 };
@@ -372,7 +379,7 @@ void dl_fill(void **f)
     int n = 0, want;
     if (c->what != C_FILE)
         return;
-    path_of(path, c->name, "");
+    path_of(path, c->entry[0] ? c->entry : c->name, "");   /* a pointer's read is its entry's */
     dl_lock();
     if (!c->reading) {
         c->reading = 1;                   /* this read is open until its copies go */
@@ -437,13 +444,13 @@ static const char *move(unsigned n);
 /* +0x4c: after an upload (the header) or a Clear (0). An upload goes to
  * <name>.tmp, then over <name>, or over <name>.new when <name> is in use
  * (held). It can't refuse: a failure is noted for .status. */
+int dl_commit_file(const char *rel, const unsigned char *src, unsigned n, int *pending);
+
 void dl_change(void **f, const unsigned char *h)
 {
     struct clo *c = *f;
-    char path[DL_PATH_MAX], tmp[DL_PATH_MAX], nw[DL_PATH_MAX];
-    dl_file fl;
+    char path[DL_PATH_MAX], entry[DL_NAME_MAX + 1];
     unsigned n;
-    int r, pend;
     if (c->what == C_DIR && !h) {          /* a Clear of a folder: stock's rmdir, empty only */
         path_of(path, c->name, "");
         dl_lock();
@@ -480,6 +487,14 @@ void dl_change(void **f, const unsigned char *h)
         return;
     path_of(path, c->name, "");
     dl_lock();
+    if (!h && dl_lib_entry(c->name, -1, entry)) {   /* a pointer: that link goes, and its entry with its
+                                                     * last link unless chosen or in use (lib.h) */
+        int gone = dl_fs_delete(path) ? -1 : dl_lib_release(entry);
+        note(gone < 0 ? "delete failed:" : gone ? "deleted with its entry" : "deleted", c->name);
+        dl_fs_gen++;
+        dl_unlock();
+        return;
+    }
     if (!h && held(c->name, 0)) {          /* its entry has no P_CLEAR (file_perm): stock refuses first */
         note(IN_USE ":", c->name);
         dl_unlock();
@@ -497,15 +512,65 @@ void dl_change(void **f, const unsigned char *h)
         dl_unlock();
         return;
     }
-    path_of(tmp, c->name, ".tmp");
+    dl_commit_file(c->name, dl_stage_at, n, 0);
+    dl_unlock();
+}
+
+/* An upload's commit (the route's, and TELOS's END, telos.c): n bytes from src to <rel>.tmp, then
+ * over <rel>, or over <rel>.new when <rel> is in use (held: *pending 1), noted for .status. The
+ * caller holds dl_lock. -> 0, or the failure (1 open, 2 write, 3 size, 4 rename) */
+static int commit_to(const char *rel, const unsigned char *src, unsigned n, int *pending);
+
+int dl_commit_file(const char *rel, const unsigned char *src, unsigned n, int *pending)
+{
+    char entry[DL_NAME_MAX + 1];
+    const char *b = rel;
+    unsigned i;
+    int r, p, pend = 0;
+    if (same(rel, "active")) {             /* a client's active may name folder paths: their entries */
+        r = commit_to(rel, src, n, pending);
+        if (!r && dl_lib_fix_active())
+            note("saved, not fixed (library):", rel);
+        return r;
+    }
+    if (dl_lib_in(rel) || !ends(rel, ".elemod"))
+        return commit_to(rel, src, n, pending);
+    /* a mod into a folder: its body to the library entry (the one rel points to, else the entry of
+     * its file name, which a same-name upload anywhere replaces), then rel points to it */
+    p = dl_lib_entry(rel, -1, entry);
+    if (!p) {
+        for (i = 0; rel[i]; i++)
+            if (rel[i] == '/')
+                b = rel + i + 1;
+        copy(entry, DL_LIB "/", sizeof DL_LIB);
+        copy(entry + sizeof DL_LIB, b, len(b) + 1);
+    }
+    r = commit_to(entry, src, n, &pend);
+    if (!r && !p && dl_lib_put(rel, entry)) {
+        note("saved, no link:", rel);
+        r = 4;
+    } else if (!r)
+        note(pend ? "pending restart:" : "saved", rel);   /* the clients read the name they sent */
+    if (pending)
+        *pending = pend;
+    return r;
+}
+
+static int commit_to(const char *rel, const unsigned char *src, unsigned n, int *pending)
+{
+    char path[DL_PATH_MAX], tmp[DL_PATH_MAX], nw[DL_PATH_MAX];
+    dl_file fl;
+    int r, pend;
+    path_of(path, rel, "");
+    path_of(tmp, rel, ".tmp");
     r = dl_fs_open(&fl, tmp, 1) ? 1 : 0;      /* 1 open, 2 write, 3 size, 4 rename */
-    if (!r && dl_fs_write(&fl, dl_stage_at, n))
+    if (!r && dl_fs_write(&fl, src, n))
         r = 2;
     dl_fs_close(&fl);
     if (!r && dl_fs_file_size(tmp) != (int)n)
         r = 3;
-    path_of(nw, c->name, NEW_SUFFIX);
-    pend = held(c->name, 0);               /* in use: the next boot renames <name>.new over it */
+    path_of(nw, rel, NEW_SUFFIX);
+    pend = held(rel, 0);                   /* in use: the next boot renames <name>.new over it */
     if (!r) {
         dl_fs_delete(pend ? nw : path);
         if (dl_fs_rename(tmp, pend ? nw : path))
@@ -517,12 +582,14 @@ void dl_change(void **f, const unsigned char *h)
         dl_fs_delete(tmp);
     if (r) {
         static const char *const what[] = {"", "open failed:", "write failed:", "size differs:", "rename failed:"};
-        note(what[r], c->name);
+        note(what[r], rel);
     } else {
-        note(pend ? "pending restart:" : "saved", c->name);
+        note(pend ? "pending restart:" : "saved", rel);
     }
     dl_fs_gen++;
-    dl_unlock();
+    if (pending)
+        *pending = pend;
+    return r;
 }
 
 /* ---- .status ---- */
@@ -585,6 +652,13 @@ static int status_text(void)
     at = cat(at, end, " bytes at ");
     at = hex8(at, end, (unsigned)dl_stage_at);
     at = cat(at, end, dl_stage_at == drive_staging ? ", floor\n" : ", free tail\n");
+    {                                    /* the boot's library housekeeping (lib.h dl_lib_boot) */
+        static const char *const what[] = {"library: moved ", ", merged ", ", renamed ", ", dropped ",
+                                           ", failed "};
+        for (i = 0; i < 5; i++)
+            at = num(cat(at, end, what[i]), end, dl_lib_stats[i]);
+        at = cat(at, end, "\n");
+    }
     if (&dl_store_io && dl_store_io) {   /* +Drive storage (boot.c, dstore.h) */
         static const char *const io[] = {"-", "kept", "written", "write failed"};
         at = cat(at, end, "store: id ");
@@ -596,6 +670,13 @@ static int status_text(void)
         at = cat(at, end, " parked, ");
         at = cat(at, end, dl_store_io < 4 ? io[dl_store_io] : "-");
         at = cat(at, end, "\n");
+    }
+    if (&pj_mode && pj_mode) {           /* per-project mods (proj.h, PROJECTS.md) */
+        at = num(cat(at, end, "projects: known "), end, pj_stats[0]);
+        at = num(cat(at, end, ", entries "), end, pj_stats[1]);
+        at = cat(at, end, pj_stats[2] ? ", migrated" : "");
+        at = num(cat(at, end, ", write failures "), end, pj_stats[3]);
+        at = cat(at, end, pj_not_loaded ? ", PROJECT MODS NOT LOADED\n" : "\n");
     }
     if (&dl_payload_status)              /* the Drive payload table (skip.h) */
         at = dl_payload_status(at, end);
@@ -874,7 +955,7 @@ static int move_tree(const char *from, const char *to, int dir)
 static const char *move(unsigned n)
 {
     char *from = (char *)drive_staging, *to = 0, a[DL_PATH_MAX], b[DL_PATH_MAX];
-    char parent[DL_NAME_MAX + 1];
+    char parent[DL_NAME_MAX + 1], entry[DL_NAME_MAX + 1];
     const char *why;
     unsigned i, k, longest = 0;
     int dir, levels = 0;
@@ -918,8 +999,14 @@ static const char *move(unsigned n)
         return "No such folder";
     if (dl_list_dir(parent, 0, 0) >= MAX_ENTRIES)
         return "Folder full";
+    entry[0] = 0;
+    if (!dir && dl_lib_entry(from, -1, entry) == 0)
+        entry[0] = 0;                    /* a file not yet in the library moves as it is */
     if (move_tree(from, to, dir))
         return "move failed (see the listings)";
+    if (entry[0] && dl_lib_put(to, entry))   /* a renamed pointer keeps its entry (lib.h: the tag alone
+                                              * names the entry of the pointer's own name) */
+        return "moved, but its link not rewritten";
     copy(dl_move_from, from, len(from) + 1);
     copy(dl_move_to, to, len(to) + 1);
     dl_move_seen = 0;
@@ -946,6 +1033,22 @@ static int entry_size(struct clo *c, int size)
 {
     c->big = (unsigned)size > dl_stage_len;
     return c->big ? 0 : size;
+}
+
+/* The size a file below DL_DIR reads as, its data size `size` (< 0: not there): a pointer's is its
+ * library entry's (0 for an entry gone), and `entry` names that entry; else `entry` is "". A
+ * pointer's Clear takes the link alone (dl_change). Under dl_lock. */
+static int file_size(const char *name, int size, char *entry)
+{
+    char path[DL_PATH_MAX];
+    entry[0] = 0;
+    if (size < 0 || !dl_lib_entry(name, size, entry)) {
+        entry[0] = 0;
+        return size;
+    }
+    path_of(path, entry, "");
+    size = dl_fs_file_size(path);
+    return size < 0 ? 0 : size;
 }
 
 /* a file's entry, at any size: -> the refusal, or 0 with *size (0 for a new file) and *perm
@@ -997,14 +1100,15 @@ unsigned dl_entry(unsigned char *res, void **f, void **caps)
         c.what = C_STATUS;
     } else if (dl_staging_owner) {
         why = "Busy: the loader is using /mods";
-    } else if (same(name, DL_STORE)) {    /* .store: read only, so a build can keep its codes and CCs */
+    } else if (same(name, DL_STORE) || same(name, DL_UNITS)) {   /* .store, .units: read only, so a build
+                                          * can keep their codes and CCs */
         char path[DL_PATH_MAX];
         path_of(path, name, "");
         dl_lock();
         size = dl_fs_file_size(path);
         dl_unlock();
         if (size < 0)
-            why = "No .store yet";
+            why = same(name, DL_STORE) ? "No .store yet" : "No .units yet";
         else {                            /* resolves at any size: a read only when it fits (big_perm) */
             put32(e + E_TYPE, EMOD);
             put32(e + E_ADDR, (unsigned)dl_stage_at);
@@ -1060,6 +1164,7 @@ unsigned dl_entry(unsigned char *res, void **f, void **caps)
             copy(c.name, name, len(name) + 1);
             goto made;
         }
+        size = file_size(name, size, c.entry);
         dl_unlock();
         why = file_perm(name, &size, &perm);
         if (!why) {
@@ -1148,6 +1253,7 @@ int dl_list_dir(const char *rel, struct dl_ent *out, int max)
             if (q && q <= DL_SEG_MAX && !same(nm, ".") && !same(nm, "..")) {
                 copy(out[k].name, nm, q + 1);
                 out[k].dir = *(const unsigned short *)(node + NODE_KIND) == 1;
+                out[k].size = out[k].dir ? 0 : INODE_SIZE(*(const unsigned *)(node + NODE_INODE));
                 k++;
             }
         }
@@ -1180,11 +1286,13 @@ static int walk(unsigned char *at, const char *rel, int folders, struct dl_ent *
             if (ents[i].dir)
                 folder_item(at + 0x14 * k, k + 1, nm);
             else {
-                int size;
-                path_of(path, p, "");
+                char entry[DL_NAME_MAX + 1];
+                int size = ents[i].size, ptr;
+                ptr = dl_lib_entry(p, size, entry);   /* a pointer lists its entry's size */
+                path_of(path, ptr ? entry : p, "");
                 size = dl_fs_file_size(path);
                 item(at + 0x14 * k, k + 1, nm, size,
-                     big_perm(size, P_READ | (held(p, 0) ? 0 : P_CLEAR) | (writable(p) ? P_WRITE : 0)));
+                     big_perm(size, P_READ | (!ptr && held(p, 0) ? 0 : P_CLEAR) | (writable(p) ? P_WRITE : 0)));
             }
         }
         k++;
@@ -1195,13 +1303,13 @@ static int walk(unsigned char *at, const char *rel, int folders, struct dl_ent *
 /* /mods, /mods/<folder>...: optional<vector<item>>, 0x14 bytes: {u8 has_value, string error +4,
  * begin +8, end +0xc, cap +0x10}. The router frees the items and their names. The vector is sized
  * to the folder (no cap: 254 left files of a full /mods unlisted). DL_DIR itself also lists .build
- * and .status, and .store when there is one. */
+ * and .status, and .store and .units when there are. */
 unsigned dl_list(unsigned char *res, void **f, void **caps)
 {
     unsigned char *v;
     char rel[DL_NAME_MAX + 1];
     struct dl_ent *ents;
-    int n, k, top, folders = 0, store_size = -1;
+    int n, k, top, folders = 0, store_size = -1, units_size = -1;
     (void)f;
     zero(res, 0x14);
     if (caps && caps[0] != caps[1]) {
@@ -1218,12 +1326,14 @@ unsigned dl_list(unsigned char *res, void **f, void **caps)
         char path[DL_PATH_MAX];
         path_of(path, DL_STORE, "");
         store_size = dl_fs_file_size(path);
+        path_of(path, DL_UNITS, "");
+        units_size = dl_fs_file_size(path);
     }
     n = dl_list_dir(rel, 0, 0);
     ents = heap_ents(n);
     n = dl_list_dir(rel, ents, n);
     k = walk(0, rel, folders, ents, n);
-    v = NEW(0x14 * (unsigned)(k + 3));
+    v = NEW(0x14 * (unsigned)(k + 4));
     k = walk(v, rel, folders, ents, n);
     dl_unlock();
     DELETE(ents);
@@ -1234,6 +1344,10 @@ unsigned dl_list(unsigned char *res, void **f, void **caps)
         k++;
         if (store_size >= 0) {
             item(v + 0x14 * k, k + 1, DL_STORE, store_size, big_perm(store_size, P_READ));
+            k++;
+        }
+        if (units_size >= 0) {
+            item(v + 0x14 * k, k + 1, DL_UNITS, units_size, big_perm(units_size, P_READ));
             k++;
         }
     }

@@ -53,3 +53,22 @@ test('a bad .store reads as none', () => {
   for (const bad of [null, new Uint8Array(0), good.subarray(0, good.length - 1), new Uint8Array([...good, 0]), flip])
     assert.equal(ds.decode(bad), null)
 })
+
+test('the .store / .units split: drive_store.split_units and merge_units', () => {
+  for (const run of V0.runs) {
+    for (const want of run.results) {
+      if (!want.store) continue
+      const whole = fromHex(want.store)
+      const st = ds.decode(whole)
+      if (st === null || typeof st.next_code !== 'number') continue
+      const [lay, units] = ds.splitUnits(whole)!
+      assert.deepEqual(ds.decode(lay)!.ccs, [])
+      assert.equal(ds.decode(lay)!.knobs, undefined)
+      assert.deepEqual(ds.decode(units)!.fields, [])
+      assert.equal(toHex(ds.mergeUnits(lay, units)!), toHex(ds.encode(st)))
+      assert.equal(toHex(ds.mergeUnits(whole, null)!), toHex(ds.encode(st)))
+      assert.equal(toHex(ds.mergeUnits(null, units)!), toHex(units))
+    }
+  }
+  assert.equal(ds.mergeUnits(null, null), null)
+})

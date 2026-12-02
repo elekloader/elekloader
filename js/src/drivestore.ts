@@ -437,6 +437,35 @@ export function forget(st: State, mod: string): [State, boolean] {
   return [out, changed]
 }
 
+// ---- /mods/.units: the unit-wide CCs and knob runs (per-project layouts) ------------------------------------
+
+const kindedState = (st: State) => typeof st.next_code !== 'number'
+
+/** A whole state's bytes -> [.store, .units], the Rytm loader's two files: the layout without the CCs and knob
+ * runs, and the same header with only them. null for bytes decode() refuses or codes per track kind.
+ * drive_store.split_units. */
+export function splitUnits(raw: Uint8Array): [Uint8Array, Uint8Array] | null {
+  const st = decode(raw)
+  if (st === null || kindedState(st)) return null
+  const lay: State = { ...st, ccs: [], freed_ccs: [] }
+  delete lay.knobs; delete lay.freed_knobs; delete lay.next_knob
+  const units: State = { ...st, fields: [], parked: [], codes: [], freed_codes: [] }
+  return [encode(lay), encode(units)]
+}
+
+/** splitUnits' inverse, as the loader's boot reads its two files. drive_store.merge_units. */
+export function mergeUnits(lay: Uint8Array | null, units: Uint8Array | null): Uint8Array | null {
+  const a = decode(lay), u = decode(units)
+  if (a === null || u === null || kindedState(a) || kindedState(u))
+    return a !== null ? encode(a) : u !== null ? encode(u) : null
+  const out: State = { ...a, ccs: u.ccs, freed_ccs: u.freed_ccs }
+  delete out.knobs; delete out.freed_knobs; delete out.next_knob
+  if (u.knobs !== undefined) out.knobs = u.knobs
+  if (u.freed_knobs !== undefined) out.freed_knobs = u.freed_knobs
+  if (u.next_knob !== undefined) out.next_knob = u.next_knob
+  return encode(out)
+}
+
 // ---- the layout ID -------------------------------------------------------------------------------------------
 
 /** The live layout ID. drive_store.layout_id. */

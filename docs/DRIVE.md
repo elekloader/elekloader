@@ -127,8 +127,13 @@ room in the area. The `.elemod` stays one JSON file.
 - **The table.** After the link the boot keeps, for each loaded mod with a
   payload, {id (FNV-1a of the mod's id, as `core_payloads`), length, hex
   offset, the file's first sector and size, sha256, path} in
-  `drive_payloads` (64 entries; more are counted in `drive_payloads_lost`),
-  before the mods' `drive_init`. `drive_payload_find(id)` looks one up and
+  `drive_payloads` (64 entries), before the mods' `drive_init`. From
+  drive-loader-ar2 0.13 the checks keep the living mods with a payload within
+  64: past that, the last in id order is refused with `payloads` (33), as a
+  full table's last adder, so a mod that loads always has its payload in the
+  table; the notes start again with each round's pass 2, which stages only
+  the living mods. drive-loader-a4mk2 still counts what found the table
+  full in `drive_payloads_lost` until it takes the same check. `drive_payload_find(id)` looks one up and
   `dl_payload_read(p, at, out, n)` decodes n bytes from byte at, under the
   loader's mutex, from a task only (drive-loader-ar2 0.12: one seek a call,
   the hex read into `out` and decoded in place, so a 4 KB buffer moves 2 KB
@@ -139,8 +144,7 @@ room in the area. The `.elemod` stays one JSON file.
   it refuses (-2) when the file's sector
   or size changed since the boot (on the Rytm's ekFS, which has no sector,
   the size alone: `sector` is 0), so a reader still checks the sha256 of
-  what it ships. A file staged twice (pass 2) counts once, and after the
-  link `drive_payloads_lost` counts only the loaded mods' lost payloads.
+  what it ships. A file staged twice (pass 2) counts once.
 - **The API** (drive-loader-ar2 0.12, drive-loader-a4mk2 0.2;
   `analog-rytm-mk2/drivepay.h`, `analog-four-mk2/drivepay.h`, the same calls). The
   word `drive_payload_abi` (1) and `drive_payload_count`, `drive_payload_at`,
@@ -158,21 +162,19 @@ room in the area. The `.elemod` stays one JSON file.
   it (`IN USE: RESTART FIRST`). An upload over it is kept as `<name>.new`
   (the route's note `pending restart: <name>`); the next boot renames each
   `/mods/active` line's `<name>.new` over `<name>` before staging (the old
-  file to `<name>.old` first). A line with an update takes the new file's
-  CRC, and `/mods/active` is rewritten with it before the renames, so a
-  power cut never leaves the new file under the old CRC: the next boot
-  finishes the swap. A failed swap keeps the old file and the `.new` and
-  puts the old CRC back; an `active.tmp` a cut left with no `active` goes
-  in at the next boot.
-  On the A4 the swap is one write of the store's directory (`ds_swap`), with no
-  `.old`, and `/mods/active` takes the new CRCs before the swaps; a name below
-  `/mods` with no room for `.new` in the A4 store's paths (over 118 bytes)
-  refuses an upload over a file in use (`In use: restart first`). On the Rytm,
-  stock's
+  file to `<name>.old` first; on the A4 one write of the store's directory,
+  `ds_swap`, with no `.old`). A line with an update takes the new file's
+  CRC, and `/mods/active` is written with it before the swaps, so a power
+  cut never leaves the new file under the old CRC: the next boot finishes
+  the swap. A swap that fails keeps the old file and the `.new` and puts
+  its line's old CRC back. On the Rytm, an `active.tmp` a cut left with no
+  `active` goes in at the next boot. A name below `/mods` with no
+  room for `.new` in the A4 store's paths (over 118 bytes) refuses an upload
+  over a file in use (`In use: restart first`). On the Rytm, stock's
   SAMPLES browser and Transfer can still change such a file:
   `dl_payload_read`'s -2 is the backstop; on the A4 nothing else reaches the
   store, so -2 follows only a FORMAT +DRIVE while mods run. `.status` lists `payloads: N
-  kept, M lost`, `updates at boot: N applied, M failed` after a boot that
+  kept` (drive-loader-a4mk2: `N kept, M lost`), `updates at boot: N applied, M failed` after a boot that
   had any, a `payload ID LEN PATH` line per entry and a `pending PATH` line
   per waiting update.
 
@@ -346,7 +348,13 @@ the unit now: the `stage:` line of `/mods/.status`, the Drive Loader's live
 stage ([STAGE.md](../mods/drive-loader-ar2/STAGE.md)), which changes with each boot's set; `put`
 refuses a file over it before sending anything. Reads count the bytes they
 get and never use the router's per-mille progress, which wraps past
-4,294,967 bytes. The TypeScript engine has `check` (`js/src/drive.ts`),
+4,294,967 bytes. Each read reply must be for the job asked for and at
+least as long as it says (its word at +10 is not the chunk: the Rytm's
+route answers the same address there for every chunk), and the whole read must pass its container's length
+and CRC-32; a read that came through damaged (a reply cut short on the way,
+as behind the Sidecar Pi in T463) is read again, three reads in all, the
+last in 768-byte chunks, and each damaged one is kept in
+`Client.damaged` with its bytes. The TypeScript engine has `check` (`js/src/drive.ts`),
 the container and the same requests (`container.ts`, `datarpc.ts`, over any
 port: Web MIDI on a page), with the same results and bytes
 (`js/test/drive.test.ts`).
@@ -434,7 +442,8 @@ descriptor alone (`/mods/.build`) is enough for `fit`, not for placing.
 
 **A later build** keeps the +Drive's codes and CCs free when it is given the
 unit's `.store` (`elekloader mods get .store`, then `elekloader.patch
---drive-store .store`; the route serves it read only). The lockfile keeps
+--drive-store .store`, with `--drive-units .units` when the Rytm's are split:
+[PROJECTS.md](../mods/drive-loader-ar2/PROJECTS.md)). The lockfile keeps
 what it read under `"drive"` (each scope's low mark, the codes and CCs the
 +Drive's fields and parked fields hold; on the A4 the codes per track kind,
 and a field skips only its own kind's), so later builds keep them free too
@@ -442,8 +451,7 @@ until another `.store` replaces it (`--drive-store none` drops it). A new
 flashed code or CC skips the +Drive's, and a freed one is given out again
 only when it is not one of them; only when nothing else is left does the
 build take one, with a note, and the loader gives the +Drive field another.
-Bits can't be kept that way, as the loader reads the build's used bits as
-one mark: a build that grows past a scope's low mark, or repacks a scope the
+Bits can't be kept so, as the loader reads the used bits as one mark: a build that grows past a scope's low mark, or repacks a scope the
 +Drive keeps bits in, is placed as before, and a note names the scope the
 loader repacks at its next boot.
 
@@ -498,9 +506,8 @@ image>` prints it.
   table's `"spare"` in the declaring mod's `collections`. A `"max"` there
   caps the table's entries in all: the spare ones are only what the
   build's own entries leave of it (none when they reach it), so
-  core-ar2's `core_machines` (`"max": 19`, slots 34..52) leaves the +Drive mods the
-  hidden slots the flashed mods' machines don't take (written into the
-  machine table from core-ar2 0.22). Where the
+  core-ar2's `core_machines` (`"max": 10`) leaves the +Drive mods the
+  hidden slots the flashed mods' machines don't take. Where the
   collection gives no `"spare"`, `core_lock_params` gets 32. The storage
   tables the linker fills, `core_store_ids` (16: a layout ID and 15
   ancestors), `core_lock_codes`, `core_lock_ccs` (32 each) and

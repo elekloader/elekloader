@@ -4,7 +4,8 @@ The Analog Rytm MKII Drive Loader's MODS page (`page.c`, `page.s`); the route an
 [README.md](README.md).
 
 A MODS row at the bottom of SETTINGS > GLOBAL (`ev_settings`, `core_additem`) opens a page
-on the `.elemod` files in the folder. The row's 9 x 9 lightning-bolt icon's draw callback (`dl_mods_icon`, `page.s`) is stock's icon thunk,
+on the `.elemod` files in the folder. They are pointers ([LIBRARY.md](LIBRARY.md)): ticks,
+checks and words are the library entry's, so a mod in two folders is one mod. The row's 9 x 9 icon's draw callback (`dl_mods_icon`, `page.s`) is stock's icon thunk,
 tail-calling the bitmap blit `0x400716e0` with a Bitmap of stock's layout (one long a column,
 top row the lowest bit, a full mask).
 
@@ -13,14 +14,14 @@ SAMPLES:
 
 - **The file list.** One row a file: its id (its file name until one is known) and, on the
   right where SAMPLES puts sizes, its size in whole KB once the check has read it (blank
-  before), or `!` for a file pass 1 refuses (a bad file, another device, a newer core, larger
-  than the +Drive area). A file over the stage but within the area (STAGE.md) shows
-  its size, and a save leaves its check to the next boot. The ticks start as the saved build on entering MODS and after each change; coming
+  before; decided 2026-12-01), or `E<code>` for a file pass 1 refuses (a bad file, another
+  device, a newer core, too large). A file over the stage (STAGE.md) is
+  checked by the next boot, not a save. The ticks start as the saved build on entering MODS and after each change; coming
   back from the build list keeps the ticks as they were.
-- **Why a `!`.** Ticking a `!` row also shows its whole refusal in stock's message box: in the
+- **Why an `E`.** Ticking an `E<code>` row also shows its whole refusal in stock's message box: in the
   file list the file's own (`OTHER DEVICE/OS`, `NEEDS CORE 0.12`, `NOT FORMAT 2`...), in the
   build list the last boot's after `BOOT: ` (`BOOT: NOT FOUND core_fn`, `BOOT: NO ROOM +12K`,
-  `BOOT: FULL ev_x (0 SPARE)`), with the detail name the linker kept. A storage-room refusal
+  `BOOT: FULL ev_x (0 SPARE)`). A storage-room refusal
   gives its scope and bits on a second line (`NO STORAGE ROOM` over `sound: 62 of 56 bits`;
   `codes: 3 of 1 free` for lock codes, `core_handles: 3 of 2 spare` for a table), and a site
   refusal the site and who has it (`SITE 0x400a005e` over `TAKEN BY duck`, `TAKEN BY THE BUILD`
@@ -29,19 +30,17 @@ SAMPLES:
   "+Drive refusal codes": `store`, `site`). A reason longer than 30
   characters puts its detail on a second line: stock's box splits at newlines (`0x400764cc`)
   and about 32 characters fit the screen. The box closes by itself after a few seconds.
-  Unticking shows nothing; tick it again to see it again.
 - **Ticks are the build.** [YES] ticks or unticks a row and steps down, as in SAMPLES. RIGHT
   opens the action panel: SELECT ALL, DESELECT ALL, LOAD TO BUILD (UPDATE BUILD once the build
-  holds mods), CLEAR BUILD, DELETE. It asks `LOAD n MODS?` (`UPDATE BUILD? (n MODS)`) over
+  holds mods), CLEAR BUILD, DELETE, MOVE. It asks `LOAD n MODS?` (`UPDATE BUILD? (n MODS)`) over
   `CONFIRM Y/N` in stock's confirm window (with nothing ticked it says `NO MODS SELECTED` and
   changes nothing; CLEAR BUILD empties the build after its own confirm), then runs the boot's
   own pass 1, checks and layout (`dl_check`, `dlink.c`) on exactly the ticked files against
   `core_desc`, without writing RAM. A set where every mod would load replaces `active`
   (`active.tmp`, then the old file deleted and the tmp renamed), one line per file, its name
   and CRC-32, and a box says `n MODS LOADED` (`BUILD UPDATED`). A set that wouldn't isn't
-  saved, and the box gives the first refusal (`NEEDS drive-hello`). Unlike SAMPLES the ticks
-  stay after a load: they are the build. The page never loads or unloads code: the next boot
-  links the saved set.
+  saved, and the box gives the first refusal (`NEEDS drive-hello`). The ticks stay after a
+  load: they are the build, which the next boot links.
 - **Folders.** The file list shows one folder of `/mods` at a time, to 3 folders deep, as
   SAMPLES does: `..` first (not in `/mods` itself), then the folders, then the `.elemod`
   files. A folder row and `..` show the bare name with `(D)` on the right, as SAMPLES; a file
@@ -50,21 +49,23 @@ SAMPLES:
   `..` goes up with the cursor back on the folder just left (SAMPLES' select, `0x400e92f8`).
   Each folder is read when it is opened, and the background checks only the open folder's
   files, so no scan of every folder holds the UI task. A folder row shows `(n)` in place of
-  `(D)` when n files below it are ticked (`(3)`). A mod is known by its path below `/mods`
-  (`drums/kicks/x.elemod`), the name `/mods/active` keeps (at most 127 bytes).
+  `(D)` when n files below it are ticked (`(3)`). A mod is known by its library entry
+  (`.lib/x.elemod`), the name `/mods/active` keeps; a file not yet in the library by its path
+  below `/mods` (`drums/kicks/x.elemod`, at most 127 bytes).
 - **Ticks across folders.** Unlike SAMPLES, which clears its ticks whenever the folder changes
-  (`0x400722c4`), the ticks stay: they are the build, and a build takes mods from any folder.
-  The page keeps them itself, one flag a file; stock's tick vector only shows the open
-  folder's. LOAD TO BUILD takes every ticked file in every folder. At most 256 files can be
-  ticked (`OVER 256 MODS`).
-- **SELECT ALL and DESELECT ALL** tick or untick the open folder's files, as SAMPLES'
-  (`0x400e6620`): no folder row, nothing below.
-- **DELETE** deletes the open folder's ticked files after its confirm, refusing a file that is
-  in the saved build (`MOD IN USE`: unload it first) or in use (`IN USE: RESTART FIRST`). With none of the open folder's files
+  (`0x400722c4`), the ticks stay: they are the build, from any folder. The page keeps them, one
+  flag a mod; stock's tick vector shows the open folder's. At most 256 (`OVER 256 MODS`).
+- **SELECT ALL and DESELECT ALL** tick or untick the open folder's files, as SAMPLES
+  (`0x400e6620`), not folders.
+- **DELETE** deletes the open folder's ticked pointers after its confirm, the entry with its
+  last one (LIBRARY.md, "Who changes what"). A file not yet in the library is refused while in the saved build
+  (`MOD IN USE`: unload it first) or in use (`IN USE: RESTART FIRST`). With none of the open folder's files
   ticked and the cursor on a folder, it reads DELETE DIR and asks `DELETE DIR?`, as SAMPLES
   (`0x400e9ee6`, `0x400e77b2`): stock's rmdir removes an empty folder only, and a folder with
   anything in it gives `ERROR (NOT EMPTY?)`. Stock never deletes a folder's files for you, and
   neither does the page.
+- **MOVE** takes the open folder's ticked pointers; its row then reads MOVE HERE, which moves
+  them to the folder open then (`MOVED n OF m` past a name taken there), or cancels in their own.
 - **The build list.** LEFT opens a one-row left panel, VIEW BUILD (VIEW +DRIVE in the build
   list), like SAMPLES' VIEW RAM, which switches the list and closes the panel (`0x400734a8`).
   The build list shows the saved set, each mod by its id: the mods the last boot read take it
@@ -72,13 +73,12 @@ SAMPLES:
   save's check; a mod with no id known shows its file name without `.elemod`. Ids can't repeat
   in a build (the linker refuses `SAME ID AS`). A label too wide for the row keeps its tail
   behind a `<`, measured with stock's font so that it ends before the state column
-  (`clip.inc`, `tests/test_drive_page.py`). Each row shows what the next boot does: `KEEP`
-  (loaded, stays), `ADD` (loads at the next boot), `DROP` (loaded, gone after the next boot;
-  these rows stay until the reboot), `!` (the last boot refused it), `UPDATE` or `LOST` (docs/DRIVE.md,
-  "Payloads on the +Drive"). Its action panel has
+  (`clip.inc`, `tests/test_drive_page.py`). Each row shows a state word (decided 2026-11-30): `ON`
+  (loaded, stays), `+ON` (loads at the next boot), `-OFF` (loaded, gone after it; the row stays
+  until the reboot), `E<code>` (the last boot refused it, or `PAYLOAD TABLE FULL`). Its action panel has
   UNLOAD, which saves the build without the ticked mods through the same checks
   (`MOD NOT LOADED` for a ticked mod the build does not hold), and INFO, which shows the
-  cursor's mod's folder (`/mods/drums/kicks`, clipped from the left behind a `<` past 30
+  cursor's mod's folder (its first pointer's, `/mods/drums/kicks`, clipped from the left behind a `<` past 30
   characters) and its file name below it (30 characters a line) in a box closed with NO, and
   FORGET DATA (below, "Saved data").
 - **Saved data.** The `*` marks and the parked-only rows are the A4's
@@ -87,7 +87,8 @@ SAMPLES:
   Ticking a parked-only row, or INFO on it, shows `PARKED DATA` and its bits per
   scope (`sound: 12 bits, kit: 4 bits`, two a line), then the lock codes and CCs kept for it.
   FORGET DATA asks `FORGET DATA? (n MODS)` for the ticked rows with parked data, a build row's
-  or a parked-only one (`NO PARKED MOD SELECTED` with none, `NO PARKED DATA` when there is none), then
+  or a parked-only one (`NO PARKED MOD SELECTED` with none, `NO PARKED DATA` when there is none,
+  `LOAD PROJECT MODS FIRST` if kept: PROJECTS.md), then
   rewrites `/mods/.store` without their parked fields, codes and CCs, one step a tick as a save
   does: the file read, `.store.tmp` written, the old file deleted and the tmp renamed, each under
   `dl_lock`; a box says `FORGETTING DATA`, then `DATA FORGOTTEN (n MODS)`. The rest of the file
@@ -99,28 +100,28 @@ SAMPLES:
 - **APPLY & RESTART** is the A4's (mods/drive-loader-a4mk2/PAGE.md, "APPLY & RESTART"), with
   core-ar2's calls (`analog-rytm-mk2/system.h`); `dl_key` takes keys while `RESTARTING`
   shows. The action panel is rebuilt with the list (`page_rows`), whose clear puts its cursor
-  on row 0, so it never stays on the row once it has gone.
+  on row 0, so it never stays on a gone row.
 - **No files.** With no `.elemod` and no folder in `/mods` the list has one row,
   `NO MODS ON +DRIVE`, which YES does nothing to, and neither panel opens unless data is parked.
   A build list with no row (nothing in the build and nothing parked, or after CLEAR BUILD,
-  UNLOAD or FORGET DATA took its last rows) has one row the same way, `BUILD EMPTY` (short enough for the list beside its panels).
-  Stock's lists are never left with no row: its label scroll reads the cursor's row without
-  checking the count, which on a cleared list is a freed row (a fatal halt, the DV2B emulator
-  runs) and on a list never filled a null one (the UI hung on DLP7).
+  UNLOAD or FORGET DATA took its last rows) has one row the same way, `BUILD EMPTY`.
+  Stock's lists never have no row: its label scroll reads the cursor's row without
+  checking the count (a freed or null row: a halt or a hung UI).
 - **Messages** are stock's message box: on opening, why the boot skipped the mods
-  (`SKIPPED: [NO] HELD`, `SKIPPED: CRASH`, `NO +DRIVE`, ...); after a change, `SAVE FAILED`,
-  `BUSY: TRY AGAIN` or `OVER 256 MODS` (a build of more than the boot links); `NO MEMORY` when
-  the heap has no room for the list.
+  (`SKIPPED: [NO] HELD`, `SKIPPED: CRASH`, `NO +DRIVE`, ...) or `PROJECT MODS NOT LOADED`
+  (PROJECTS.md); after a change, `SAVE FAILED`,
+  `BUSY: TRY AGAIN` or `OVER 256 MODS` (more than the boot links); `NO MEMORY` when
+  the list doesn't fit the heap.
 - **No file limit.** The list grows like SAMPLES': the page takes its per-file arrays from the
   heap when it reads the folder, sized to the folder's count, and gives them back at the next
   read. Opening reads only the folder's listing and opens no file: reading 13 files of 484 KB
   on opening held the key path and USB for over 5 s, and reading 257 files for their sizes
   alone lost a key on a unit. The files are then read and checked one at a time in the
   background, at most one every 2 ticks and within a quarter of the UI task ("A quarter of
-  the UI task"), while the page's rows are drawn: a row shows its size once read, and `!` for
-  a file pass 1 refuses. Each file is checked alone for its own verdict (id, version, a
+  the UI task"), while the page's rows are drawn: a row shows its size once read, and `E<code>`
+  for a file pass 1 refuses. Each file is checked alone for its own verdict (id, version, a
   refusal of the file itself), so no number of files reaches a set's limits. Ticking never
-  reads a file (a row not yet checked shows no `!` and no reason box).
+  reads a file (a row not yet checked shows no `E` and no reason box).
 - **The checked count.** `/mods/.status` has a line `check: n/N /mods/FOLDER`: `n` the open
   folder's files read and checked so far, `N` its files (`check: -` before the page has read
   a folder), so that a test plan can prove the check finished before its first key. It is not
@@ -132,8 +133,7 @@ SAMPLES:
 - **A save in steps.** LOAD TO BUILD, UPDATE BUILD, UNLOAD and CLEAR BUILD check the new set
   one file a tick (`dl_check_start`, `dl_check_step`, `dl_check_finish`: the same check as
   `dl_check`), taking the staging buffer and the mutex for one file at a time, so the key path
-  and USB stay free between files (a LOAD of 18 files of 482 KB in one call held them for
-  minutes). A box says `CHECKING n MODS`, and the result's box follows. Until it ends, the
+  and USB stay free between files. A box says `CHECKING n MODS`, and the result's box follows. Until it ends, the
   page's actions answer `BUSY: TRY AGAIN` and its background check waits. FORGET DATA runs
   the same way, and waits 1 s after a key as the save does.
 - **Keys first.** Work in the UI task holds stock's UI event queue. Reading a whole 481 KB
@@ -183,7 +183,7 @@ SAMPLES:
 What the page doesn't see:
 
 - Pass 2's refusals (a `pc16` out of range) are only found by the boot's link: the page saves
-  such a set, and the build list shows `!` after the restart.
+  such a set, and the build list shows `E<code>` after the restart.
 - A read the client leaves open keeps the page `BUSY` for 30 s. If that client takes the read
   up again after a page check, it can get the page's bytes.
 

@@ -33,6 +33,7 @@ export const INIT = 'drive_init'
 export const SITE_MAIN_LO = 0x40000400    // dl.h DL_MAIN_LO: the Rytm MKII's main_load, where a site may start
 
 export const NONE = 0, LOADED = 1, REFUSED = 2, DROPPED = 3
+export const PAYLOADS = 64                       // dl.h DL_PAYLOADS: the Drive payload table's entries
 export const STATES: Record<number, string> = { 0: 'none', 1: 'loaded', 2: 'refused', 3: 'dropped' }
 export const CODES: Record<number, [string, string]> = {
   0: ['ok', 'loaded'],
@@ -69,6 +70,8 @@ export const CODES: Record<number, [string, string]> = {
   31: ['std', 'subscribes to {detail}, which the core does not map'],
   // +Drive knob ids (F_KNOBS, the A4's dlink.c): a fixed id the rules refuse, or no run left
   32: ['ids', 'knob ids {detail}'],
+  // the payload table (F_PAYLOAD_SKIP): more mods with a skipped .payload than it holds
+  33: ['payloads', 'the payload table is full ({arg} mods with a payload at most)'],
 }
 export const CODE: Record<string, number> = Object.fromEntries(Object.entries(CODES).map(([i, [n]]) => [n, Number(i)]))
 // DL_R_CLASH's kind (its argument's high byte; the low byte is the other mod's line for SITE_MOD)
@@ -399,6 +402,7 @@ export class Choice {
   driveSites: [number, number, boolean][] = []   // [lo, hi, is a site]: its sites, then its copied blocks
   driveClaims: [number, number][] = []            // [lo, hi]: its contributions' claims (F_CLAIMS)
   knobFixed: [string, number, number][] = []   // the knob ids its entries name (+Drive knob ids): [table, a, b]
+  payload = false                            // it has a skipped .payload: an entry in the payload table
   alive = false
 
   constructor(line: number, name: string, raw: Uint8Array | null) {
@@ -656,6 +660,7 @@ export function pass1(build: Build, c: Choice, state: State): boolean {
   for (const s of Object.keys(secs)) {
     if (s === '.payload' && build.payloadSkip) {
       if (!skippedPayload(secs[s])) return c.refuse('feature', s)     // bytes the stage didn't skip
+      c.payload = true
     } else if (s !== '.run' && s !== '.bss') return c.refuse('feature', s)
   }
   const res = g(doc, 'resources')
@@ -909,6 +914,13 @@ function round(build: Build, order: Choice[]): number {
       refused++
     }
   }
+  if (build.payloadSkip)                    // the payload table: the last living mod with one goes
+    for (;;) {
+      const have = order.filter(c => c.alive && c.payload)
+      if (have.length <= PAYLOADS) break
+      have[have.length - 1].refuse('payloads', '', PAYLOADS)
+      refused++
+    }
   return refused
 }
 

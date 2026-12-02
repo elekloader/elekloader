@@ -307,6 +307,24 @@ def main():
         m['contribute'][0]['relocs'].append([0, 'abs32', 'sec:.payload', 0])
         refused('a contribution relocation into .payload', [m], (2, 7, 'relocs into .payload'))
 
+        # the payload table (dl.h DL_PAYLOADS, 64): the checks refuse a mod with a payload past it, the
+        # last in id order, so a loaded mod always has its payload kept (decided 2026-11-30)
+        def quiet(m):                    # no ev_tick entry: the bench's table has 16 spare
+            m['contribute'] = []
+            return m
+        many = [with_payload(quiet(code_mod(B, 'pay-%02d' % i, 64)), blob(32, b'%d' % i)) for i in range(66)]
+        many.insert(3, quiet(code_mod(B, 'pay-plain', 64)))           # no payload: never counted
+        sm, ram = boot(many)
+        r = twin(many)
+        st = states(sm)
+        want = [(1, 0, 0)] * 65 + [(2, 33, drive.PAYLOADS)] * 2
+        check('66 mods with payloads: the last 2 in id order refused (33, payload table full)',
+              st == want, st[-4:])
+        check('66 mods with payloads: C and twin agree', not compare(F, sm, ram, r), compare(F, sm, ram, r))
+        check('the twin names it', 'payload table is full (64' in r.choices[-1].why(), r.choices[-1].why())
+        sm, _ram = boot(many[:65])
+        check('64 mods with payloads: all load', all(x == (1, 0, 0) for x in states(sm)), states(sm)[-3:])
+
         # a loader without the skip (the Rytm's): any .payload stays a feature refusal
         F.build.payload_skip = False
         r = twin([with_payload(code_mod(B, 'pay-a', 8 * KB), data)])
