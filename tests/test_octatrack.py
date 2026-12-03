@@ -3903,7 +3903,7 @@ def test_a_loaders_own_area_on_the_octatrack():
                 for p in (os.path.join(ROOT, 'mods', 'core-ot'), os.path.join(ROOT, 'mods', 'settings-ot'), src)]
     ln = link.link(mods, img)
     d = desc.decode(ln.image, desc.find(ln.image)[0])
-    assert d['abi'] == (1, 2)
+    assert d['abi'] >= (1, 2)                  # the area is ABI 1.2's
     lo = ln.map['drive_area']
     assert d['area'][1:3] == (lo, lo + 2 * 1024 * 1024)
     sites = sorted(s['addr'] for m in mods for s in m.sites
