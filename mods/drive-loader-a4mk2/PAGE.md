@@ -54,16 +54,21 @@ Other encoders' turns are taken and do nothing. Other keys are taken; they close
 
 As the Rytm's page, with these differences:
 
-- **Rows.** The file list: `..` (below `/mods`), the folders with `(D)` or `(n)` ticked
-  below, then the `.elemod` files by file name without `.elemod`, their size in KB once the
-  background check has read them, `!` for a file pass 1 refuses. The build list: each mod's id
-  with `KEEP`, `ADD`, `DROP` or `!` (from 0.2 `UPDATE` or `LOST` for a mod in use, docs/DRIVE.md,
-  "Payloads on the +Drive"; `UPDATE` in the file list too), and `*` before it when the mod has saved data (below),
+- **Rows.** The file list: `..` (below `/mods`), the folders with `(D)` or `(n)` ticked mods
+  below (a mod in several folders below counts once), then the `.elemod` files by file name
+  without `.elemod`: pointers into the hidden library ([LIBRARY.md](LIBRARY.md)), each
+  row its mod's, so a mod in several folders has one tick. Their size in KB once the background
+  check has read them, `E<n>` for a file pass 1 refuses. The build list: each mod's id with the
+  other boxes' TELOS words, `ON` (loaded, stays), `+ON` (loads at the next boot), `-OFF` (loaded,
+  gone after the next boot) or `E<n>` (the last boot refused it, docs/FORMAT.md, "+Drive refusal
+  codes"; a mod whose payload the table has no room for included); a mod with an update waiting
+  shows its normal word, and `*` before
+  it when the mod has saved data (below),
   then the parked mods not in the build with `*` alone. Every label is clipped from the left
   behind `<` to the room before its right-hand column (`clip.inc`, `core_text_width`).
 - **Action panel** (x 62..127): SELECT ALL, DESELECT ALL, LOAD TO BUILD (UPDATE BUILD), CLEAR
-  BUILD, DELETE (DELETE DIR on a folder with nothing ticked here; `IN USE: RESTART FIRST` for a
-  file in use); in the build list SELECT ALL,
+  BUILD, DELETE (DELETE DIR on a folder with nothing ticked here), MOVE (MOVE HERE while a move
+  is taken); in the build list SELECT ALL,
   DESELECT ALL, UNLOAD, INFO, FORGET DATA, and APPLY & RESTART while the saved set differs
   from the running one (below). The panel stays open after its action, as stock's.
 - **Left panel** (x 0..55): VIEW BUILD in the file list, VIEW +DRIVE in the build list; YES
@@ -94,8 +99,7 @@ As the Rytm's page, with these differences:
 `/mods/.store` is read when the page opens and after FORGET DATA (`park.h`). A build row whose mod
 it keeps anything for (fields, lock codes or CCs, live or parked: `dl_store_has`) gets a `*`. The `*` has a column of its own, its
 right edge `STATE_GAP` left of the widest state word, so every row's `*` lines up whatever word
-follows it: `* KEEP`, `* ADD`, `* DROP`, `* !`, `* LOST`; while a row reads `UPDATE`, the wider
-word, the column moves left of it.
+follows it: `* ON`, `* +ON`, `* -OFF`, `* E19`.
 
 The parked mods (fields no chosen mod declares) that have no build row follow the
 build's rows, with the `*` alone in that column. A parked mod back in the build has no second
@@ -107,7 +111,7 @@ empty but data parked, the panels still open, so FORGET DATA can be reached.
 ## APPLY & RESTART
 
 The build list's action pane gets a sixth row, APPLY & RESTART, while the saved set differs
-from the running one: a build row reads `ADD` or `DROP`, or `!` for a saved mod the last boot
+from the running one: a build row reads `+ON` or `-OFF`, or `E<n>` for a saved mod the last boot
 refused or dropped (another boot tries it again). Parked data doesn't count: FORGET DATA
 rewrites it at once. YES on its confirm closes the pane, shows `RESTARTING` and takes no more
 keys; 2 s later (as stock's SUCCESS! REBOOTING shows, and so YES's release and a remote key's
@@ -121,6 +125,22 @@ store and card and the panel link and UART, then resets. An upload the route has
 dropped, as at a power cut; the store's directory stays whole. The next boot links the saved set
 on the working project as it was (decided 2026-11-16: in VIEW BUILD's pane, shown only when the
 sets differ; the working project kept, unsaved changes included).
+
+## DELETE and MOVE
+
+As the Rytm's (drive-loader-ar2's PAGE.md), on the library's pointers:
+
+- **DELETE** takes the open folder's ticked mods' pointers there. A mod's library entry goes with
+  its last pointer, unless the saved build names it or it is in use (`dl_lib_release`); the boot's
+  sweep takes it once neither holds. A file not yet in the library is the mod itself: refused
+  while in the saved build (`MOD IN USE`) or in use (`IN USE: RESTART FIRST`), as before.
+- **MOVE** takes the open folder's ticked mods (`1 MOD TO MOVE:` / `MODS TO MOVE:` over `OPEN A
+  FOLDER, MOVE HERE`); the action reads MOVE HERE until the move ends. MOVE HERE in another folder
+  moves their pointers there (`n MODS MOVED`, or `MOVED k OF n` when a name was taken there or a
+  pointer had gone); in the same folder it drops the move (`MOVE CANCELLED`). The library stays
+  as it is, and a file not yet in the library stays where it is.
+- **NEW FOLDER** is not on the page yet, as on the Rytm (a name editor is needed); a folder is
+  made over the route (`FOLDER/.dir`).
 
 ## Keys still to confirm
 
@@ -140,4 +160,7 @@ BUILD's confirm and the `/mods/active` it writes, NO on the confirm window, the 
 a load, scrolling by UP/DOWN, FUNC and the DATA encoder, the message box's close by a key
 and by time, and APPLY & RESTART: shown only while the sets differ, NO on its confirm doing
 nothing, YES showing `RESTARTING`, keeping it through a key, and calling `core_project_keep`, then
-`core_restart` with `dl_lock` held and the crash guard off.
+`core_restart` with `dl_lock` held and the crash guard off. The host's 4-byte files are pointers
+into a made-up library: a pointer's row under its own name, a mod in two folders counted once, MOVE and
+MOVE HERE (and MOVE HERE in the same folder cancelling), DELETE of one folder's pointer with the
+entry kept or taken with its last, and the build words.
