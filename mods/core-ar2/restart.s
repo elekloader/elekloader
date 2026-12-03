@@ -75,7 +75,7 @@ core_restart:
         move.l  %d0, TIMER_REF-TIMER_MODE(%a0) | 100 ms in 1 us ticks
         moveq   #3, %d0
         move.b  %d0, TIMER_EVENT-TIMER_MODE(%a0) | its flags cleared
-        move.w  #0x8419, %d0            | 1 MHz from the bus clock, no interrupt
+        move.w  #0x840b, %d0            | 1 MHz from the bus clock (CLK 01), FRR, no interrupt
         move.w  %d0, (%a0)
         move.l  #0x01000000, %d1        | a cap, should the timer never run
 5:      move.b  TIMER_EVENT-TIMER_MODE(%a0), %d0
