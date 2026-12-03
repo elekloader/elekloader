@@ -16,12 +16,16 @@
 |   KEEP_PACK    the full pack of the live project into the working image
 |   KEEP_WRITE   the working image written to the eMMC's next working slot
 |   RESET_DDR, RESET_CTRL  what stock's restart clears and writes last
+|   USB_CMD, USB_INTR      the USB controller's command and interrupt-enable
+|                registers, which stock's USB stop (0x4000406a) clears
+|   DELAY_US     stock's timed wait from a task (the OS upgrade's 3 s pause)
 |
 | ---- core_restart: reboot, from a task ----------------------------------------
 | void core_restart(void). Waits for the +Drive to be idle: takes the store's
 | mutex, then ekFS's, then the eMMC's (stock takes each of the first two before
 | the third), and never gives them back, so
-| no save, load or transfer starts or is cut short. Then lets the interrupts
+| no save, load or transfer starts or is cut short. Then leaves the USB bus
+| and waits 100 ms (below, "USB at a restart"). Then lets the interrupts
 | send what the panel link and the UART still hold, and does what every stock
 | restart does: interrupts masked, the drain, the restart's last writes. The
 | stock restart masks the interrupts first and then waits on counts only an
@@ -50,6 +54,12 @@ core_restart:
         pea     CARD_MUTEX
         jsr     MUTEX_LOCK              | nor a raw transfer; never unlocked
         addq.l  #4, %sp
+        moveq   #-2, %d0
+        and.l   %d0, USB_CMD            | the run bit off: off the bus
+        clr.l   USB_INTR                | and no more of its interrupts
+        move.l  #100000, -(%sp)
+        jsr     DELAY_US                | 100 ms for the hub to see it go
+        addq.l  #4, %sp
 2:      tst.l   FINISH_PANEL            | interrupts on: let them send it
         bgt.s   2b
         tst.l   FINISH_UART
@@ -64,6 +74,20 @@ core_restart:
 3:      move.l  (%sp), %d1
         move.w  %d1, %sr                | interrupts back on: send it
         bra.s   2b
+
+| ---- USB at a restart (0.25) ----------------------------------------------------
+| Every stock 1.74 restart (the OS upgrade's commit, the factory console's
+| reboot) writes the software reset with the USB controller running: run bit
+| set, device attached, endpoints primed. Nothing calls the USB stop
+| (0x4000406a, run bit and interrupt enables cleared at a USB CONFIG change)
+| first, and the boot copier does not touch USB, so the host sees an attached
+| unit that answers nothing until the new OS's USB start, about 3 s later;
+| a Raspberry Pi 4's hub has wedged at that moment.
+| core_restart clears USB_CMD's run bit and USB_INTR as that stop does,
+| without its class callbacks, once it holds the +Drive and before the drain,
+| then waits 100 ms (DELAY_US blocks the task on a timer; interrupts stay on)
+| for the hub to see the unit go. core_restart_now and the OS upgrade's own
+| restart are unchanged.
 
 | ---- core_project_keep: the working project kept, from a task ------------------
 | void core_project_keep(void). The Rytm keeps its working project as an image
