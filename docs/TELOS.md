@@ -1,6 +1,7 @@
 <!-- [OWNER] marks left (settle before publishing):
   - hardware status per device (the Devices table): which rows are "on hardware" after your runs;
   - the TELOS 0.4 release link (Install, and the file table);
+  - the Analog Four MKII's and Analog Rytm MKII's file names in the table;
   - the Discord thread link (Reporting a problem).
   What this page assumes is done first: elekloader v0.12.0 as Latest with every TELOS core, core-mc and
   core-ms 0.4 included (elekloader#442); telos#3 and telos#6 merged; every TELOS folder at 0.4; the web
@@ -53,15 +54,14 @@ uses elekloader's cores and its boot linker.
 | Model:Cycles | 1.13 | `telos-0.4-mc-1.13.elemod` | core-mc 0.4 | beta [OWNER: hardware] |
 | Model:Samples | 1.13 | `telos-0.4-ms-1.13.elemod` | core-ms 0.4 | beta [OWNER: hardware] |
 | Octatrack MKI, MKII | 1.40C | `telos-0.4-ot-1.40c.elemod` | core-ot 0.42, with settings-ot | beta [OWNER: hardware] |
-| Analog Four MKII | 1.56 | | core-a4mk2 0.12 or newer | coming in 0.5 |
-| Analog Rytm MKII | 1.74 | | core-ar2 0.24 or newer | coming in 0.5 |
+| Analog Four MKII | 1.56 | `telos-0.4-a4mk2-1.56.elemod` [OWNER: file name] | core-a4mk2 0.12 or newer | beta [OWNER: hardware] |
+| Analog Rytm MKII | 1.74 | `telos-0.4-ar2-1.74.elemod` [OWNER: file name] | core-ar2 0.24 or newer | beta [OWNER: hardware] |
 
-The Analog Four MKII and Analog Rytm MKII get TELOS in 0.5, under its name:
-elekloader's Drive Loader, with the same SETTINGS row, answering TELOS's
-SysEx on the +Drive's `/mods` folder, so `telos` and the web page's TELOS
-view drive them as the other boxes. There are no 0.4 files for them; until
-0.5 the Drive Loader covers them (`/mods` through Elektron Transfer,
-Elektroid or `elekloader mods`). Their READMEs:
+On the Analog Four MKII and Analog Rytm MKII, TELOS is elekloader's Drive
+Loader under its name, with the same SETTINGS row. It answers TELOS's SysEx
+on the +Drive's `/mods` folder, so `telos` and the web page's TELOS view
+drive them as the other boxes, and `/mods` still takes files through
+Elektron Transfer, Elektroid or `elekloader mods`. Their READMEs:
 [a4mk2](https://github.com/elekloader/telos/blob/main/a4mk2/README.md),
 [ar2](https://github.com/elekloader/telos/blob/main/ar2/README.md).
 
@@ -105,7 +105,7 @@ for MIDI access the first time.
 1. **Connect.** Pick the device and its MIDI port. A port named like a
    device picks both.
 2. **Send.** Drop `.elemod` files on the view, or choose them. The first
-   send formats the store. A file with the same name is replaced. "Send them
+   send formats the store (not on the A4 and Rytm, whose store is `/mods`). A file with the same name is replaced. "Send them
    switched off" sends them off.
 3. **Restart the unit.** The mods load after the restart.
 
@@ -146,6 +146,8 @@ two packages on macOS and Linux).
 | Digitone II | `--device digitone-mk2 --port "Digitone II"` |
 | Model:Cycles | `--device model-cycles --port "Model:Cycles"` |
 | Model:Samples | `--device model-samples --port "Model:Samples"` |
+| Analog Four MKII | `--device analog-four-mk2 --port "Analog Four"` |
+| Analog Rytm MKII | `--device analog-rytm-mk2 --port Rytm` |
 
 With a Digitakt mk1 and a Digitakt II both connected, `--port Digitakt`
 can find either: unplug the other.
@@ -156,9 +158,12 @@ can find either: unplug the other.
 list for you. See the
 [Octatrack README](https://github.com/elekloader/telos/blob/main/octatrack/README.md).
 
-**Analog Four MKII, Analog Rytm MKII:** coming in 0.5. Until then, upload
-the files to the +Drive's `/mods` folder with Elektron Transfer, Elektroid
-or `elekloader mods`.
+**Analog Four MKII, Analog Rytm MKII:** the store is the +Drive's `/mods`
+folder. Sending formats nothing and removes nothing first: a file of the
+same name is replaced where it is, and a file the build would not load with
+is sent but left off. On the A4, a file needs a free run of its size in the
+store, even when it replaces one. `/mods` also takes files through Elektron
+Transfer, Elektroid or `elekloader mods`.
 
 The files go as published. The unit links them against its own OS at boot.
 A mod in TELOS's store must be one the boot linker accepts. A mod that
@@ -175,6 +180,11 @@ Where the page is:
 - **Model:Cycles, Model:Samples:** **FUNCTION + SETTINGS** opens it over any
   screen.
 - **Octatrack:** MAIN MENU > MODS.
+- **Analog Four MKII, Analog Rytm MKII:** SETTINGS > GLOBAL, then **MODS
+  (TELOS)**, the last row. It opens the Drive Loader's MODS page, a +Drive
+  file browser and the build list (elekloader's
+  `mods/drive-loader-a4mk2/PAGE.md`, `mods/drive-loader-ar2/PAGE.md`), not
+  the page below.
 
 On the page:
 
