@@ -2777,8 +2777,10 @@ def test_core_ar2_0_23_turns_through_the_dial():
 
 
 def test_probed_cflags_go_in_only_when_the_compiler_takes_them():
-    """Issue #448: -fno-fold-mem-offsets is added for a gcc that takes it (14 and later), asked once
-    per compiler; a gcc that rejects it (13) or a missing one gets nothing, so its build is unchanged."""
+    """Issue #448: -fno-fold-mem-offsets is added for a gcc that takes it (14 and later), and
+    -fno-late-combine-instructions for one that takes that (15 and later), each asked alone, once
+    per compiler; a gcc that rejects them (13) or a missing one gets nothing, so its build is
+    unchanged."""
     if os.name == 'nt' or sys.platform == 'emscripten':
         print('  skipped: the stand-in compilers are shell scripts')
         return
@@ -2786,23 +2788,28 @@ def test_probed_cflags_go_in_only_when_the_compiler_takes_them():
     with tempfile.TemporaryDirectory() as d:
         log = os.path.join(d, 'calls')
 
-        def fake(name, code):
+        def fake(name, takes):
+            """A stand-in gcc that logs its arguments and accepts the flags in `takes`."""
             path = os.path.join(d, name)
+            ok = ' '.join("'%s'" % f for f in takes)
             with open(path, 'w') as fh:
-                fh.write('#!/bin/sh\necho "$@" >> %s\ncat > /dev/null\nexit %d\n' % (log, code))
+                fh.write('#!/bin/sh\necho "$@" >> %s\ncat > /dev/null\nfor f in %s; do\n'
+                         '  [ "$1" = "$f" ] && exit 0\ndone\nexit 1\n' % (log, ok))
             os.chmod(path, 0o755)
             return path
 
-        takes, rejects = fake('gcc14', 0), fake('gcc13', 1)
+        both = ['-fno-fold-mem-offsets', '-fno-late-combine-instructions']
+        gcc15, gcc14, gcc13 = fake('gcc15', both), fake('gcc14', both[:1]), fake('gcc13', [])
         build._probed.clear()
-        assert build.probed_cflags(takes) == ['-fno-fold-mem-offsets']
-        assert build.probed_cflags(takes) == ['-fno-fold-mem-offsets']
-        assert build.probed_cflags(rejects) == []
+        assert build.probed_cflags(gcc15) == both
+        assert build.probed_cflags(gcc15) == both
+        assert build.probed_cflags(gcc14) == ['-fno-fold-mem-offsets']
+        assert build.probed_cflags(gcc13) == []
         assert build.probed_cflags(os.path.join(d, 'no-such-gcc')) == []
         with open(log) as fh:
             calls = fh.read().splitlines()
-        assert len(calls) == 2, calls                       # once per compiler, not per file
-        assert all(c.startswith('-fno-fold-mem-offsets -Werror') for c in calls), calls
+        assert len(calls) == 6, calls                       # each flag once per compiler, not per file
+        assert all(c.split()[0] in both and c.split()[1] == '-Werror' for c in calls), calls
         build._probed.clear()
 
 

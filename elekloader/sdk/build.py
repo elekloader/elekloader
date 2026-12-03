@@ -183,9 +183,14 @@ def run(cmd):
 # Flags a compiler gets only when it takes them, asked once per compiler (#448). GCC 14 added the
 # fold-mem-offsets pass, on at -O2; on m68k it can fold the add that sets an address register and miss
 # the destination of a memory-to-memory move through it, so that store lands too low (core-a4mk2's
-# dests.c core_dst_push_routes() with GCC 14 and later). GCC 13 has no such pass and rejects the
-# option, so its command line and output stay the same.
-PROBED_CFLAGS = ('-fno-fold-mem-offsets',)
+# dests.c core_dst_push_routes() with GCC 14 and later). GCC 15 added the late-combine pass, also
+# on at -O2, which on m68k can fold an address computed from a register into a move that also
+# post-increments or pre-decrements that register (GCC PR 123853): with GCC 15.2, drive-loader-ar2's
+# route.c add() copied each route entry as `move.b (%fp)+,(0,%fp,%d0.l)`, whose destination the CPU
+# takes after the increment, one byte past the slot, and stock's Data router then spun on the next
+# listing. Each flag is asked alone: GCC 13 rejects both and GCC 14 the second, so their command
+# lines and output stay the same.
+PROBED_CFLAGS = ('-fno-fold-mem-offsets', '-fno-late-combine-instructions')
 _probed = {}                                # compiler command -> the PROBED_CFLAGS it takes
 
 
