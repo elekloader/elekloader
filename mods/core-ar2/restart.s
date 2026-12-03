@@ -18,16 +18,18 @@
 |   RESET_DDR, RESET_CTRL  what stock's restart clears and writes last
 |   USB_CMD, USB_INTR      the USB controller's command and interrupt-enable
 |                registers, which stock's USB stop (0x4000406a) clears
-|   DELAY_US     stock's timed wait from a task (the OS upgrade's 3 s pause)
+|   TIMER_MODE, TIMER_EVENT, TIMER_REF  the DMA timer stock's timed wait
+|                uses (the OS upgrade's 3 s pause): mode, event flags and
+|                reference registers
 |
 | ---- core_restart: reboot, from a task ----------------------------------------
 | void core_restart(void). Waits for the +Drive to be idle: takes the store's
 | mutex, then ekFS's, then the eMMC's (stock takes each of the first two before
 | the third), and never gives them back, so
-| no save, load or transfer starts or is cut short. Then leaves the USB bus
-| and waits 100 ms (below, "USB at a restart"). Then lets the interrupts
+| no save, load or transfer starts or is cut short. Then lets the interrupts
 | send what the panel link and the UART still hold, and does what every stock
-| restart does: interrupts masked, the drain, the restart's last writes. The
+| restart does: interrupts masked, the drain, then leaves the USB bus for
+| 100 ms (below, "USB at a restart"), the restart's last writes. The
 | stock restart masks the interrupts first and then waits on counts only an
 | interrupt moves, which can hang (README, "The OS upgrade's restart"); this
 | does not.
@@ -54,12 +56,6 @@ core_restart:
         pea     CARD_MUTEX
         jsr     MUTEX_LOCK              | nor a raw transfer; never unlocked
         addq.l  #4, %sp
-        moveq   #-2, %d0
-        and.l   %d0, USB_CMD            | the run bit off: off the bus
-        clr.l   USB_INTR                | and no more of its interrupts
-        move.l  #100000, -(%sp)
-        jsr     DELAY_US                | 100 ms for the hub to see it go
-        addq.l  #4, %sp
 2:      tst.l   FINISH_PANEL            | interrupts on: let them send it
         bgt.s   2b
         tst.l   FINISH_UART
@@ -70,7 +66,24 @@ core_restart:
         tst.l   FINISH_UART
         bgt.s   3f
         jsr     FINISH_DRAIN            | nothing pending: waits for the link only
-        bra.w   core_restart_now
+        moveq   #-2, %d0
+        and.l   %d0, USB_CMD            | the run bit off: off the bus
+        clr.l   USB_INTR                | and no more of its interrupts
+        lea     TIMER_MODE, %a0
+        clr.w   (%a0)                   | the timer stopped and reset
+        move.l  #100000, %d0
+        move.l  %d0, TIMER_REF-TIMER_MODE(%a0) | 100 ms in 1 us ticks
+        moveq   #3, %d0
+        move.b  %d0, TIMER_EVENT-TIMER_MODE(%a0) | its flags cleared
+        move.w  #0x8419, %d0            | 1 MHz from the bus clock, no interrupt
+        move.w  %d0, (%a0)
+        move.l  #0x01000000, %d1        | a cap, should the timer never run
+5:      move.b  TIMER_EVENT-TIMER_MODE(%a0), %d0
+        btst    #1, %d0                 | reference reached
+        bne.s   6f
+        subq.l  #1, %d1
+        bne.s   5b
+6:      bra.w   core_restart_now
 3:      move.l  (%sp), %d1
         move.w  %d1, %sr                | interrupts back on: send it
         bra.s   2b
@@ -84,9 +97,13 @@ core_restart:
 | unit that answers nothing until the new OS's USB start, about 3 s later;
 | a Raspberry Pi 4's hub has wedged at that moment.
 | core_restart clears USB_CMD's run bit and USB_INTR as that stop does,
-| without its class callbacks, once it holds the +Drive and before the drain,
-| then waits 100 ms (DELAY_US blocks the task on a timer; interrupts stay on)
-| for the hub to see the unit go. core_restart_now and the OS upgrade's own
+| without its class callbacks, after its drain with interrupts masked, then
+| counts 100 ms on the DMA timer stock's timed wait uses (polled, no
+| interrupt; a loop cap ends the wait should the timer never run) for the
+| hub to see the unit go, and resets. Done earlier, with interrupts on, a
+| USB-MIDI sender could spin on a ring USB no longer drains (usbring.c) and
+| starve the restarting task. The audio stops for those 100 ms. Analog Four
+| MKII's core_restart does the same. core_restart_now and the OS upgrade's own
 | restart are unchanged.
 
 | ---- core_project_keep: the working project kept, from a task ------------------
