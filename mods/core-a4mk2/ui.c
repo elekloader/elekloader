@@ -473,14 +473,21 @@ int core_clip_project_pre(char *pm)
     return 0;
 }
 
+/* (0.12) ev_project_slot (moments.c): the copied slot, for the paste's event;
+ * -1 for none, the working project or a copy that failed */
+void core_project_slot_event(int slot, unsigned how);
+#define CORE_SLOT_CLEARED_EV 1                  /* moments.h CORE_SLOT_CLEARED */
+#define CORE_SLOT_PASTED_EV 3                   /* CORE_SLOT_PASTED */
+static volatile int copied_slot = -1;
+
 void core_clip_project_post(int32_t **closure, int32_t ok)
 {
     struct core_clip c = {CLIP_PROJECT, CLIP_COPY, CLIP_NONE, CLIP_NONE};
     const fn_clip *f;
-    (void)ok;
+    c.slot = project_slot(**closure);
+    copied_slot = (ok & 255) && c.slot < 128 ? c.slot : -1;
     if (!std_clip[0])
         return;
-    c.slot = project_slot(**closure);
     for (f = std_clip; *f; f++)
         (*f)(0, &c);
 }
@@ -521,9 +528,14 @@ void core_clip_project_paste_post(int32_t **closure, int32_t ok)
 {
     struct core_clip c = {CLIP_PROJECT, CLIP_PASTE, CLIP_NONE, CLIP_NONE};
     const fn_clip *f;
-    if (!std_clip[0] || !ok)
+    if (!ok)
         return;
     c.slot = project_slot(**closure);
+    if (c.slot < 128)                   /* (0.12) ev_project_slot, with the copied slot */
+        core_project_slot_event(c.slot, CORE_SLOT_PASTED_EV |
+                                (unsigned)(copied_slot >= 0 ? copied_slot : 255) << 8);
+    if (!std_clip[0])
+        return;
     for (f = std_clip; *f; f++)
         (*f)(0, &c);
 }
@@ -534,6 +546,8 @@ void core_clip_project_clear_post(void)
     const fn_clip *f;
     c.slot = project_clear_slot;
     project_clear_slot = CLIP_NONE;
+    if (c.slot < 128)                   /* (0.12) ev_project_slot */
+        core_project_slot_event(c.slot, CORE_SLOT_CLEARED_EV);
     if (!std_clip[0] || c.slot == CLIP_NONE || c.slot == CLIP_SLOT_WORKING)
         return;
     for (f = std_clip; *f; f++)
