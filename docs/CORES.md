@@ -34,7 +34,7 @@ older ones people still have:
 | Analog Rytm MKII | 1.74 | `core-ar2-0.24.elemod` | the [v0.12.0](https://github.com/elekloader/elekloader/releases/tag/v0.12.0) release, built into its apps, and the web page. Mods with pages built for 0.3 (rytm2_mods v1.2's lfo-rnd, voice-dac, euclid-accents, velocity-humanise, comp-preview) do not link with it: their sites overlap core's page sites |
 | Analog Rytm MKII | 1.74 | `core-ar2-0.3.elemod` | the [core-ar2-v0.3](https://github.com/elekloader/elekloader/releases/tag/core-ar2-v0.3) pre-release, and the shop |
 | Analog Rytm MKII | 1.73 | `core-ar2-0.2.elemod` | not released: the last core with 1.73; build it from commit 92a99c9 ([below](#building-a-core)) |
-| Analog Four MKII | 1.56 | `core-a4mk2-0.11.elemod` | the [v0.12.0](https://github.com/elekloader/elekloader/releases/tag/v0.12.0) release, built into its apps, and the web page |
+| Analog Four MKII | 1.56 | `core-a4mk2-0.12.elemod` | the [v0.12.0](https://github.com/elekloader/elekloader/releases/tag/v0.12.0) release, built into its apps, and the web page |
 | Analog Four MKII | 1.56 | `core-a4-0.5.elemod` | the [v0.10.0](https://github.com/elekloader/elekloader/releases/tag/v0.10.0) release, built into its apps (a proof of concept): [mods/core-a4mk2](../mods/core-a4mk2) 0.5 under its old name |
 | Octatrack MKI, MKII | 1.40C | `core-ot-0.42.elemod` | the [v0.12.0](https://github.com/elekloader/elekloader/releases/tag/v0.12.0) release, built into its apps, and the web page |
 | Octatrack MKI, MKII | 1.40C | `core-ot-0.1.elemod` | the v0.4.0 release: PURGE SAMPLES freezes the unit with it, so use 0.3.1 or newer |
