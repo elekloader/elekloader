@@ -89,8 +89,9 @@ function want(key) {
   try { localStorage.setItem(WANTED, key); } catch { /* storage off: this page only */ }
 }
 
-/** A unit's own USB port: its name starts "Elektron" (an emulator's or a virtual port's doesn't). */
-const unitPort = name => /^elektron\b/i.test(name.trim());
+/** A unit's own USB port: its name starts "Elektron", maybe after Windows's "2 - " (an emulator's or a
+ * virtual port's, loopMIDI's "rytm-emu in", doesn't). */
+const unitPort = name => /^(\d+\s*-\s*)?elektron\b/i.test(name.trim());
 
 /** The outputs a device matches (telos.deviceForPort), best first: the wanted device's, then a unit's own port. */
 function ranked(outs) {

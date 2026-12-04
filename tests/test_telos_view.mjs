@@ -134,14 +134,15 @@ try {
   const page = await browser.newPage();
   page.on('pageerror', e => check('no page error', false, e.message));
   page.on('dialog', d => d.accept());
-  await page.addInitScript(mock, { port: 'Elektron Analog Rytm MKII' });
+  await page.addInitScript(mock, { port: '2 - Elektron Analog Rytm MKII', others: ['rytm-emu in'] });
   await page.goto(base + '#drive');
   await page.waitForFunction(() => !document.getElementById('view-telos').hidden);
   check('#drive opens the TELOS view', await page.evaluate(() => location.hash) === '#telos');
   check('no +Drive mods tab', await page.evaluate(() => !document.getElementById('nav-drive') && !document.getElementById('tab-drive') && !document.getElementById('view-drive')));
 
-  await page.waitForFunction(() => document.getElementById('tm-port').options.length > 0);
-  check('the Rytm port picks the Rytm', await page.$eval('#tm-device', s => s.value) === 'analog-rytm-mk2');
+  await page.waitForFunction(() => document.getElementById('tm-port').options.length > 1);
+  check('the Rytm\'s own port ("2 - Elektron ...") over a loopMIDI one', await page.$eval('#tm-device', s => s.value) === 'analog-rytm-mk2' &&
+    await page.$eval('#tm-port', s => s.value) === 'out-1');
   await page.click('#tm-connect-btn');
   await page.waitForFunction(() => /Connected/.test(document.getElementById('tm-conn').textContent));
   const info = await page.$eval('#tm-info', e => e.textContent);
