@@ -8,8 +8,8 @@
 
 /* Reboot from a task, with interrupts on: waits until no +Drive write or
  * transfer runs and keeps any from starting, lets the panel link and the UART
- * send what they hold, leaves the USB bus for 100 ms (0.25), then resets as
- * stock's restart does. Never returns. A
+ * send what they hold, leaves the USB bus with its PHY parked for 100 ms
+ * (0.25), then resets as stock's restart does. Never returns. A
  * mod writing the +Drive under a lock of its own takes it first. */
 extern void core_restart(void);
 /* The same at once, without waiting: for an interrupt. Never returns. */

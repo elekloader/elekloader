@@ -28,8 +28,9 @@
 | the third), and never gives them back, so
 | no save, load or transfer starts or is cut short. Then lets the interrupts
 | send what the panel link and the UART still hold, and does what every stock
-| restart does: interrupts masked, the drain, then leaves the USB bus for
-| 100 ms (below, "USB at a restart"), the restart's last writes. The
+| restart does: interrupts masked, the drain, then leaves the USB bus, its
+| PHY parked, for 100 ms (below, "USB at a restart"), the restart's last
+| writes. The
 | stock restart masks the interrupts first and then waits on counts only an
 | interrupt moves, which can hang (README, "The OS upgrade's restart"); this
 | does not.
@@ -69,6 +70,7 @@ core_restart:
         moveq   #-2, %d0
         and.l   %d0, USB_CMD            | the run bit off: off the bus
         clr.l   USB_INTR                | and no more of its interrupts
+        jsr     core_usb_park           | halted, flushed, the PHY parked (usbphy.c)
         lea     TIMER_MODE, %a0
         clr.w   (%a0)                   | the timer stopped and reset
         move.l  #100000, %d0
@@ -98,7 +100,11 @@ core_restart:
 | a Raspberry Pi 4's hub has wedged at that moment.
 | core_restart clears USB_CMD's run bit and USB_INTR as that stop does,
 | without its class callbacks, after its drain with interrupts masked, then
-| counts 100 ms on the DMA timer stock's timed wait uses (polled, no
+| parks the PHY (usbphy.c's core_usb_park: the controller halted and its
+| endpoints flushed, the external ULPI PHY woken if it is out of sync, its
+| Function Control written 0x49, non-driving with the pull-up off, and its
+| Interface Control cleared, each read back; every wait capped, and a step
+| that runs out leaves the rest as before), then counts 100 ms on the DMA timer stock's timed wait uses (polled, no
 | interrupt; a loop cap ends the wait should the timer never run) for the
 | hub to see the unit go, and resets. Done earlier, with interrupts on, a
 | USB-MIDI sender could spin on a ring USB no longer drains (usbring.c) and
