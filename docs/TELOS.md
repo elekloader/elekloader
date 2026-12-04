@@ -1,7 +1,6 @@
 <!-- [OWNER] marks left (settle before publishing):
   - hardware status per device (the Devices table): which rows are "on hardware" after your runs;
   - the TELOS 0.4 release link (Install, and the file table);
-  - the Analog Four MKII's and Analog Rytm MKII's file names in the table;
   - the Discord thread link (Reporting a problem).
   What this page assumes is done first: elekloader v0.12.0 as Latest with every TELOS core, core-mc and
   core-ms 0.4 included (elekloader#442); telos#3 and telos#6 merged; every TELOS folder at 0.4; the web
@@ -54,8 +53,8 @@ uses elekloader's cores and its boot linker.
 | Model:Cycles | 1.13 | `telos-0.4-mc-1.13.elemod` | core-mc 0.4 | beta [OWNER: hardware] |
 | Model:Samples | 1.13 | `telos-0.4-ms-1.13.elemod` | core-ms 0.4 | beta [OWNER: hardware] |
 | Octatrack MKI, MKII | 1.40C | `telos-0.4-ot-1.40c.elemod` | core-ot 0.42, with settings-ot | beta [OWNER: hardware] |
-| Analog Four MKII | 1.56 | `telos-0.4-a4mk2-1.56.elemod` [OWNER: file name] | core-a4mk2 0.12 or newer | beta [OWNER: hardware] |
-| Analog Rytm MKII | 1.74 | `telos-0.4-ar2-1.74.elemod` [OWNER: file name] | core-ar2 0.24 or newer | beta [OWNER: hardware] |
+| Analog Four MKII | 1.56 | `telos-0.4-a4mk2-1.56.elemod` | core-a4mk2 0.12 or newer | beta [OWNER: hardware] |
+| Analog Rytm MKII | 1.74 | `telos-0.4-ar2-1.74.elemod` | core-ar2 0.24 or newer | beta [OWNER: hardware] |
 
 On the Analog Four MKII and Analog Rytm MKII, TELOS is elekloader's Drive
 Loader under its name, with the same SETTINGS row. It answers TELOS's SysEx
