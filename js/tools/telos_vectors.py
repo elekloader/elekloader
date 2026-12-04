@@ -30,6 +30,7 @@ import telos                                               # noqa: E402
 from test_telos import FakeUnit                            # noqa: E402
 
 telos.time.sleep = lambda s: None                          # BUSY's wait: the replay has no clock
+telos.prog = lambda: 'telos'                               # how a hint names the tool: as installed
 
 
 def lcg(seed, n):
@@ -137,9 +138,9 @@ for raw in (telos.HDR + bytes((0x41, 3)) + pack7(b'\x00' + lcg(7, 30)) + b'\xf7'
 
 
 # ---- sessions: the CLI's commands and Unit's calls, against the fake unit ----------------------------------------
-def session(name, unit, steps, noise=False):
+def session(name, unit, steps, noise=False, device='digitone-mk1'):
     rec = Recorder(unit, noise)
-    u = telos.Unit(rec)
+    u = telos.Unit(rec, device_key=device)
     res = []
     for step in steps:
         try:
@@ -148,7 +149,8 @@ def session(name, unit, steps, noise=False):
             res.append({'ok': v})
         except ModError as e:
             res.append({'error': str(e)})
-    out['sessions'].append({'name': name, 'steps': [s.args for s in steps], 'results': res, 'log': rec.log})
+    out['sessions'].append({'name': name, 'device': device, 'steps': [s.args for s in steps], 'results': res,
+                            'log': rec.log})
 
 
 def cli(cmd, **kw):
@@ -196,6 +198,73 @@ wf.store = True
 session('a write that fails: the upload is aborted', wf, [cli('add', mods=['hello.elemod']), call('read')])
 open('e.img', 'wb').close()
 session('no store yet', FakeUnit('e.img'), [call('read'), cli('on', name='hello.elemod')])
+
+# ---- the Analog Rytm MKII: its Drive Loader answers TELOS on /mods (tests/test_telos.py's FakeRytm) --------------
+RYTM = 'analog-rytm-mk2'
+files['rytm-hello.elemod'] = mod('rytm-hello.elemod', device=RYTM, pad=300)
+files['rytm-solo.elemod'] = mod('rytm-solo.elemod', device=RYTM, title='Solo', pad=1500)
+files['rytm-big.elemod'] = mod('rytm-big.elemod', device=RYTM, pad=3000)
+files['rytm-pfill.elemod'] = mod('rytm-pfill.elemod', device=RYTM, title='Payload fill')
+from test_telos import FakeRytm                            # noqa: E402
+r = FakeRytm()
+session('the Rytm: add with no format or removal, off, remove, restart, and the refusals', r, [
+    call('info'),
+    cli('add', mods=['rytm-hello.elemod', 'rytm-solo.elemod'], device=RYTM),
+    call('read'),
+    cli('add', mods=['rytm-solo.elemod'], device=RYTM),     # the same name again: over the file, no DELETE
+    cli('remove', name='rytm-solo.elemod', device=RYTM),    # refused S_IN_USE: in /mods/active
+    cli('off', name='rytm-hello.elemod', device=RYTM),
+    cli('remove', name='rytm-hello.elemod', device=RYTM),
+    cli('restart', device=RYTM),
+    cli('format', device=RYTM),                             # refused S_RUNNING
+    call('read'),
+], device=RYTM)
+r = FakeRytm()
+r.misfit['rytm-pfill.elemod'] = (33, 64, '')
+r.misfit['rytm-big.elemod'] = (17, 0, 'ram 12 KB')
+session('the Rytm: a file the build would not load with is saved and left off', r, [
+    cli('add', mods=['rytm-hello.elemod', 'rytm-pfill.elemod', 'rytm-big.elemod'], device=RYTM),
+    call('read'),
+    call('set', 'rytm-pfill.elemod', True),
+], device=RYTM)
+session('the Rytm: a file over the stage is refused before anything is sent', FakeRytm(largest=2), [
+    cli('add', mods=['rytm-hello.elemod', 'rytm-big.elemod'], device=RYTM),
+    call('read'),
+], device=RYTM)
+
+# ---- the Analog Four MKII: the same handler over its loader's own store (tests/test_telos.py's FakeA4) -----------
+A4 = 'analog-four-mk2'
+files['a4-hello.elemod'] = mod('a4-hello.elemod', device=A4, pad=300)
+files['a4-solo.elemod'] = mod('a4-solo.elemod', device=A4, title='Solo', pad=6000)
+files['a4-new.elemod'] = mod('a4-new.elemod', device=A4, title='New', pad=6000)
+from test_telos import FakeA4                              # noqa: E402
+r = FakeA4()
+session('the A4: add, the same name over its file, off, remove, restart and the refusals', r, [
+    call('info'),
+    cli('add', mods=['a4-hello.elemod', 'a4-solo.elemod'], device=A4),
+    call('read'),
+    cli('add', mods=['a4-solo.elemod'], device=A4),         # the same name again: over the file, no DELETE
+    cli('remove', name='a4-solo.elemod', device=A4),        # refused S_IN_USE: in /mods/active
+    cli('off', name='a4-hello.elemod', device=A4),
+    cli('remove', name='a4-hello.elemod', device=A4),
+    cli('restart', device=A4),
+    cli('format', device=A4),                               # refused S_RUNNING
+    call('info'),
+], device=A4)
+r = FakeA4(sectors=60)
+session('the A4: no free run for a replacement stops the send, nothing removed', r, [
+    cli('add', mods=['a4-solo.elemod'], device=A4),
+    cli('add', mods=['a4-new.elemod', 'a4-solo.elemod'], device=A4),
+    call('read'),
+], device=A4)
+session('the A4: a file over the largest free run is refused before anything is sent', FakeA4(sectors=8), [
+    cli('add', mods=['a4-hello.elemod', 'a4-solo.elemod'], device=A4),
+], device=A4)
+r = FakeA4(most=1)
+session('the A4: past the names it lists', r, [
+    cli('add', mods=['a4-hello.elemod', 'a4-new.elemod'], device=A4),
+], device=A4)
+
 sil = Silent()
 out['silent'] = err(lambda: telos.Unit(sil, timeout=0.01).info())
 

@@ -3,7 +3,10 @@
 // this module the first time the view opens, and calls open() each time it does. The engine is js/'s TypeScript as
 // the site serves it (engine/): telos.js, TELOS's tools/telos.py `unit` commands byte for byte, and drive.js, the
 // build-checker. TELOS's protocol carries no build descriptor, so a file is checked against a build only when the
-// user gives this view the build's .syx; the unit's boot checks every file again and shows its code (E<n>).
+// user gives this view the build's .syx; the unit's boot checks every file again and shows its code (E<n>). On the
+// Analog Rytm MKII and Analog Four MKII (telos.DEVICES' `drive`) TELOS is the Drive Loader, which answers the same
+// requests on the +Drive's /mods: no store to format first, a file replaced where it is, and an on its build would not
+// load with refused. The A4's (`driveStore`) is over the loader's own store: INFO gives its free room and largest run.
 
 const V = new URL(import.meta.url).search;
 const ENGINE = document.querySelector('meta[name="engine"]')?.content || 'engine';
@@ -25,7 +28,7 @@ function el(tag, attrs = {}, ...kids) {
 const kb = n => (n >= 10240 ? `${Math.round(n / 1024)} KB` : n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n} B`);
 const say = (id, text, cls = '') => { const e = $(id); e.textContent = text; e.className = `small ${cls}`; };
 
-// ---- the port: as drive.js's -----------------------------------------------------------------------------------
+// ---- the port ------------------------------------------------------------------------------------------------
 
 /** A Web MIDI input and output as telos.Unit's port: SysEx messages only, whole (F0 to F7). */
 class MidiPort {
@@ -50,11 +53,13 @@ class MidiPort {
 
 // ---- the state -------------------------------------------------------------------------------------------------
 
+const WANTED = 'elekloader.telos.device';             // the device last chosen or connected, in this browser
 const S = {
   access: null, port: null, unit: null, portName: '',
   info: null, entries: [],
   build: null,            // drive.Build from the user's .syx, for the check before a send
   busy: false,
+  wanted: (() => { try { return localStorage.getItem(WANTED) || ''; } catch { return ''; } })(),
 };
 
 async function busy(f) {
@@ -78,11 +83,27 @@ function listDevices() {
   $('tm-device').replaceChildren(...telos.DEVICES.map(d => el('option', { value: d.key }, d.name)));
 }
 
-/** The first output a device's port name matches (telos.deviceForPort), or the first one. */
+/** The device the user chose or last connected: it wins when several units' ports are there. */
+function want(key) {
+  S.wanted = key;
+  try { localStorage.setItem(WANTED, key); } catch { /* storage off: this page only */ }
+}
+
+/** A unit's own USB port: its name starts "Elektron", maybe after Windows's "2 - " (an emulator's or a
+ * virtual port's, loopMIDI's "rytm-emu in", doesn't). */
+const unitPort = name => /^(\d+\s*-\s*)?elektron\b/i.test(name.trim());
+
+/** The outputs a device matches (telos.deviceForPort), best first: the wanted device's, then a unit's own port. */
+function ranked(outs) {
+  const rank = ([o, d]) => (d.key === S.wanted ? 0 : 2) + (unitPort(o.name) ? 0 : 1);
+  return outs.map(o => [o, telos.deviceForPort(o.name)]).filter(([, d]) => d).sort((a, b) => rank(a) - rank(b));
+}
+
+/** The chosen device's best output (a unit's own port first), if it has one. */
 function pickPort() {
   const outs = S.access ? [...S.access.outputs.values()] : [];
-  const o = outs.find(x => telos.deviceForPort(x.name)?.key === deviceKey());
-  if (o) $('tm-port').value = o.id;
+  const hit = ranked(outs).find(([, d]) => d.key === deviceKey());
+  if (hit) $('tm-port').value = hit[0].id;
 }
 
 async function listPorts() {
@@ -100,8 +121,8 @@ async function listPorts() {
   }
   const outs = [...S.access.outputs.values()];
   sel.replaceChildren(...outs.map(o => el('option', { value: o.id }, o.name)));
-  const known = outs.map(o => telos.deviceForPort(o.name)).find(Boolean);
-  if (known) $('tm-device').value = known.key;
+  const best = ranked(outs)[0];
+  if (best) $('tm-device').value = best[1].key;
   pickPort();
   if (!outs.length) say('tm-conn', 'No MIDI ports. Connect the unit over USB, with USB CONFIG set to a mode with MIDI.', 'warn');
   S.access.onstatechange = () => { if (!S.port) listPorts(); };
@@ -130,6 +151,7 @@ async function connect() {
       say('tm-conn', `${out.name}: ${e.message}`, 'bad');
       return;
     }
+    want(S.unit.dev.key);
     say('tm-conn', `Connected: ${out.name}, TELOS ${S.info.version}`, 'ok');
   });
 }
@@ -151,12 +173,18 @@ function stateText(e) {
 }
 
 function render() {
-  const i = S.info;
+  const i = S.info, onDrive = S.unit.dev.drive;
   $('tm-store').hidden = false;
+  $('tm-store-title').textContent = onDrive ? 'The mods in /mods' : 'The store';
   $('tm-info').replaceChildren(
     el('dt', {}, 'TELOS'), el('dd', {}, i.version),
-    el('dt', {}, 'Store'), el('dd', {}, i.store ? `${i.entries} of ${i.most} mods` : 'none yet: the first send formats it'),
-    ...(i.store ? [el('dt', {}, 'Free'), el('dd', {}, `${kb(i.free * 512)} of ${kb((i.sectors - telos.DATA) * 512)} (largest run ${kb(i.largest * 512)})`)] : []));
+    ...(onDrive ? [
+      el('dt', {}, 'Mods'), el('dd', {}, `${i.entries} .elemod files below the +Drive's /mods`),
+      ...(S.unit.dev.driveStore
+        ? [el('dt', {}, 'Free'), el('dd', {}, `${kb(i.free * 512)} of ${kb(i.sectors * 512)} (largest run ${kb(i.largest * 512)}, the largest upload)`)]
+        : [el('dt', {}, 'Uploads'), el('dd', {}, `up to ${kb(i.largest * 512)} each`)])] : [
+      el('dt', {}, 'Store'), el('dd', {}, i.store ? `${i.entries} of ${i.most} mods` : 'none yet: the first send formats it'),
+      ...(i.store ? [el('dt', {}, 'Free'), el('dd', {}, `${kb(i.free * 512)} of ${kb((i.sectors - telos.DATA) * 512)} (largest run ${kb(i.largest * 512)})`)] : [])]));
   const rows = S.entries.map(e => el('tr', { 'data-name': e.name },
     el('td', { title: e.title }, el('code', {}, e.name)),
     el('td', {}, e.title),
@@ -165,7 +193,7 @@ function render() {
     el('td', {},
       el('button', { type: 'button', class: 'dm-mini', 'aria-label': `Switch ${e.name} ${e.on ? 'off' : 'on'}`, onclick: () => toggle(e) }, e.on ? 'ON' : 'off'), ' ',
       el('button', { type: 'button', class: 'dm-mini dm-danger', 'aria-label': `Remove ${e.name}`, onclick: () => remove(e) }, 'Remove'))));
-  if (!rows.length) rows.push(el('tr', {}, el('td', { colspan: 5, class: 'muted' }, 'No mods in the store yet.')));
+  if (!rows.length) rows.push(el('tr', {}, el('td', { colspan: 5, class: 'muted' }, onDrive ? 'No mods in /mods yet.' : 'No mods in the store yet.')));
   $('tm-list').replaceChildren(
     el('tr', {}, el('th', {}, 'File'), el('th', {}, 'Title'), el('th', { class: 'dm-num' }, 'Size'), el('th', {}, 'Last boot'), el('th', {}, 'Next boot')),
     ...rows);
@@ -179,7 +207,7 @@ async function toggle(e) {
   });
 }
 
-/** Remove a mod from the store at once, as the drive view's Delete (no second press). */
+/** Remove a mod from the store at once (no second press). */
 async function remove(e) {
   await busy(async () => {
     try { await S.unit.remove(e.name); } catch (x) { say('tm-msg', `${e.name}: ${x.message}`, 'bad'); return; }
@@ -189,21 +217,27 @@ async function remove(e) {
 }
 
 async function restart() {
+  const onDrive = S.unit?.dev.drive;
   await busy(async () => {
     try { await S.unit.restart(); } catch (x) { say('tm-msg', x.message, 'bad'); return; }
     $('tm-store').hidden = true;
     if (S.port) S.port.close();
     S.port = S.unit = null;
-    say('tm-conn', 'The unit restarts and links the store\'s mods that are on. Connect again once it is up to see what loaded.', 'ok');
+    say('tm-conn', onDrive
+      ? 'The unit restarts as the MODS page\'s APPLY & RESTART does, keeping the working project. Connect again once it is up to see what loaded.'
+      : 'The unit restarts and links the store\'s mods that are on. Connect again once it is up to see what loaded.', 'ok');
   });
 }
 
 async function format() {
-  if (!window.confirm(`Format TELOS's store on ${S.portName}? Every mod in it is gone (the unit keeps running the ones it loaded until it restarts).`)) return;
+  const onDrive = S.unit?.dev.drive;
+  if (!window.confirm(onDrive
+    ? `Remove everything under /mods on ${S.portName}? Every mod file and folder in it is gone, and /mods/active with them. The unit refuses while +Drive mods run: switch them off and restart first.`
+    : `Format TELOS's store on ${S.portName}? Every mod in it is gone (the unit keeps running the ones it loaded until it restarts).`)) return;
   await busy(async () => {
     try { await S.unit.format(); } catch (x) { say('tm-msg', x.message, 'bad'); return; }
     await refresh();
-    say('tm-msg', 'Formatted the store: it is empty.', 'ok');
+    say('tm-msg', onDrive ? 'Removed everything under /mods: it is empty.' : 'Formatted the store: it is empty.', 'ok');
   });
 }
 
@@ -243,26 +277,38 @@ async function send(list) {
         return;
       }
     }
+    const progress = (e, d, n) => say('tm-msg', `Sending ${e.name}: ${Math.round(100 * d / n)}%`);
+    let left = [];
     try {
-      await telos.send(S.unit, entries, (e, d, n) => say('tm-msg', `Sending ${e.name}: ${Math.round(100 * d / n)}%`));
+      if (S.unit.dev.drive) left = await telos.sendDrive(S.unit, entries, progress);
+      else await telos.send(S.unit, entries, progress);
     } catch (e) {
-      say('tm-msg', e.message, 'bad');
+      // no free run for it (the A4's store): the view's own words, not telos.py's command line
+      say('tm-msg', e instanceof telos.NoRoom
+        ? `${e.file} not sent: no free run on the unit holds its ${e.kb} KB. Nothing was removed: remove a mod you no longer need below, then send again.` +
+          (e.sent.length ? ` Sent before it: ${e.sent.join(', ')}.` : '')
+        : e.message, 'bad');
       try { await refresh(); } catch { /* the message above says enough */ }
       return;
     }
     await refresh();
-    say('tm-msg', `Sent ${entries.map(e => `${e.name} (${e.on ? 'on' : 'off'})`).join(', ')}${S.build ? ', each checked against the build' : ''}. ` +
-      `${entries.length === 1 ? 'It loads' : 'They load'} after a restart.`, 'ok');
+    const leftOff = new Set(left.map(l => l.name)), sent = entries.filter(e => !leftOff.has(e.name));
+    const sentOn = sent.filter(e => e.on), sentOff = sent.filter(e => !e.on);
+    const text = (sent.length ? `Sent ${sent.map(e => `${e.name} (${e.on ? 'on' : 'off'})`).join(', ')}${S.build ? ', each checked against the build' : ''}.` +
+      (sentOn.length ? ` ${sentOn.length === sent.length ? (sentOn.length === 1 ? 'It loads' : 'They load') : `${sentOn.map(e => e.name).join(', ')} ${sentOn.length === 1 ? 'loads' : 'load'}`} after a restart.` : '') +
+      (sentOff.length ? ` Switch ${sentOff.length === sent.length ? (sentOff.length === 1 ? 'it' : 'them') : sentOff.map(e => e.name).join(', ')} on to load ${sentOff.length === 1 ? 'it' : 'them'} at a restart.` : '') : '') +
+      (left.length ? `${sent.length ? ' ' : ''}Sent but left off, the build would not load with ${left.length === 1 ? 'it' : 'them'}: ${left.map(l => `${l.name} (${l.why})`).join('; ')}.` : '');
+    say('tm-msg', text, left.length ? 'bad' : 'ok');
   });
 }
 
 // ---- wiring ----------------------------------------------------------------------------------------------------
 
 listDevices();
-$('tm-device').addEventListener('change', () => { pickPort(); S.build = null; say('tm-build', ''); });
+$('tm-device').addEventListener('change', () => { want(deviceKey()); pickPort(); S.build = null; say('tm-build', ''); });
 $('tm-port').addEventListener('change', () => {
   const out = S.access && S.access.outputs.get($('tm-port').value), d = out && telos.deviceForPort(out.name);
-  if (d) $('tm-device').value = d.key;
+  if (d) { $('tm-device').value = d.key; want(d.key); }
 });
 $('tm-connect-btn').addEventListener('click', connect);
 $('tm-restart-btn').addEventListener('click', restart);

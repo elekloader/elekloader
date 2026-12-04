@@ -1330,7 +1330,7 @@ function toast(text) {
 
 const view = () => location.hash === '#build' ? 'build' : location.hash === '#submit' ? 'submit'
   : location.hash === '#make' ? 'make' : location.hash === '#splash' ? 'splash'
-  : location.hash === '#drive' ? 'drive' : location.hash === '#telos' ? 'telos'
+  : location.hash === '#telos' ? 'telos'
   : /^#s\//.test(location.hash) ? 'section'
   : /^#contribute(\/|$)/.test(location.hash) ? 'contribute' : 'library';
 // Contribute's pages: #contribute is the overview, #contribute/<page> the others (index.html, cp-<page>)
@@ -1341,6 +1341,8 @@ const cpage = () => {
 };
 
 function route() {
+  // the +Drive mods view's old address: the Rytm's and A4's mods are in the TELOS view now
+  if (location.hash === '#drive') history.replaceState(null, '', '#telos');
   if (BUILDER) {
     // the shop's pages are on its own site; anything else that isn't the builder's opens the build
     const h = location.hash;
@@ -1348,10 +1350,10 @@ function route() {
       location.replace(SHOP_URL + h);
       return;
     }
-    if (!['build', 'make', 'contribute', 'drive', 'telos'].includes(view())) history.replaceState(null, '', '#build');
+    if (!['build', 'make', 'contribute', 'telos'].includes(view())) history.replaceState(null, '', '#build');
   }
   const v = view(), cp = cpage();
-  for (const n of ['library', 'build', 'make', 'splash', 'section', 'submit', 'contribute', 'drive', 'telos']) $('view-' + n).hidden = v !== n;
+  for (const n of ['library', 'build', 'make', 'splash', 'section', 'submit', 'contribute', 'telos']) $('view-' + n).hidden = v !== n;
   for (const p of CPAGES) $('cp-' + p).hidden = p !== cp;
   for (const a of document.querySelectorAll('[data-cpage]')) {
     a.classList.toggle('on', v === 'contribute' && a.dataset.cpage === cp);
@@ -1360,7 +1362,7 @@ function route() {
   }
   $('nav-csub').hidden = v !== 'contribute';
   const page = v === 'contribute' && cp !== 'overview' ? $('cp-' + cp).querySelector('h1').textContent : null;
-  document.title = (page || { build: 'Build Firmware', make: 'Make your own mod!', splash: 'Splash screen maker', section: 'Mod Shop', submit: 'Submit your mod', contribute: 'Contribute', library: 'Mod Shop', drive: '+Drive mods', telos: 'TELOS mods' }[v]) + ' · elekloader';
+  document.title = (page || { build: 'Build Firmware', make: 'Make your own mod!', splash: 'Splash screen maker', section: 'Mod Shop', submit: 'Submit your mod', contribute: 'Contribute', library: 'Mod Shop', telos: 'TELOS mods' }[v]) + ' · elekloader';
   if (v === 'splash') openSplash();
   $('content').scrollTop = 0;
   $('topbar').classList.remove('solid');
@@ -1368,16 +1370,7 @@ function route() {
   renderLibrary();
   renderChrome();
   if (v === 'contribute' && cp === 'overview') renderTodo();
-  if (v === 'drive') openDrive();
   if (v === 'telos') openTelos();
-}
-
-// ---- +Drive mods: a unit's /mods over Web MIDI (drive.js, loaded the first time the view opens) ----
-
-let driveView = null;
-function openDrive() {
-  if (!driveView) driveView = import(site('./drive.js').href);
-  driveView.then(m => m.open(), e => { $('dm-conn').textContent = `The +Drive view did not load: ${e.message}`; });
 }
 
 // ---- TELOS mods: TELOS's store on a unit over Web MIDI (telos.js, loaded the first time the view opens) ----
@@ -1570,7 +1563,7 @@ function renderChrome() {
   for (const [id, on] of [['nav-library', v === 'library'], ['nav-build', build], ['nav-make', v === 'make'],
     ['nav-submit', v === 'submit'], ['nav-contribute', v === 'contribute'], ['tab-library', v === 'library'],
     ['tab-build', build], ['tab-make', v === 'make'], ['tab-submit', v === 'submit'],
-    ['tab-contribute', v === 'contribute'], ['nav-drive', v === 'drive'], ['tab-drive', v === 'drive'],
+    ['tab-contribute', v === 'contribute'], 
     ['nav-telos', v === 'telos'], ['tab-telos', v === 'telos']]) {
     $(id).classList.toggle('on', on);
     if (on) $(id).setAttribute('aria-current', 'page'); else $(id).removeAttribute('aria-current');
