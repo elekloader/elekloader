@@ -25,21 +25,21 @@ older ones people still have:
 
 | device | OS | core | where |
 |---|---|---|---|
-| Digitakt mk1 | 1.53, 1.54 | `core-4.5.elemod`, `core-4.5-os1.54.elemod` | the [v0.12.0](https://github.com/elekloader/elekloader/releases/tag/v0.12.0) release, built into its apps, and the web page |
+| Digitakt mk1 | 1.53, 1.54 | `core-4.5.elemod`, `core-4.5-os1.54.elemod` | the [v0.12.1](https://github.com/elekloader/elekloader/releases/tag/v0.12.1) release, built into its apps, and the web page |
 | Digitakt mk1 | 1.53, 1.54 | `core-2.1.elemod`, `core-2.1-os1.54.elemod` | the v0.4.0 release, built into its apps |
-| Digitone mk1, Digitone Keys | 1.43, 1.44 | `core-dn1-5.5.elemod`, `core-dn1-5.5-os1.44.elemod` | the [v0.12.0](https://github.com/elekloader/elekloader/releases/tag/v0.12.0) release, built into its apps, and the web page. Project data shared with mods that patch save and new project themselves (KitBank) |
+| Digitone mk1, Digitone Keys | 1.43, 1.44 | `core-dn1-5.5.elemod`, `core-dn1-5.5-os1.44.elemod` | the [v0.12.1](https://github.com/elekloader/elekloader/releases/tag/v0.12.1) release, built into its apps, and the web page. Project data shared with mods that patch save and new project themselves (KitBank) |
 | Digitone mk1, Digitone Keys | 1.43, 1.44 | `core-dn1-2.0a.elemod`, `core-dn1-2.0a-os1.44.elemod` | the v0.4.0 release, built into its apps |
-| Digitakt II | 1.17 | `core-dt2-1.2.elemod` | the [v0.12.0](https://github.com/elekloader/elekloader/releases/tag/v0.12.0) release, built into its apps, and the web page |
-| Digitone II | 1.12 | `core-dn2-0.5.elemod` | the [v0.12.0](https://github.com/elekloader/elekloader/releases/tag/v0.12.0) release, built into its apps, and the web page (experimental) |
-| Analog Rytm MKII | 1.74 | `core-ar2-0.24.elemod` | the [v0.12.0](https://github.com/elekloader/elekloader/releases/tag/v0.12.0) release, built into its apps, and the web page. Mods with pages built for 0.3 (rytm2_mods v1.2's lfo-rnd, voice-dac, euclid-accents, velocity-humanise, comp-preview) do not link with it: their sites overlap core's page sites |
+| Digitakt II | 1.17 | `core-dt2-1.2.elemod` | the [v0.12.1](https://github.com/elekloader/elekloader/releases/tag/v0.12.1) release, built into its apps, and the web page |
+| Digitone II | 1.12 | `core-dn2-0.5.elemod` | the [v0.12.1](https://github.com/elekloader/elekloader/releases/tag/v0.12.1) release, built into its apps, and the web page (experimental) |
+| Analog Rytm MKII | 1.74 | `core-ar2-0.24.elemod` | the [v0.12.1](https://github.com/elekloader/elekloader/releases/tag/v0.12.1) release, built into its apps, and the web page. Mods with pages built for 0.3 (rytm2_mods v1.2's lfo-rnd, voice-dac, euclid-accents, velocity-humanise, comp-preview) do not link with it: their sites overlap core's page sites |
 | Analog Rytm MKII | 1.74 | `core-ar2-0.3.elemod` | the [core-ar2-v0.3](https://github.com/elekloader/elekloader/releases/tag/core-ar2-v0.3) pre-release, and the shop |
 | Analog Rytm MKII | 1.73 | `core-ar2-0.2.elemod` | not released: the last core with 1.73; build it from commit 92a99c9 ([below](#building-a-core)) |
-| Analog Four MKII | 1.56 | `core-a4mk2-0.12.elemod` | the [v0.12.0](https://github.com/elekloader/elekloader/releases/tag/v0.12.0) release, built into its apps, and the web page |
+| Analog Four MKII | 1.56 | `core-a4mk2-0.12.elemod` | the [v0.12.1](https://github.com/elekloader/elekloader/releases/tag/v0.12.1) release, built into its apps, and the web page |
 | Analog Four MKII | 1.56 | `core-a4-0.5.elemod` | the [v0.10.0](https://github.com/elekloader/elekloader/releases/tag/v0.10.0) release, built into its apps (a proof of concept): [mods/core-a4mk2](../mods/core-a4mk2) 0.5 under its old name |
-| Octatrack MKI, MKII | 1.40C | `core-ot-0.42.elemod` | the [v0.12.0](https://github.com/elekloader/elekloader/releases/tag/v0.12.0) release, built into its apps, and the web page |
+| Octatrack MKI, MKII | 1.40C | `core-ot-0.42.elemod` | the [v0.12.1](https://github.com/elekloader/elekloader/releases/tag/v0.12.1) release, built into its apps, and the web page |
 | Octatrack MKI, MKII | 1.40C | `core-ot-0.1.elemod` | the v0.4.0 release: PURGE SAMPLES freezes the unit with it, so use 0.3.1 or newer |
-| Model:Cycles | 1.13 | `core-mc-0.4.elemod` | the [v0.12.0](https://github.com/elekloader/elekloader/releases/tag/v0.12.0) release, built into its apps, and the web page |
-| Model:Samples | 1.13 | `core-ms-0.4.elemod` | the [v0.12.0](https://github.com/elekloader/elekloader/releases/tag/v0.12.0) release, built into its apps, and the web page |
+| Model:Cycles | 1.13 | `core-mc-0.4.elemod` | the [v0.12.1](https://github.com/elekloader/elekloader/releases/tag/v0.12.1) release, built into its apps, and the web page |
+| Model:Samples | 1.13 | `core-ms-0.4.elemod` | the [v0.12.1](https://github.com/elekloader/elekloader/releases/tag/v0.12.1) release, built into its apps, and the web page |
 
 Each core keeps all of the one before it, on each OS both support: the same sites with the same
 bytes, the same events and tables, and every symbol where the older core
