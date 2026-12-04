@@ -102,7 +102,16 @@ struct usb_keep {
     uint32_t halt_us, flush_us, endptstat;
     uint32_t sum;
 };
-#define KEEP ((volatile struct usb_keep *)0x47B0F000u)
+/* the record as words, for the sum and the copies: GCC reads a union's other
+ * member as the bytes stored through the first (no type-punned pointers,
+ * whose byte stores -O2 may drop as dead) */
+union usb_keep_words {
+    struct usb_keep k;
+    uint32_t w[sizeof(struct usb_keep) / 4];
+};
+typedef char keep_words_fit[sizeof(struct usb_keep) % 4 == 0 ? 1 : -1];
+#define KEEP ((volatile union usb_keep_words *)0x47B0F000u)
+#define KEEP_WORDS (sizeof(struct usb_keep) / 4)
 #define KEEP_MAGIC 0x55534250u          /* "USBP" */
 
 static struct usb_keep last;            /* the kept record, as the boot found it */
@@ -111,13 +120,12 @@ static uint32_t restarts;
 static unsigned ticks;
 static volatile uint8_t shown;          /* 1 shown, 2 dismissed or not wanted */
 
-static uint32_t keep_sum(const volatile struct usb_keep *k)
+static uint32_t keep_sum(const union usb_keep_words *u)
 {
-    const volatile uint32_t *w = (const volatile uint32_t *)k;
     uint32_t s = 0x5a5a5a5au;
     unsigned i;
-    for (i = 0; i < (sizeof(struct usb_keep) - 4) / 4; i++)
-        s = (s << 5 | s >> 27) ^ w[i];
+    for (i = 0; i < KEEP_WORDS - 1; i++)      /* all but the sum, the last word */
+        s = (s << 5 | s >> 27) ^ u->w[i];
     return s;
 }
 
@@ -186,14 +194,14 @@ static int read_all(struct usb_read *r)
 /* From core_restart, interrupts masked, the run bit and USBINTR already 0. */
 void core_usb_park(void)
 {
-    volatile struct usb_keep *k = KEEP;
-    struct usb_keep n;
+    union usb_keep_words u;
+    struct usb_keep *const np = &u.k;
     int32_t t;
     int v;
-    uint8_t *d = (uint8_t *)&n;
     unsigned i;
-    for (i = 0; i < sizeof n; i++)
-        d[i] = 0;
+    for (i = 0; i < KEEP_WORDS; i++)
+        u.w[i] = 0;
+#define n (*np)
     n.magic = KEEP_MAGIC;
     n.restarts = restarts + 1;
     n.park = PK_RAN;
@@ -243,28 +251,24 @@ void core_usb_park(void)
     if (v == 0)
         n.park |= PK_IFC;
 keep:
-    n.sum = keep_sum((const volatile struct usb_keep *)&n);
-    {
-        const uint32_t *s = (const uint32_t *)&n;
-        volatile uint32_t *w = (volatile uint32_t *)k;
-        for (i = 0; i < sizeof n / 4; i++)
-            w[i] = s[i];
-    }
+#undef n
+    u.k.sum = keep_sum(&u);
+    for (i = 0; i < KEEP_WORDS; i++)
+        KEEP->w[i] = u.w[i];
 }
 
 /* ev_boot_done (ui.c), the init task: the kept record taken, the boot readout */
 void core_usb_boot(void)
 {
-    volatile struct usb_keep *k = KEEP;
-    if (k->magic == KEEP_MAGIC && k->sum == keep_sum(k)) {
-        const volatile uint32_t *s = (const volatile uint32_t *)k;
-        uint32_t *w = (uint32_t *)&last;
-        unsigned i;
-        for (i = 0; i < sizeof last / 4; i++)
-            w[i] = s[i];
+    union usb_keep_words u;
+    unsigned i;
+    for (i = 0; i < KEEP_WORDS; i++)
+        u.w[i] = KEEP->w[i];
+    if (u.k.magic == KEEP_MAGIC && u.k.sum == keep_sum(&u)) {
+        last = u.k;
         restarts = last.restarts;
     }
-    k->magic = 0;                       /* a power cycle or a stock restart shows nothing */
+    KEEP->w[0] = 0;                     /* a power cycle or a stock restart shows nothing */
     read_all(&boot);
 }
 
