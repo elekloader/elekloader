@@ -16,9 +16,11 @@
 | void core_restart(void). Waits for the +Drive to be idle: takes the store's
 | mutex, then the card's, in the order stock takes them, and never gives
 | them back, so no save, load or transfer starts or is cut short. Then lets
-| the interrupts send what the panel link and the UART still hold, and does
-| what every stock restart does: interrupts masked, the drain, DDR word 0
-| cleared, a short pause, the reset controller's software reset. The stock
+| the interrupts send what the panel link and the UART still hold. Then, with
+| interrupts masked, takes the USB device off the bus and waits 100 ms
+| (core_usb_detach, usbdetach.c), and does what every stock restart does:
+| the drain, DDR word 0 cleared, a short pause, the reset controller's
+| software reset. The stock
 | restart masks the interrupts first and then waits on counts only an
 | interrupt moves, which can hang; this does not.
 |
@@ -50,6 +52,7 @@ core_restart:
         bgt.s   3f
         tst.l   FINISH_UART
         bgt.s   3f
+        jsr     core_usb_detach         | USB off the bus first (usbdetach.c)
         jsr     FINISH_DRAIN            | nothing pending: waits for the link only
         bra.w   core_restart_now
 3:      move.l  (%sp), %d1
