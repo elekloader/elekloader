@@ -53,11 +53,13 @@ class MidiPort {
 
 // ---- the state -------------------------------------------------------------------------------------------------
 
+const WANTED = 'elekloader.telos.device';             // the device last chosen or connected, in this browser
 const S = {
   access: null, port: null, unit: null, portName: '',
   info: null, entries: [],
   build: null,            // drive.Build from the user's .syx, for the check before a send
   busy: false,
+  wanted: (() => { try { return localStorage.getItem(WANTED) || ''; } catch { return ''; } })(),
 };
 
 async function busy(f) {
@@ -81,11 +83,26 @@ function listDevices() {
   $('tm-device').replaceChildren(...telos.DEVICES.map(d => el('option', { value: d.key }, d.name)));
 }
 
-/** The first output a device's port name matches (telos.deviceForPort), or the first one. */
+/** The device the user chose or last connected: it wins when several units' ports are there. */
+function want(key) {
+  S.wanted = key;
+  try { localStorage.setItem(WANTED, key); } catch { /* storage off: this page only */ }
+}
+
+/** A unit's own USB port: its name starts "Elektron" (an emulator's or a virtual port's doesn't). */
+const unitPort = name => /^elektron\b/i.test(name.trim());
+
+/** The outputs a device matches (telos.deviceForPort), best first: the wanted device's, then a unit's own port. */
+function ranked(outs) {
+  const rank = ([o, d]) => (d.key === S.wanted ? 0 : 2) + (unitPort(o.name) ? 0 : 1);
+  return outs.map(o => [o, telos.deviceForPort(o.name)]).filter(([, d]) => d).sort((a, b) => rank(a) - rank(b));
+}
+
+/** The chosen device's best output (a unit's own port first), if it has one. */
 function pickPort() {
   const outs = S.access ? [...S.access.outputs.values()] : [];
-  const o = outs.find(x => telos.deviceForPort(x.name)?.key === deviceKey());
-  if (o) $('tm-port').value = o.id;
+  const hit = ranked(outs).find(([, d]) => d.key === deviceKey());
+  if (hit) $('tm-port').value = hit[0].id;
 }
 
 async function listPorts() {
@@ -103,8 +120,8 @@ async function listPorts() {
   }
   const outs = [...S.access.outputs.values()];
   sel.replaceChildren(...outs.map(o => el('option', { value: o.id }, o.name)));
-  const known = outs.map(o => telos.deviceForPort(o.name)).find(Boolean);
-  if (known) $('tm-device').value = known.key;
+  const best = ranked(outs)[0];
+  if (best) $('tm-device').value = best[1].key;
   pickPort();
   if (!outs.length) say('tm-conn', 'No MIDI ports. Connect the unit over USB, with USB CONFIG set to a mode with MIDI.', 'warn');
   S.access.onstatechange = () => { if (!S.port) listPorts(); };
@@ -133,6 +150,7 @@ async function connect() {
       say('tm-conn', `${out.name}: ${e.message}`, 'bad');
       return;
     }
+    want(S.unit.dev.key);
     say('tm-conn', `Connected: ${out.name}, TELOS ${S.info.version}`, 'ok');
   });
 }
@@ -274,8 +292,10 @@ async function send(list) {
     }
     await refresh();
     const leftOff = new Set(left.map(l => l.name)), sent = entries.filter(e => !leftOff.has(e.name));
-    const text = (sent.length ? `Sent ${sent.map(e => `${e.name} (${e.on ? 'on' : 'off'})`).join(', ')}${S.build ? ', each checked against the build' : ''}. ` +
-      `${sent.length === 1 ? 'It loads' : 'They load'} after a restart.` : '') +
+    const sentOn = sent.filter(e => e.on), sentOff = sent.filter(e => !e.on);
+    const text = (sent.length ? `Sent ${sent.map(e => `${e.name} (${e.on ? 'on' : 'off'})`).join(', ')}${S.build ? ', each checked against the build' : ''}.` +
+      (sentOn.length ? ` ${sentOn.length === sent.length ? (sentOn.length === 1 ? 'It loads' : 'They load') : `${sentOn.map(e => e.name).join(', ')} ${sentOn.length === 1 ? 'loads' : 'load'}`} after a restart.` : '') +
+      (sentOff.length ? ` Switch ${sentOff.length === sent.length ? (sentOff.length === 1 ? 'it' : 'them') : sentOff.map(e => e.name).join(', ')} on to load ${sentOff.length === 1 ? 'it' : 'them'} at a restart.` : '') : '') +
       (left.length ? `${sent.length ? ' ' : ''}Sent but left off, the build would not load with ${left.length === 1 ? 'it' : 'them'}: ${left.map(l => `${l.name} (${l.why})`).join('; ')}.` : '');
     say('tm-msg', text, left.length ? 'bad' : 'ok');
   });
@@ -284,10 +304,10 @@ async function send(list) {
 // ---- wiring ----------------------------------------------------------------------------------------------------
 
 listDevices();
-$('tm-device').addEventListener('change', () => { pickPort(); S.build = null; say('tm-build', ''); });
+$('tm-device').addEventListener('change', () => { want(deviceKey()); pickPort(); S.build = null; say('tm-build', ''); });
 $('tm-port').addEventListener('change', () => {
   const out = S.access && S.access.outputs.get($('tm-port').value), d = out && telos.deviceForPort(out.name);
-  if (d) $('tm-device').value = d.key;
+  if (d) { $('tm-device').value = d.key; want(d.key); }
 });
 $('tm-connect-btn').addEventListener('click', connect);
 $('tm-restart-btn').addEventListener('click', restart);

@@ -422,7 +422,10 @@ opens this view. The view writes nothing but the store, through
 TELOS's own requests (`js/src/telos.ts`, a port of `tools/telos.py`'s
 `Unit`), and `app.js` loads it only when the view first opens:
 - **Connect** takes the device and a MIDI port; a port named like a device
-  (the longest match: "Digitone II" before "Digitone") picks both. It asks
+  (the longest match: "Digitone II" before "Digitone") picks both. With
+  several, the device last chosen or connected in this browser comes first,
+  then a unit's own port (its name starts "Elektron") before an emulator's
+  or a virtual one. It asks
   for INFO, and lists the store's mods.
 - **The list** gives each mod's file, title and size, what the last boot
   did with it (loaded, refused with the boot linker's code `E<n>` and its

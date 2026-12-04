@@ -117,7 +117,11 @@ function mock(cfg) {
       setTimeout(() => input.onmidimessage && input.onmidimessage({ data: reply }), 1);
     },
   };
-  const access = { inputs: new Map([[input.id, input]]), outputs: new Map([[output.id, output]]), onstatechange: null };
+  // ports of other units or emulators listed before the unit's own (cfg.others): they never answer
+  const others = (cfg.others || []).map((name, k) => [{ id: `in-x${k}`, name, manufacturer: '', onmidimessage: null },
+    { id: `out-x${k}`, name, manufacturer: '', send() {} }]);
+  const access = { inputs: new Map([...others.map(([i]) => [i.id, i]), [input.id, input]]),
+    outputs: new Map([...others.map(([, o]) => [o.id, o]), [output.id, output]]), onstatechange: null };
   navigator.requestMIDIAccess = async () => access;
 }
 
@@ -205,10 +209,11 @@ try {
   const a4 = await browser.newPage();
   a4.on('pageerror', e => check('no page error (A4)', false, e.message));
   a4.on('dialog', d => d.accept());
-  await a4.addInitScript(mock, { port: 'Elektron Analog Four MKII', sectors: 48 });
+  await a4.addInitScript(mock, { port: 'Elektron Analog Four MKII', sectors: 48, others: ['rytm-emu', 'Analog Rytm MKII (virtual)'] });
   await a4.goto(base + '#telos');
-  await a4.waitForFunction(() => document.getElementById('tm-port').options.length > 0);
-  check('the A4 port picks the A4', await a4.$eval('#tm-device', s => s.value) === 'analog-four-mk2');
+  await a4.waitForFunction(() => document.getElementById('tm-port').options.length > 2);
+  check('with Rytm-named ports listed first, the unit\'s own port picks the A4', await a4.$eval('#tm-device', s => s.value) === 'analog-four-mk2' &&
+    await a4.$eval('#tm-port', s => s.value) === 'out-1');
   await a4.click('#tm-connect-btn');
   await a4.waitForFunction(() => /Connected/.test(document.getElementById('tm-conn').textContent));
   let i4 = await a4.$eval('#tm-info', e => e.textContent);
@@ -217,6 +222,7 @@ try {
   const idle4 = () => a4.waitForFunction(() => !document.getElementById('view-telos').dataset.busy);
   const msg4 = () => a4.$eval('#tm-msg', e => e.textContent);
   const pad = n => ({ pad: 'x'.repeat(n) });
+  let m4;
 
   await a4.setInputFiles('#tm-pick', [elemod('big.elemod', pad(12000), 'analog-four-mk2')]);
   await idle4();
@@ -225,9 +231,18 @@ try {
   i4 = await a4.$eval('#tm-info', e => e.textContent);
   check('the free room follows the store', /12 KB of 24 KB/.test(i4), i4);
 
+  await a4.check('#tm-off');
+  await a4.setInputFiles('#tm-pick', [elemod('quiet.elemod', {}, 'analog-four-mk2')]);
+  await idle4();
+  m4 = await msg4();
+  check('a file sent off is not said to load after a restart', /Sent quiet\.elemod \(off\)\. Switch it on to load it at a restart\./.test(m4) && !/loads after/.test(m4), m4);
+  await a4.uncheck('#tm-off');
+  await a4.click('#tm-list tr[data-name="quiet.elemod"] button[aria-label^="Remove"]');
+  await idle4();
+
   await a4.setInputFiles('#tm-pick', [elemod('huge.elemod', pad(14000), 'analog-four-mk2')]);
   await idle4();
-  let m4 = await msg4();
+  m4 = await msg4();
   check('a file over the largest free run is refused before anything is sent', /takes uploads up to .* \(its store's largest free run\); nothing was sent/.test(m4) && await a4.evaluate(() => !('huge.elemod' in window.__unit.files)), m4);
 
   await a4.evaluate(() => { window.__unit.log = []; });
