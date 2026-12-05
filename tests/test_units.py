@@ -1527,6 +1527,53 @@ def test_shop_updates_take_only_newer_files_of_the_repositorys_own_mods():
     assert submit_mod.release_text('') == {}
 
 
+def test_shop_updates_take_one_file_a_card():
+    """packaging/submit_mod.py's update check: two files of one release for the same card (two builds of one mod for
+    one OS) don't stop the update; the one without a suffix takes the card and the other is left out."""
+    submit_mod = submit_mod_module()
+    if submit_mod is None:
+        return
+    def mod(id_, version):
+        return {'id': id_, 'version': version, 'device': 'digitakt-mk1', 'os': '1.53', 'license': 'MIT',
+                'named_license': True, 'title': id_.upper(), 'core': id_ == 'core',
+                'requires': [] if id_ == 'core' else ['core'], 'needs_core': None, 'description': ''}
+    cases = [  # the release's files, in GitHub's order; the file that should take the card
+        (['x-1.1-nodep.elemod', 'x-1.1.elemod'], {'x-1.1-nodep.elemod': '1.1', 'x-1.1.elemod': '1.1'}, 'x-1.1.elemod'),
+        (['x-1.1-nd.elemod', 'x-1.1.elemod'], {'x-1.1-nd.elemod': '1.1-nd', 'x-1.1.elemod': '1.1'}, 'x-1.1.elemod'),
+        (['x-1.1a.elemod', 'x-1.1b.elemod'], {'x-1.1a.elemod': '1.1a', 'x-1.1b.elemod': '1.1b'}, 'x-1.1a.elemod')]
+    real = submit_mod.get, submit_mod.facts
+    try:
+        for files, versions, winner in cases:
+            def get(url, accept='', limit=0):
+                if '/releases/tags/' in url:
+                    return json.dumps({'tag_name': 'v1.1', 'published_at': '2026-10-03T00:00:00Z', 'prerelease': False,
+                                       'draft': False, 'body': '', 'assets': [{'name': n} for n in files],
+                                       'html_url': 'https://github.com/owner/x/releases/tag/v1.1'}).encode()
+                return ('file ' + url.rsplit('/', 1)[1]).encode()
+            facts = {n: mod('x', v) for n, v in versions.items()}
+            facts['x-1.0.elemod'] = mod('x', '1.0')
+            submit_mod.get, submit_mod.facts = get, lambda path, license='': dict(facts[os.path.basename(path)])
+            with tempfile.TemporaryDirectory() as tmp:
+                shop = os.path.join(tmp, 'shop')
+                os.mkdir(shop)
+                open(os.path.join(shop, 'x-1.0.elemod'), 'wb').close()
+                catalog = os.path.join(tmp, 'catalog.json')
+                items = [{'repo': 'owner/x', 'tag': 'v1.0', 'file': 'x-1.0.elemod', 'device': 'digitakt-mk1',
+                          'sha256': '0' * 64, 'summary': 'X.'}]
+                with open(catalog, 'w', encoding='utf-8') as fh:
+                    fh.write(submit_mod.render({'about': '', 'items': items}))
+                status, r = submit_mod.submit({'repo': 'owner/x', 'tag': 'v1.1'}, catalog, shop, None, update=True)
+                assert r['changed'] and not r['errors'], r['errors']
+                with open(catalog, encoding='utf-8') as fh:
+                    assert [i['file'] for i in json.load(fh)['items']] == [winner]
+                said = {row['file']: row['result'] for row in r['rows']}
+                for n in files:
+                    assert said[n] == ('replaces x-1.0.elemod' if n == winner
+                                       else 'left out: another file of this release takes the card'), (n, said[n])
+    finally:
+        submit_mod.get, submit_mod.facts = real
+
+
 def thumbs_module():
     """packaging/thumbs.py, or None where the repository isn't (under Pyodide)."""
     folder = os.path.join(os.path.dirname(HERE), 'packaging')

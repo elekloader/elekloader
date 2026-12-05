@@ -564,6 +564,27 @@ def submit(fields, catalog=CATALOG, files_dir=None, cores_dir=None, update=False
                 taken.remove(f)
                 f['result'] = 'refused: a mod it needs from this release can\'t go in'
 
+        # one file a card: when several files of the release replace the same entries (two builds of one mod for
+        # one OS), the one with no suffix takes the card: a version without one ("1.7" before "1.7-nodep"), then a
+        # file name without one (voice-dac-1.7-os1.74 before voice-dac-1.7-nodep-os1.74), else the first
+        def plain(f):
+            v = str(f['version'])
+            plain_v = bool(re.fullmatch(r'[0-9]+(\.[0-9]+)*', v))
+            plain_n = bool(re.fullmatch(r'%s-%s(-os[0-9.]+)?\.elemod' % (re.escape(f['id']), re.escape(v)),
+                                        f['file'], re.I))
+            return (plain_v, plain_v and plain_n)
+        claims = {}
+        for f in taken:
+            if f['older']:
+                claims.setdefault(tuple(sorted(id(it) for it in f['older'])), []).append(f)
+        for group in claims.values():
+            if len(group) > 1:
+                keep = max(group, key=plain)               # max keeps the first of equals
+                for f in group:
+                    if f is not keep:
+                        taken.remove(f)
+                        f['result'] = 'left out: another file of this release takes the card'
+
         new, needed, taken_at = [], set(), {}
         for f in taken:
             entry = dict(repo=repo, commit=commit, path=f['path']) if commit else dict(repo=repo, tag=tag, file=f['file'])
