@@ -381,7 +381,10 @@ elekloader/shop's `.github/workflows/shop-updates.yml` runs elekloader's `packag
 - **It checks them, oldest first,** with the submission's check in its update mode: only newer
   files of mods the repository already has in the shop go in, for any OS of the same mod (a new OS
   version's file joins its card). It leaves out new mods (they come through the form), clashes,
-  cores, older files, held entries, and a pre-release over a file that came from a release.
+  cores, older files, held entries, and a pre-release over a file that came from a release. Where
+  several files of one release replace the same entry (two builds of one mod for one OS), one takes
+  the card: the one whose version, then file name, has no suffix (`1.7` before `1.7-nodep`), else
+  the first; the others are left out.
 - **It opens a pull request** from branch `shop-update/<owner>-<name>`, or refreshes the one open,
   and closes one that main has caught up with. When every change is such an update, the unit tests
   run and it merges, and pages redeploys; otherwise it waits for a maintainer, with the check
