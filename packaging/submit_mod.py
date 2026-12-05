@@ -92,7 +92,8 @@ LINES = (('repo', 'tag', 'file', 'kind', 'commit'), ('path',), ('device', 'needs
 
 
 def render(doc):
-    """catalog.json as it is laid out by hand: an item's short keys on shared lines."""
+    """catalog.json as it is laid out by hand: an item's short keys on shared lines. The list's own keys besides
+    "about" and "items" (such as "platform", the OSMOS feed it is: build_web.PLATFORM) keep their place between them."""
     def item(it):
         lines, used = [], set()
         for group in LINES:
@@ -102,7 +103,9 @@ def render(doc):
                 used.update(keys)
         lines += ['%s: %s' % (json.dumps(k), json.dumps(v, ensure_ascii=False)) for k, v in it.items() if k not in used]
         return '    {\n' + ',\n'.join('      ' + line for line in lines) + '\n    }'
-    return ('{\n  "about": %s,\n  "items": [\n' % json.dumps(doc['about'], ensure_ascii=False)
+    own = ''.join('  %s: %s,\n' % (json.dumps(k), json.dumps(v, ensure_ascii=False))
+                  for k, v in doc.items() if k not in ('about', 'items'))
+    return ('{\n  "about": %s,\n%s  "items": [\n' % (json.dumps(doc['about'], ensure_ascii=False), own)
             + ',\n'.join(item(i) for i in doc['items']) + '\n  ]\n}\n')
 
 
