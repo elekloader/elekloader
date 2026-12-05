@@ -117,39 +117,29 @@ core_restart:
 | (1.74's CACR 0xA50CE100, set at 0x400008e4, with its ACR0) and the software
 | reset invalidates the cache without pushing it, so a dirty line of what
 | core_restart's last steps write for the next boot never reaches DDR. This
-| pushes the data cache's lines over p..p+len to DDR: each line's set, all 4
-| ways (CPUSHL takes a set and way, not an address; 512 sets as
-| drive-loader-ar2's flush.s counts them, the MCF5441x's 8 KB aliasing the
-| extra ones). The lines are
-| invalidated too (CACR DPI 0), so a read after it comes from DDR. Any context.
+| pushes the data cache's line holding each 16 bytes of p..p+len to DDR by the
+| line's own address, as stock 1.74's own CPUSHLs do (0x400924ec): on the
+| Rytm's core a set/way operand pushes nothing (tried on a unit). The
+| lines are invalidated too (CACR DPI 0), so a read after it comes from DDR.
+| Any context.
         .globl  core_keep_push
 core_keep_push:
-        lea     -8(%sp), %sp
-        movem.l %d2-%d3, (%sp)
+        move.l  %d2, -(%sp)
         move.w  %sr, %d2
-        move.w  #0x2700, %sr            | no line refilled between the ways
-        move.l  12(%sp), %d1
+        move.w  #0x2700, %sr            | no line refilled while pushing
+        move.l  8(%sp), %d1
         move.l  %d1, %d0
-        add.l   16(%sp), %d0            | the end
+        add.l   12(%sp), %d0            | the end
         and.l   #-16, %d1               | the first line
 1:      cmp.l   %d0, %d1
         bcc.s   2f
-        move.l  %d1, %d3
-        and.l   #0x1FF0, %d3            | its set, way 0
-        move.l  %d3, %a0
-        cpushl  %dc, (%a0)
-        addq.l  #1, %a0
-        cpushl  %dc, (%a0)
-        addq.l  #1, %a0
-        cpushl  %dc, (%a0)
-        addq.l  #1, %a0
-        cpushl  %dc, (%a0)
+        move.l  %d1, %a0
+        cpushl  %dc, (%a0)              | the line at that address
         add.l   #16, %d1
         bra.s   1b
 2:      nop                             | the pushes done before what follows
         move.w  %d2, %sr
-        movem.l (%sp), %d2-%d3
-        lea     8(%sp), %sp
+        move.l  (%sp)+, %d2
         rts
 
 | ---- core_project_keep: the working project kept, from a task ------------------
