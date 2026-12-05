@@ -79,8 +79,9 @@ core_fx_send_site:
 4:      move.l  (16,%a0),%d6
         move.l  (0,%a2,%d6.l),%d6       | the voice's sample
         movem.l (%a0),%d0/%d1
-        mac.l   %d0,%d6,%acc1
-        mac.l   %d1,%d6,%acc0
+        | gain L into ACC0, which is stored first (the bus's L word), gain R into ACC1
+        mac.l   %d0,%d6,%acc0
+        mac.l   %d1,%d6,%acc1
         add.l   (8,%a0),%d0
         add.l   (12,%a0),%d1
         movem.l %d0/%d1,(%a0)
