@@ -89,7 +89,7 @@
     <button type="button" class="tb-close" id="telos-banner-close" aria-label="Hide the TELOS banner" title="Hide">&times;</button>
   </div>
   <section class="view" id="view-library" aria-label="Mods">
-    <!-- the first visit: what this is, and the three steps (until a stock file is in) -->
+    <!-- the first visit: what this is (until a stock file is in); the device picker is the shelves' own -->
     <section class="welcome" id="welcome" aria-labelledby="welcome-title">
       <p class="eyebrow">Get started</p>
       <h1 id="welcome-title">Custom firmware for your Elektron box</h1>
@@ -100,28 +100,6 @@
         <li>Only the main OS changes, so the stock OS always takes it back</li>
         <li>Free and open source</li>
       </ul>
-      <ol class="guide">
-        <li class="gstep" id="g-device">
-          <h2><span class="gnum">1</span>Pick your device</h2>
-          <select class="dev-select" id="dev-select" aria-label="Your device"></select>
-          <p class="gtext" id="dev-os" hidden></p>
-        </li>
-        <li class="gstep" id="g-stock">
-          <h2><span class="gnum">2</span>Add its stock OS file</h2>
-          <p class="gtext" id="g-stock-text"></p>
-          <div class="drop mini" id="start-drop" tabindex="0" role="button">
-            <svg class="drop-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M5 15v3.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V15"/></svg>
-            <span id="start-drop-text"></span>
-          </div>
-          <p class="bad small" id="start-error" hidden></p>
-        </li>
-        <li class="gstep" id="g-mods">
-          <h2><span class="gnum">3</span>Add mods, then build</h2>
-          <p class="gtext">Press <strong>+ Add</strong> on the mods you want, below. Then <strong>Build</strong>
-            makes your custom OS: a <code>.syx</code> you send with Elektron Transfer, like any update.
-            <a href="https://github.com/irpina/elekloader#flash-it" rel="noreferrer" target="_blank">How to flash, and how to go back</a></p>
-        </li>
-      </ol>
     </section>
     <!-- with a stock file in: where you are, and what's next -->
     <header class="page-head" id="lib-head" hidden>
@@ -130,22 +108,34 @@
       <div class="next" id="next"></div>
     </header>
     <h2 class="list-h" id="list-title">Browse the mods</h2>
-    <div class="filters">
-      <span class="chips" id="device-buttons" role="group" aria-label="Device"></span>
+    <div class="filters lib-device">
+      <span id="device-buttons"></span>
+      <p class="device-note" id="device-note"></p>
+    </div>
+    <div class="filters lib-sources">
+      <span class="src-label">Sources</span>
+      <span class="chips" role="group" aria-label="Sources">
+        <span class="chip on" title="The mods elekloader's shop lists">Elekloader Shop</span>
+        <span class="chips" id="opt-groups"></span>
+      </span>
       <span class="grow"></span>
-      <a class="btn outline submit-mod" href="https://github.com/elekloader/shop/issues/new?template=submit-mod.yml" data-shop-form="submit-mod.yml" target="_blank" rel="noopener"
-         title="Made a mod? Submit its GitHub release: a check runs on it, and a maintainer adds it to the shop.">Submit a mod</a>
       <label class="inline" for="f-sort">Sort</label>
       <select id="f-sort">
         <option value="collection">As listed</option>
         <option value="name">Name</option>
         <option value="device">Device</option>
       </select>
-      <a class="btn outline small" href="#splash" title="Your own picture or animation on the boot screen, made into a mod here">Make a splash screen</a>
-      <button type="button" class="btn outline small" id="add-mods">+ Add your own .elemod</button>
+      <button type="button" class="btn ghost small" id="add-mods" title="Add .elemod files from your computer">+ Add .elemod</button>
       <input type="file" id="mod-files" accept=".elemod,.modwerk,.dtmod" multiple hidden>
+      <details class="more-menu">
+        <summary class="btn ghost small" aria-label="More">&middot;&middot;&middot;</summary>
+        <div class="more-pop">
+          <a class="submit-mod" href="https://github.com/elekloader/shop/issues/new?template=submit-mod.yml" data-shop-form="submit-mod.yml" target="_blank" rel="noopener"
+             title="Made a mod? Submit its GitHub release: a check runs on it, and a maintainer adds it to the shop.">Submit a mod</a>
+          <a href="#splash" title="Your own picture or animation on the boot screen, made into a mod here">Make a splash screen</a>
+        </div>
+      </details>
     </div>
-    <p class="device-note" id="device-note"></p>
     <div class="section-promos" id="lib-sections"></div>
     <div class="shelves" id="lib-cards"></div>
     <p class="muted small lib-foot">Every mod here comes from its author's release, checked by its sha256
@@ -699,6 +689,7 @@ python -m elekloader.patch --stock Digitakt_OS1.53.syx --mod mods/core/out/core-
           <button type="button" class="btn primary" id="tm-connect-btn">Connect</button>
           <span id="tm-conn" class="muted small" role="status"></span>
         </div>
+        <p class="small note" id="tm-pending" role="status" hidden></p>
         <p class="muted small">Close Elektron Transfer and Overbridge first: they hold the port.</p>
       </section>
 

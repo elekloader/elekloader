@@ -206,6 +206,34 @@ try {
   const c = await page.$eval('#tm-conn', e => e.textContent);
   check('restart is APPLY & RESTART', /APPLY & RESTART/.test(c), c);
 
+  // ---- a shop card's Send to TELOS (app.js sendToTelos -> telos.js sendShop): held until Connect, then sent ---------
+  const shopPage = await browser.newPage();
+  shopPage.on('pageerror', e => check('no page error (shop send)', false, e.message));
+  await shopPage.addInitScript(mock, { port: 'Elektron Analog Rytm MKII' });
+  await shopPage.goto(base + '#telos');
+  await shopPage.waitForFunction(() => document.getElementById('tm-port').options.length > 0);
+  const long = 'a-long-modwerk-mod-0.1.0-experimental-os1.74.modwerk';
+  await shopPage.evaluate(async ([n, body]) => {
+    const m = await import('./telos.js');
+    m.sendShop([new File([body], n)], 'analog-rytm-mk2', 'A Long Mod 0.1.0');
+  }, [long, elemod('a-long-modwerk-mod.elemod').buffer.toString()]);
+  const held = await shopPage.$eval('#tm-pending', e => (e.hidden ? '' : e.textContent));
+  check('a shop file waits for Connect, named in the view', /Ready to send A Long Mod 0\.1\.0/.test(held) &&
+    await shopPage.evaluate(() => !Object.keys(window.__unit.files).length), held);
+  await shopPage.click('#tm-connect-btn');
+  await shopPage.waitForFunction(() => Object.keys(window.__unit.files).length > 0 && !document.getElementById('view-telos').dataset.busy);
+  const sent = await shopPage.evaluate(() => ({ files: Object.keys(window.__unit.files), pending: document.getElementById('tm-pending').hidden }));
+  check('then goes once connected, under its store name', sent.pending && sent.files.length === 1 &&
+    sent.files[0].endsWith('.elemod') && new TextEncoder().encode(sent.files[0]).length <= 31, JSON.stringify(sent));
+  await shopPage.evaluate(async () => {
+    const m = await import('./telos.js');
+    m.sendShop([new File(['{}'], 'other.elemod')], 'analog-four-mk2', 'An A4 Mod');
+  });
+  const wrong = await shopPage.$eval('#tm-pending', e => (e.hidden ? '' : e.textContent));
+  check('a file for another device is held, not sent to this unit', /connected unit is an Analog Rytm MKII/.test(wrong) &&
+    await shopPage.evaluate(() => Object.keys(window.__unit.files).length === 1), wrong);
+  await shopPage.close();
+
   // ---- the Analog Four MKII: the same view over its loader's own store (48 sectors: 24 KB) ---------------------
   const a4 = await browser.newPage();
   a4.on('pageerror', e => check('no page error (A4)', false, e.message));

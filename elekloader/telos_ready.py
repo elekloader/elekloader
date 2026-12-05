@@ -274,6 +274,8 @@ def items_from(catalog, folder):
     `catalog`: shop/index.json (a list) or catalog.json ({'items': [...]}, cores left out)."""
     entries = catalog['items'] if isinstance(catalog, dict) else catalog
     entries = [e for e in entries if e.get('kind', 'mod') != 'core' and e.get('available', True)]
+    # a catalog.json item pinned at a commit names its file by its path alone
+    entries = [e if 'file' in e else dict(e, file=e['path'].rsplit('/', 1)[-1]) for e in entries]
     have = {}
     for root, _dirs, files in os.walk(folder):
         for f in sorted(files):

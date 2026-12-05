@@ -186,6 +186,35 @@ def sections(items, path=None):
     return out
 
 
+def optional(items, path):
+    """optional.json, checked: mods the shop carries but shows only to someone who ticks their group (app.js).
+    -> [{id, label, blurb, repos, files}]: a group's mods are its repositories' (owner/name) and its other files
+    (file names in the list). A name the shop does not carry (yet) is kept, and named."""
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding='utf-8') as fh:
+        doc = json.load(fh)
+    out, ids = [], set()
+    repos_have, files_have = {e['repo'] for e in items}, {e['file'] for e in items}
+    for g in doc.get('groups', []):
+        if not re.match(r'^[a-z][a-z0-9-]*$', g.get('id', '')) or g['id'] in ids:
+            sys.exit('optional.json: a group id is lowercase letters, digits and -, each once: %r' % g.get('id'))
+        ids.add(g['id'])
+        if not g.get('label') or not (g.get('repos') or g.get('files')):
+            sys.exit('optional.json: group %s needs a label, and repos or files' % g['id'])
+        for r in g.get('repos', []):
+            if not re.match(r'^[\w.-]+/[\w.-]+$', r):
+                sys.exit('optional.json: %s: a repository is owner/name: %r' % (g['id'], r))
+            if r not in repos_have:
+                print('optional.json: %s: the shop carries nothing from %s yet' % (g['id'], r))
+        for f in g.get('files', []):
+            if f not in files_have:
+                print('optional.json: %s: the shop does not carry %s yet' % (g['id'], f))
+        out.append({'id': g['id'], 'label': g['label'], 'blurb': g.get('blurb', ''),
+                    'repos': list(g.get('repos', [])), 'files': list(g.get('files', []))})
+    return out
+
+
 def pyodide_files(tarball):
     with open(tarball, 'rb') as fh:
         raw = fh.read()
@@ -499,6 +528,8 @@ def main(argv=None):
     ap.add_argument('--catalog', help="the mod shop's curated list (default: $ELEKLOADER_CATALOG, else "
                                       "catalog.json)")
     ap.add_argument('--sections', help="the shop's sections (default: sections.json beside the list)")
+    ap.add_argument('--optional', help="the shop's opt-in groups, shown only when ticked (default: optional.json "
+                                       "beside the list)")
     ap.add_argument('--catalog-dir', help='where its files were downloaded')
     ap.add_argument('--catalog-list', metavar='CATALOG',
                     help='print each item as "release repo tag file" or "commit repo '
@@ -575,6 +606,8 @@ def main(argv=None):
     site['shop/index.json'] = json.dumps([e for e, _ in items], indent=1).encode()
     site['shop/sections.json'] = json.dumps(sections([e for e, _ in items], a.sections or sections_path(a.catalog)),
                                             indent=1).encode()
+    site['shop/optional.json'] = json.dumps(optional([e for e, _ in items], a.optional or os.path.join(
+        os.path.dirname(a.sections or sections_path(a.catalog)), 'optional.json')), indent=1).encode()
     if a.upstream is None:                 # the upstream lists the repository has
         up = os.path.join(ROOT, 'web', 'upstream')
         a.upstream = sorted(os.path.join(up, n) for n in os.listdir(up)

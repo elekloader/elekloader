@@ -58,6 +58,7 @@ const S = {
   access: null, port: null, unit: null, portName: '',
   info: null, entries: [],
   build: null,            // drive.Build from the user's .syx, for the check before a send
+  pending: null,          // {files, device, title}: a shop card's files, sent once a unit is connected (sendShop)
   busy: false,
   wanted: (() => { try { return localStorage.getItem(WANTED) || ''; } catch { return ''; } })(),
 };
@@ -154,6 +155,7 @@ async function connect() {
     want(S.unit.dev.key);
     say('tm-conn', `Connected: ${out.name}, TELOS ${S.info.version}`, 'ok');
   });
+  if (S.info && S.pending) sendPending();
 }
 
 // ---- the store -------------------------------------------------------------------------------------------------
@@ -300,6 +302,49 @@ async function send(list) {
       (left.length ? `${sent.length ? ' ' : ''}Sent but left off, the build would not load with ${left.length === 1 ? 'it' : 'them'}: ${left.map(l => `${l.name} (${l.why})`).join('; ')}.` : '');
     say('tm-msg', text, left.length ? 'bad' : 'ok');
   });
+}
+
+/** The device the page's TELOS steps are about (app.js: step 1's device, or your stock file's): chosen here too, while
+ * no unit is connected, so Connect looks for that unit's port. */
+export function prefer(device) {
+  if (S.unit || !device || !telos.DEVICES.some(d => d.key === device) || deviceKey() === device) return;
+  $('tm-device').value = device;
+  want(device);
+  pickPort();
+}
+
+// ---- a shop card's files ---------------------------------------------------------------------------------------
+
+/** A card's Send to your TELOS unit (app.js): `files` are Files the shop lists for `device`, sent as a dropped file
+ * is, with the same checks. Not connected yet: they wait, the device is chosen, and they go once Connect succeeds. */
+export function sendShop(files, device, title) {
+  S.pending = { files, device, title };
+  if (S.unit && S.info && S.unit.dev.key === device) { sendPending(); return; }
+  if (!S.unit) {
+    $('tm-device').value = device;
+    want(device);
+    pickPort();
+  }
+  showPending();
+}
+
+function showPending() {
+  const p = S.pending, box = $('tm-pending');
+  box.hidden = !p;
+  if (!p) return;
+  const dev = telos.DEVICES.find(d => d.key === p.device);
+  box.replaceChildren(`Ready to send ${p.title} (${p.files.map(f => f.name).join(', ')}) to your ${dev ? dev.name : p.device}: `,
+    S.unit && S.unit.dev.key !== p.device ? `the connected unit is ${/^[AEIOU]/.test(S.unit.dev.name) ? 'an' : 'a'} ${S.unit.dev.name}. Connect your ${dev ? dev.name : p.device} to send it. `
+      : 'connect it below and it is sent. ',
+    el('button', { type: 'button', class: 'linkish', onclick: () => { S.pending = null; showPending(); } }, 'Cancel'));
+}
+
+async function sendPending() {
+  const p = S.pending;
+  if (!p || !S.unit || S.unit.dev.key !== p.device) { showPending(); return; }
+  S.pending = null;
+  showPending();
+  await send(p.files);
 }
 
 // ---- wiring ----------------------------------------------------------------------------------------------------

@@ -23,20 +23,18 @@ the page. Nothing is uploaded, and the site hosts no firmware.
 
 The page is an app with two views:
 - **Mods** (`#library`), where the page opens. Until a stock file is in, it
-  starts with **Get started**: what the page does, and three steps.
-  1. **Pick your device**: a tile per device, with its OS versions and how
-     many mods it has. It also filters the cards.
-  2. **Add its stock OS file**: a link to the device's page on Elektron's
-     site, for its newest OS, and a drop zone. A file that is not a stock OS
-     gets a message naming the files the page knows.
-  3. **Add mods, then build**, with a link to how to flash and how to go
-     back.
+  starts with what the page does; the device dropdown above the cards is
+  where you pick your device, and the stock OS file goes in on the Build
+  page (which links the device's newest OS on Elektron's site). A file
+  dropped while the engine loads goes in once it is ready.
 
   Once a stock file is in, the head shows the device and OS, and a strip of
   what is done and what is next: **✓ Stock OS**, then **+ Add** a mod (or
-  **✓ n mods in your build**), then **Build your firmware**. Below are the
+  **✓ n mods in your build**), then **Build your firmware**. With TELOS in
+  the build, a line under it says Send puts a mod on the unit and + Add
+  builds it into the firmware. Below are the
   mods, every mod as a card on a shelf per kind (Sampling, Performance, ...;
-  your own files last). The sidebar's Categories, the device chips and the search
+  your own files last). The sidebar's Categories, the device dropdown and the search
   filter them, and Sort orders them.
 - **Build** (`#build`): your stock OS file, your mods (the list, the profile,
   the details), the check, and Build firmware, then the downloads. Under the
@@ -119,6 +117,13 @@ DigiCandy, with the Splash screen maker as its tool: while either page is
 open, the side bar lists Mods and Splash screen maker under the section, and
 both pages show the same row of tabs.
 
+**Opt-in groups.** Mods the shop carries but lists only for someone who asks:
+the shop repository's `optional.json` names each group (`id`, `label`,
+`blurb`, `repos`, and `files` such as the companions only its mods need). A
+chip in the Mod Shop's Sources row, beside Elekloader Shop, brings the group's mods onto the shelves, and
+this browser keeps the choice. `build_web.py` checks the file and publishes
+it as `shop/optional.json`. The first: **Modwerk's mods**.
+
 **Picture packs: a few examples, not the whole set.** Anyone can make a
 splash in the maker, so the shop lists five of DigiSplash's (`rare-splash`,
 `aba-bootanim`, `digitrash`, `match`, `vinyl`) and five of DigiCandy's
@@ -181,7 +186,9 @@ and the files with their sha256.
   folder holds the descriptors, with the stock shadow's bytes zeroed, and
   `python -m elekloader.telos_ready --targets ... --write-builds <folder>`
   makes them from your stock files). A descriptor alone leaves the stock
-  bytes under each site to the unit.
+  bytes under each site to the unit. A card whose file the store takes has
+  **Send** (in its sheet, one button for each OS's file): the TELOS view
+  sends the file to the connected unit, or holds it until you connect one.
 
 A mod built for several OS versions of a device (its files for 1.53 and
 1.54, say) is one card, which lists the OS versions it has. With a stock
@@ -412,7 +419,8 @@ python packaging/shop_updates.py --apply owner/name --catalog /tmp/catalog.json 
 
 It opens with three steps (`renderTelosGuide`): **Build** (device, stock
 file, **Add TELOS to your build**: the shop's `telos` file for that OS
-with its core; the builder links to the shop's view), **Flash** (yours,
+(its `drive-loader` on the Rytm and A4) with its core; Connect below then
+looks for that device; the builder links to the shop's view), **Flash** (yours,
 with Transfer), **See the mods** (below). A banner on the shop's Mods (the
 builder's Build) points here; its × hides it in this browser.
 
