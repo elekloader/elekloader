@@ -266,11 +266,11 @@ async function send(list) {
     const files = await Promise.all([...list].map(async f => ({ name: f.name, raw: new Uint8Array(await f.arrayBuffer()) })));
     const entries = [];
     for (const f of files) {
-      if (!/\.elemod$/.test(f.name)) { say('tm-msg', `REFUSED: ${f.name} is not an .elemod file; nothing was sent`, 'bad'); return; }
+      if (!/\.(elemod|modwerk)$/i.test(f.name)) { say('tm-msg', `REFUSED: ${f.name} is not an .elemod file; nothing was sent`, 'bad'); return; }
       try { entries.push(telos.modEntry(f.name, f.raw, S.unit.dev.key, !off)); } catch (e) { say('tm-msg', `REFUSED: ${e.message}; nothing was sent`, 'bad'); return; }
     }
     if (S.build) {
-      const r = drive.check(S.build, files.map(f => [f.name, f.raw]));
+      const r = drive.check(S.build, entries.map(e => [e.name, e.data]));   // under their store names
       const bad = r.choices.filter(c => c.state !== drive.LOADED);
       if (bad.length) {
         say('tm-msg', `REFUSED: nothing was sent. ${bad.map(c => `${c.name}: E${c.code} ${c.why()}${c.code === 15 ? ` (${telos.HINT[15]})` : ''}`).join('; ')}`, 'bad');

@@ -159,8 +159,28 @@ export type UnitEntry = { name: string; title: string; on: boolean; size: number
 /** A file to send: its name in the store (31 bytes at most), its title on the unit's page, on or off, its bytes. */
 export type ModEntry = { name: string; title: string; on: boolean; data: Uint8Array }
 
-/** An .elemod file -> what the store keeps of it, or a ModError: a file for another device, not an .elemod, or a name
- * longer than the store's (telos.mod_entry; `name` is the file's name, as the Python's path). JSON's own message
+/** A file's name in the store (telos.store_name): its own, with .modwerk (Modwerk's name for the format) as .elemod, the
+ * ending the loaders list. A name too long for the store loses "-experimental", then its "-os<version>" tag, then is
+ * cut, with 4 hex digits of the whole name's CRC-32 so two long names never meet. */
+export function storeName(name: string, nameMax = 31): string {
+  const dot = name.lastIndexOf('.')
+  let stem = dot > 0 ? name.slice(0, dot) : name
+  let ext = dot > 0 ? name.slice(dot) : ''
+  if (ext.toLowerCase() === '.modwerk') ext = '.elemod'
+  const fits = (s: string) => enc.encode(s + ext).length <= nameMax
+  if (fits(stem)) return stem + ext
+  for (const cut of [(s: string) => s.split('-experimental').join(''), (s: string) => s.replace(/-os[0-9][0-9A-Za-z.]*$/, '')]) {
+    stem = cut(stem)
+    if (fits(stem)) return stem + ext
+  }
+  const tag = '-' + (crc32(enc.encode(name)) & 0xffff).toString(16).padStart(4, '0')
+  const room = nameMax - enc.encode(tag + ext).length
+  const head = new TextDecoder('utf-8', { fatal: false }).decode(enc.encode(stem).slice(0, room)).replace(/�+$/, '')
+  return head.replace(/[-._]+$/, '') + tag + ext
+}
+
+/** An .elemod file -> what the store keeps of it, under its store name (storeName), or a ModError: a file for another
+ * device, or not an .elemod (telos.mod_entry; `name` is the file's name, as the Python's path). JSON's own message
  * after "not an .elemod (" is the browser's, not Python's. */
 export function modEntry(name: string, raw: Uint8Array, deviceKey: string, on = true, nameMax = 31): ModEntry {
   let m: unknown
@@ -175,10 +195,9 @@ export function modEntry(name: string, raw: Uint8Array, deviceKey: string, on = 
   const key = target.device || doc.device || null
   if (key !== deviceKey) throw new ModError(`${name}: made for ${key === null ? 'None' : key}, not ${deviceKey}`)
   const base = name.slice(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1)
-  if (enc.encode(base).length > nameMax) throw new ModError(`${base}: the file name takes ${nameMax} bytes at most`)
   let title = String(doc.title || doc.id || base).toUpperCase()
   for (const cut of [' (', ':']) title = title.split(cut)[0]
-  return { name: base, title: Array.from(title).slice(0, 14).join(''), on, data: raw }
+  return { name: storeName(base, nameMax), title: Array.from(title).slice(0, 14).join(''), on, data: raw }
 }
 
 /** TELOS on a unit, through a port (telos.Unit). One request at a time: each waits for its reply. */

@@ -434,9 +434,11 @@ TELOS's own requests (`js/src/telos.ts`, a port of `tools/telos.py`'s
   did with it (loaded, refused with the boot linker's code `E<n>` and its
   text, or dropped), and an ON/off button for the next boot. Remove takes
   it out of the store (one press). A change loads at the next boot.
-- **Sending**, dropped or chosen: each file must be a `.elemod` for the
-  chosen device with a name of 31 bytes at most (`telos.modEntry`, as
-  `mod_entry`). The first send formats a store the unit doesn't have yet,
+- **Sending**, dropped or chosen: each file must be a `.elemod` (or
+  `.modwerk`) for the chosen device. It goes under its store name
+  (`telos.storeName`, as `store_name`): `.elemod`, and past the store's 31
+  bytes without `-experimental`, then `-os<version>`, then cut with a
+  CRC tag. The first send formats a store the unit doesn't have yet,
   and a file of the same name is replaced. "Send them switched off" sends
   them off. If one is refused, nothing is sent.
 - **The check**: TELOS's requests carry no build descriptor, so the view
