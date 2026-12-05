@@ -638,3 +638,25 @@ html[data-page="builder"] .shop-only { display: none !important; }
   .shop-banner .btn { margin-left: 0; }
   .btn.shop-btn { padding-left: 10px; padding-right: 10px; }
 }
+
+/* the TELOS banner (Mods on the shop, Build on the builder, until closed) and the TELOS page's three steps */
+.telos-banner { position: relative; margin: 20px 0 6px; }
+.telos-banner[hidden] { display: none; }
+.telos-banner .tb-link { display: flex; align-items: center; gap: 16px; padding: 16px 52px 16px 18px; border-radius: var(--r);
+  background: var(--accent-soft); border: 1px solid var(--accent); color: var(--text); }
+.telos-banner .tb-link:hover { text-decoration: none; border-color: var(--accent-hi); }
+.telos-banner .banner-ico .ico { width: 30px; height: 30px; color: var(--accent); }
+.telos-banner .promo-text strong { font-size: 16px; }
+.telos-banner .btn { margin-left: auto; flex: none; }
+.tb-close { position: absolute; top: 8px; right: 8px; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer; }
+.tb-close:hover { background: var(--well); color: var(--text); }
+.guide.tg { margin: 4px 0 18px; }
+.tg .tg-act { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.tg .tg-act:empty { display: none; }
+#tg-step-build.done .dev-select { border-color: var(--accent); background: var(--accent-soft); }
+@media (max-width: 720px) {
+  .telos-banner .tb-link { flex-direction: column; align-items: flex-start; }
+  .telos-banner .banner-ico { display: none; }
+  .telos-banner .btn { margin-left: 0; }
+}
