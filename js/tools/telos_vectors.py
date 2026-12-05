@@ -281,6 +281,12 @@ docs = {
     'list.elemod': b'[1, 2]',
     'utf8.elemod': json.dumps({'title': 'möde (x)', 'target': {'device': 'digitone-mk1'}}).encode(),
     'a-file-name-that-is-too-long-for-it.elemod': json.dumps({'target': {'device': 'digitone-mk1'}}).encode(),
+    # store_name: Modwerk's names, its .modwerk ending, a long name cut with its CRC tag, a cut inside UTF-8
+    'cc-recall-0.1.0-experimental-os1.54.elemod': json.dumps({'id': 'cc-recall', 'target': {'device': 'digitone-mk1'}}).encode(),
+    'midi-expression-0.13.0-experimental-os1.54.elemod': json.dumps({'target': {'device': 'digitone-mk1'}}).encode(),
+    'kitbank-0.2.0.modwerk': json.dumps({'id': 'kitbank', 'target': {'device': 'digitone-mk1'}}).encode(),
+    'quick-velocity-aftertouch-assign-0.8.0-experimental-os1.74.elemod': json.dumps({'target': {'device': 'digitone-mk1'}}).encode(),
+    'möde-mit-einem-sehr-langen-namen-für-den-speicher.modwerk': json.dumps({'target': {'device': 'digitone-mk1'}}).encode(),
 }
 for n, data in docs.items():
     with open(n, 'wb') as f:
