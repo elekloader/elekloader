@@ -2093,6 +2093,33 @@ def test_the_shops_sections_are_checked():
                 pass
         assert build_web.sections([], os.path.join(d, 'none.json')) == []
 
+
+def test_the_shops_opt_in_groups_are_checked():
+    """optional.json: a group's repositories and files, shown only when ticked (app.js); bad groups refused."""
+    import tempfile
+    build_web = build_web_module()
+    if build_web is None:
+        return
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'optional.json')
+        with open(p, 'w') as fh:
+            json.dump({'groups': [{'id': 'mw', 'label': 'Theirs', 'repos': ['a/b'], 'files': ['c.elemod']}]}, fh)
+        assert build_web.optional([{'repo': 'a/b', 'file': 'x.elemod'}, {'repo': 'e/f', 'file': 'c.elemod'}], p) == [
+            {'id': 'mw', 'label': 'Theirs', 'blurb': '', 'repos': ['a/b'], 'files': ['c.elemod']}]
+        for bad in ({'groups': [{'id': 'A b', 'label': 'x', 'repos': ['a/b']}]},
+                    {'groups': [{'id': 'x', 'label': 'x', 'repos': ['a/b']}, {'id': 'x', 'label': 'y', 'repos': ['c/d']}]},
+                    {'groups': [{'id': 'x', 'repos': ['a/b']}]},
+                    {'groups': [{'id': 'x', 'label': 'x'}]},
+                    {'groups': [{'id': 'x', 'label': 'x', 'repos': ['nope']}]}):
+            with open(p, 'w') as fh:
+                json.dump(bad, fh)
+            try:
+                build_web.optional([], p)
+                raise AssertionError('not refused: %r' % bad)
+            except SystemExit:
+                pass
+        assert build_web.optional([], os.path.join(d, 'none.json')) == []
+
 def test_the_splash_maker_writes_a_mod_the_loader_takes():
     from elekloader import splash
     rows = [[(x + y) % 3 == 0 for x in range(128)] for y in range(64)]

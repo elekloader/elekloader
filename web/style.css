@@ -136,6 +136,8 @@ button, select, input { font: inherit; color: inherit; }
 .btn.primary { background: var(--accent); color: var(--on-accent); font-weight: 700; }
 .btn.primary:hover:not(:disabled) { background: var(--accent-hi); }
 .btn.primary:disabled { background: var(--raised); color: var(--muted); opacity: 1; }
+.btn.ghost { background: transparent; color: var(--muted); }
+.btn.ghost:hover:not(:disabled) { color: var(--text); background: var(--hover); }
 .btn.wide { display: flex; width: 100%; margin: 8px 0 10px; padding: 12px 20px; font-size: 15px; }
 .count { min-width: 20px; padding: 0 6px; border-radius: 6px; background: var(--raised); color: var(--muted);
   font: 600 11.5px/20px var(--mono); text-align: center; }
@@ -156,6 +158,11 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; v
 .chip.on { background: var(--text); border-color: var(--text); color: #131316; }
 .chip .n { color: var(--faint); font: 12px var(--mono); }
 .chip.on .n { color: #5d5d66; }
+/* an opt-in group's chip (optional.json): the accent, so it stands out from the device chips */
+.chip.opt { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.chip.opt:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.chip.opt.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.chip.opt .n, .chip.opt.on .n { color: inherit; opacity: 0.7; }
 .chip .yours { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 
 /* ---- a page's head ---- */
@@ -196,6 +203,8 @@ h1 { margin: 0 0 6px; font-size: 32px; line-height: 1.1; font-weight: 800; lette
 .next { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 .next-step { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line-2);
   background: var(--surface); color: var(--muted); font-size: 13.5px; }
+.next-note { flex-basis: 100%; margin: 4px 0 0; color: var(--muted); font-size: 13.5px; }
+.next-note a { color: var(--accent-hi); }
 .next-step.done { border-color: rgba(98, 216, 150, 0.35); background: rgba(98, 216, 150, 0.08); color: var(--ok); }
 .next-step.now { border-color: rgba(245, 207, 69, 0.45); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .next-sep { color: var(--faint); }
@@ -203,6 +212,18 @@ h1 { margin: 0 0 6px; font-size: 32px; line-height: 1.1; font-weight: 800; lette
 /* ---- the library: chips, then a shelf per kind of mod ---- */
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 8px; }
 .device-note { margin: 4px 0 4px; color: var(--muted); font-size: 13.5px; }
+.lib-device { gap: 14px; margin-bottom: 10px; }
+.lib-device .device-note { margin: 0; }
+.dev-filter { min-width: 220px; }
+.lib-sources { padding-top: 10px; border-top: 1px solid var(--line); margin-bottom: 14px; }
+.src-label { color: var(--muted); font-size: 13px; }
+.more-menu { position: relative; }
+.more-menu > summary { list-style: none; cursor: pointer; letter-spacing: 1px; }
+.more-menu > summary::-webkit-details-marker { display: none; }
+.more-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; display: flex; flex-direction: column;
+  min-width: 190px; padding: 6px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--raised); }
+.more-pop a { padding: 7px 10px; border-radius: 6px; color: var(--text); text-decoration: none; font-size: 13.5px; white-space: nowrap; }
+.more-pop a:hover { background: var(--hover); }
 .device-note.warn { color: var(--warn); }
 .shelf { margin-top: 24px; }
 .shelf > h2 { display: flex; align-items: baseline; gap: 10px; margin: 0 0 12px; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
@@ -236,9 +257,10 @@ h1 { margin: 0 0 6px; font-size: 32px; line-height: 1.1; font-weight: 800; lette
 .card .summary { margin: 9px 0 0; color: var(--muted); font-size: 13.5px; line-height: 1.5;
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .card .note { margin: 8px 0 0; color: var(--warn); font-size: 13px; }
-.card-foot { display: flex; align-items: center; gap: 12px; margin-top: auto; padding-top: 11px; border-top: 1px solid var(--line);
+.card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: auto; padding-top: 11px; border-top: 1px solid var(--line);
   color: var(--faint); font: 12px var(--mono); }
 .card-main { flex: 1; padding-bottom: 12px; }
+.card-foot > span:first-child { white-space: nowrap; }
 .links { margin-left: auto; display: flex; gap: 12px; font-family: var(--sans); font-size: 13px; }
 .links a, .links .linkish { color: var(--muted); text-decoration: none; }
 .links a:hover, .links .linkish:hover { color: var(--text); }
