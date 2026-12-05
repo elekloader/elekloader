@@ -461,8 +461,9 @@ comments, `analog-rytm-mk2/system.h`. `core_restart` leaves the USB
 bus before its reset and parks the USB PHY (`usbphy.c`, "USB at a restart" in
 `restart.s`). The PHY's registers read before that reset and at the next
 boot are kept in DDR at 0x47B0F000 (in core's reserved area, above the step
-tags) and shown 10 s after the boot when USB was configured at the restart
-and is not now, until a key: `RESTART` the count and the park's flags, `B`
+tags; pushed from the data cache by `core_keep_push`, since the reset drops
+the cache) and shown 10 s after the boot when USB was configured at the
+restart and is not now, until a key: `RESTART` the count and the park's flags, `B`
 before the reset, `A` after the boot, each the PHY's vendor and product IDs
 and Function (`F`), Interface (`I`) and OTG Control (`O`), or `NO SYNC`,
 with the controller's USBCMD, USBSTS, PORTSC and OTGSC.

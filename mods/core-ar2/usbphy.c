@@ -16,7 +16,8 @@
  *                     limit; a step that runs out ends the PHY steps there,
  *                     and the restart goes on as before 0.25's park (100 ms,
  *                     the software reset). The result is kept in DDR the boot
- *                     and stock leave alone (KEEP below).
+ *                     and stock leave alone (KEEP below), its lines pushed
+ *                     from the data cache.
  *   core_usb_boot     from ev_boot_done (ui.c): the same readout without a
  *                     wake or a write (the "boot" readout), and the kept record
  *                     taken and invalidated.
@@ -113,6 +114,11 @@ typedef char keep_words_fit[sizeof(struct usb_keep) % 4 == 0 ? 1 : -1];
 #define KEEP ((volatile union usb_keep_words *)0x47B0F000u)
 #define KEEP_WORDS (sizeof(struct usb_keep) / 4)
 #define KEEP_MAGIC 0x55534250u          /* "USBP" */
+
+/* The record's lines pushed from the data cache to DDR (restart.s): the
+ * software reset drops the cache's dirty lines, and with them a record not
+ * pushed. */
+void core_keep_push(const volatile void *p, uint32_t len);
 
 static struct usb_keep last;            /* the kept record, as the boot found it */
 static struct usb_read boot;            /* the boot readout */
@@ -252,6 +258,7 @@ keep:
     u.k.sum = keep_sum(&u);
     for (i = 0; i < KEEP_WORDS; i++)
         KEEP->w[i] = u.w[i];
+    core_keep_push(KEEP, sizeof(struct usb_keep));
 }
 
 /* ev_boot_done (ui.c), the init task: the kept record taken, the boot readout */
@@ -266,6 +273,7 @@ void core_usb_boot(void)
         restarts = last.restarts;
     }
     KEEP->w[0] = 0;                     /* a power cycle or a stock restart shows nothing */
+    core_keep_push(KEEP, 4);
     read_all(&boot);
 }
 

@@ -70,7 +70,7 @@ core_restart:
         moveq   #-2, %d0
         and.l   %d0, USB_CMD            | the run bit off: off the bus
         clr.l   USB_INTR                | and no more of its interrupts
-        jsr     core_usb_park           | halted, flushed, the PHY parked (usbphy.c)
+        jsr     core_usb_park           | the PHY parked, its record pushed (usbphy.c)
         lea     TIMER_MODE, %a0
         clr.w   (%a0)                   | the timer stopped and reset
         move.l  #100000, %d0
@@ -111,6 +111,46 @@ core_restart:
 | starve the restarting task. The audio stops for those 100 ms. Analog Four
 | MKII's core_restart does the same. core_restart_now and the OS upgrade's own
 | restart are unchanged.
+
+| ---- core_keep_push: kept bytes pushed from the data cache ---------------------
+| void core_keep_push(const volatile void *p, uint32_t len). DDR is data-cached
+| (1.74's CACR 0xA50CE100, set at 0x400008e4, with its ACR0) and the software
+| reset invalidates the cache without pushing it, so a dirty line of what
+| core_restart's last steps write for the next boot never reaches DDR. This
+| pushes the data cache's lines over p..p+len to DDR: each line's set, all 4
+| ways (CPUSHL takes a set and way, not an address; 512 sets as
+| drive-loader-ar2's flush.s counts them, the MCF5441x's 8 KB aliasing the
+| extra ones). The lines are
+| invalidated too (CACR DPI 0), so a read after it comes from DDR. Any context.
+        .globl  core_keep_push
+core_keep_push:
+        lea     -8(%sp), %sp
+        movem.l %d2-%d3, (%sp)
+        move.w  %sr, %d2
+        move.w  #0x2700, %sr            | no line refilled between the ways
+        move.l  12(%sp), %d1
+        move.l  %d1, %d0
+        add.l   16(%sp), %d0            | the end
+        and.l   #-16, %d1               | the first line
+1:      cmp.l   %d0, %d1
+        bcc.s   2f
+        move.l  %d1, %d3
+        and.l   #0x1FF0, %d3            | its set, way 0
+        move.l  %d3, %a0
+        cpushl  %dc, (%a0)
+        addq.l  #1, %a0
+        cpushl  %dc, (%a0)
+        addq.l  #1, %a0
+        cpushl  %dc, (%a0)
+        addq.l  #1, %a0
+        cpushl  %dc, (%a0)
+        add.l   #16, %d1
+        bra.s   1b
+2:      nop                             | the pushes done before what follows
+        move.w  %d2, %sr
+        movem.l (%sp), %d2-%d3
+        lea     8(%sp), %sp
+        rts
 
 | ---- core_project_keep: the working project kept, from a task ------------------
 | void core_project_keep(void). The Rytm keeps its working project as an image
