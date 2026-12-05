@@ -1416,10 +1416,11 @@ function openTelos() {
 // The TELOS page's first step (index.html, #tg-step-build): your device, its stock OS file, then Add TELOS to your
 // build, which brings the shop's TELOS file for that OS (id 'telos') with its core, ticks it and opens the build.
 // Flashing stays yours (step 2). The builder has no shop to add from: its button opens the shop's TELOS page.
-// TELOS on the Analog Rytm MKII and Analog Four MKII is their Drive Loader (mod id drive-loader), the same view's unit
+// TELOS on the Analog Rytm MKII and Analog Four MKII is their Drive Loader (mod id drive-loader), the same view's unit;
+// TELOS's own file for them keeps that id with the title TELOS, so the title names it
 const TELOS_IDS = ['telos', 'drive-loader'];
 const isTelos = d => !!d && TELOS_IDS.includes(d.id);
-const telosName = it => (it.id === 'telos' ? `TELOS ${it.version}` : `TELOS (Drive Loader ${it.version})`);
+const telosName = it => (it.id === 'telos' || it.title === 'TELOS' ? `TELOS ${it.version}` : `TELOS (Drive Loader ${it.version})`);
 const telosItems = () => shop.items.filter(i => isTelos(i) && i.available);
 let tgDevice = '';
 
@@ -1451,7 +1452,7 @@ function renderTelosGuide() {
       dl ? el('a', { href: dl.url, rel: 'noreferrer', target: '_blank' }, 'Elektron\'s site') : 'Elektron\'s site',
       ': the .syx, or the .zip just as you downloaded it.');
   } else {
-    const item = its.find(i => i.os === st.stock.os);
+    const item = its.find(i => i.os === st.stock.os && i.title === 'TELOS') || its.find(i => i.os === st.stock.os);
     const inBuild = [...st.enabled].map(desc).some(isTelos);
     if (!item) {
       drop = true;
