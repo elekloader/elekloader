@@ -1178,9 +1178,12 @@ function addButton(en, act, open) {
     return act ? el('button', { type: 'button', class: cls, disabled: act.disabled, title: act.label, onclick: act.run }, text)
       : el('button', { type: 'button', class: cls, disabled: true }, text);
   }
-  const shut = () => { wrap.classList.remove('open'); trigger.setAttribute('aria-expanded', 'false'); };
+  // shut after a pick or Escape: 'done' holds it shut while the pointer or focus is still in it (:hover,
+  // :focus-within), until both leave
+  const shut = () => { wrap.classList.remove('open'); wrap.classList.add('done'); trigger.setAttribute('aria-expanded', 'false'); };
   const trigger = el('button', { type: 'button', class: cls + ' add-trigger', 'aria-haspopup': 'true', 'aria-expanded': 'false',
     'aria-label': `${text.replace(/^\+ /, '')}: ${en.title}`, onclick: () => {
+      wrap.classList.remove('done');
       const on = wrap.classList.toggle('open');
       trigger.setAttribute('aria-expanded', String(on));
     } }, text);
@@ -1195,6 +1198,9 @@ function addButton(en, act, open) {
     onclick: () => { shut(); sendable.length === 1 ? sendToTelos(sendable[0], en) : open(); } }, 'Send to TELOS');
   const wrap = el('div', { class: 'add-wrap' }, trigger, el('div', { class: 'add-menu' }, build, send));
   wrap.addEventListener('keydown', e => { if (e.key === 'Escape') { shut(); trigger.focus(); } });
+  const free = () => { if (!wrap.matches(':hover') && !wrap.contains(document.activeElement)) wrap.classList.remove('done'); };
+  wrap.addEventListener('mouseleave', () => setTimeout(free));
+  wrap.addEventListener('focusout', () => setTimeout(free));
   return wrap;
 }
 
