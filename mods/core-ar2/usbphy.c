@@ -359,6 +359,11 @@ static void regs_line(char *p, char a, uint32_t va, char b, uint32_t vb)
     *p = 0;
 }
 
+/* The screen: RESTART the count, PARK the park's flags (PK_ above), F and I
+ * read back after the park; B before the reset, A after the boot, each the
+ * PHY's vendor and product IDs and Function (F), Interface (I) and OTG
+ * Control (O), or NO SYNC, with the controller's USBCMD (C), USBSTS (S),
+ * PORTSC (P) and OTGSC (O). */
 void core_usbphy_draw(void *bmp, void *ctrl)
 {
     char line[40], *p;
