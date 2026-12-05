@@ -159,8 +159,8 @@ tables the link rewrites.
   are found through hash buckets built after pass 1, each chain in the order the names were
   added, so a lookup finds what a scan in order would and the boot stays near linear in the
   number of mods.
-- **The cache.** `dl_flush` pushes every data-cache line by set and way (the V4's CPUSHL takes
-  an index, not an address), then sets CACR to `0xA40CE100`: stock's value without DCINVA.
+- **The cache.** `dl_flush` pushes the used area's data-cache lines by address (set-and-way
+  pushes nothing here), then sets CACR to `0xA40CE100`: stock's value without DCINVA.
 - **The crash guard.** With a set chosen, it writes `/mods/.armed` before the link, so a link
   that faults or hangs is caught, and inits. When the link loads nothing it
   deletes `.armed` at once; otherwise it calls each `drive_init` in id order and deletes
@@ -210,5 +210,5 @@ background checks and firmware calls are in [PAGE.md](PAGE.md).
 ```bash
 python -m elekloader.sdk.build mods/core-ar2 --stock Analog-Rytm_MKII_OS1.74.syx
 python -m elekloader.sdk.build mods/drive-loader-ar2 --stock Analog-Rytm_MKII_OS1.74.syx
-python -m elekloader.patch --stock Analog-Rytm_MKII_OS1.74.syx --mod core-0.24.elemod --mod drive-loader-0.15.elemod --out dl.syx --version 1.74
+python -m elekloader.patch --stock Analog-Rytm_MKII_OS1.74.syx --mod core-0.24.elemod --mod drive-loader-0.16.elemod --out dl.syx --version 1.74
 ```
