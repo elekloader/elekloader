@@ -2039,6 +2039,23 @@ def test_the_builder_page_names_the_shops_site():
     assert page.count('data-shop-link') >= 4 and 'shop-banner builder-only' in page
 
 
+def test_every_element_the_page_script_asks_for_is_on_the_page():
+    """app.js's $('id') lookups: each id is in index.html, or app.js makes it (el(..., {id: ...})). The TELOS page's
+    steps and its banner are among them (tg-*, telos-banner)."""
+    web = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web')
+    if not os.path.exists(os.path.join(web, 'app.js')):
+        return      # under Pyodide (tests/test_web.mjs) the site has the package only
+    with open(os.path.join(web, 'app.js'), encoding='utf-8') as fh:
+        js = fh.read()
+    with open(os.path.join(web, 'index.html'), encoding='utf-8') as fh:
+        page = fh.read()
+    asked = set(re.findall(r"\$\('([\w-]+)'\)", js))
+    there = set(re.findall(r'id="([\w-]+)"', page)) | set(re.findall(r"\bid: '([\w-]+)'", js))
+    assert {'tg-device', 'tg-build-text', 'tg-drop', 'tg-act', 'tg-step-build', 'telos-banner',
+            'telos-banner-close'} <= asked
+    assert asked <= there, sorted(asked - there)
+
+
 def test_the_shops_sections_are_checked():
     """sections.json: whole repositories on a page of their own (build_web.sections)."""
     build_web = build_web_module()

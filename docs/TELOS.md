@@ -78,10 +78,12 @@ Then:
 
 1. **Back up your projects.** Flashing is an OS update. Your projects stay,
    but keep a copy.
-2. **Build.** Open the [builder](https://elekloader.github.io/elekloader/).
-   Pick your device, add the TELOS `.elemod`, and drop in your stock OS
-   file. The builder adds the core for you (on the Octatrack, settings-ot
-   too). Build, then download the `.syx`. Your files are never uploaded.
+2. **Build.** Open the [Mod Shop's TELOS page](https://elekloader.github.io/shop/#telos),
+   pick your device, drop in your stock OS file, and press **Add TELOS to
+   your build**: it adds TELOS with the core it needs. (Or, in the
+   [builder](https://elekloader.github.io/elekloader/), add the TELOS
+   `.elemod` yourself; on the Octatrack settings-ot comes with it.) Build,
+   then download the `.syx`. Your files are never uploaded.
    You can add other mods to the same build; those are flashed, not kept in
    TELOS's store.
 3. **Flash.** Send the `.syx` with Elektron Transfer, as for any OS update.

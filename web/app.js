@@ -1381,6 +1381,73 @@ function openTelos() {
   telosView.then(m => m.open(), e => { $('tm-conn').textContent = `The TELOS view did not load: ${e.message}`; });
 }
 
+// The TELOS page's first step (index.html, #tg-step-build): your device, its stock OS file, then Add TELOS to your
+// build, which brings the shop's TELOS file for that OS (id 'telos') with its core, ticks it and opens the build.
+// Flashing stays yours (step 2). The builder has no shop to add from: its button opens the shop's TELOS page.
+const telosItems = () => shop.items.filter(i => i.id === 'telos' && i.available);
+let tgDevice = '';
+
+function renderTelosGuide() {
+  if (view() !== 'telos') return;
+  const items = telosItems(), sd = dev();
+  const devs = pickable().filter(d => items.some(i => i.device === d.key));
+  if (!tgDevice && sd && devs.some(d => d.key === sd.key)) tgDevice = sd.key;
+  const sel = $('tg-device');
+  sel.hidden = BUILDER;                             // the builder has no shop to pick TELOS from
+  sel.replaceChildren(el('option', { value: '' }, devs.length ? 'Choose your device…' : 'Loading the shop…'),
+    ...devs.map(d => el('option', { value: d.key },
+      `${d.name} · OS ${items.filter(i => i.device === d.key).map(i => i.os).join(', ')}`)));
+  sel.value = devs.some(d => d.key === tgDevice) ? tgDevice : '';
+  const key = sel.value, its = items.filter(i => i.device === key);
+  const oses = its.map(i => i.os);
+  const dl = DOWNLOADS[key];
+  const text = [], act = [];
+  let drop = false, done = false;
+  if (BUILDER) {
+    text.push('TELOS comes from the Mod Shop: build it there, with your stock OS file. It never leaves your browser.');
+    act.push(el('a', { class: 'btn primary', href: SHOP_URL + '#telos' }, 'Build TELOS in the Mod Shop'));
+  } else if (!key) {
+    text.push('Pick your device. TELOS is a mod like any other: the page builds it into your OS with its core.');
+  } else if (!sd || sd.key !== key) {
+    drop = true;
+    text.push('Add your device\'s stock OS file, ', el('strong', {}, `OS ${oses.join(' or ')}`), ', from ',
+      dl ? el('a', { href: dl.url, rel: 'noreferrer', target: '_blank' }, 'Elektron\'s site') : 'Elektron\'s site',
+      ': the .syx, or the .zip just as you downloaded it.');
+  } else {
+    const item = its.find(i => i.os === st.stock.os);
+    const inBuild = [...st.enabled].map(desc).some(d => d && d.id === 'telos');
+    if (!item) {
+      drop = true;
+      text.push(`Your stock file is OS ${st.stock.os}. TELOS ${its[0] ? its[0].version : ''} is for `,
+        el('strong', {}, `OS ${oses.join(' or ')}`), ': update the unit to that OS, or add that stock file.');
+    } else if (inBuild) {
+      done = true;
+      text.push(el('strong', {}, `✓ TELOS ${item.version} is in your build`), ` for OS ${item.os}, with its core. `,
+        'Build it, download the .syx, then flash it (step 2).');
+      act.push(el('a', { class: 'btn primary', href: '#build' }, 'Build your firmware →'));
+    } else {
+      text.push(`Your stock OS: `, el('strong', {}, `${sd.name} OS ${st.stock.os}`), '. ',
+        `TELOS ${item.version} goes in your build with the core it needs; mods you already ticked stay in it.`);
+      act.push(el('button', { type: 'button', class: 'btn primary', id: 'tg-add', disabled: !st.ready || st.busy,
+        onclick: async ev => {
+          await shopAdd([item], ev.currentTarget);
+          if ([...st.enabled].map(desc).some(d => d && d.id === 'telos')) location.hash = '#build';
+          else renderTelosGuide();
+        } }, st.ready ? 'Add TELOS to your build' : 'Starting the build engine…'));
+    }
+  }
+  $('tg-build-text').replaceChildren(...text);
+  $('tg-drop').hidden = !drop;
+  $('tg-act').replaceChildren(...act);
+  $('tg-step-build').classList.toggle('done', done);
+}
+
+// The TELOS banner: on the shop's Mods view and the builder's Build view, until its × hides it for this browser
+function renderTelosBanner() {
+  const v = view();
+  $('telos-banner').hidden = !!S.telosBannerHidden || !(BUILDER ? v === 'build' : v === 'library');
+}
+
 // ---- the Splash screen maker (splash.js, loaded the first time its view opens) ----
 
 let splashUi = null, splashLoading = null;
@@ -1592,6 +1659,8 @@ function renderChrome() {
   if (!rows.length) rows.push(el('li', { class: 'side-empty' }, 'Your first stock OS file makes your first profile. + makes another.'));
   $('side-rows').replaceChildren(...rows);
   $('save-profile').disabled = st.busy;
+  renderTelosBanner();
+  renderTelosGuide();
 }
 
 // ---- profiles: a name, one stock OS, and the mods ticked for it ----
@@ -2410,6 +2479,10 @@ function wire() {
     $(drop).addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $(input).click(); } });
   }
   $('stock-file').addEventListener('change', e => { takeFiles(e.target.files); e.target.value = ''; });
+  $('tg-device').addEventListener('change', e => { tgDevice = e.target.value; renderTelosGuide(); });
+  $('tg-drop').addEventListener('click', () => $('stock-file').click());
+  $('tg-drop').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('stock-file').click(); } });
+  $('telos-banner-close').addEventListener('click', () => { S.telosBannerHidden = true; saveSettings(); renderTelosBanner(); });
   $('add-mods').addEventListener('click', () => $('mod-files').click());
   $('mod-files').addEventListener('change', e => { takeFiles(e.target.files); e.target.value = ''; });
   // drop anywhere: mods by their extension, anything else as the stock file

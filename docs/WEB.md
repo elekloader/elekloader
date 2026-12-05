@@ -410,17 +410,20 @@ python packaging/shop_updates.py --apply owner/name --catalog /tmp/catalog.json 
 
 ## The TELOS view
 
-The page's TELOS view (`#telos`, `telos.js`) sends mods to TELOS's store on
-a unit running a build with TELOS, over Web MIDI with SysEx, as
-TELOS's `python tools/telos.py unit ...` does (elekloader/telos). It is
-for the devices whose TELOS takes the store over USB: the Digitone mk1 and
-Keys, the Digitakt mk1 and II, the Digitone II, the Model:Cycles, the
-Model:Samples, the Analog Rytm MKII and the Analog Four MKII. The
-Octatrack's TELOS reads its mods from the CF card. The browser asks for MIDI the
-first time the view opens. `#drive`, the old +Drive mods view's address,
-opens this view. The view writes nothing but the store, through
+It opens with three steps (`renderTelosGuide`): **Build** (device, stock
+file, **Add TELOS to your build**: the shop's `telos` file for that OS
+with its core; the builder links to the shop's view), **Flash** (yours,
+with Transfer), **See the mods** (below). A banner on the shop's Mods (the
+builder's Build) points here; its × hides it in this browser.
+
+Its `telos.js` (loaded when the view first opens) talks to TELOS's store
+over Web MIDI SysEx, as `telos unit ...` does, on the devices whose TELOS
+takes the store over USB: the Digitone mk1 and Keys, the Digitakt mk1 and
+II, the Digitone II, the Models, the Analog Rytm MKII and the Analog Four
+MKII (the Octatrack's reads the CF card). `#drive`, the old +Drive mods
+view's address, opens this view. It writes nothing but the store, through
 TELOS's own requests (`js/src/telos.ts`, a port of `tools/telos.py`'s
-`Unit`), and `app.js` loads it only when the view first opens:
+`Unit`):
 - **Connect** takes the device and a MIDI port; a port named like a device
   (the longest match: "Digitone II" before "Digitone") picks both. With
   several, the device last chosen or connected in this browser comes first,
