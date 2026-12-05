@@ -195,63 +195,60 @@ static int read_all(struct usb_read *r)
 void core_usb_park(void)
 {
     union usb_keep_words u;
-    struct usb_keep *const np = &u.k;
     int32_t t;
     int v;
     unsigned i;
     for (i = 0; i < KEEP_WORDS; i++)
         u.w[i] = 0;
-#define n (*np)
-    n.magic = KEEP_MAGIC;
-    n.restarts = restarts + 1;
-    n.park = PK_RAN;
+    u.k.magic = KEEP_MAGIC;
+    u.k.restarts = restarts + 1;
+    u.k.park = PK_RAN;
 
     t = wait_bits(&USBSTS, STS_HCH, STS_HCH, 5000);
     if (t >= 0)
-        n.park |= PK_HALTED;
-    n.halt_us = (uint32_t)t;
+        u.k.park |= PK_HALTED;
+    u.k.halt_us = (uint32_t)t;
     ENDPTFLUSH = 0xffffffffu;
     t = wait_bits(&ENDPTFLUSH, 0xffffffffu, 0, 5000);
     if (t >= 0)
-        n.park |= PK_FLUSHED;
-    n.flush_us = (uint32_t)t;
-    n.endptstat = ENDPTSTAT;
+        u.k.park |= PK_FLUSHED;
+    u.k.flush_us = (uint32_t)t;
+    u.k.endptstat = ENDPTSTAT;
 
-    if (read_all(&n.pre) < 0) {
-        n.park |= PK_TIMEOUT;
+    if (read_all(&u.k.pre) < 0) {
+        u.k.park |= PK_TIMEOUT;
         goto keep;
     }
-    if (!n.pre.ss) {
+    if (!u.k.pre.ss) {
         ULPI_VP = VP_WU;
         if (wait_bits(&ULPI_VP, VP_WU, 0, 5000) < 0
             || wait_bits(&ULPI_VP, VP_SS, VP_SS, 5000) < 0) {
-            n.park |= PK_WAKE_TO;
+            u.k.park |= PK_WAKE_TO;
             goto keep;
         }
-        n.park |= PK_WOKE;
+        u.k.park |= PK_WOKE;
     }
     if (ulpi(ULPI_FUNC, 1, FUNC_PARK) < 0 || ulpi(ULPI_IFC_CLR, 1, 0xff) < 0) {
-        n.park |= PK_TIMEOUT;
+        u.k.park |= PK_TIMEOUT;
         goto keep;
     }
     v = ulpi(ULPI_FUNC, 0, 0);
     if (v < 0) {
-        n.park |= PK_TIMEOUT;
+        u.k.park |= PK_TIMEOUT;
         goto keep;
     }
-    n.func_after = (uint8_t)v;
+    u.k.func_after = (uint8_t)v;
     if (v == FUNC_PARK)
-        n.park |= PK_FUNC;
+        u.k.park |= PK_FUNC;
     v = ulpi(ULPI_IFC, 0, 0);
     if (v < 0) {
-        n.park |= PK_TIMEOUT;
+        u.k.park |= PK_TIMEOUT;
         goto keep;
     }
-    n.ifc_after = (uint8_t)v;
+    u.k.ifc_after = (uint8_t)v;
     if (v == 0)
-        n.park |= PK_IFC;
+        u.k.park |= PK_IFC;
 keep:
-#undef n
     u.k.sum = keep_sum(&u);
     for (i = 0; i < KEEP_WORDS; i++)
         KEEP->w[i] = u.w[i];
