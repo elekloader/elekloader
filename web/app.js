@@ -932,9 +932,10 @@ function renderNext() {
       : el('span', { class: 'next-step' }, 'Then: build'),
     // with TELOS in the build: which button does what
     [...st.enabled].map(desc).some(isTelos)
-      ? el('p', { class: 'next-note' }, 'TELOS is in this build. Flash it once; after that, ', el('strong', {}, 'Send'),
-        ' puts a TELOS-ready mod on your unit with no new firmware (', el('a', { href: '#telos' }, 'TELOS mods'),
-        '). ', el('strong', {}, '+ Add'), ' builds a mod into the firmware itself.') : '');
+      ? el('p', { class: 'next-note' }, 'TELOS is in this build. Flash it once; after that, a card\'s + Add has ',
+        el('strong', {}, 'Send to TELOS'), ', which puts a TELOS-ready mod on your unit with no new firmware (',
+        el('a', { href: '#telos' }, 'TELOS mods'), '). ', el('strong', {}, 'Add to Build'),
+        ' builds a mod into the firmware itself.') : '');
 }
 
 // ---- the library: the kinds in the sidebar, device chips, a shelf per kind ----
@@ -1139,11 +1140,7 @@ function card(en) {
   const m = motifOf(en);
   cover.style.setProperty('--h', String(Math.round((KIND_HUE[en.category] ?? 330) + (m ? m.hue : 0)
     + (m ? 16 : 36) * seeded(en.id)() - (m ? 8 : 18))));
-  const button = act
-    ? el('button', { type: 'button', class: 'add' + (act.kind === 'in' ? ' in' : act.kind === 'clash' ? ' clash' : ''),
-      disabled: act.disabled, title: act.label, onclick: act.run },
-      act.kind === 'in' ? '✓ In build' : act.kind === 'clash' ? 'Clashes' : '+ Add')
-    : el('button', { type: 'button', class: 'add have', disabled: true }, en.available ? '✓ Added' : 'Soon');
+  const button = addButton(en, act, open);
   const sites = en.shop ? pick.sites : (pick.sites || []).length;
   return el('article', { class: 'card' + (s.inBuild ? ' live' : '') + (en.available ? '' : ' unavailable')
     + (s.clashing.length ? ' clashing' : '') },
@@ -1167,9 +1164,38 @@ function card(en) {
           el('button', { type: 'button', class: 'linkish', onclick: open }, 'Details'),
           s.mine.length && !st.busy ? el('button', { type: 'button', class: 'linkish',
             onclick: () => removeMods(s.mine.map(d => d.path)) }, 'Remove') : '',
-          (x => x.length ? el('button', { type: 'button', class: 'linkish', title: 'Send it to the TELOS store on your unit',
-            'aria-label': `Send ${en.title} to TELOS`, onclick: () => (x.length === 1 ? sendToTelos(x[0], en) : open()) }, 'Send') : '')(telosSendable(en)),
           en.shop ? el('a', { href: en.available ? en.shop[0].homepage : en.shop[0].release_url, rel: 'noreferrer' }, 'Source') : ''))));
+}
+
+// a card's button: what it does for your build (+ Add, ✓ In build, ...); for a mod the TELOS store takes, it opens
+// on hover, focus or a tap into two: Add to Build (the same action) and Send to TELOS (one file goes at once,
+// several open the details sheet, which offers each)
+function addButton(en, act, open) {
+  const cls = 'add' + (!act ? ' have' : act.kind === 'in' ? ' in' : act.kind === 'clash' ? ' clash' : '');
+  const text = !act ? (en.available ? '✓ Added' : 'Soon') : act.kind === 'in' ? '✓ In build' : act.kind === 'clash' ? 'Clashes' : '+ Add';
+  const sendable = telosSendable(en);
+  if (!sendable.length) {
+    return act ? el('button', { type: 'button', class: cls, disabled: act.disabled, title: act.label, onclick: act.run }, text)
+      : el('button', { type: 'button', class: cls, disabled: true }, text);
+  }
+  const shut = () => { wrap.classList.remove('open'); trigger.setAttribute('aria-expanded', 'false'); };
+  const trigger = el('button', { type: 'button', class: cls + ' add-trigger', 'aria-haspopup': 'true', 'aria-expanded': 'false',
+    'aria-label': `${text.replace(/^\+ /, '')}: ${en.title}`, onclick: () => {
+      const on = wrap.classList.toggle('open');
+      trigger.setAttribute('aria-expanded', String(on));
+    } }, text);
+  const build = !act ? el('button', { type: 'button', disabled: true }, en.available ? 'In your mods' : 'Soon')
+    : act.kind === 'add' ? el('button', { type: 'button', disabled: act.disabled, title: act.label,
+      onclick: ev => { shut(); act.run(ev); } }, 'Add to Build')
+    : act.kind === 'in' ? el('button', { type: 'button', disabled: act.disabled, title: act.label,
+      onclick: ev => { shut(); act.run(ev); } }, 'Take out of Build')
+    : el('button', { type: 'button', disabled: true, title: act.label }, 'Clashes');
+  if (act && act.kind === 'add' && act.disabled && !st.ready) build.title = 'Drop your stock OS file in first (Build page)';
+  const send = el('button', { type: 'button', title: 'Send it to the TELOS store on your unit',
+    onclick: () => { shut(); sendable.length === 1 ? sendToTelos(sendable[0], en) : open(); } }, 'Send to TELOS');
+  const wrap = el('div', { class: 'add-wrap' }, trigger, el('div', { class: 'add-menu' }, build, send));
+  wrap.addEventListener('keydown', e => { if (e.key === 'Escape') { shut(); trigger.focus(); } });
+  return wrap;
 }
 
 // Send to TELOS: the card's files the TELOS store takes (the shop's 'telos', not refused), the one for your stock
@@ -1249,7 +1275,7 @@ function openSheet(en) {
       ...en.telos.map(x => el('p', { class: 'muted' }, `OS ${x.os}: ${x.note}`)),
       sendable.length ? el('p', {}, ...sendable.map(x => el('button', { type: 'button', class: 'btn outline',
         onclick: () => { $('mod-sheet').close(); sendToTelos(x, en); } },
-        sendable.length > 1 ? `Send the OS ${x.os} file to your TELOS unit` : 'Send to your TELOS unit'))) : '');
+        sendable.length > 1 ? `Send the OS ${x.os} file to TELOS` : 'Send to TELOS'))) : '');
   }
   if (s.clashing.length) parts.unshift(el('p', { class: 'note' }, clashNote(s.clashing)));
   const pic = cardPicture(en);
@@ -2527,10 +2553,13 @@ function wire() {
   $('tg-drop').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('stock-file').click(); } });
   $('telos-banner-close').addEventListener('click', () => { S.telosBannerHidden = true; saveSettings(); renderTelosBanner(); });
   $('add-mods').addEventListener('click', () => $('mod-files').click());
-  // the shop's More menu: shut by a pick in it, or a click anywhere else
+  // the shop's More menu: shut by a pick in it, or a click anywhere else; a card's + Add menu by a click elsewhere
   document.addEventListener('click', e => {
     for (const m of document.querySelectorAll('details.more-menu[open]')) {
       if (!m.contains(e.target) || e.target.closest('.more-pop a')) m.open = false;
+    }
+    for (const w of document.querySelectorAll('.add-wrap.open')) {
+      if (!w.contains(e.target)) { w.classList.remove('open'); w.querySelector('.add-trigger').setAttribute('aria-expanded', 'false'); }
     }
   });
   $('mod-files').addEventListener('change', e => { takeFiles(e.target.files); e.target.value = ''; });

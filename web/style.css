@@ -272,6 +272,19 @@ button.add.in { background: var(--accent-soft); color: var(--accent); border-col
 button.add.in:hover:not(:disabled) { background: rgba(245, 207, 69, 0.22); }
 button.add.have, button.add:disabled { background: var(--raised); color: var(--muted); cursor: default; }
 button.add.in:disabled { background: var(--accent-soft); color: var(--accent); opacity: 0.6; }
+/* + Add on a mod the TELOS store takes: opens on hover, focus or a tap into Add to Build and Send to TELOS */
+.add-wrap { position: relative; flex: none; }
+.add-menu { position: absolute; z-index: 5; top: calc(100% + 4px); right: 0; display: none; flex-direction: column; gap: 4px;
+  padding: 5px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--raised);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); }
+.add-menu::before { content: ''; position: absolute; left: 0; right: 0; top: -6px; height: 6px; }
+.add-wrap:hover .add-menu, .add-wrap:focus-within .add-menu, .add-wrap.open .add-menu { display: flex; }
+.add-menu button { padding: 5px 12px; border: 0; border-radius: 999px; background: var(--accent); color: var(--on-accent);
+  font: 700 13px var(--sans); white-space: nowrap; text-align: left; cursor: pointer; }
+.add-menu button:hover:not(:disabled) { background: var(--accent-hi); }
+.add-menu button:last-child { background: none; color: var(--text); box-shadow: inset 0 0 0 1px var(--outline); }
+.add-menu button:last-child:hover { background: var(--accent-soft); }
+.add-menu button:disabled { background: var(--well); color: var(--muted); cursor: default; }
 
 /* ---- sheets and the toast ---- */
 dialog.sheet { width: min(640px, calc(100vw - 32px)); max-height: min(84vh, 760px); padding: 0; border: 1px solid var(--line-2);
