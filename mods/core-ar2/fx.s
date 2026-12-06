@@ -7,7 +7,7 @@
 | 0x4010e75e, in the FX block 0x4010e6bc, between the send gains' update and
 | the send loop 0x4010e780..0x4010e7aa: `move.l %d3,%d1; move.l %d3,%d0;
 | lsl.l #6,%d1`. The loop runs 32 frames of 8 voice slots for one bus (%d3: 0
-| delay, 1 reverb): per slot, ACC1 += gain L x the voice's sample, ACC0 +=
+| delay, 1 reverb): per slot, ACC0 += gain L x the voice's sample, ACC1 +=
 | gain R x it, and both gains move by their increments (0x419c9f98 + bus x
 | 0x40 + slot x 8, and %d7 = 0x419c9f58 + slot x 8); ACC0 and ACC1 go to the
 | bus (0x80007a44 + bus x 0x100) after each frame. Live here: %d3 the bus,
