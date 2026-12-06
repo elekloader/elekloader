@@ -31,8 +31,8 @@ The page is an app with two views:
   Once a stock file is in, the head shows the device and OS, and a strip of
   what is done and what is next: **✓ Stock OS**, then **+ Add** a mod (or
   **✓ n mods in your build**), then **Build your firmware**. With TELOS in
-  the build, a line under it says Send puts a mod on the unit and + Add
-  builds it into the firmware. Below are the
+  the build, a line under it says a card's Send to TELOS puts a mod on the
+  unit and Add to Build builds it into the firmware. Below are the
   mods, every mod as a card on a shelf per kind (Sampling, Performance, ...;
   your own files last). The sidebar's Categories, the device dropdown and the search
   filter them, and Sort orders them.
@@ -186,9 +186,15 @@ and the files with their sha256.
   folder holds the descriptors, with the stock shadow's bytes zeroed, and
   `python -m elekloader.telos_ready --targets ... --write-builds <folder>`
   makes them from your stock files). A descriptor alone leaves the stock
-  bytes under each site to the unit. A card whose file the store takes has
-  **Send** (in its sheet, one button for each OS's file): the TELOS view
+  bytes under each site to the unit. On a card whose file the store takes,
+  **+ Add** opens (on hover, keyboard focus or a tap) into **Add to Build**,
+  what + Add does on any other card, and **Send to TELOS**: the TELOS view
   sends the file to the connected unit, or holds it until you connect one.
+  A card with a file for each of several OS versions opens its sheet, which
+  has a Send to TELOS button for each. Add to Build stays greyed until a
+  stock file is in; Send to TELOS needs none. A mod already in the build
+  keeps ✓ In build, which opens the same way into Take out of Build and
+  Send to TELOS.
 
 A mod built for several OS versions of a device (its files for 1.53 and
 1.54, say) is one card, which lists the OS versions it has. With a stock
