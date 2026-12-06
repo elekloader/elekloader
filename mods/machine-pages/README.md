@@ -19,7 +19,7 @@ the mod shop: tick it there and the page takes the newest core for it.
 |---|---|
 | needs | core 3.0 (`resources.core`; the 1.54 port from 1.8, core 4.2), and refuses beside digichain, which owns the same places |
 | sites | 109, listed in `mod.json`. 1.1's 20: 7 on the SRC page, 4 range lookups, 5 on the LFO page, 2 SAMP compares, the machine menu's icon row and the render point 0x40077fba. 1.2's extra values add 77: 50 one-byte bounds (the parameter-id compares, 164 to 171), and 27 hooks: the SRC page's page flip, title and copy/clear/paste, the id-slot maps, the descriptor table and its 7 readers, defaults, Randomize, locks and the sound file's save/load/upgrade and LFO destinations. 1.2.1 adds 2: the stores of the firmware's in-place parameter sync. 1.3 adds 2: MIDI's range lookups, the CC's (0x40010d50) and the NRPN's (0x40010154). 1.4 adds 1: the CC lookup's table for an audio track (0x400791fe). 1.5 adds none: it reads the view at the knob-graphic site it already has. 1.6 adds 7, for the machine menu's filter tab |
-| exports | `cm_ui_v3`, from 1.1 `cm_ui_v31`, from 1.2 `cm_ui_v32`, from 1.4 `cm_ui_v33`: the markers a machine's page names; from 1.2 `cm_src_value`; from 1.5 `cm_src_shown` |
+| exports | `cm_ui_v3`, from 1.1 `cm_ui_v31`, from 1.2 `cm_ui_v32`, from 1.4 `cm_ui_v33`: the markers a machine's page names; from 1.2 `cm_src_value`; from 1.5 `cm_src_shown`; from 1.12 `mp_rescan_hook`, for a +Drive loader (below) |
 | claims | from 1.2, `soundslot:46` to `soundslot:52`, the extra values' slots |
 | declares | `ev_render_voices`, the render event; on OS 1.54 `sdk_alpha_machines`, the shared SDK's machines (docs/SDK.md) |
 | RAM | 10.9 KB code, 4.5 KB for up to 32 machines' pages (1.1: 2.4 KB and 2 KB) |
@@ -241,7 +241,30 @@ with each shop mod that does, on OS 1.53 and 1.54.
 | Digi Poly | 10, and digichain's 18 | 10 (voice routing, level, previews) |
 | machine-pages | | 20, owned once |
 
+## Machines from TELOS (1.12)
+
+machine-pages reads `core_machines` once, early in the boot: the parameter
+constructor's hook (`mp_params_init`) runs before the card is mounted. TELOS
+on the Digitakt mk1 links the store's mods after the mount (`ev_fs_ready`), so
+up to 1.11 a machine mod from the store was in the machine menu but got
+SLICE's page and no extra values, which read 0: NO INPUT made no sound.
+
+1.12 exports `mp_rescan_hook`, a pointer to `mp_rescan`, which reads the table
+again (the extra values' machines and the pages). TELOS calls it after its
+link. It is a pointer, not a function, because a loader imports it weak: on
+a build without machine-pages 1.12 the import reads as `core_zero`'s zeros
+and the loader calls nothing, where a weak function would resolve to
+`core_zero`'s address and be called.
+
 ## Checked
+
+1.12 (`mp_rescan_hook`), on OS 1.53 and 1.54, in digiemu with core 4.5 and
+TELOS from the store: NO INPUT 0.6 (ntrrptr/noinput-dt), sent to the store
+and linked at boot, shows its own pages (SRC FDBK TIME TONE DRIV SEED IN, and
+EXT EXTM ALL) where 1.11 showed SLICE's; its extra values turn, and a project
+saved with it loads back with the machine and the values. TELOS with 1.11
+links and boots as before, and calls nothing.
+
 
 1.6 (the filter tab), on OS 1.53 and 1.54: `tests/probe_digitakt_filter_menu.py`
 boots core 4.1 and 1.6 in digiemu, drives the panel and reads the track's
