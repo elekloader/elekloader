@@ -126,6 +126,20 @@ def test_annotate_gives_the_shop_its_tags():
         assert e['telos']['note'] == 'Loads from the TELOS store with drive-hello beside it.'
 
 
+def test_a_commit_pinned_catalog_item_is_named_by_its_path():
+    """catalog.json names a file pinned at a commit by its path alone (no 'file'): items_from takes its last part."""
+    with Bench('digitone-mk1') as B:
+        raw = _items(hello(B))[0].raw
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, 'x.elemod'), 'wb') as fh:
+                fh.write(raw)
+            import hashlib
+            cat = {'items': [{'repo': 'someone/mods', 'commit': '0' * 40, 'path': 'packages/drive-hello.elemod',
+                              'device': 'digitone-mk1', 'sha256': hashlib.sha256(raw).hexdigest()}]}
+            items, missing = tr.items_from(cat, d)
+        assert not missing and [i.file for i in items] == ['drive-hello.elemod']
+
+
 def test_markdown_counts_each_state():
     with Bench('digitone-mk1') as B:
         t = _target(B)

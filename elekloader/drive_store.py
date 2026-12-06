@@ -504,10 +504,10 @@ def split_units(raw):
     """A whole state's bytes (the allocator's: its layout, CCs and knob runs) -> (.store, .units), the
     Rytm loader's two files since per-project layouts (mods/drive-loader-ar2/PROJECTS.md, "The files"): .store
     the layout without the CCs and knob runs (format 1), .units the same header (IDs, generations, low
-    marks) with only the CCs, freed CCs and knob runs (format 1, or 4 with runs). None for bytes decode
-    doesn't take, or a state with codes per track kind (the A4 keeps one file)."""
+    marks) with only the CCs, freed CCs and knob runs (format 1, or 4 with runs; the A4's codes per track
+    kind: format 2, or 3 with runs, the codes staying in the layout). None for bytes decode doesn't take."""
     st = decode(raw)
-    if st is None or _kinded(st):
+    if st is None:
         return None
     lay = dict(st, ccs=[], freed_ccs=[])
     for k in KNOB_KEYS:
@@ -520,9 +520,10 @@ def merge_units(lay, units):
     """split_units' inverse, as the loader's boot reads its two files: the layout's state with the CCs,
     freed CCs and knob runs of units. A missing or bad units gives lay as it is (a .store from before the
     split keeps its own), a missing or bad lay gives units as it is (no layout: the boot places afresh
-    around its CCs). -> bytes, or None for neither."""
+    around its CCs), and so does a units of the other format (codes per track kind or not). -> bytes, or None
+    for neither."""
     a, u = decode(lay), decode(units)
-    if a is None or u is None or _kinded(a) or _kinded(u):
+    if a is None or u is None or _kinded(a) != _kinded(u):    # the other device's: as a missing units
         return encode(a) if a is not None else encode(u) if u is not None else None
     out = dict(a, ccs=u['ccs'], freed_ccs=u['freed_ccs'])
     for k in KNOB_KEYS:

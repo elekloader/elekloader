@@ -14,9 +14,12 @@
  * and /mods/.store's made-up content: "@park=ID" a mod with parked data, "@store=ID" one with
  * live data only. From 0.2: "@active=PATH" a line of /mods/active, "@boot=PATH" the last boot
  * loaded PATH, "@inuse=PATH" the Drive payload table keeps its payload (skip.h dl_payload_held),
- * "@lost=PATH" its payload found the table full, "@update=PATH" PATH.new waits for the next boot;
+ * "@update=PATH" PATH.new waits for the next boot;
  * and the script's c (each list row's right-hand column, "C" line), w (DELETE's refusal of each
- * file, "W" line), i (INFO with its payload line on each build row, "I" lines). */
+ * file, "W" line), i (INFO with its payload line on each build row, "I" lines). From 0.3 the
+ * script's G: TELOS's SET wrote /mods/active, with b.elemod added (telos.c bumps dl_active_gen).
+ * From 0.4 the library (lib.h): a file of 4 bytes is a pointer to ".lib/<its name>", the entries
+ * files below ".lib"; the script's e prints every file and folder ("E" line). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +29,10 @@ static unsigned long long bus;
 #define DL_BUS_NOW() ((unsigned)bus)
 
 #include "../mods/drive-loader-a4mk2/page.c"
+
+/* telos.c's (drive-loader-a4mk2 0.3): its writes of /mods/active and its SET's check */
+volatile unsigned dl_active_gen;
+volatile u8 dl_telos_busy;
 
 /* ---- std1's helpers: text is logged per frame, boxes are not drawn ---- */
 static char flog[64][96];
@@ -63,6 +70,13 @@ void core_additem(void *menu, const void *row)
     ((void (*)(void **))((const void *const *)row)[1])(f);
 }
 void dl_mods_label(void) {}
+/* the per-project prompts (projunit.c): none here */
+u8 pj_not_loaded;
+int pj_key(void *ev) { (void)ev; return 0; }
+int pj_enc(void *ev) { (void)ev; return 0; }
+int pj_guarded(void) { return 0; }
+void pj_forget_rekey(u8 **p, s32 *len) { (void)p; (void)len; }
+void pj_forgot(const u8 *lay, u32 len) { (void)lay; (void)len; }
 void dl_mods_icon(void) {}
 
 /* ---- the made-up /mods ---- */
@@ -169,6 +183,7 @@ int dl_list_dir(const char *rel, struct dl_ent *out, int max)
         if (out && k < max) {
             snprintf(out[k].name, sizeof out[k].name, "%s", b);
             out[k].dir = (u8)ents[i].dir;
+            out[k].size = ents[i].dir ? 0 : (int)ents[i].size;
         }
         k++;
     }
@@ -176,8 +191,8 @@ int dl_list_dir(const char *rel, struct dl_ent *out, int max)
 }
 
 /* the Drive payload table's answers and the pending updates, by path below DL_DIR */
-static char inuse[8][DL_NAME_MAX + 1], lostp[8][DL_NAME_MAX + 1], updates[8][DL_NAME_MAX + 1];
-static int ninuse, nlost, nupdates;
+static char inuse[8][DL_NAME_MAX + 1], updates[8][DL_NAME_MAX + 1];
+static int ninuse, nupdates;
 static int named(char (*v)[DL_NAME_MAX + 1], int n, const char *rel)
 {
     int i;
@@ -187,7 +202,6 @@ static int named(char (*v)[DL_NAME_MAX + 1], int n, const char *rel)
     return 0;
 }
 int dl_payload_held(const char *path, int dir) { return !dir && named(inuse, ninuse, rel_of(path)); }
-int dl_payload_lost_of(const char *path) { return named(lostp, nlost, rel_of(path)); }
 
 int dl_fs_file_size(const char *path)
 {
@@ -242,6 +256,11 @@ int dl_fs_delete(const char *path)
 }
 int dl_fs_rename(const char *from, const char *to)
 {
+    struct ent *e = find(rel_of(from));
+    if (e && !e->dir && !find(rel_of(to))) {   /* MOVE HERE's rename of a pointer */
+        snprintf(e->path, sizeof e->path, "%s", rel_of(to));
+        return 0;
+    }
     if (strcmp(rel_of(from), "active.tmp") || strcmp(rel_of(to), "active"))
         return -1;
     memcpy(active, tmp_text, (size_t)tmp_len);
@@ -262,6 +281,46 @@ int dl_fs_rmdir(const char *path)
         return -1;
     *e = ents[--nents];
     return 0;
+}
+
+/* The library (lib.h) as the page sees it: a file of 4 bytes is a pointer whose tag alone names
+ * the entry of its own name, ".lib/<name>" (lib.c reads no file for those either); the entries
+ * are made-up files below ".lib". dl_lib_release counts its calls and drops an entry with no
+ * pointer left that isn't in active or in use, as lib.c does. */
+static int lib_released;
+static const char *base_of_host(const char *p)
+{
+    const char *b = strrchr(p, '/');
+    return b ? b + 1 : p;
+}
+int dl_lib_in(const char *rel) { return !strncmp(rel, ".lib/", 5) && rel[5]; }
+int dl_lib_entry(const char *rel, int size, char *out)
+{
+    struct ent *e = find(rel);
+    if (!dl_lib_in(rel) && size < 0 && e && !e->dir)
+        size = (int)e->size;
+    if (!dl_lib_in(rel) && size == 4) {
+        snprintf(out, DL_NAME_MAX + 1, ".lib/%s", base_of_host(rel));
+        return 1;
+    }
+    if (out != rel)
+        snprintf(out, DL_NAME_MAX + 1, "%s", rel);
+    return 0;
+}
+int dl_lib_release(const char *entry)
+{
+    int i;
+    char ent[DL_NAME_MAX + 1], line[DL_NAME_MAX + 2];
+    struct ent *e;
+    lib_released++;
+    for (i = 0; i < nents; i++)
+        if (!ents[i].dir && dl_lib_entry(ents[i].path, (int)ents[i].size, ent) && !strcmp(ent, entry))
+            return 0;
+    snprintf(line, sizeof line, "%s ", entry);
+    if ((active_len > 0 && strstr(active, line)) || named(inuse, ninuse, entry) || !(e = find(entry)))
+        return 0;
+    *e = ents[--nents];
+    return 1;
 }
 
 int dl_read_open(struct dl_reader *rd, const char *name)
@@ -439,10 +498,6 @@ int main(int argc, char **argv)
             snprintf(inuse[ninuse++], sizeof inuse[0], "%s", argv[i] + 7);
             continue;
         }
-        if (!strncmp(argv[i], "@lost=", 6) && nlost < 8) {
-            snprintf(lostp[nlost++], sizeof lostp[0], "%s", argv[i] + 6);
-            continue;
-        }
         if (!strncmp(argv[i], "@update=", 8) && nupdates < 8) {
             snprintf(updates[nupdates++], sizeof updates[0], "%s", argv[i] + 8);
             continue;
@@ -459,6 +514,11 @@ int main(int argc, char **argv)
     for (s = argv[1]; *s; s++) {
         switch (*s) {
         case 'o': dl_settings(0); break;
+        case 'G':
+            active_len = (active_len < 0 ? 0 : active_len)
+                       + sprintf(active + (active_len < 0 ? 0 : active_len), "b.elemod 12345678\n");
+            dl_active_gen++;
+            break;
         case 'u': key(K_UP, 0); break;
         case 'd': key(K_DOWN, 0); break;
         case 'U': key(K_DOWN, F_FUNC); break;
@@ -508,6 +568,23 @@ int main(int argc, char **argv)
                         *c = '~';
                 printf("I %s\n", t);
             }
+            break;
+        }
+        case 'e': {                      /* the made-up /mods's files and folders, sorted ("E" line) */
+            int j, m;
+            const char *v[64];
+            for (j = 0; j < nents; j++)
+                v[j] = ents[j].path;
+            for (j = 1; j < nents; j++)  /* a short insertion sort */
+                for (m = j; m > 0 && strcmp(v[m - 1], v[m]) > 0; m--) {
+                    const char *t = v[m];
+                    v[m] = v[m - 1];
+                    v[m - 1] = t;
+                }
+            printf("E");
+            for (j = 0; j < nents; j++)
+                printf("%c%s", j ? '|' : ' ', v[j]);
+            printf(" released=%d\n", lib_released);
             break;
         }
         case 's': {

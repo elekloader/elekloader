@@ -1,16 +1,17 @@
 {
  "id": "drive-loader",
- "version": "0.2",
+ "version": "0.4",
  "title": "Drive Loader",
  "category": "Framework",
  "license": "GPL-2.0-or-later",
  "author": "Iced-Cream",
- "description": "The +Drive mods loader's flashed part for the Analog Four MKII (core-a4mk2 0.10 and newer, OS 1.56). The A4's +Drive has no file system, so the loader keeps its own store in sectors stock never addresses (0x3000..0x7a000): a directory in two copies and each file one run of sectors, with folders, mkdir and move. The boot linker, run in core's ev_boot_drive, links the mods chosen in /mods/active into the +Drive mods' area at boot (skip with [NO] held; a crash guard skips once after a start that didn't get 10 s in). The /mods route is a top-level /mods in the unit's Data root listing, whose uploads go straight to sectors and reads straight from them; /mods/.build is the build descriptor (core_desc), /mods/.status the loader's status in plain text. FORMAT +DRIVE empties the store. A mod's .payload stays on the +Drive: the boot stages each file without its hex and keeps a table of the loaded mods' payloads for sidecar-core (analog-four-mk2/drivepay.h); such a file is not deleted or moved until the next boot, which puts an upload over it in place. The MODS page in SETTINGS > GLOBAL picks the mods /mods/active names.",
+ "description": "The +Drive mods loader's flashed part for the Analog Four MKII (core-a4mk2 0.12 and newer, OS 1.56). The A4's +Drive has no file system, so the loader keeps its own store in sectors stock never addresses (0x3000..0x7a000): a directory in two copies and each file one run of sectors, with folders, mkdir and move. The boot linker, run in core's ev_boot_drive, links the mods chosen in /mods/active into the +Drive mods' area at boot (skip with [NO] held; a crash guard skips once after a start that didn't get 10 s in). The /mods route is a top-level /mods in the unit's Data root listing, whose uploads go straight to sectors and reads straight from them; /mods/.build is the build descriptor (core_desc), /mods/.status the loader's status in plain text. FORMAT +DRIVE empties the store. Every mod is stored once in the hidden library /mods/.lib, the folders holding pointers to it and /mods/active naming its entries (the boot moves older files in). A mod's .payload stays on the +Drive: the boot stages each file without its hex and keeps a table of the loaded mods' payloads for sidecar-core (analog-four-mk2/drivepay.h); such a file is not deleted or moved until the next boot, which puts an upload over it in place. The MODS page in SETTINGS > GLOBAL picks the mods /mods/active names, and moves and deletes their pointers. And TELOS's SysEx transfer (telos.c): INFO, ENTRY, BEGIN, DATA, END, SET, DELETE, RESTART, ABORT and FORMAT over USB MIDI, through std1's ev_sysex_in (core's std_sysex_in table), mapped onto /mods, so tools/telos.py and TELOS's web view list, send, switch and remove mods as on the other boxes. Per-project mods (PROJECTS.md): a project saved with mods keeps its mod list and layout in /mods/.projects; loading it offers to load its mods and restart (a stock confirm window), and the unit-wide CCs and knob runs live in /mods/.units.",
  "device": "analog-four-mk2",
  "os": "1.56",
  "sources": [
   "store.c",
   "route.c",
+  "lib.c",
   "route.s",
   "flush.s",
   "boot.c",
@@ -21,7 +22,11 @@
   "sha256.c",
   "dstore.c",
   "park.c",
+  "proj.c",
+  "projunit.c",
+  "win.c",
   "page.c",
+  "telos.c",
   "page.s"
  ],
  "sites": [
@@ -76,10 +81,35 @@
    "event": "ev_draw",
    "fn": "dl_draw",
    "order": 95
+  },
+  {
+   "event": "std_sysex_in",
+   "fn": "dl_telos_sysex",
+   "order": 50
+  },
+  {
+   "event": "ev_project",
+   "fn": "dl_project",
+   "order": 50
+  },
+  {
+   "event": "ev_project_save",
+   "fn": "dl_project_save",
+   "order": 50
+  },
+  {
+   "event": "ev_project_slot",
+   "fn": "dl_project_slot",
+   "order": 50
+  },
+  {
+   "event": "ev_store_adopt",
+   "fn": "dl_store_adopt",
+   "order": 50
   }
  ],
  "resources": {
-  "core": "0.10",
+  "core": "0.12",
   "names": [
    "data-route:mods",
    "settings:MODS"

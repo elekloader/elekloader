@@ -128,12 +128,11 @@ room in the area. The `.elemod` stays one JSON file.
   payload, {id (FNV-1a of the mod's id, as `core_payloads`), length, hex
   offset, the file's first sector and size, sha256, path} in
   `drive_payloads` (64 entries), before the mods' `drive_init`. From
-  drive-loader-ar2 0.13 the checks keep the living mods with a payload within
+  drive-loader-ar2 0.13 and drive-loader-a4mk2 0.3 the checks keep the living mods with a payload within
   64: past that, the last in id order is refused with `payloads` (33), as a
   full table's last adder, so a mod that loads always has its payload in the
   table; the notes start again with each round's pass 2, which stages only
-  the living mods. drive-loader-a4mk2 still counts what found the table
-  full in `drive_payloads_lost` until it takes the same check. `drive_payload_find(id)` looks one up and
+  the living mods. `drive_payload_find(id)` looks one up and
   `dl_payload_read(p, at, out, n)` decodes n bytes from byte at, under the
   loader's mutex, from a task only (drive-loader-ar2 0.12: one seek a call,
   the hex read into `out` and decoded in place, so a 4 KB buffer moves 2 KB
@@ -174,7 +173,7 @@ room in the area. The `.elemod` stays one JSON file.
   SAMPLES browser and Transfer can still change such a file:
   `dl_payload_read`'s -2 is the backstop; on the A4 nothing else reaches the
   store, so -2 follows only a FORMAT +DRIVE while mods run. `.status` lists `payloads: N
-  kept` (drive-loader-a4mk2: `N kept, M lost`), `updates at boot: N applied, M failed` after a boot that
+  kept`, `updates at boot: N applied, M failed` after a boot that
   had any, a `payload ID LEN PATH` line per entry and a `pending PATH` line
   per waiting update.
 
@@ -442,8 +441,8 @@ descriptor alone (`/mods/.build`) is enough for `fit`, not for placing.
 
 **A later build** keeps the +Drive's codes and CCs free when it is given the
 unit's `.store` (`elekloader mods get .store`, then `elekloader.patch
---drive-store .store`, with `--drive-units .units` when the Rytm's are split:
-[PROJECTS.md](../mods/drive-loader-ar2/PROJECTS.md)). The lockfile keeps
+--drive-store .store`, with `--drive-units .units` when the loader's are split:
+[PROJECTS.md](../mods/drive-loader-ar2/PROJECTS.md), [the A4's](../mods/drive-loader-a4mk2/PROJECTS.md)). The lockfile keeps
 what it read under `"drive"` (each scope's low mark, the codes and CCs the
 +Drive's fields and parked fields hold; on the A4 the codes per track kind,
 and a field skips only its own kind's), so later builds keep them free too

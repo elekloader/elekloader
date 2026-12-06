@@ -146,10 +146,13 @@ unsigned core_usb_mode(void)
 
 /* ============================== ev_boot_done =============================== */
 
+extern void core_usb_boot(void);
+
 void core_boot_done(void)
 {
     const fn_void *f;
     crash_install();
+    core_usb_boot();                    /* usbphy.c: the PHY's boot readout */
     usb_report();
     for (f = std_boot_done; *f; f++)
         (*f)();

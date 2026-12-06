@@ -133,6 +133,16 @@ void ds_state_free(struct ds_state *st);
 /* FORGET DATA: drop mod's parked fields, freed codes and freed CCs. -> 1 when it changed. */
 int ds_forget(struct ds_state *st, const char *mod);
 
+/* /mods/.units (drive_store.split_units, merge_units; PROJECTS.md, "The files"): the
+ * unit-wide CCs, freed CCs and knob runs, kept apart from the layout so a project's copy of .store
+ * never carries them. split: a whole state's bytes -> the layout (no CCs, no runs) and the units (the
+ * same header, only the CCs and runs), each from the heap; -> 0, or -1 (a bad file, no memory). merge:
+ * the two back into the allocator's input, from the heap (*n its size): a missing or bad units gives
+ * the layout as it is (a .store from before the split), a missing or bad layout the units as they are;
+ * 0 for neither or no memory. */
+int ds_units_split(const u8 *p, u32 n, u8 **lay, u32 *nlay, u8 **units, u32 *nunits);
+u8 *ds_units_merge(const u8 *lay, u32 nlay, const u8 *units, u32 nunits, u32 *n);
+
 /* allocate()'s result (drive_store.Placed). Every pointer is from the heap: ds_out_free. */
 struct ds_out {
     u32 id;
@@ -167,5 +177,8 @@ void ds_out_free(struct ds_out *o);
 extern const u8 *dl_store_prev;
 extern u32 dl_store_prev_n;
 extern struct ds_out dl_store_out;
+/* the flashed build's used bits per scope, as the last link read them (0 before it, or on a build
+ * without +Drive storage): the converter keeps an item's flashed fields below them (proj.c) */
+extern u32 dl_store_used[DS_SCOPES];
 
 #endif

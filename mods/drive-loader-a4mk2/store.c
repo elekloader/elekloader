@@ -43,7 +43,8 @@ unsigned ds_host_sectors(void);
 
 #define SECTOR 512u
 #define ALIGN 8u                          /* a file's first sector: 4 KB steps */
-#define RESERVATIONS 2                    /* 0 the route's upload, 1 the streamed writer */
+#define RESERVATIONS 3                    /* 0 the route's upload, 1 the streamed writer, 2 TELOS's
+                                          * upload (fs.h DS_RES_TELOS) */
 
 struct ds_head {
     unsigned magic;                       /* DS_MAGIC */
@@ -392,6 +393,18 @@ void ds_format(void)
     UNLOCK(ds_mutex);
 }
 
+int ds_clear(void)
+{
+    int r = -1;
+    LOCK(ds_mutex);
+    if (mount() == 0) {
+        count = 0;
+        r = write_dir();
+    }
+    UNLOCK(ds_mutex);
+    return r;
+}
+
 void ds_room(unsigned *largest, unsigned *total)
 {
     unsigned got = 0, sum = 0;
@@ -403,26 +416,54 @@ void ds_room(unsigned *largest, unsigned *total)
     *total = sum * SECTOR;
 }
 
-unsigned ds_reserve(unsigned size, unsigned *token)
+unsigned ds_reserve_in(int slot, unsigned size, unsigned *token)
 {
     unsigned at = 0;
     LOCK(ds_mutex);
     *token = 0;
-    if (mount() == 0 && size && (at = reserve(0, size)) != 0)
-        *token = res[0].token;
+    if (mount() == 0 && size && (at = reserve(slot, size)) != 0)
+        *token = res[slot].token;
     UNLOCK(ds_mutex);
     return at;
 }
 
-int ds_commit(const char *path, unsigned token, unsigned size)
+unsigned ds_reserve(unsigned size, unsigned *token)
+{
+    return ds_reserve_in(0, size, token);
+}
+
+int ds_put(int slot, unsigned token, unsigned index, const void *sector)
+{
+    int r = -1;
+    LOCK(ds_mutex);
+    if (token && res[slot].token == token && index < res[slot].nsec)
+        r = SD_WRITE(res[slot].sector + index, SECTOR, sector) ? -1 : 0;
+    UNLOCK(ds_mutex);
+    return r;
+}
+
+void ds_unreserve(int slot, unsigned token)
+{
+    LOCK(ds_mutex);
+    if (token && res[slot].token == token)
+        res[slot].token = 0;
+    UNLOCK(ds_mutex);
+}
+
+int ds_commit_in(int slot, const char *path, unsigned token, unsigned size)
 {
     char p[DS_PATH];
     int r = -1;
     LOCK(ds_mutex);
     if (norm(p, path) == 0 && mount() == 0)
-        r = commit(p, 0, token, size);
+        r = commit(p, slot, token, size);
     UNLOCK(ds_mutex);
     return r;
+}
+
+int ds_commit(const char *path, unsigned token, unsigned size)
+{
+    return ds_commit_in(0, path, token, size);
 }
 
 int ds_file(const char *path, unsigned *sector, unsigned *size)
@@ -695,6 +736,7 @@ int dl_list_dir(const char *rel, struct dl_ent *out, int max)
             if (out) {
                 mcopy(out[k].name, nm, j + 1);
                 out[k].dir = (ents[i].flags & DS_F_DIR) != 0;
+                out[k].size = out[k].dir ? 0 : (int)ents[i].size;
             }
             k++;
         }

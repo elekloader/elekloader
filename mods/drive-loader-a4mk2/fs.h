@@ -25,6 +25,7 @@
 #define DL_MKDIR ".dir"                /* an upload to FOLDER "/" DL_MKDIR makes FOLDER (names.inc) */
 #define DL_MOVE ".mv"                  /* an upload of "FROM\nTO" to DL_DIR "/" DL_MOVE moves or renames (names.inc) */
 #define DL_STORE ".store"              /* +Drive storage's places (docs/DRIVE.md): the route serves it read only */
+#define DL_UNITS ".units"              /* the unit-wide CCs and knob runs (proj.h): read only too */
 
 /* ---- the store's layout (store.c; sectors of 512 bytes) ---------------------------------- */
 #define DS_FIRST 0x3000u               /* the first sector stock never addresses */
@@ -57,6 +58,9 @@ extern unsigned char ds_ready;
 int ds_mount(void);
 /* FORMAT +DRIVE (ev_drive_format): the store emptied, both copies written. */
 void ds_format(void);
+/* TELOS's FORMAT (telos.c): every entry removed, folders and files, in one directory write (the
+ * reservations stay). -> 0, or -1 */
+int ds_clear(void);
 /* the directory's generation, bumped by every change (the route's listings, .status) */
 extern unsigned ds_gen;
 /* the free room in bytes: the largest run of free sectors, and all of them */
@@ -68,6 +72,16 @@ void ds_room(unsigned *largest, unsigned *total);
  * older one; a reservation is never on the card, so a dropped one costs nothing. */
 unsigned ds_reserve(unsigned size, unsigned *token);
 int ds_commit(const char *path, unsigned token, unsigned size);
+/* TELOS's upload (telos.c) keeps a reservation of its own, so a route upload and TELOS's don't drop
+ * each other's: ds_reserve_in and ds_commit_in are ds_reserve and ds_commit for a slot (ds_reserve
+ * is slot 0's); ds_put writes one whole sector (512 bytes) at sector `index` of the slot's live
+ * reservation (-> 0, or -1 when token isn't the live one, index is past it, or the write failed);
+ * ds_unreserve drops the slot's reservation when token is still the live one. */
+#define DS_RES_TELOS 2
+unsigned ds_reserve_in(int slot, unsigned size, unsigned *token);
+int ds_commit_in(int slot, const char *path, unsigned token, unsigned size);
+int ds_put(int slot, unsigned token, unsigned index, const void *sector);
+void ds_unreserve(int slot, unsigned token);
 /* a file's first sector and size, -> 0, or -1 when there is no such file */
 int ds_file(const char *path, unsigned *sector, unsigned *size);
 /* The boot's update (boot.c dl_apply_updates): path takes newpath's sectors and size, and newpath
@@ -111,6 +125,7 @@ int dl_fs_mkdir(const char *path);       /* 0, or < 0: one folder, its parent th
 struct dl_ent {
     char name[DL_SEG_MAX + 1];
     unsigned char dir;                   /* a folder */
+    int size;                            /* a file's data size, from the directory (no open) */
 };
 /* the entries of DL_DIR "/" rel (rel "" for DL_DIR itself), folders and files, without a name past
  * DL_SEG_MAX, up to max; out == 0 gives the folder's entry count. -> how many */

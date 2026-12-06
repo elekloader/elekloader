@@ -22,7 +22,8 @@ def run(*defs):
         exe = os.path.join(work, 'a4route')
         subprocess.run(['cc', '-O1', '-Wall', '-Wno-format-truncation', '-Wno-pointer-to-int-cast',
                         '-Wno-int-to-pointer-cast', '-no-pie', '-DDL_HOST', *defs, '-I', SRC, '-o', exe,
-                        os.path.join(HERE, 'drive_a4_route_host.c'), os.path.join(SRC, 'store.c')], check=True)
+                        os.path.join(HERE, 'drive_a4_route_host.c'), os.path.join(SRC, 'store.c'),
+                        os.path.join(SRC, 'lib.c')], check=True)
         return subprocess.run([exe], capture_output=True, text=True)
 
 

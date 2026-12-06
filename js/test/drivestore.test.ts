@@ -55,12 +55,12 @@ test('a bad .store reads as none', () => {
 })
 
 test('the .store / .units split: drive_store.split_units and merge_units', () => {
-  for (const run of V0.runs) {
+  for (const run of [...V0.runs, ...A4.runs]) {    // the A4's too: codes per track kind stay in the layout
     for (const want of run.results) {
       if (!want.store) continue
       const whole = fromHex(want.store)
       const st = ds.decode(whole)
-      if (st === null || typeof st.next_code !== 'number') continue
+      if (st === null) continue
       const [lay, units] = ds.splitUnits(whole)!
       assert.deepEqual(ds.decode(lay)!.ccs, [])
       assert.equal(ds.decode(lay)!.knobs, undefined)
@@ -71,4 +71,14 @@ test('the .store / .units split: drive_store.split_units and merge_units', () =>
     }
   }
   assert.equal(ds.mergeUnits(null, null), null)
+})
+
+test('a .units of the other device\'s format merges as none', () => {
+  const rytm = A4.runs.length && V0.runs.flatMap((r: any) => r.results).find((w: any) => w.store &&
+    typeof ds.decode(fromHex(w.store))?.next_code === 'number')
+  const a4 = A4.runs.flatMap((r: any) => r.results).find((w: any) => w.store && ds.decode(fromHex(w.store)) !== null)
+  assert.ok(rytm && a4)
+  const [, units] = ds.splitUnits(fromHex(rytm.store))!
+  const lay = fromHex(a4.store)
+  assert.equal(toHex(ds.mergeUnits(lay, units)!), toHex(ds.encode(ds.decode(lay)!)))
 })

@@ -23,6 +23,10 @@ typedef int s32;
  * one empty hex part and refuses relocations into it. drive-loader-ar2 carries the same dlink.c
  * without it, so its files keep refusing any .payload. */
 #define DL_PAYLOAD_SKIP 1
+/* The Drive payload table's entries (skip.h, drive_payloads). The checks refuse a mod with a payload
+ * past them (DL_R_PAYLOADS), the last living one in id order first, as a full table's adder, so a
+ * mod that loads always has its payload in the table (decided 2026-11-30: no lost payloads). */
+#define DL_PAYLOADS 64
 
 /* +Drive collections (docs/DRIVE.md, "+Drive collections"): a +Drive mod may declare tables, which
  * other +Drive mods add to; the layout places each after every .bss. drive-loader-ar2's dlink.c is
@@ -80,6 +84,8 @@ enum {
     DL_R_CLASH = 30,                     /* a site or copied block clashes (arg: kind << 8 | line; detail: address) */
     DL_R_STD = 31,                       /* subscribes to a standard event the core does not map (detail: it) */
     DL_R_IDS = 32,                       /* knob ids its entries name are taken, or no run is left (detail) */
+    DL_R_PAYLOADS = 33,                  /* the payload table is full: more than DL_PAYLOADS mods with a
+                                          * skipped .payload (arg: DL_PAYLOADS) */
 };
 enum { DL_SITE_CORE = 1, DL_SITE_MOD, DL_SITE_PRELINK, DL_SITE_STOCK };   /* DL_R_CLASH's kind */
 
