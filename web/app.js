@@ -932,9 +932,13 @@ function renderNext() {
       : el('span', { class: 'next-step' }, 'Then: build'),
     // with TELOS in the build: which button does what
     [...st.enabled].map(desc).some(isTelos)
-      ? el('p', { class: 'next-note' }, 'TELOS is in this build. Flash it once; after that, ', el('strong', {}, 'Send'),
-        ' puts a TELOS-ready mod on your unit with no new firmware (', el('a', { href: '#telos' }, 'TELOS mods'),
-        '). ', el('strong', {}, '+ Add'), ' builds a mod into the firmware itself.') : '');
+      ? (telosCard(sd.key)
+        ? el('p', { class: 'next-note' }, 'TELOS is in this build. Flash it once; after that, ', el('strong', {}, 'Get'),
+          ' downloads a TELOS-ready mod for /ELEKLOADER/MODS/ on the CF card, and MAIN MENU > MODS switches it on with '
+          + 'no new firmware. ', el('strong', {}, '+ Add'), ' builds a mod into the firmware itself.')
+        : el('p', { class: 'next-note' }, 'TELOS is in this build. Flash it once; after that, ', el('strong', {}, 'Send'),
+          ' puts a TELOS-ready mod on your unit with no new firmware (', el('a', { href: '#telos' }, 'TELOS mods'),
+          '). ', el('strong', {}, '+ Add'), ' builds a mod into the firmware itself.')) : '');
 }
 
 // ---- the library: the kinds in the sidebar, device chips, a shelf per kind ----
@@ -1167,10 +1171,21 @@ function card(en) {
           el('button', { type: 'button', class: 'linkish', onclick: open }, 'Details'),
           s.mine.length && !st.busy ? el('button', { type: 'button', class: 'linkish',
             onclick: () => removeMods(s.mine.map(d => d.path)) }, 'Remove') : '',
-          (x => x.length ? el('button', { type: 'button', class: 'linkish', title: 'Send it to the TELOS store on your unit',
-            'aria-label': `Send ${en.title} to TELOS`, onclick: () => (x.length === 1 ? sendToTelos(x[0], en) : open()) }, 'Send') : '')(telosSendable(en)),
+          (x => !x.length ? '' : telosCard(en.device)
+            ? (x.length === 1 ? el('a', { href: site('shop/' + x[0].file), download: x[0].file,
+              title: 'Download it for /ELEKLOADER/MODS/ on the CF card', 'aria-label': `Get ${en.title} for TELOS` }, 'Get')
+              : el('button', { type: 'button', class: 'linkish', onclick: open }, 'Get'))
+            : el('button', { type: 'button', class: 'linkish', title: 'Send it to the TELOS store on your unit',
+              'aria-label': `Send ${en.title} to TELOS`, onclick: () => (x.length === 1 ? sendToTelos(x[0], en) : open()) }, 'Send'))(telosSendable(en)),
           en.shop ? el('a', { href: en.available ? en.shop[0].homepage : en.shop[0].release_url, rel: 'noreferrer' }, 'Source') : ''))));
 }
+
+// Devices whose TELOS store is the CF card (the Octatrack): no USB transfer, so a card's file is downloaded and copied
+// to /ELEKLOADER/MODS/ on the card, then ticked in MAIN MENU > MODS (telos/octatrack/README.md)
+const TELOS_CARD = ['octatrack'];
+const telosCard = device => TELOS_CARD.includes(device);
+const CARD_HOW = 'Copy it to /ELEKLOADER/MODS/ on the CF card (USB DISK MODE or a card reader), then tick it in '
+  + 'MAIN MENU > MODS and APPLY.';
 
 // Send to TELOS: the card's files the TELOS store takes (the shop's 'telos', not refused), the one for your stock
 // file's OS alone once you have dropped one in; one file goes at once, several make the details sheet offer each
@@ -1247,9 +1262,13 @@ function openSheet(en) {
     const sendable = telosSendable(en);
     parts.push(el('h4', {}, 'From the TELOS store'),
       ...en.telos.map(x => el('p', { class: 'muted' }, `OS ${x.os}: ${x.note}`)),
-      sendable.length ? el('p', {}, ...sendable.map(x => el('button', { type: 'button', class: 'btn outline',
-        onclick: () => { $('mod-sheet').close(); sendToTelos(x, en); } },
-        sendable.length > 1 ? `Send the OS ${x.os} file to your TELOS unit` : 'Send to your TELOS unit'))) : '');
+      sendable.length && telosCard(en.device) ? el('p', { class: 'muted' }, CARD_HOW) : '',
+      sendable.length ? el('p', {}, ...sendable.map(x => telosCard(en.device)
+        ? el('a', { class: 'btn outline', href: site('shop/' + x.file), download: x.file },
+          sendable.length > 1 ? `Download the OS ${x.os} file` : 'Download it for the card')
+        : el('button', { type: 'button', class: 'btn outline',
+          onclick: () => { $('mod-sheet').close(); sendToTelos(x, en); } },
+          sendable.length > 1 ? `Send the OS ${x.os} file to your TELOS unit` : 'Send to your TELOS unit'))) : '');
   }
   if (s.clashing.length) parts.unshift(el('p', { class: 'note' }, clashNote(s.clashing)));
   const pic = cardPicture(en);
@@ -1478,6 +1497,13 @@ function renderTelosGuide() {
   $('tg-drop').hidden = !drop;
   $('tg-act').replaceChildren(...act);
   $('tg-step-build').classList.toggle('done', done);
+  // the Octatrack flashes from the card and keeps its TELOS store there: no Transfer, no USB MIDI store
+  const card = telosCard(key);
+  $('tg-flash-usb').hidden = card;
+  $('tg-flash-card').hidden = !card;
+  $('tg-see-usb').hidden = card;
+  $('tg-see-card').hidden = !card;
+  $('tg-usb').hidden = card;
 }
 
 // The TELOS banner: on the shop's Mods view and the builder's Build view, until its × hides it for this browser

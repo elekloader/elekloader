@@ -189,6 +189,9 @@ and the files with their sha256.
   bytes under each site to the unit. A card whose file the store takes has
   **Send** (in its sheet, one button for each OS's file): the TELOS view
   sends the file to the connected unit, or holds it until you connect one.
+  The Octatrack's store is the CF card (`TELOS_CARD`), so its cards have
+  **Get** in its place: a download, with the sheet saying to copy it to
+  `/ELEKLOADER/MODS/` and tick it in MAIN MENU > MODS.
 
 A mod built for several OS versions of a device (its files for 1.53 and
 1.54, say) is one card, which lists the OS versions it has. With a stock
@@ -424,7 +427,9 @@ It opens with three steps (`renderTelosGuide`): **Build** (device, stock
 file, **Add TELOS to your build**: the shop's `telos` file for that OS
 (its `drive-loader` on the Rytm and A4) with its core; Connect below then
 looks for that device; the builder links to the shop's view), **Flash** (yours,
-with Transfer), **See the mods** (below). A banner on the shop's Mods (the
+with Transfer), **See the mods** (below). For the Octatrack, Flash and See
+say the card's way (the `.bin` and OS UPGRADE; `/ELEKLOADER/MODS/` and MAIN
+MENU > MODS) and the USB Connect panel is hidden. A banner on the shop's Mods (the
 builder's Build) points here; its × hides it in this browser.
 
 Its `telos.js` (loaded when the view first opens) talks to TELOS's store

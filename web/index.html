@@ -666,22 +666,31 @@ python -m elekloader.patch --stock Digitakt_OS1.53.syx --mod mods/core/out/core-
       </li>
       <li class="gstep" id="tg-step-flash">
         <h2><span class="gnum">2</span>Flash it</h2>
-        <p class="gtext">Back up your projects first. Then send the <code>.syx</code> you built with Elektron Transfer,
+        <p class="gtext" id="tg-flash-usb">Back up your projects first. Then send the <code>.syx</code> you built with Elektron Transfer,
           like any OS update: connect the unit over USB, <strong>Connect</strong> in Transfer, drag the
           <code>.syx</code> onto <strong>Drop files here</strong>, and press <strong>YES</strong> on the unit. Don't
           turn it off until the update is done. This page never flashes: you do, with Elektron's tool.</p>
+        <p class="gtext" id="tg-flash-card" hidden>Back up your projects first. Then <strong>PROJECT > SYSTEM > USB DISK
+          MODE</strong>, copy the <code>.bin</code> you built to the root of the CF card, leave USB DISK MODE, and
+          <strong>PROJECT > SYSTEM > OS UPGRADE</strong>. Don't turn it off until the update is done. This page never
+          flashes: you do, on the unit.</p>
         <p class="gtext muted small">TELOS never changes the bootloader, so the stock OS file always takes the unit
           back. <a href="https://github.com/elekloader/elekloader/blob/main/docs/TELOS.md#back-to-stock" rel="noreferrer" target="_blank">Back to stock</a>
           · <a href="https://github.com/elekloader/elekloader/blob/main/docs/TELOS.md" rel="noreferrer" target="_blank">The TELOS guide</a></p>
       </li>
       <li class="gstep" id="tg-step-see">
         <h2><span class="gnum">3</span>See the mods on your unit</h2>
-        <p class="gtext">Leave the unit on USB, close Elektron Transfer and Overbridge (they hold the port), and press
+        <p class="gtext" id="tg-see-usb">Leave the unit on USB, close Elektron Transfer and Overbridge (they hold the port), and press
           <strong>Connect</strong> below. The browser asks once for access to your MIDI devices. You'll see the mods in
           TELOS's store and what the last boot did with each, and you can send more.</p>
+        <p class="gtext" id="tg-see-card" hidden>The Octatrack's TELOS store is the CF card, not USB. In the
+          <a href="#library">Mod Shop</a>, <strong>Get</strong> a TELOS-ready mod and copy it to
+          <code>/ELEKLOADER/MODS/</code> on the card (USB DISK MODE or a card reader). Then <strong>MAIN MENU >
+          MODS</strong>: tick it and <strong>APPLY</strong>, and the unit restarts with it.
+          <code>/ELEKLOADER/MODS/status.txt</code> says what the last start loaded.</p>
       </li>
     </ol>
-    <div class="dm">
+    <div class="dm" id="tg-usb">
       <section class="dm-card">
         <div class="dm-row">
           <label>Device <select id="tm-device" aria-label="Device"></select></label>
