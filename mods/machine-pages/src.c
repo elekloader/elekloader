@@ -110,6 +110,15 @@ void mp_src_init(void)
     }
 }
 
+/* Read core_machines again: a +Drive loader (TELOS) adds machines to it after the boot read it. */
+void mp_src_rescan(void)
+{
+    for (int i = 0; i < 128; ++i)
+        extended[i] = 0;
+    ready = 0;
+    mp_src_init();
+}
+
 const struct cm_ui32 *mp_src_for(int32_t machine)
 {
     if (!ready)
