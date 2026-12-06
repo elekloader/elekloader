@@ -208,9 +208,6 @@ Input that is not 0 gives each part back to stock in that block. After a
 clear, the next delay or reverb tail starts from silence, as after a power-on. Both routines leave
 the MAC unit as they found it, so a call left out does too.
 
-(0.26) The send trim's buses were mirrored left/right from 0.16 to 0.25: its
-two mac.l lines had ACC0 and ACC1 swapped against stock's MAC-with-load loop.
-
 ## Submenus (0.16)
 
 `submenu.s` (`analog-rytm-mk2/settings.h`): a row a mod adds to the GLOBAL
