@@ -14,6 +14,8 @@
 #include "fs.h"
 #include "dstore.h"
 #include "skip.h"
+#include "lib.h"
+#include "proj.h"
 
 /* The panel link (trace-phase0-sites.md section 6; emu-checks noskip, checked 2026-11-14) */
 typedef void (*v_fn)(void);
@@ -30,7 +32,7 @@ typedef u32 (*held_fn)(u32 code);
 #define DTCN0 (*(volatile u32 *)0xfc07000c)          /* DMA timer 0's count (dl.h, "boot time") */
 
 extern char core_desc[];
-void dl_flush(void);
+void dl_flush(u32 lo, u32 hi);
 
 /* stock's heap (core-a4mk2 rows.c): operator new (core's core_new at 0x400653b8) and delete.
  * main() has run the static constructors, which use it, before the site. */
@@ -119,7 +121,7 @@ static int staged_crc(const char *name, u32 *crc)
 /* /mods/active written from the set (its lines that name no CRC or are comments load nothing, so
  * they go), straight over its name: the store names the new file only at the close, so a failed
  * write leaves the old one (fs.h). -> 0, or -1 */
-static int write_active(const struct dl_choice *ch, int n)
+int dl_write_active(const struct dl_choice *ch, int n)
 {
     static const char head[] = "# updates applied at boot\n";
     char path[DL_PATH_MAX], *text, *at;
@@ -175,7 +177,7 @@ void dl_apply_updates(struct dl_choice *ch, int n)
             changed = 1;
         }
     }
-    if (changed && write_active(ch, n)) { /* the old files stay with the active that names them */
+    if (changed && dl_write_active(ch, n)) { /* the old files stay with the active that names them */
         for (i = 0; i < n; i++)
             ch[i].crc = old[2 * i];
         dl_updates[1]++;
@@ -196,7 +198,7 @@ void dl_apply_updates(struct dl_choice *ch, int n)
         back |= ch[i].crc != old[2 * i];
         ch[i].crc = old[2 * i];           /* the old file stays: its CRC */
     }
-    if (back && write_active(ch, n))
+    if (back && dl_write_active(ch, n))
         dl_updates[1]++;
     dl_free(old);
 }
@@ -373,7 +375,7 @@ void dl_boot(void)
 }
 
 /* /mods/active, read whole into the heap (the caller frees it). -> its length, <= 0 none. */
-static s32 read_active(char **text)
+int dl_read_active(char **text)
 {
     char path[DL_PATH_MAX];
     s32 size, len;
@@ -394,40 +396,90 @@ static u8 *store_prev;
 u8 dl_store_io;                          /* .status: 0 none, 1 kept, 2 written, 3 a write failed */
 u32 dl_store_info[3];                    /* .status: the live layout ID, fields, parked fields */
 
-static void read_store(void)
+/* one file below DL_DIR whole into the heap (at most DS_MAX_FILE bytes) -> its length, 0 none */
+static u32 read_small(const char *name, u8 **out)
 {
     char path[DL_PATH_MAX];
     s32 size, len;
+    *out = 0;
+    path_of(path, name);
+    size = dl_fs_file_size(path);
+    if (size <= 0 || size > DS_MAX_FILE)
+        return 0;
+    *out = dl_alloc((u32)size);
+    if (!*out)
+        return 0;
+    len = dl_read_file(name, *out, (u32)size);
+    if (len != size) {
+        dl_free(*out);
+        *out = 0;
+        return 0;
+    }
+    return (u32)len;
+}
+
+/* .store and .units (proj.h DL_UNITS, the unit-wide CCs and knob runs) as the allocator reads them:
+ * one state, merged (dstore.h ds_units_merge). A .store from before the split carries its own. */
+static u8 *lay_prev, *units_prev;
+static u32 lay_prev_n, units_prev_n;
+u8 *pj_live_lay_boot;                    /* proj.h: the live layout's .store bytes as written */
+u32 pj_live_lay_boot_n;
+
+static void read_store(void)
+{
+    u32 n = 0;
     dl_free(store_prev);
+    dl_free(lay_prev);
+    dl_free(units_prev);
     store_prev = 0;
     dl_store_prev = 0;
     dl_store_prev_n = 0;
-    path_of(path, ".store");
-    size = dl_fs_file_size(path);
-    if (size <= 0 || size > DS_MAX_FILE)
+    lay_prev_n = read_small(DL_STORE, &lay_prev);
+    units_prev_n = read_small(DL_UNITS, &units_prev);
+    if (!lay_prev && !units_prev)
         return;
-    store_prev = dl_alloc((u32)size);
-    if (!store_prev)
+    store_prev = ds_units_merge(lay_prev, lay_prev_n, units_prev, units_prev_n, &n);
+    if (!store_prev)                     /* neither reads: as a bad .store, a fresh placement */
         return;
-    len = dl_read_file(".store", store_prev, (u32)size);
-    if (len != size) {
-        dl_free(store_prev);
-        store_prev = 0;
-        return;
-    }
     dl_store_prev = store_prev;
-    dl_store_prev_n = (u32)len;
+    dl_store_prev_n = n;
 }
 
-/* the placement's .store, when its bytes changed: over .store (the store keeps the old one until
- * the new one is whole) */
-static void write_store(void)
+/* name from p (n bytes) when its bytes differ from was (wn): over name (the store keeps the old one
+ * until the new one is whole). -> 0 kept, 1 written, -1 a write failed */
+static int write_if(const char *name, const u8 *p, u32 n, const u8 *was, u32 wn)
 {
     char path[DL_PATH_MAX];
-    const struct ds_out *o = &dl_store_out;
     dl_file f;
-    int r;
     u32 i;
+    int r;
+    if (was && wn == n) {
+        for (i = 0; i < n && was[i] == p[i]; i++)
+            ;
+        if (i == n)
+            return 0;
+    }
+    path_of(path, name);
+    dl_lock();
+    dl_memset(&f, 0, sizeof f);
+    r = dl_fs_open(&f, path, 1);
+    if (r == 0)
+        r = dl_fs_write(&f, p, n);
+    dl_fs_close(&f);
+    if (r == 0 && dl_fs_file_size(path) != (int)n)
+        r = -1;
+    dl_unlock();
+    return r == 0 ? 1 : -1;
+}
+
+/* the placement, split into the layout (.store) and the unit-wide CCs and knob runs (.units), each
+ * written when its bytes changed (PROJECTS.md, "The files") */
+static void write_store(void)
+{
+    const struct ds_out *o = &dl_store_out;
+    u8 *lay, *units;
+    u32 nlay, nunits;
+    int a, b;
     dl_store_io = 0;
     if (!o->bytes)
         return;
@@ -435,23 +487,17 @@ static void write_store(void)
     dl_store_info[0] = o->id;
     dl_store_info[1] = o->nfields;
     dl_store_info[2] = o->nparked;
-    if (dl_store_prev && dl_store_prev_n == o->nbytes) {
-        for (i = 0; i < o->nbytes && dl_store_prev[i] == o->bytes[i]; i++)
-            ;
-        if (i == o->nbytes)
-            return;
+    if (ds_units_split(o->bytes, o->nbytes, &lay, &nlay, &units, &nunits)) {
+        dl_store_io = 3;
+        return;
     }
-    path_of(path, ".store");
-    dl_lock();
-    dl_memset(&f, 0, sizeof f);
-    r = dl_fs_open(&f, path, 1);
-    if (r == 0)
-        r = dl_fs_write(&f, o->bytes, o->nbytes);
-    dl_fs_close(&f);
-    if (r == 0 && dl_fs_file_size(path) != (int)o->nbytes)
-        r = -1;
-    dl_unlock();
-    dl_store_io = r == 0 ? 2 : 3;
+    a = write_if(DL_STORE, lay, nlay, lay_prev, lay_prev_n);
+    b = write_if(DL_UNITS, units, nunits, units_prev, units_prev_n);
+    dl_free(units);
+    dl_free(pj_live_lay_boot);
+    pj_live_lay_boot = lay;
+    pj_live_lay_boot_n = nlay;
+    dl_store_io = a < 0 || b < 0 ? 3 : a || b ? 2 : 1;
 }
 
 static void boot(void)
@@ -486,8 +532,14 @@ static void boot(void)
         dl_skip_reason = DL_SKIP_ARMED;
         return;
     }
+    if (dl_list_dir("", 0, 0) > 0) {     /* the library's housekeeping (lib.h), guarded as the link
+                                          * is: a fault in it skips the next boot's, once */
+        write_armed();
+        dl_lib_boot();
+        remove_file(".armed");
+    }
     t_checks = DTCN0;
-    len = read_active(&active);
+    len = dl_read_active(&active);
     n = len > 0 ? dl_parse_active(active, (u32)len, 0) : 0;   /* how many lines, first */
     if (n > 0) {
         dl_boot_choice = dl_alloc((u32)n * sizeof *dl_boot_choice);
@@ -512,9 +564,11 @@ static void boot(void)
     loaded = dl_link((u32)core_desc, dl_boot_choice, n, 0, 0);   /* the stage at the top of the area */
     if (dl_status)                       /* the payloads skipped: the loaded mods' kept (skip.h), */
         dl_payload_keep(dl_status, dl_boot_choice, (int)dl_status_n);   /* before their drive_init */
-    dl_flush();                          /* after the area, the tables and the sites (each site's
-                                          * lines already pushed by dl_apply_site) */
+    dl_flush(dl_used_lo, dl_used_hi);    /* the area the layout placed (code, .bss, +Drive
+                                          * tables), after the link; each site's lines already
+                                          * pushed by dl_apply_site */
     write_store();                       /* a set that left none loaded parks its fields too */
+    pj_boot();                           /* per-project mods (proj.h), from the placement just written */
     t_link = DTCN0;
     if (loaded <= 0) {
         remove_file(".armed");           /* nothing runs, so nothing to guard */
@@ -533,9 +587,13 @@ static void boot(void)
 void dl_page_tick(void *ctrl);
 int dl_page_shown(void);
 
+void dl_telos_tick(void);                /* telos.c: TELOS's SysEx requests, in this task */
+
 void dl_tick(void *ctrl)
 {
+    dl_telos_tick();
     dl_page_tick(ctrl);
+    pj_tick(ctrl);
     if (!armed || ++armed_ticks < (dl_applied_n ? CRASH_TICKS_SITES : CRASH_TICKS))
         return;
     if (dl_applied_n && dl_page_shown())

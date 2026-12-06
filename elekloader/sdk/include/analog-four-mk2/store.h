@@ -79,6 +79,40 @@
 #define CORE_SAVE_SLOT(how) ((how) >> 8 & 255)
 #define CORE_SAVE_FAILED 0x10000u
 
+/* core-a4mk2 0.12: ev_store_adopt handlers: void f(unsigned scope, void
+ * *live, const unsigned char *src, unsigned id), subscribed in mod.json
+ * ({"event": "ev_store_adopt", "fn": ...}), core-ar2 0.20's. Called for each
+ * sound or kit that loads with a layout ID or generation this build does not
+ * read, after core zeroed its fields and before anything reads them. scope
+ * is STORE_SOUND or STORE_KIT; live is the live sound or kit, the item
+ * core_store_get and core_store_set take; src the stored sound or kit it was
+ * loaded from, read only (its mod bytes at mods/core-a4mk2/store.c's places);
+ * id the layout ID src carries, 0 for none. A handler that recognises src's
+ * layout sets its fields in live with core_store_set; every handler is
+ * called. From the task doing the load, on every path: keep it short and
+ * start no load or save. The fields reach storage with the item's next save,
+ * which writes this build's ID. */
+typedef void (*ev_store_adopt_fn)(unsigned scope, void *live, const unsigned char *src, unsigned id);
+
+/* core-a4mk2 0.12: per-project layouts (core-ar2 0.24's; mods/core-a4mk2/
+ * store.c, its "per-project state" comment), for a Drive Loader that gives
+ * each project slot its own +Drive layout.
+ * core_project_slot: the live project's slot, 0..127, or -1 (none); in
+ *   ev_project already the slot just loaded.
+ * core_project_layout_id: the layout ID the last loaded project image
+ *   carried; 0 for none.
+ * core_store_guard(1) / (0): the live project's saved mod data stays as
+ *   saved while on; off writes the live layout's header into the stored
+ *   project. core_store_guarded: on or not.
+ * core_store_guard_auto(1), from ev_boot_drive: a load of a project whose
+ *   layout this build can't read turns the guard on before ev_project;
+ *   its sounds and kits reach their mods through ev_store_adopt. */
+extern int core_project_slot(void);
+extern unsigned core_project_layout_id(void);
+extern void core_store_guard(int on);
+extern int core_store_guarded(void);
+extern void core_store_guard_auto(int on);
+
 unsigned core_store_get(unsigned field, void *item, int index);
 void core_store_set(unsigned field, void *item, int index, unsigned value);
 

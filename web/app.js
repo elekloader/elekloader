@@ -150,7 +150,14 @@ const desc = p => st.mods.find(d => d.path === p);
 // their files are on this site, next to it) and the mods you added yourself,
 // as one collection of cards, one per mod.
 
-const shop = { items: [], devices: null, sections: [] };
+const shop = { items: [], all: [], devices: null, sections: [], optional: [] };
+// The shop's opt-in groups (shop/optional.json: optional.json): mods it carries but shows only once you tick their
+// group (Modwerk's, say). shop.all is every item; shop.items, which the rest of the page reads, leaves out the
+// groups you haven't ticked (S.include, kept in this browser).
+const optGroup = it => shop.optional.find(g => g.repos.includes(it.repo) || g.files.includes(it.file));
+function applyOptional() {
+  shop.items = shop.all.filter(it => { const g = optGroup(it); return !g || (S.include || {})[g.id]; });
+}
 // The page this build is (build_web.py --page): the whole shop, or elekloader's builder for your own .elemod files,
 // whose shop links go to the shop's own site (<html data-page="builder" data-shop-url>).
 const BUILDER = document.documentElement.dataset.page === 'builder';
@@ -456,10 +463,12 @@ async function loadShop() {
     }
   };
   // the builder shows no shop: only the devices
-  const [items, devices, sections] = await Promise.all([BUILDER ? null : json('shop/index.json'), json('devices.json'),
-    BUILDER ? null : json('shop/sections.json')]);
-  shop.items = items || [];
+  const [items, devices, sections, optional] = await Promise.all([BUILDER ? null : json('shop/index.json'), json('devices.json'),
+    BUILDER ? null : json('shop/sections.json'), BUILDER ? null : json('shop/optional.json')]);
+  shop.all = items || [];
   shop.sections = Array.isArray(sections) ? sections : [];
+  shop.optional = Array.isArray(optional) ? optional : [];
+  applyOptional();
   shop.devices = devices;
   renderMods();
   renderLibrary();                     // the sections' cards leave the shelves; their links and pages
@@ -906,39 +915,7 @@ function renderStart(all) {    // all: the Mod Shop's entries, not the sections'
   $('welcome').hidden = !!sd;
   $('lib-head').hidden = !sd;
   $('list-title').hidden = !!sd;
-  if (sd) { renderNext(); return; }
-  const devs = pickable();
-  const count = d => all.filter(en => en.device === d.key).length;
-  const sel = $('dev-select');
-  sel.replaceChildren(el('option', { value: '' }, 'Choose your device…'), ...devs.map(d => {
-    const n = count(d);
-    return el('option', { value: d.key }, `${d.name} · ${n ? `${n} mod${n === 1 ? '' : 's'}` : 'your own mods'}`);
-  }));
-  sel.value = devs.some(x => x.key === lib.device) ? lib.device : '';
-  sel.onchange = () => setFilter('device', sel.value || null);
-  const d = devs.find(x => x.key === lib.device);
-  const dl = d && DOWNLOADS[d.key];
-  const want = cur() && cur().sha ? cur() : null;  // a profile waiting for its stock file
-  $('g-device').classList.toggle('done', !!d);
-  $('dev-os').hidden = !d;
-  if (d) $('dev-os').replaceChildren('Runs on ', el('strong', {}, 'OS ' + d.os), '.');
-  $('g-stock-text').replaceChildren(...(want
-    ? [`Your profile "${want.name}" uses `, el('strong', {}, osLabel(want)), ': drop ', el('code', {}, want.file),
-      ' here', ...(dl ? [' (it is on ', el('a', { href: dl.url, rel: 'noreferrer', target: '_blank' }, 'Elektron\'s site'), ')'] : []), '.']
-    : d
-    ? ['Download ', el('strong', {}, `OS ${d.latest}`), ` for the ${dl ? dl.label : d.name} from `,
-      dl ? el('a', { href: dl.url, rel: 'noreferrer', target: '_blank' }, 'Elektron\'s site') : 'Elektron\'s site',
-      '. Then drop the .syx here, or the .zip just as you downloaded it.']
-    : ['Elektron publishes it for each device. Pick yours first and its download link shows here.']));
-  $('start-drop').classList.toggle('waiting', !st.ready);
-  $('start-drop-text').replaceChildren(...(st.ready
-    ? ['Drop the file here, or ', el('span', { class: 'like-link' }, 'choose it')]
-    : ['Starting the build engine: a few seconds, the first time only…']));
-  $('start-error').hidden = !(s && !s.ok);
-  if (s && !s.ok) {
-    $('start-error').textContent = `${s.file} is not one of Elektron's stock OS files. It needs the file just as `
-      + `Elektron publishes it` + (st.info ? `: ${st.info.supported}.` : '.');
-  }
+  if (sd) renderNext();
 }
 
 function renderNext() {
@@ -952,7 +929,12 @@ function renderNext() {
     n ? el('span', { class: 'next-step done' }, `✓ ${n} mod${n === 1 ? '' : 's'} in your build`)
       : el('span', { class: 'next-step now' }, 'Now: + Add the mods you want, below'), sep(),
     n ? el('a', { class: 'btn primary', href: '#build' }, 'Build your firmware →')
-      : el('span', { class: 'next-step' }, 'Then: build'));
+      : el('span', { class: 'next-step' }, 'Then: build'),
+    // with TELOS in the build: which button does what
+    [...st.enabled].map(desc).some(isTelos)
+      ? el('p', { class: 'next-note' }, 'TELOS is in this build. Flash it once; after that, ', el('strong', {}, 'Send'),
+        ' puts a TELOS-ready mod on your unit with no new firmware (', el('a', { href: '#telos' }, 'TELOS mods'),
+        '). ', el('strong', {}, '+ Add'), ' builds a mod into the firmware itself.') : '');
 }
 
 // ---- the library: the kinds in the sidebar, device chips, a shelf per kind ----
@@ -991,15 +973,28 @@ function renderLibrary() {
       () => setFilter('type', k), swatchFor(k))),
     ownN || lib.type === OWN ? kindItem('Your files', ownN, inLib && lib.type === OWN, () => setFilter('type', OWN),
       el('span', { class: 'swatch own' })) : '');
+  // the opt-in groups: a chip each, which brings its mods onto the shelves (and its count of mods)
+  $('opt-groups').replaceChildren(...shop.optional.map(g => {
+    const on = !!(S.include || {})[g.id];
+    const n = new Set(shop.all.filter(it => optGroup(it) === g).map(it => it.id || it.file)).size;
+    return el('button', { type: 'button', class: 'chip opt' + (on ? ' on' : ''), 'aria-pressed': String(on), title: g.blurb,
+      onclick: () => {
+        S.include = Object.assign({}, S.include, { [g.id]: !on });
+        saveSettings();
+        applyOptional();
+        renderMods();
+        renderLibrary();
+      } }, on ? '✓ ' + g.label : '+ ' + g.label, el('span', { class: 'n' }, String(n)));
+  }));
   // the devices with mods (or the one picked): a device without any would only be an empty list
   const withMods = devs.filter(d => d.key === lib.device || all.some(en => en.device === d.key));
-  $('device-buttons').replaceChildren(...[{ key: null, name: 'All' }, ...withMods].map(d => {
-    const on = lib.device === d.key;
-    return el('button', { type: 'button', class: 'chip' + (on ? ' on' : ''), 'aria-pressed': String(on),
-      onclick: () => setFilter('device', d.key) },
-    sd && sd.key === d.key ? el('span', { class: 'yours', title: 'Your stock file is for this device' }) : '',
-    d.name, el('span', { class: 'n' }, String(all.filter(en => !d.key || en.device === d.key).length)));
-  }));
+  // the device: one dropdown, each device with its count of mods (yours marked)
+  const devSel = el('select', { id: 'f-device', class: 'dev-filter', 'aria-label': 'Device',
+    onchange: e => setFilter('device', e.target.value || null) },
+  ...[{ key: '', name: 'All devices' }, ...withMods].map(d => el('option', { value: d.key || '' },
+    `${d.name}${sd && sd.key === d.key ? ' (yours)' : ''} · ${all.filter(en => !d.key || en.device === d.key).length}`)));
+  devSel.value = lib.device || '';
+  $('device-buttons').replaceChildren(devSel);
   $('f-sort').value = lib.sort;
   const chosen = devs.find(d => d.key === lib.device);
   $('device-note').textContent = !chosen
@@ -1172,7 +1167,35 @@ function card(en) {
           el('button', { type: 'button', class: 'linkish', onclick: open }, 'Details'),
           s.mine.length && !st.busy ? el('button', { type: 'button', class: 'linkish',
             onclick: () => removeMods(s.mine.map(d => d.path)) }, 'Remove') : '',
+          (x => x.length ? el('button', { type: 'button', class: 'linkish', title: 'Send it to the TELOS store on your unit',
+            'aria-label': `Send ${en.title} to TELOS`, onclick: () => (x.length === 1 ? sendToTelos(x[0], en) : open()) }, 'Send') : '')(telosSendable(en)),
           en.shop ? el('a', { href: en.available ? en.shop[0].homepage : en.shop[0].release_url, rel: 'noreferrer' }, 'Source') : ''))));
+}
+
+// Send to TELOS: the card's files the TELOS store takes (the shop's 'telos', not refused), the one for your stock
+// file's OS alone once you have dropped one in; one file goes at once, several make the details sheet offer each
+function telosSendable(en) {
+  const ok = (en.shop || []).filter(x => x.available && x.telos && x.telos.state !== 'refused');
+  const sd = dev();
+  const mine = sd && sd.key === en.device ? ok.filter(x => x.os === st.stock.os) : [];
+  return mine.length ? mine : ok;
+}
+
+// the file, from the site, into the TELOS view (telos.js sendShop), which sends it to the connected unit with the
+// view's checks, or holds it until Connect
+async function sendToTelos(x, en) {
+  let file;
+  try {
+    const r = await fetch(site('shop/' + x.file));
+    if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
+    file = new File([await r.arrayBuffer()], x.file);
+  } catch (e) {
+    note(`${x.file} could not be read from the site: ${e.message}`);
+    return;
+  }
+  location.hash = '#telos';
+  openTelos();
+  (await telosView).sendShop([file], x.device, `${en.title} ${x.version || en.version}`.trim());
 }
 
 // TELOS-ready (the shop's 'telos', elekloader.telos_ready): whether the card's files load from the TELOS store,
@@ -1221,8 +1244,12 @@ function openSheet(en) {
   }
   // whether it loads from the TELOS store, per OS (the shop's 'telos')
   if (en.telos && en.telos.length) {
+    const sendable = telosSendable(en);
     parts.push(el('h4', {}, 'From the TELOS store'),
-      ...en.telos.map(x => el('p', { class: 'muted' }, `OS ${x.os}: ${x.note}`)));
+      ...en.telos.map(x => el('p', { class: 'muted' }, `OS ${x.os}: ${x.note}`)),
+      sendable.length ? el('p', {}, ...sendable.map(x => el('button', { type: 'button', class: 'btn outline',
+        onclick: () => { $('mod-sheet').close(); sendToTelos(x, en); } },
+        sendable.length > 1 ? `Send the OS ${x.os} file to your TELOS unit` : 'Send to your TELOS unit'))) : '');
   }
   if (s.clashing.length) parts.unshift(el('p', { class: 'note' }, clashNote(s.clashing)));
   const pic = cardPicture(en);
@@ -1314,7 +1341,11 @@ function renderNeed() {
   const d = !dev() && pickable().find(x => x.key === lib.device);
   $('stock-need').hidden = !((p && p.sha) || d);
   if (p && p.sha) $('stock-need').textContent = `Profile "${p.name}" uses ${osLabel(p)}: ${p.file}.`;
-  else if (d) $('stock-need').textContent = `For the ${d.name}: Elektron's OS ${d.os} file.`;
+  else if (d) {
+    const dl = DOWNLOADS[d.key];
+    $('stock-need').replaceChildren(`For the ${d.name}: Elektron's OS ${d.os} file`, ...(dl
+      ? [', from ', el('a', { href: dl.url, rel: 'noreferrer', target: '_blank' }, "Elektron's site"), ` (OS ${d.latest})`] : []), '.');
+  }
 }
 
 // (two at once stack)
@@ -1330,7 +1361,7 @@ function toast(text) {
 
 const view = () => location.hash === '#build' ? 'build' : location.hash === '#submit' ? 'submit'
   : location.hash === '#make' ? 'make' : location.hash === '#splash' ? 'splash'
-  : location.hash === '#drive' ? 'drive' : location.hash === '#telos' ? 'telos'
+  : location.hash === '#telos' ? 'telos'
   : /^#s\//.test(location.hash) ? 'section'
   : /^#contribute(\/|$)/.test(location.hash) ? 'contribute' : 'library';
 // Contribute's pages: #contribute is the overview, #contribute/<page> the others (index.html, cp-<page>)
@@ -1341,6 +1372,8 @@ const cpage = () => {
 };
 
 function route() {
+  // the +Drive mods view's old address: the Rytm's and A4's mods are in the TELOS view now
+  if (location.hash === '#drive') history.replaceState(null, '', '#telos');
   if (BUILDER) {
     // the shop's pages are on its own site; anything else that isn't the builder's opens the build
     const h = location.hash;
@@ -1348,10 +1381,10 @@ function route() {
       location.replace(SHOP_URL + h);
       return;
     }
-    if (!['build', 'make', 'contribute', 'drive', 'telos'].includes(view())) history.replaceState(null, '', '#build');
+    if (!['build', 'make', 'contribute', 'telos'].includes(view())) history.replaceState(null, '', '#build');
   }
   const v = view(), cp = cpage();
-  for (const n of ['library', 'build', 'make', 'splash', 'section', 'submit', 'contribute', 'drive', 'telos']) $('view-' + n).hidden = v !== n;
+  for (const n of ['library', 'build', 'make', 'splash', 'section', 'submit', 'contribute', 'telos']) $('view-' + n).hidden = v !== n;
   for (const p of CPAGES) $('cp-' + p).hidden = p !== cp;
   for (const a of document.querySelectorAll('[data-cpage]')) {
     a.classList.toggle('on', v === 'contribute' && a.dataset.cpage === cp);
@@ -1360,7 +1393,7 @@ function route() {
   }
   $('nav-csub').hidden = v !== 'contribute';
   const page = v === 'contribute' && cp !== 'overview' ? $('cp-' + cp).querySelector('h1').textContent : null;
-  document.title = (page || { build: 'Build Firmware', make: 'Make your own mod!', splash: 'Splash screen maker', section: 'Mod Shop', submit: 'Submit your mod', contribute: 'Contribute', library: 'Mod Shop', drive: '+Drive mods', telos: 'TELOS mods' }[v]) + ' · elekloader';
+  document.title = (page || { build: 'Build Firmware', make: 'Make your own mod!', splash: 'Splash screen maker', section: 'Mod Shop', submit: 'Submit your mod', contribute: 'Contribute', library: 'Mod Shop', telos: 'TELOS mods' }[v]) + ' · elekloader';
   if (v === 'splash') openSplash();
   $('content').scrollTop = 0;
   $('topbar').classList.remove('solid');
@@ -1368,16 +1401,7 @@ function route() {
   renderLibrary();
   renderChrome();
   if (v === 'contribute' && cp === 'overview') renderTodo();
-  if (v === 'drive') openDrive();
   if (v === 'telos') openTelos();
-}
-
-// ---- +Drive mods: a unit's /mods over Web MIDI (drive.js, loaded the first time the view opens) ----
-
-let driveView = null;
-function openDrive() {
-  if (!driveView) driveView = import(site('./drive.js').href);
-  driveView.then(m => m.open(), e => { $('dm-conn').textContent = `The +Drive view did not load: ${e.message}`; });
 }
 
 // ---- TELOS mods: TELOS's store on a unit over Web MIDI (telos.js, loaded the first time the view opens) ----
@@ -1385,7 +1409,81 @@ function openDrive() {
 let telosView = null;
 function openTelos() {
   if (!telosView) telosView = import(site('./telos.js').href);
-  telosView.then(m => m.open(), e => { $('tm-conn').textContent = `The TELOS view did not load: ${e.message}`; });
+  telosView.then(m => { m.open(); const k = tgDevice || (dev() || {}).key; if (k) m.prefer(k); },
+    e => { $('tm-conn').textContent = `The TELOS view did not load: ${e.message}`; });
+}
+
+// The TELOS page's first step (index.html, #tg-step-build): your device, its stock OS file, then Add TELOS to your
+// build, which brings the shop's TELOS file for that OS (id 'telos') with its core, ticks it and opens the build.
+// Flashing stays yours (step 2). The builder has no shop to add from: its button opens the shop's TELOS page.
+// TELOS on the Analog Rytm MKII and Analog Four MKII is their Drive Loader (mod id drive-loader), the same view's unit;
+// TELOS's own file for them keeps that id with the title TELOS, so the title names it
+const TELOS_IDS = ['telos', 'drive-loader'];
+const isTelos = d => !!d && TELOS_IDS.includes(d.id);
+const telosName = it => (it.id === 'telos' || it.title === 'TELOS' ? `TELOS ${it.version}` : `TELOS (Drive Loader ${it.version})`);
+const telosItems = () => shop.items.filter(i => isTelos(i) && i.available);
+let tgDevice = '';
+
+function renderTelosGuide() {
+  if (view() !== 'telos') return;
+  const items = telosItems(), sd = dev();
+  const devs = pickable().filter(d => items.some(i => i.device === d.key));
+  if (!tgDevice && sd && devs.some(d => d.key === sd.key)) tgDevice = sd.key;
+  const sel = $('tg-device');
+  sel.hidden = BUILDER;                             // the builder has no shop to pick TELOS from
+  sel.replaceChildren(el('option', { value: '' }, devs.length ? 'Choose your device…' : 'Loading the shop…'),
+    ...devs.map(d => el('option', { value: d.key },
+      `${d.name} · OS ${items.filter(i => i.device === d.key).map(i => i.os).join(', ')}`)));
+  sel.value = devs.some(d => d.key === tgDevice) ? tgDevice : '';
+  const key = sel.value, its = items.filter(i => i.device === key);
+  if (key && telosView) telosView.then(m => m.prefer && m.prefer(key), () => {});   // Connect looks for this unit
+  const oses = its.map(i => i.os);
+  const dl = DOWNLOADS[key];
+  const text = [], act = [];
+  let drop = false, done = false;
+  if (BUILDER) {
+    text.push('TELOS comes from the Mod Shop: build it there, with your stock OS file. It never leaves your browser.');
+    act.push(el('a', { class: 'btn primary', href: SHOP_URL + '#telos' }, 'Build TELOS in the Mod Shop'));
+  } else if (!key) {
+    text.push('Pick your device. TELOS is a mod like any other: the page builds it into your OS with its core.');
+  } else if (!sd || sd.key !== key) {
+    drop = true;
+    text.push('Add your device\'s stock OS file, ', el('strong', {}, `OS ${oses.join(' or ')}`), ', from ',
+      dl ? el('a', { href: dl.url, rel: 'noreferrer', target: '_blank' }, 'Elektron\'s site') : 'Elektron\'s site',
+      ': the .syx, or the .zip just as you downloaded it.');
+  } else {
+    const item = its.find(i => i.os === st.stock.os && i.title === 'TELOS') || its.find(i => i.os === st.stock.os);
+    const inBuild = [...st.enabled].map(desc).some(isTelos);
+    if (!item) {
+      drop = true;
+      text.push(`Your stock file is OS ${st.stock.os}. ${its[0] ? telosName(its[0]) : 'TELOS'} is for `,
+        el('strong', {}, `OS ${oses.join(' or ')}`), ': update the unit to that OS, or add that stock file.');
+    } else if (inBuild) {
+      done = true;
+      text.push(el('strong', {}, `✓ ${telosName(item)} is in your build`), ` for OS ${item.os}, with its core. `,
+        'Build it, download the .syx, then flash it (step 2).');
+      act.push(el('a', { class: 'btn primary', href: '#build' }, 'Build your firmware →'));
+    } else {
+      text.push(`Your stock OS: `, el('strong', {}, `${sd.name} OS ${st.stock.os}`), '. ',
+        `${telosName(item)} goes in your build with the core it needs; mods you already ticked stay in it.`);
+      act.push(el('button', { type: 'button', class: 'btn primary', id: 'tg-add', disabled: !st.ready || st.busy,
+        onclick: async ev => {
+          await shopAdd([item], ev.currentTarget);
+          if ([...st.enabled].map(desc).some(isTelos)) location.hash = '#build';
+          else renderTelosGuide();
+        } }, st.ready ? 'Add TELOS to your build' : 'Starting the build engine…'));
+    }
+  }
+  $('tg-build-text').replaceChildren(...text);
+  $('tg-drop').hidden = !drop;
+  $('tg-act').replaceChildren(...act);
+  $('tg-step-build').classList.toggle('done', done);
+}
+
+// The TELOS banner: on the shop's Mods view and the builder's Build view, until its × hides it for this browser
+function renderTelosBanner() {
+  const v = view();
+  $('telos-banner').hidden = !!S.telosBannerHidden || !(BUILDER ? v === 'build' : v === 'library');
 }
 
 // ---- the Splash screen maker (splash.js, loaded the first time its view opens) ----
@@ -1570,7 +1668,7 @@ function renderChrome() {
   for (const [id, on] of [['nav-library', v === 'library'], ['nav-build', build], ['nav-make', v === 'make'],
     ['nav-submit', v === 'submit'], ['nav-contribute', v === 'contribute'], ['tab-library', v === 'library'],
     ['tab-build', build], ['tab-make', v === 'make'], ['tab-submit', v === 'submit'],
-    ['tab-contribute', v === 'contribute'], ['nav-drive', v === 'drive'], ['tab-drive', v === 'drive'],
+    ['tab-contribute', v === 'contribute'], 
     ['nav-telos', v === 'telos'], ['tab-telos', v === 'telos']]) {
     $(id).classList.toggle('on', on);
     if (on) $(id).setAttribute('aria-current', 'page'); else $(id).removeAttribute('aria-current');
@@ -1599,6 +1697,8 @@ function renderChrome() {
   if (!rows.length) rows.push(el('li', { class: 'side-empty' }, 'Your first stock OS file makes your first profile. + makes another.'));
   $('side-rows').replaceChildren(...rows);
   $('save-profile').disabled = st.busy;
+  renderTelosBanner();
+  renderTelosGuide();
 }
 
 // ---- profiles: a name, one stock OS, and the mods ticked for it ----
@@ -1715,6 +1815,7 @@ async function boot() {
     st.ready = true;
     if (splashUi) splashUi.refresh();  // what the Splash screen maker can make
     renderLibrary();                   // its devices, and its Add buttons on
+    if (st.held) { const h = st.held; st.held = null; takeFiles(h); }   // a file dropped while it loaded
   } catch (e) {
     $('engine').textContent = 'The build engine did not load: ' + e.message;
     $('engine').classList.add('bad');
@@ -2388,7 +2489,11 @@ async function createProfile() {
 const STOCK_MAX = 64 << 20, MOD_MAX = 16 << 20;
 
 async function takeFiles(list) {
-  if (!st.ready) { note('The build engine is still loading. Try again in a moment.'); return; }
+  if (!st.ready) {                                // held, and taken as soon as the engine is ready
+    st.held = [...list];
+    note('The build engine is still loading: your file goes in as soon as it is ready.');
+    return;
+  }
   if (st.busy) { note('Wait for the build to finish.'); return; }
   const files = [...list];
   const exts = (st.info.exts || ['.elemod', '.modwerk', '.dtmod']);
@@ -2412,12 +2517,22 @@ function wire() {
     brand.setAttribute('aria-label', 'elekloader: build firmware');
   }
   // a drop zone opens its file chooser on a click or Enter (a drop anywhere is taken below)
-  for (const [drop, input] of [['stock-drop', 'stock-file'], ['start-drop', 'stock-file'], ['mods-drop', 'mod-files']]) {
+  for (const [drop, input] of [['stock-drop', 'stock-file'], ['mods-drop', 'mod-files']]) {
     $(drop).addEventListener('click', () => $(input).click());
     $(drop).addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $(input).click(); } });
   }
   $('stock-file').addEventListener('change', e => { takeFiles(e.target.files); e.target.value = ''; });
+  $('tg-device').addEventListener('change', e => { tgDevice = e.target.value; renderTelosGuide(); });
+  $('tg-drop').addEventListener('click', () => $('stock-file').click());
+  $('tg-drop').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('stock-file').click(); } });
+  $('telos-banner-close').addEventListener('click', () => { S.telosBannerHidden = true; saveSettings(); renderTelosBanner(); });
   $('add-mods').addEventListener('click', () => $('mod-files').click());
+  // the shop's More menu: shut by a pick in it, or a click anywhere else
+  document.addEventListener('click', e => {
+    for (const m of document.querySelectorAll('details.more-menu[open]')) {
+      if (!m.contains(e.target) || e.target.closest('.more-pop a')) m.open = false;
+    }
+  });
   $('mod-files').addEventListener('change', e => { takeFiles(e.target.files); e.target.value = ''; });
   // drop anywhere: mods by their extension, anything else as the stock file
   document.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragging'); });

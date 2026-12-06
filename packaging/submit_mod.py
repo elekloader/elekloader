@@ -564,7 +564,28 @@ def submit(fields, catalog=CATALOG, files_dir=None, cores_dir=None, update=False
                 taken.remove(f)
                 f['result'] = 'refused: a mod it needs from this release can\'t go in'
 
-        new, needed = [], set()
+        # one file a card: when several files of the release replace the same entries (two builds of one mod for
+        # one OS), the one with no suffix takes the card: a version without one ("1.7" before "1.7-nodep"), then a
+        # file name without one (voice-dac-1.7-os1.74 before voice-dac-1.7-nodep-os1.74), else the first
+        def plain(f):
+            v = str(f['version'])
+            plain_v = bool(re.fullmatch(r'[0-9]+(\.[0-9]+)*', v))
+            plain_n = bool(re.fullmatch(r'%s-%s(-os[0-9.]+)?\.elemod' % (re.escape(f['id']), re.escape(v)),
+                                        f['file'], re.I))
+            return (plain_v, plain_v and plain_n)
+        claims = {}
+        for f in taken:
+            if f['older']:
+                claims.setdefault(tuple(sorted(id(it) for it in f['older'])), []).append(f)
+        for group in claims.values():
+            if len(group) > 1:
+                keep = max(group, key=plain)               # max keeps the first of equals
+                for f in group:
+                    if f is not keep:
+                        taken.remove(f)
+                        f['result'] = 'left out: another file of this release takes the card'
+
+        new, needed, taken_at = [], set(), {}
         for f in taken:
             entry = dict(repo=repo, commit=commit, path=f['path']) if commit else dict(repo=repo, tag=tag, file=f['file'])
             entry['device'] = f['device']
@@ -587,9 +608,15 @@ def submit(fields, catalog=CATALOG, files_dir=None, cores_dir=None, update=False
             if note:
                 entry['on_unit'] = note
             thumb_for(entry, old, f['title'], f['id'])
-            at = items.index(f['older'][0]) if f['older'] else None       # an update takes the old entry's place
-            for it in f['older']:
-                items.remove(it)
+            left = [it for it in f['older'] if it in items]
+            if left:                                   # an update takes the old entry's place
+                at = items.index(left[0])
+                for it in f['older']:
+                    taken_at[id(it)] = at
+                for it in left:
+                    items.remove(it)
+            else:                                      # two files of the release replace one card: both go there
+                at = next((taken_at[id(it)] for it in f['older'] if id(it) in taken_at), None)
             f['result'] = (('replaces ' + ', '.join(name(it) for it in f['older'])) if f['older']
                            else 'added, beside %s from %s' % (f['id'], f['clash'][0]['repo']) if f['clash']
                            else 'added: %s needs it' % f['brought_by'] if f.get('brought_by') else 'added')

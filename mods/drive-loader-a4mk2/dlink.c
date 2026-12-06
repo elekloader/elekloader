@@ -17,6 +17,11 @@
  * computer in tests. */
 #include "json.h"
 #include "dstore.h"
+#ifdef DL_PAYLOAD_SKIP
+/* payload.c's, on the unit: the payload notes start again with each pass 2 (skip.h). Weak, so a
+ * host test that links no payload table needs none. */
+extern void dl_payload_round(void) __attribute__((weak));
+#endif
 
 /* ---- the link state ------------------------------------------------------------------------
  * The header lives in .bss; the mods and the pools come from the heap for each dl_link and
@@ -56,6 +61,7 @@ struct list { u16 first, n; };
 struct dmod {
     u16 choice;                          /* its line in /mods/active (its status record) */
     u8 alive, done;
+    u8 payload;                          /* it has a skipped .payload (DL_PAYLOAD_SKIP) */
     u16 id, version, core;               /* arena offsets (NONE: not given) */
     u32 run_len, run_align, bss_len, bss_align;
     u32 run_base, bss_base;
@@ -255,6 +261,7 @@ u32 *dl_inits;
 u32 dl_inits_n;
 const u8 *dl_store_prev;
 u32 dl_store_prev_n;
+u32 dl_store_used[DS_SCOPES];            /* dstore.h: the flashed build's used bits, by scope */
 struct ds_out dl_store_out;
 u32 dl_used_lo, dl_used_hi;
 u8 dl_stage_top;
@@ -1796,6 +1803,7 @@ static int scan(struct dmod *m, const u8 *buf, u32 len, const char **what)
                 *what = ".payload";
                 return DL_R_FEATURE;
             }
+            m->payload = 1;              /* an entry in the payload table (check_round) */
 #endif
         } else {
             static char sec[24];
@@ -2956,6 +2964,23 @@ static int check_round(void)
             refused++;
         }
     }
+#ifdef DL_PAYLOAD_SKIP
+    /* the payload table's room (dl.h DL_PAYLOADS): while more living mods have a payload than it
+     * holds, the last of them in id order goes, as a full table's last adder */
+    for (;;) {
+        u32 total = 0;
+        int last = -1;
+        for (i = 0; i < L.nmods; i++)
+            if (L.mods[L.order[i]].alive && L.mods[L.order[i]].payload) {
+                total++;
+                last = i;
+            }
+        if (total <= DL_PAYLOADS)
+            break;
+        refuse(&L.mods[L.order[last]], DL_R_PAYLOADS, DL_PAYLOADS, 0);
+        refused++;
+    }
+#endif
     return refused;
 }
 
@@ -3734,6 +3759,7 @@ static void store_base(void)
             return;
         L.sb.room[i] = D32(o + 12 + 16 * i + 4);
         L.sb.used[i] = D32(o + 12 + 16 * i + 8);
+        dl_store_used[i] = L.sb.used[i];
         L.sb.gen[i] = D32(o + 12 + 16 * i + 12);
     }
     L.sb.flashed_id = dl_rd32(DL_MEM(table_addr(L.t_ids)));
@@ -4298,6 +4324,10 @@ static int link_set(u32 desc, const struct dl_choice *choice, int n, u8 *buf, u3
             dirty_hi = dl_used_hi;       /* this layout's end: zero that too */
         if (dirty_hi > dl_used_lo)
             dl_memset(DL_MEM(dl_used_lo), 0, dirty_hi - dl_used_lo);
+#ifdef DL_PAYLOAD_SKIP
+        if (dl_payload_round)            /* the payload notes: this pass 2's files alone (skip.h) */
+            dl_payload_round();
+#endif
         for (i = 0; i < L.nplace && !restart; i++) {   /* in address order: a file at the top */
             struct dmod *m = &L.mods[L.place[i]];         /* never covers code already placed */
             s32 len;

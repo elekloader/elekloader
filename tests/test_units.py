@@ -1527,6 +1527,53 @@ def test_shop_updates_take_only_newer_files_of_the_repositorys_own_mods():
     assert submit_mod.release_text('') == {}
 
 
+def test_shop_updates_take_one_file_a_card():
+    """packaging/submit_mod.py's update check: two files of one release for the same card (two builds of one mod for
+    one OS) don't stop the update; the one without a suffix takes the card and the other is left out."""
+    submit_mod = submit_mod_module()
+    if submit_mod is None:
+        return
+    def mod(id_, version):
+        return {'id': id_, 'version': version, 'device': 'digitakt-mk1', 'os': '1.53', 'license': 'MIT',
+                'named_license': True, 'title': id_.upper(), 'core': id_ == 'core',
+                'requires': [] if id_ == 'core' else ['core'], 'needs_core': None, 'description': ''}
+    cases = [  # the release's files, in GitHub's order; the file that should take the card
+        (['x-1.1-nodep.elemod', 'x-1.1.elemod'], {'x-1.1-nodep.elemod': '1.1', 'x-1.1.elemod': '1.1'}, 'x-1.1.elemod'),
+        (['x-1.1-nd.elemod', 'x-1.1.elemod'], {'x-1.1-nd.elemod': '1.1-nd', 'x-1.1.elemod': '1.1'}, 'x-1.1.elemod'),
+        (['x-1.1a.elemod', 'x-1.1b.elemod'], {'x-1.1a.elemod': '1.1a', 'x-1.1b.elemod': '1.1b'}, 'x-1.1a.elemod')]
+    real = submit_mod.get, submit_mod.facts
+    try:
+        for files, versions, winner in cases:
+            def get(url, accept='', limit=0):
+                if '/releases/tags/' in url:
+                    return json.dumps({'tag_name': 'v1.1', 'published_at': '2026-10-03T00:00:00Z', 'prerelease': False,
+                                       'draft': False, 'body': '', 'assets': [{'name': n} for n in files],
+                                       'html_url': 'https://github.com/owner/x/releases/tag/v1.1'}).encode()
+                return ('file ' + url.rsplit('/', 1)[1]).encode()
+            facts = {n: mod('x', v) for n, v in versions.items()}
+            facts['x-1.0.elemod'] = mod('x', '1.0')
+            submit_mod.get, submit_mod.facts = get, lambda path, license='': dict(facts[os.path.basename(path)])
+            with tempfile.TemporaryDirectory() as tmp:
+                shop = os.path.join(tmp, 'shop')
+                os.mkdir(shop)
+                open(os.path.join(shop, 'x-1.0.elemod'), 'wb').close()
+                catalog = os.path.join(tmp, 'catalog.json')
+                items = [{'repo': 'owner/x', 'tag': 'v1.0', 'file': 'x-1.0.elemod', 'device': 'digitakt-mk1',
+                          'sha256': '0' * 64, 'summary': 'X.'}]
+                with open(catalog, 'w', encoding='utf-8') as fh:
+                    fh.write(submit_mod.render({'about': '', 'items': items}))
+                status, r = submit_mod.submit({'repo': 'owner/x', 'tag': 'v1.1'}, catalog, shop, None, update=True)
+                assert r['changed'] and not r['errors'], r['errors']
+                with open(catalog, encoding='utf-8') as fh:
+                    assert [i['file'] for i in json.load(fh)['items']] == [winner]
+                said = {row['file']: row['result'] for row in r['rows']}
+                for n in files:
+                    assert said[n] == ('replaces x-1.0.elemod' if n == winner
+                                       else 'left out: another file of this release takes the card'), (n, said[n])
+    finally:
+        submit_mod.get, submit_mod.facts = real
+
+
 def thumbs_module():
     """packaging/thumbs.py, or None where the repository isn't (under Pyodide)."""
     folder = os.path.join(os.path.dirname(HERE), 'packaging')
@@ -2039,6 +2086,23 @@ def test_the_builder_page_names_the_shops_site():
     assert page.count('data-shop-link') >= 4 and 'shop-banner builder-only' in page
 
 
+def test_every_element_the_page_script_asks_for_is_on_the_page():
+    """app.js's $('id') lookups: each id is in index.html, or app.js makes it (el(..., {id: ...})). The TELOS page's
+    steps and its banner are among them (tg-*, telos-banner)."""
+    web = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web')
+    if not os.path.exists(os.path.join(web, 'app.js')):
+        return      # under Pyodide (tests/test_web.mjs) the site has the package only
+    with open(os.path.join(web, 'app.js'), encoding='utf-8') as fh:
+        js = fh.read()
+    with open(os.path.join(web, 'index.html'), encoding='utf-8') as fh:
+        page = fh.read()
+    asked = set(re.findall(r"\$\('([\w-]+)'\)", js))
+    there = set(re.findall(r'id="([\w-]+)"', page)) | set(re.findall(r"\bid: '([\w-]+)'", js))
+    assert {'tg-device', 'tg-build-text', 'tg-drop', 'tg-act', 'tg-step-build', 'telos-banner',
+            'telos-banner-close'} <= asked
+    assert asked <= there, sorted(asked - there)
+
+
 def test_the_shops_sections_are_checked():
     """sections.json: whole repositories on a page of their own (build_web.sections)."""
     build_web = build_web_module()
@@ -2075,6 +2139,33 @@ def test_the_shops_sections_are_checked():
             except SystemExit:
                 pass
         assert build_web.sections([], os.path.join(d, 'none.json')) == []
+
+
+def test_the_shops_opt_in_groups_are_checked():
+    """optional.json: a group's repositories and files, shown only when ticked (app.js); bad groups refused."""
+    import tempfile
+    build_web = build_web_module()
+    if build_web is None:
+        return
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'optional.json')
+        with open(p, 'w') as fh:
+            json.dump({'groups': [{'id': 'mw', 'label': 'Theirs', 'repos': ['a/b'], 'files': ['c.elemod']}]}, fh)
+        assert build_web.optional([{'repo': 'a/b', 'file': 'x.elemod'}, {'repo': 'e/f', 'file': 'c.elemod'}], p) == [
+            {'id': 'mw', 'label': 'Theirs', 'blurb': '', 'repos': ['a/b'], 'files': ['c.elemod']}]
+        for bad in ({'groups': [{'id': 'A b', 'label': 'x', 'repos': ['a/b']}]},
+                    {'groups': [{'id': 'x', 'label': 'x', 'repos': ['a/b']}, {'id': 'x', 'label': 'y', 'repos': ['c/d']}]},
+                    {'groups': [{'id': 'x', 'repos': ['a/b']}]},
+                    {'groups': [{'id': 'x', 'label': 'x'}]},
+                    {'groups': [{'id': 'x', 'label': 'x', 'repos': ['nope']}]}):
+            with open(p, 'w') as fh:
+                json.dump(bad, fh)
+            try:
+                build_web.optional([], p)
+                raise AssertionError('not refused: %r' % bad)
+            except SystemExit:
+                pass
+        assert build_web.optional([], os.path.join(d, 'none.json')) == []
 
 def test_the_splash_maker_writes_a_mod_the_loader_takes():
     from elekloader import splash
@@ -2777,8 +2868,10 @@ def test_core_ar2_0_23_turns_through_the_dial():
 
 
 def test_probed_cflags_go_in_only_when_the_compiler_takes_them():
-    """Issue #448: -fno-fold-mem-offsets is added for a gcc that takes it (14 and later), asked once
-    per compiler; a gcc that rejects it (13) or a missing one gets nothing, so its build is unchanged."""
+    """Issue #448: -fno-fold-mem-offsets is added for a gcc that takes it (14 and later), and
+    -fno-late-combine-instructions for one that takes that (15 and later), each asked alone, once
+    per compiler; a gcc that rejects them (13) or a missing one gets nothing, so its build is
+    unchanged."""
     if os.name == 'nt' or sys.platform == 'emscripten':
         print('  skipped: the stand-in compilers are shell scripts')
         return
@@ -2786,23 +2879,28 @@ def test_probed_cflags_go_in_only_when_the_compiler_takes_them():
     with tempfile.TemporaryDirectory() as d:
         log = os.path.join(d, 'calls')
 
-        def fake(name, code):
+        def fake(name, takes):
+            """A stand-in gcc that logs its arguments and accepts the flags in `takes`."""
             path = os.path.join(d, name)
+            ok = ' '.join("'%s'" % f for f in takes)
             with open(path, 'w') as fh:
-                fh.write('#!/bin/sh\necho "$@" >> %s\ncat > /dev/null\nexit %d\n' % (log, code))
+                fh.write('#!/bin/sh\necho "$@" >> %s\ncat > /dev/null\nfor f in %s; do\n'
+                         '  [ "$1" = "$f" ] && exit 0\ndone\nexit 1\n' % (log, ok))
             os.chmod(path, 0o755)
             return path
 
-        takes, rejects = fake('gcc14', 0), fake('gcc13', 1)
+        both = ['-fno-fold-mem-offsets', '-fno-late-combine-instructions']
+        gcc15, gcc14, gcc13 = fake('gcc15', both), fake('gcc14', both[:1]), fake('gcc13', [])
         build._probed.clear()
-        assert build.probed_cflags(takes) == ['-fno-fold-mem-offsets']
-        assert build.probed_cflags(takes) == ['-fno-fold-mem-offsets']
-        assert build.probed_cflags(rejects) == []
+        assert build.probed_cflags(gcc15) == both
+        assert build.probed_cflags(gcc15) == both
+        assert build.probed_cflags(gcc14) == ['-fno-fold-mem-offsets']
+        assert build.probed_cflags(gcc13) == []
         assert build.probed_cflags(os.path.join(d, 'no-such-gcc')) == []
         with open(log) as fh:
             calls = fh.read().splitlines()
-        assert len(calls) == 2, calls                       # once per compiler, not per file
-        assert all(c.startswith('-fno-fold-mem-offsets -Werror') for c in calls), calls
+        assert len(calls) == 6, calls                       # each flag once per compiler, not per file
+        assert all(c.split()[0] in both and c.split()[1] == '-Werror' for c in calls), calls
         build._probed.clear()
 
 

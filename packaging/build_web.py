@@ -31,7 +31,7 @@ The site holds:
     grouped by distance: the site has no stock file), and from the upstream
     lists (--upstream, by default web/upstream/*.json: the stock code
     octabam's newer modules hook, which the shop's files do not);
-  - engine/<hash>/: the TypeScript engine the page's +Drive mods and TELOS mods views (drive.js, telos.js)
+  - engine/<hash>/: the TypeScript engine the page's TELOS mods view (telos.js)
     loads (js/tools/build.ts's output; it needs Node);
   - devices.json: the devices the engine knows, for the page before it loads;
   - shop/claims.json: the leaderboard, the to-do list's entries claimed by
@@ -78,7 +78,7 @@ PYODIDE_URL = ('https://github.com/pyodide/pyodide/releases/download/%s/pyodide-
 # what the page needs: the loader, the runtime, the standard library, the lock file
 PYODIDE_FILES = ('pyodide.mjs', 'pyodide.asm.mjs', 'pyodide.asm.wasm', 'python_stdlib.zip',
                  'pyodide-lock.json')
-WEB_FILES = ('index.html', 'style.css', 'app.js', 'worker.js', 'bridge.py', 'splash.js', 'gif.js', 'drive.js', 'telos.js')
+WEB_FILES = ('index.html', 'style.css', 'app.js', 'worker.js', 'bridge.py', 'splash.js', 'gif.js', 'telos.js')
 # licences under which the site may pass a mod on (SPDX identifiers)
 SHOP_LICENCES = {'GPL-2.0', 'GPL-2.0-only', 'GPL-2.0-or-later', 'GPL-3.0', 'GPL-3.0-only',
                  'GPL-3.0-or-later', 'LGPL-2.1-or-later', 'LGPL-3.0-or-later', 'MIT',
@@ -183,6 +183,35 @@ def sections(items, path=None):
             tools.append({'href': t['href'], 'title': t['title']})
         out.append({'id': s['id'], 'title': s['title'], 'nav': s.get('nav') or s['title'],
                     'blurb': s.get('blurb', ''), 'tools': tools, 'packs': packs})
+    return out
+
+
+def optional(items, path):
+    """optional.json, checked: mods the shop carries but shows only to someone who ticks their group (app.js).
+    -> [{id, label, blurb, repos, files}]: a group's mods are its repositories' (owner/name) and its other files
+    (file names in the list). A name the shop does not carry (yet) is kept, and named."""
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding='utf-8') as fh:
+        doc = json.load(fh)
+    out, ids = [], set()
+    repos_have, files_have = {e['repo'] for e in items}, {e['file'] for e in items}
+    for g in doc.get('groups', []):
+        if not re.match(r'^[a-z][a-z0-9-]*$', g.get('id', '')) or g['id'] in ids:
+            sys.exit('optional.json: a group id is lowercase letters, digits and -, each once: %r' % g.get('id'))
+        ids.add(g['id'])
+        if not g.get('label') or not (g.get('repos') or g.get('files')):
+            sys.exit('optional.json: group %s needs a label, and repos or files' % g['id'])
+        for r in g.get('repos', []):
+            if not re.match(r'^[\w.-]+/[\w.-]+$', r):
+                sys.exit('optional.json: %s: a repository is owner/name: %r' % (g['id'], r))
+            if r not in repos_have:
+                print('optional.json: %s: the shop carries nothing from %s yet' % (g['id'], r))
+        for f in g.get('files', []):
+            if f not in files_have:
+                print('optional.json: %s: the shop does not carry %s yet' % (g['id'], f))
+        out.append({'id': g['id'], 'label': g['label'], 'blurb': g.get('blurb', ''),
+                    'repos': list(g.get('repos', [])), 'files': list(g.get('files', []))})
     return out
 
 
@@ -392,7 +421,7 @@ def stamp(html, token, engine='engine'):
     """index.html with its script and stylesheet named as app.js?v=TOKEN and style.css?v=TOKEN: a deploy
     changes the names, so a browser never runs one deploy's page with another's files from its cache (app.js
     and worker.js pass the same ?v= on to every file they load). It also names the engine's folder
-    (engine/<sha256 of its files>/), for the +Drive mods and TELOS views (drive.js, telos.js), so its files never mix either."""
+    (engine/<sha256 of its files>/), for the TELOS view (telos.js), so its files never mix either."""
     out = html
     for a in ('src="app.js"', 'href="style.css"', '<meta name="engine" content="engine">'):
         if out.count(a) != 1:
@@ -403,7 +432,7 @@ def stamp(html, token, engine='engine'):
 
 
 def engine_files():
-    """The TypeScript engine as the +Drive mods page loads it: js/tools/build.ts's output (Node's own type
+    """The TypeScript engine as the TELOS view loads it: js/tools/build.ts's output (Node's own type
     stripping). -> (its folder's name, {path in it: bytes})."""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
@@ -499,6 +528,8 @@ def main(argv=None):
     ap.add_argument('--catalog', help="the mod shop's curated list (default: $ELEKLOADER_CATALOG, else "
                                       "catalog.json)")
     ap.add_argument('--sections', help="the shop's sections (default: sections.json beside the list)")
+    ap.add_argument('--optional', help="the shop's opt-in groups, shown only when ticked (default: optional.json "
+                                       "beside the list)")
     ap.add_argument('--catalog-dir', help='where its files were downloaded')
     ap.add_argument('--catalog-list', metavar='CATALOG',
                     help='print each item as "release repo tag file" or "commit repo '
@@ -575,6 +606,8 @@ def main(argv=None):
     site['shop/index.json'] = json.dumps([e for e, _ in items], indent=1).encode()
     site['shop/sections.json'] = json.dumps(sections([e for e, _ in items], a.sections or sections_path(a.catalog)),
                                             indent=1).encode()
+    site['shop/optional.json'] = json.dumps(optional([e for e, _ in items], a.optional or os.path.join(
+        os.path.dirname(a.sections or sections_path(a.catalog)), 'optional.json')), indent=1).encode()
     if a.upstream is None:                 # the upstream lists the repository has
         up = os.path.join(ROOT, 'web', 'upstream')
         a.upstream = sorted(os.path.join(up, n) for n in os.listdir(up)

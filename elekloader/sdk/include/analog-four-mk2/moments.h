@@ -66,4 +66,26 @@ void *core_pattern_item(int p);
 #define CORE_KIT_SELECTED 1
 #define CORE_KIT_PUSHED 2
 
+/* core-a4mk2 0.12: ev_project_slot: void f(int32_t slot, uint32_t how), at
+ * the next ev_tick, for a +Drive slot written outside a project save
+ * (ev_project_save), as core-ar2's:
+ *   CORE_SLOT_CLEARED  slot now holds a new, empty project: the PROJECT
+ *                      list's CLEAR, MANAGE PROJECTS' CLEAR of several, or
+ *                      Transfer's clear (CLEAR of the active slot leaves the
+ *                      live project)
+ *   CORE_SLOT_INIT     the live project initialized in place through the
+ *                      slot clear (Transfer's, slot -1); slot is the slot
+ *                      that was active, 255 for none
+ *   CORE_SLOT_PASTED   a copied project pasted into slot;
+ *                      CORE_SLOT_FROM(how) is the slot it was copied from,
+ *                      255 when unknown (the working project, or no copy)
+ * with CORE_SLOT_FAILED set when the slot clear failed (the PROJECT list's
+ * single CLEAR and PASTE report only what worked). */
+#define CORE_SLOT_CLEARED 1
+#define CORE_SLOT_INIT 2
+#define CORE_SLOT_PASTED 3
+#define CORE_SLOT_FAILED 0x10000
+#define CORE_SLOT_KIND(how) ((how) & 255)
+#define CORE_SLOT_FROM(how) ((how) >> 8 & 255)
+
 #endif

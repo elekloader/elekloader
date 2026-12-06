@@ -35,8 +35,6 @@
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>Mod Shop<span class="shop-out" aria-hidden="true">&#8599;</span></a>
     <a class="nav-link" id="nav-build" href="#build">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 3.5 6.5 13h5l-1 7.5 7-9.5h-5z"/></svg>Build Firmware<span class="badge" id="nav-count">0</span></a>
-    <a class="nav-link" id="nav-drive" href="#drive" title="The +Drive mods on a unit running a build with the Drive Loader, over USB MIDI">
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>+Drive mods</a>
     <a class="nav-link" id="nav-telos" href="#telos" title="The mods in TELOS's store on a unit running a build with TELOS, over USB MIDI">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M12 6v13M8 19h8"/></svg>TELOS mods</a>
     <a class="nav-link" id="nav-make" href="#make">
@@ -80,8 +78,18 @@
 </header>
 
 <main class="content" id="content">
+  <!-- the TELOS banner: on the shop's Mods and the builder's Build until closed (app.js renderTelosBanner) -->
+  <div class="telos-banner" id="telos-banner" hidden>
+    <a class="tb-link" href="#telos">
+      <span class="banner-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M12 6v13M8 19h8"/></svg></span>
+      <span class="promo-text"><strong>New: TELOS. Flash once, then keep your mods on the unit.</strong>
+        <span>Send mods over USB and switch them on and off, with no new firmware each time. For the Digitone, Digitakt,
+          Digitone II, Digitakt II, the Models, Analog Rytm MKII and Analog Four MKII.</span></span>
+      <span class="btn primary">Check out TELOS</span></a>
+    <button type="button" class="tb-close" id="telos-banner-close" aria-label="Hide the TELOS banner" title="Hide">&times;</button>
+  </div>
   <section class="view" id="view-library" aria-label="Mods">
-    <!-- the first visit: what this is, and the three steps (until a stock file is in) -->
+    <!-- the first visit: what this is (until a stock file is in); the device picker is the shelves' own -->
     <section class="welcome" id="welcome" aria-labelledby="welcome-title">
       <p class="eyebrow">Get started</p>
       <h1 id="welcome-title">Custom firmware for your Elektron box</h1>
@@ -92,28 +100,6 @@
         <li>Only the main OS changes, so the stock OS always takes it back</li>
         <li>Free and open source</li>
       </ul>
-      <ol class="guide">
-        <li class="gstep" id="g-device">
-          <h2><span class="gnum">1</span>Pick your device</h2>
-          <select class="dev-select" id="dev-select" aria-label="Your device"></select>
-          <p class="gtext" id="dev-os" hidden></p>
-        </li>
-        <li class="gstep" id="g-stock">
-          <h2><span class="gnum">2</span>Add its stock OS file</h2>
-          <p class="gtext" id="g-stock-text"></p>
-          <div class="drop mini" id="start-drop" tabindex="0" role="button">
-            <svg class="drop-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M5 15v3.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V15"/></svg>
-            <span id="start-drop-text"></span>
-          </div>
-          <p class="bad small" id="start-error" hidden></p>
-        </li>
-        <li class="gstep" id="g-mods">
-          <h2><span class="gnum">3</span>Add mods, then build</h2>
-          <p class="gtext">Press <strong>+ Add</strong> on the mods you want, below. Then <strong>Build</strong>
-            makes your custom OS: a <code>.syx</code> you send with Elektron Transfer, like any update.
-            <a href="https://github.com/irpina/elekloader#flash-it" rel="noreferrer" target="_blank">How to flash, and how to go back</a></p>
-        </li>
-      </ol>
     </section>
     <!-- with a stock file in: where you are, and what's next -->
     <header class="page-head" id="lib-head" hidden>
@@ -122,22 +108,34 @@
       <div class="next" id="next"></div>
     </header>
     <h2 class="list-h" id="list-title">Browse the mods</h2>
-    <div class="filters">
-      <span class="chips" id="device-buttons" role="group" aria-label="Device"></span>
+    <div class="filters lib-device">
+      <span id="device-buttons"></span>
+      <p class="device-note" id="device-note"></p>
+    </div>
+    <div class="filters lib-sources">
+      <span class="src-label">Sources</span>
+      <span class="chips" role="group" aria-label="Sources">
+        <span class="chip on" title="The mods elekloader's shop lists">Elekloader Shop</span>
+        <span class="chips" id="opt-groups"></span>
+      </span>
       <span class="grow"></span>
-      <a class="btn outline submit-mod" href="https://github.com/elekloader/shop/issues/new?template=submit-mod.yml" data-shop-form="submit-mod.yml" target="_blank" rel="noopener"
-         title="Made a mod? Submit its GitHub release: a check runs on it, and a maintainer adds it to the shop.">Submit a mod</a>
       <label class="inline" for="f-sort">Sort</label>
       <select id="f-sort">
         <option value="collection">As listed</option>
         <option value="name">Name</option>
         <option value="device">Device</option>
       </select>
-      <a class="btn outline small" href="#splash" title="Your own picture or animation on the boot screen, made into a mod here">Make a splash screen</a>
-      <button type="button" class="btn outline small" id="add-mods">+ Add your own .elemod</button>
+      <button type="button" class="btn ghost small" id="add-mods" title="Add .elemod files from your computer">+ Add .elemod</button>
       <input type="file" id="mod-files" accept=".elemod,.modwerk,.dtmod" multiple hidden>
+      <details class="more-menu">
+        <summary class="btn ghost small" aria-label="More">&middot;&middot;&middot;</summary>
+        <div class="more-pop">
+          <a class="submit-mod" href="https://github.com/elekloader/shop/issues/new?template=submit-mod.yml" data-shop-form="submit-mod.yml" target="_blank" rel="noopener"
+             title="Made a mod? Submit its GitHub release: a check runs on it, and a maintainer adds it to the shop.">Submit a mod</a>
+          <a href="#splash" title="Your own picture or animation on the boot screen, made into a mod here">Make a splash screen</a>
+        </div>
+      </details>
     </div>
-    <p class="device-note" id="device-note"></p>
     <div class="section-promos" id="lib-sections"></div>
     <div class="shelves" id="lib-cards"></div>
     <p class="muted small lib-foot">Every mod here comes from its author's release, checked by its sha256
@@ -644,75 +642,45 @@ python -m elekloader.patch --stock Digitakt_OS1.53.syx --mod mods/core/out/core-
     </article>
   </section>
 
-  <section class="view" id="view-drive" aria-labelledby="drive-title" hidden>
-    <header class="page-head">
-      <p class="eyebrow">+Drive mods</p>
-      <h1 id="drive-title">The mods on your unit</h1>
-      <p class="sub">For a unit running a build with the Drive Loader. This view reads the unit's build, lists its
-        <code>/mods</code> folder over USB MIDI, and uploads <code>.elemod</code> files into it and its folders after
-        checking them against that build. Which mods load is chosen on the unit. It writes nothing outside
-        <code>/mods</code>, and never flashes firmware.</p>
-    </header>
-    <div class="dm">
-      <section class="dm-card">
-        <div class="dm-row">
-          <label>Port <select id="dm-port" aria-label="MIDI port"></select></label>
-          <button type="button" class="btn primary" id="dm-connect-btn">Connect</button>
-          <span id="dm-conn" class="muted small" role="status"></span>
-        </div>
-      </section>
-
-      <section class="dm-card" id="dm-build" hidden>
-        <h2>The flashed build</h2>
-        <p id="dm-build-label" class="mono"></p>
-        <div class="dm-grid2">
-          <div><h3>Modules</h3><table class="dm-t" id="dm-modules"></table></div>
-          <div><h3>Room</h3><dl class="dm-kv" id="dm-room"></dl>
-            <details class="dm-spares" id="dm-spares"><summary>Spare entries per event</summary><table class="dm-t" id="dm-tables"></table></details></div>
-        </div>
-      </section>
-
-      <section class="dm-card" id="dm-files" hidden>
-        <h2>Mods on +Drive</h2>
-        <div class="dm-drop" id="dm-drop" tabindex="0">Drop <code>.elemod</code> files here, or
-          <label class="linkish">choose them<input type="file" id="dm-pick" accept=".elemod" multiple hidden></label>,
-          to upload into <code id="dm-into">/mods</code>.
-          Each is checked against the build before it is sent.</div>
-        <p id="dm-upload-msg" class="small" role="status"></p>
-        <div class="dm-browser">
-          <div class="dm-pane" id="dm-pane">
-            <div class="dm-row" id="dm-folder-bar"><nav class="dm-crumbs" id="dm-crumbs" aria-label="Folder"></nav>
-              <span class="dm-new"><input type="text" id="dm-new-folder" aria-label="New folder name" placeholder="folder name" maxlength="63" spellcheck="false">
-                <button type="button" class="dm-mini" id="dm-new-folder-btn">New folder</button></span></div>
-            <table class="dm-t" id="dm-file-list"></table>
-          </div>
-        </div>
-        <p class="muted small">Choose the build on the unit: SETTINGS &gt; GLOBAL &gt; MODS, LOAD TO BUILD. A mod in the build can't be deleted here; unload it there first.</p>
-      </section>
-
-      <section class="dm-card" id="dm-status" hidden>
-        <h2>The last boot</h2>
-        <pre class="mono dm-out" id="dm-status-text"></pre>
-      </section>
-
-      <section class="dm-card" id="dm-catalog" hidden>
-        <h2>The shop's mods for this build</h2>
-        <p class="muted small">A mod marked <b>flash</b> uses something only a flashed build can carry: build it into
-          firmware in <a href="#build">Build</a>. One marked <b>+Drive</b> can load from <code>/mods</code>.</p>
-        <table class="dm-t" id="dm-catalog-list"></table>
-      </section>
-    </div>
-  </section>
   <section class="view" id="view-telos" aria-labelledby="telos-title" hidden>
     <header class="page-head">
-      <p class="eyebrow">TELOS mods</p>
-      <h1 id="telos-title">Send mods to TELOS</h1>
-      <p class="sub">For a unit running a build with TELOS, the elekloader OS: a Digitone mk1 or Keys, a Digitakt mk1 or II,
-        a Digitone II, a Model:Cycles or a Model:Samples. This view lists the mods in TELOS's store over USB MIDI, sends
-        <code>.elemod</code> files into it, switches them on and off for the next boot, and restarts the unit into them.
-        It writes nothing outside the store, and never flashes firmware. The Octatrack's TELOS takes its mods from the
-        CF card; the Analog Rytm MKII and Analog Four MKII use <a href="#drive">+Drive mods</a>.</p>
+      <p class="eyebrow">TELOS</p>
+      <h1 id="telos-title">Flash once, then keep your mods on the unit</h1>
+      <p class="sub">TELOS is the elekloader OS: you flash it once, and from then on mods go into a store on the unit and
+        load at every boot, with no new firmware. Send them, switch them on and off, and see what loaded, from this page
+        over USB. For a Digitone mk1 or Keys, a Digitakt mk1 or II, a Digitone II, a Model:Cycles, a Model:Samples, an
+        Analog Rytm MKII or an Analog Four MKII (whose store is the <code>.elemod</code> files below the +Drive's
+        <code>/mods</code>). The Octatrack's TELOS takes its mods from the CF card.</p>
     </header>
+    <ol class="guide tg">
+      <li class="gstep" id="tg-step-build">
+        <h2><span class="gnum">1</span>Build TELOS for your unit</h2>
+        <!-- app.js renderTelosGuide: the device, its stock OS file, and Add TELOS to your build -->
+        <select class="dev-select" id="tg-device" aria-label="Your device"></select>
+        <p class="gtext" id="tg-build-text"></p>
+        <div class="drop mini" id="tg-drop" tabindex="0" role="button" hidden>
+          <svg class="drop-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M5 15v3.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V15"/></svg>
+          <span>Drop the stock OS file here, or <span class="like-link">choose it</span></span>
+        </div>
+        <div class="tg-act" id="tg-act"></div>
+      </li>
+      <li class="gstep" id="tg-step-flash">
+        <h2><span class="gnum">2</span>Flash it</h2>
+        <p class="gtext">Back up your projects first. Then send the <code>.syx</code> you built with Elektron Transfer,
+          like any OS update: connect the unit over USB, <strong>Connect</strong> in Transfer, drag the
+          <code>.syx</code> onto <strong>Drop files here</strong>, and press <strong>YES</strong> on the unit. Don't
+          turn it off until the update is done. This page never flashes: you do, with Elektron's tool.</p>
+        <p class="gtext muted small">TELOS never changes the bootloader, so the stock OS file always takes the unit
+          back. <a href="https://github.com/elekloader/elekloader/blob/main/docs/TELOS.md#back-to-stock" rel="noreferrer" target="_blank">Back to stock</a>
+          · <a href="https://github.com/elekloader/elekloader/blob/main/docs/TELOS.md" rel="noreferrer" target="_blank">The TELOS guide</a></p>
+      </li>
+      <li class="gstep" id="tg-step-see">
+        <h2><span class="gnum">3</span>See the mods on your unit</h2>
+        <p class="gtext">Leave the unit on USB, close Elektron Transfer and Overbridge (they hold the port), and press
+          <strong>Connect</strong> below. The browser asks once for access to your MIDI devices. You'll see the mods in
+          TELOS's store and what the last boot did with each, and you can send more.</p>
+      </li>
+    </ol>
     <div class="dm">
       <section class="dm-card">
         <div class="dm-row">
@@ -721,14 +689,15 @@ python -m elekloader.patch --stock Digitakt_OS1.53.syx --mod mods/core/out/core-
           <button type="button" class="btn primary" id="tm-connect-btn">Connect</button>
           <span id="tm-conn" class="muted small" role="status"></span>
         </div>
+        <p class="small note" id="tm-pending" role="status" hidden></p>
         <p class="muted small">Close Elektron Transfer and Overbridge first: they hold the port.</p>
       </section>
 
       <section class="dm-card" id="tm-store" hidden>
-        <h2>The store</h2>
+        <h2 id="tm-store-title">The store</h2>
         <dl class="dm-kv" id="tm-info"></dl>
         <div class="dm-drop" id="tm-drop" tabindex="0">Drop <code>.elemod</code> files here, or
-          <label class="linkish">choose them<input type="file" id="tm-pick" accept=".elemod" multiple hidden></label>,
+          <label class="linkish">choose them<input type="file" id="tm-pick" accept=".elemod,.modwerk" multiple hidden></label>,
           to send them to the store. A file of the same name is replaced.</div>
         <div class="dm-row">
           <label class="small"><input type="checkbox" id="tm-off"> Send them switched off</label>
@@ -853,8 +822,6 @@ python -m elekloader.patch --stock Digitakt_OS1.53.syx --mod mods/core/out/core-
     <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>Mod Shop</a>
   <a class="tab" id="tab-build" href="#build">
     <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 3.5 6.5 13h5l-1 7.5 7-9.5h-5z"/></svg>Build Firmware<span class="badge" id="tab-count">0</span></a>
-  <a class="tab" id="tab-drive" href="#drive">
-    <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>+Drive</a>
   <a class="tab" id="tab-telos" href="#telos">
     <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M12 6v13M8 19h8"/></svg>TELOS</a>
   <a class="tab" id="tab-make" href="#make">

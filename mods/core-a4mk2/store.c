@@ -206,6 +206,26 @@ static unsigned char *st_image = S;
  * core_store_ids; the T and P split stays the build's */
 unsigned char core_store_gens[6];
 
+/* (0.12) per-project state (analog-four-mk2/store.h; core-ar2 0.24's).
+ * proj_slot: the slot the live project was loaded from or last saved to, -1
+ * for none (core_project_slot); slot_next: the slot a load in progress
+ * reads, which the load's end takes. Stock makes the slot active (the byte
+ * 0x4045c8c1 of the settings block, through 0x400a5b74) only after its load
+ * finished (0x400aa196), so ev_project can't read it there.
+ * loaded_id: the layout ID the last loaded image carried
+ * (core_project_layout_id). guard: the live project's saved mod data is
+ * another layout's and is kept as saved (core_store_guard); guard_auto: a
+ * project load whose layout this build can't read turns the guard on
+ * (core_store_guard_auto, the Drive Loader's per-project mode).
+ * Per-project layouts' facts (OS 1.56): LOAD PROJECT's job (0x4003daf0)
+ * loads a slot through 0x400aa196(model, slot, progress) alone, which reads
+ * the slot's image through 0x4002094e and the project load (st_proj_load);
+ * CREATE NEW is 0x400a9f1e(model, -1), through the project init. */
+static volatile int proj_slot = -1, slot_next = -1;
+#define ACTIVE_BYTE (*(volatile signed char *)0x4045c8c1)   /* stock's active slot, -1 none */
+static unsigned loaded_id;
+static volatile unsigned char guard, guard_auto;
+
 static unsigned gen(int scope)
 {
     return core_store_gens[scope - 1];
@@ -319,6 +339,15 @@ static int in_image(const unsigned char *img, const unsigned char *p)
     return img && p >= img && p < img + IMAGE_SIZE;
 }
 
+/* (0.12) a save into the live project's saved copy while the guard is on:
+ * the stored project, or the image a whole save of the live project writes
+ * (st_file_save). Other targets (the +Drive sound library, SysEx dumps, the
+ * SysEx commands' other stored projects) get the live bits and ID as ever. */
+static int guarded_at(const unsigned char *p)
+{
+    return guard && (in_image(S, p) || (st_image && st_image != S && in_image(st_image, p)));
+}
+
 static int is_image(const unsigned char *b)
 {
     return (unsigned)b >= 0x40000000u && (unsigned)b + IMAGE_SIZE <= 0x48000000u &&
@@ -393,7 +422,8 @@ int st_pat_save(unsigned char *dst, unsigned char *live)
     int r = st_pat_save_body(dst, live), n = pattern_index(img, dst);
     if (n < 0 || !live)
         return r;
-    pattern_out(img, n, live, 1, 1);
+    if (!guarded_at(dst))               /* (0.12) the guard keeps the saved copy's */
+        pattern_out(img, n, live, 1, 1);
     if (n == 0 && img != S) {           /* a whole project leaves: its header and project data */
         store_copy(img, S, 0, HEADER);
         store_copy(img, S, PROJECT_AT, STORE_BYTES);
@@ -438,7 +468,7 @@ static void part_out(unsigned char *rec, unsigned char *live)
 {
     unsigned char *img = pattern_image(rec);
     int n = pattern_index(img, rec);
-    if (n < 0 || !live)
+    if (n < 0 || !live || guarded_at(rec))   /* (0.12) the guard */
         return;
     pattern_out(img, n, live, store_ok(img, SC_TRACK), store_ok(img, SC_PATTERN));
 }
@@ -490,10 +520,19 @@ int st_locks_save(unsigned char *dst, unsigned char *live)
 
 /* ---- sounds, kits and global slots: their own bytes, with their own copy of the ID ---- */
 
+static void sound_bytes(unsigned char *to, const unsigned char *from);
+static void kit_bytes(unsigned char *to, const unsigned char *from);
+
 int st_sound_save(unsigned char *dst, unsigned char *live)
 {
-    int r = st_sound_save_body(dst, live), j;
-    if (dst && live) {
+    int kept = dst && guarded_at(dst), r, j;
+    unsigned char was[0x100];
+    if (kept)                           /* (0.12) the guard: the saved copy's mod bytes stay */
+        sound_bytes(was, dst);
+    r = st_sound_save_body(dst, live);
+    if (kept)
+        sound_bytes(dst, was);
+    else if (dst && live) {
         for (j = 0; j < SOUND_BYTES; j++)
             dst[sound_at(j) + SOUND_STORED] = live[sound_at(j)];
         for (j = 0; j < 4; j++)
@@ -501,6 +540,34 @@ int st_sound_save(unsigned char *dst, unsigned char *live)
         dst[SOUND_GEN] = gen(SC_SOUND);
     }
     return r;
+}
+
+/* ---- (0.12) ev_store_adopt (core-ar2 0.20's): an item of a layout this build can't read ----
+ * When a sound or kit loads whose stored layout ID or generation this build
+ * does not read, after core zeroed its fields and before anything reads
+ * them, core calls each ev_store_adopt handler f(scope, live, src, id):
+ * scope STORE_SOUND or STORE_KIT, live the live item, src the stored one
+ * (read only), id the layout ID src carries (0 for none). A handler that
+ * knows src's layout (the Drive Loader's per-project converter) sets the
+ * fields in live with core_store_set; core then leaves the item's stored
+ * copy as it is (no write-through), and the fields reach storage with the
+ * item's next save, which writes this build's ID. From the task doing the
+ * load, on every path: short, no load or save. */
+typedef void (*ev_store_adopt_t)(unsigned scope, void *live, const unsigned char *src, unsigned id);
+extern const ev_store_adopt_t ev_store_adopt[];
+
+/* the live item being adopted: core_store_set leaves its stored copy as is */
+static unsigned char *volatile adopting;
+
+static void adopt(unsigned scope, unsigned char *live, const unsigned char *src, unsigned id)
+{
+    const ev_store_adopt_t *f;
+    if (!*ev_store_adopt)
+        return;
+    adopting = live;
+    for (f = ev_store_adopt; *f; f++)
+        (*f)(scope, live, src, id);
+    adopting = 0;
 }
 
 void core_dst_clean_sound(unsigned char *sound, int foreign);
@@ -522,14 +589,24 @@ int st_sound_load(unsigned char *live, unsigned char *src)
         live[0xe2] = live[0xe3] = 0;    /* where the save's raw copy goes under the ID */
         core_dst_keep_sound(live, src);  /* gap 7: stock's load wrote 0 over a mod target */
         core_dst_clean_sound(live, !ok); /* 0.5: a code of another layout, or with no "mod" parameter here, is None */
+        if (!ok && st_image)
+            adopt(SC_SOUND, live, src, id);   /* (0.12) */
     }
     return r;
 }
 
 int st_kit_save(unsigned char *dst, unsigned char *live)
 {
-    int r = st_kit_save_body(dst, live), j;   /* its 4 sounds go through st_sound_save */
-    if (dst && live) {
+    int kept = dst && guarded_at(dst), r, j;
+    unsigned char was[KIT_BYTES + 5];
+    if (kept)                           /* (0.12) the guard; its sounds are kept by st_sound_save */
+        for (j = 0; j < KIT_BYTES + 5; j++)
+            was[j] = dst[KIT_SPARE + j];
+    r = st_kit_save_body(dst, live);    /* its 4 sounds go through st_sound_save */
+    if (kept)
+        for (j = 0; j < KIT_BYTES + 5; j++)
+            dst[KIT_SPARE + j] = was[j];
+    else if (dst && live) {
         for (j = 0; j < KIT_BYTES; j++)
             dst[KIT_SPARE + j] = live[KIT_HOME + j];
         wr32(dst + KIT_SPARE + KIT_BYTES, core_store_ids[0]);
@@ -556,14 +633,24 @@ int st_kit_load(unsigned char *live, unsigned char *src)
             live[KIT_HOME + j] = ok ? src[KIT_SPARE + j] : 0;
         core_dst_keep_kit(live, src);    /* gap 7: stock's load wrote 0 over a mod target */
         core_dst_clean_kit(live, !ok);  /* 0.5: macro targets and FX and CV Dests, as the sounds' */
+        if (!ok && st_image)
+            adopt(SC_KIT, live, src, rd32(src + KIT_SPARE + KIT_BYTES));   /* (0.12) */
     }
     return r;
 }
 
 int st_glob_save(unsigned char *dst, unsigned char *live)
 {
-    int r = st_glob_save_body(dst, live), g = global_slot(live), j;
-    if (dst) {
+    int kept = dst && guarded_at(dst), r, g = global_slot(live), j;
+    unsigned char was[GLOBAL_ID + 5];
+    if (kept)                           /* (0.12) the guard */
+        for (j = 0; j < GLOBAL_ID + 5; j++)
+            was[j] = dst[global_at(j)];
+    r = st_glob_save_body(dst, live);
+    if (kept)
+        for (j = 0; j < GLOBAL_ID + 5; j++)
+            dst[global_at(j)] = was[j];
+    else if (dst) {
         for (j = 0; j < GLOBAL_BYTES; j++)
             dst[global_at(j)] = g >= 0 ? core_store_globals[g][j] : 0;
         for (j = 0; j < 4; j++)
@@ -626,6 +713,9 @@ int st_kit_init(unsigned char *kit)
 int st_proj_init(void *project)
 {
     int r = st_proj_init_body(project), g, j;
+    proj_slot = -1;                            /* (0.12) a new project has no slot until its save */
+    loaded_id = 0;
+    guard = 0;
     core_rows_now_reset();                     /* no playing mod p-locks (rows.c, 0.5) */
     store_clear(S, 0, STORE_BYTES);
     store_header(S);
@@ -641,11 +731,21 @@ int st_proj_init(void *project)
  * the scopes the loaded image (a file's buffer, else the stored project) had
  * nothing for. A file of another project version (st_image 0) brings no
  * project data. The global slots were checked one by one as they loaded. */
+static void guard_take(const unsigned char *img);
+static void stored_clear(void);
+
 int st_proj_load(void *live, unsigned char *src, void *progress)
 {
     int r = st_proj_load_body(live, src, progress), s;
     unsigned char *from = is_image(src) ? src : st_image;
     unsigned dropped = 0;
+    /* (0.12) the load's slot and the layout its image carried; a layout this
+     * build can't read turns the guard on in per-project mode, and the
+     * stored project then keeps the image's mod data as it is */
+    proj_slot = slot_next;
+    slot_next = -1;
+    loaded_id = from && st_image ? store_id(from) : 0;
+    guard = guard_auto && loaded_id && !known_id(loaded_id);
     /* its mod p-locks' codes are its layout's (rows.c, 0.5); no trig of it
      * has played yet */
     if (!from || !known_id(store_id(from)))
@@ -656,6 +756,20 @@ int st_proj_load(void *live, unsigned char *src, void *progress)
     for (s = SC_TRACK; s <= SC_PROJECT; s++)
         if (!store_ok(from, s))
             dropped |= 1 << s;
+    if (guard) {
+        if (from != S)
+            guard_take(from);
+    } else
+        stored_clear();
+    project_event(1, dropped);
+    return r;
+}
+
+/* the stored project's store drops what this layout can't read, then takes
+ * this build's header (the global slots were checked one by one as they
+ * loaded) */
+static void stored_clear(void)
+{
     if (!store_ok(S, SC_TRACK))
         store_clear(S, HEADER, PATTERNS_AT);
     if (!store_ok(S, SC_PATTERN))
@@ -663,8 +777,6 @@ int st_proj_load(void *live, unsigned char *src, void *progress)
     if (!st_image || !store_ok(S, SC_PROJECT))
         store_clear(S, PROJECT_AT, STORE_BYTES);
     store_header(S);
-    project_event(1, dropped);
-    return r;
 }
 
 /* ---- the project file calls: the serializers work on the file's buffer ---- */
@@ -726,14 +838,57 @@ static void to_stored(const unsigned char *img, int flags)
         store_copy(S, (unsigned char *)img, 0, STORE_BYTES);
 }
 
+/* (0.12) the guard's copies. guard_take: a guarded load's image gives its
+ * mod bytes to the stored project as they are (the kits, their sounds and
+ * the working kit, the pool, the global slots, the tagged store with its
+ * header), so the stored project is the loaded project's saved copy, which
+ * the guard then keeps. from_stored: a guarded whole save of the live
+ * project into another image (SAVE PROJECT, SAVE PROJECT AS) gives it the
+ * stored project's mod bytes by the parts it wrote, the reverse of
+ * to_stored: the saved copy keeps the loaded project's mod data, and SAVE
+ * PROJECT AS's copy has its source's. */
+static void copy_kits(unsigned char *to, const unsigned char *from)
+{
+    unsigned i;
+    for (i = 0; i < 128; i++)
+        kit_bytes(to + KITS_AT + KIT_STORED * i, from + KITS_AT + KIT_STORED * i);
+    kit_bytes(to + (WORKING_KIT - S), from + (WORKING_KIT - S));
+}
+
+static void guard_take(const unsigned char *img)
+{
+    to_stored(img, 2 | 8 | 0x20);
+    copy_kits(S, img);
+}
+
+static void from_stored(unsigned char *img, int flags)
+{
+    unsigned i, j;
+    if (flags & 2)
+        for (i = 0; i < 4; i++)
+            for (j = 0; j < GLOBAL_ID + 5; j++)
+                img[GLOBALS_AT + GLOBAL_STORED * i + global_at(j)] = S[GLOBALS_AT + GLOBAL_STORED * i + global_at(j)];
+    if (flags & 4)
+        copy_kits(img, S);
+    if (flags & 0x20)
+        for (i = 0; i < 128; i++)
+            sound_bytes(img + POOL_AT + SOUND_STORED_SIZE * i, S + POOL_AT + SOUND_STORED_SIZE * i);
+    if (flags & 8)
+        store_copy(img, S, 0, STORE_BYTES);
+}
+
 int st_file_save(unsigned char *dst, void *live, int flags, void *progress)
 {
     int r;
     st_image = dst;
     r = PROJECT_SAVE(dst, live, flags, progress);
     st_image = S;
-    if (r && dst != S && live == LIVE_PROJECT && is_image(dst))
-        to_stored(dst, flags);
+    if (r && dst != S && live == LIVE_PROJECT && is_image(dst)) {
+        if (guard)
+            from_stored(dst, flags);
+        else
+            to_stored(dst, flags);
+    }
     return r;
 }
 
@@ -851,7 +1006,7 @@ static void write_through(unsigned scope, unsigned char *item)
 {
     unsigned k = rd32(WORKING_KIT_INDEX), j, t;
     unsigned char *kit, *dst;
-    if (k >= 128 || !item)
+    if (k >= 128 || !item || guard || item == adopting)   /* (0.12) the guard; an adopted item */
         return;
     kit = LIVE_KITS + LIVE_KIT_SIZE * k;
     if (scope == SC_KIT && item == kit) {
@@ -1082,8 +1237,75 @@ int st_proj_save(void *model, int slot, void *progress)
     how |= ((unsigned)to < 128 ? (unsigned)to : 255) << 8;
     save_event(1, how);
     r = st_proj_save_body(model, slot, progress);
+    if ((r & 255) && (unsigned)to < 128)
+        proj_slot = to;                 /* (0.12) stock makes it the active slot */
     save_event(0, (r & 255) ? how : how | SAVE_FAILED);
     return r;
+}
+
+/* ---- (0.12) per-project state: the API (analog-four-mk2/store.h) ---- */
+
+/* the site 0x400aa196: LOAD PROJECT's slot load (model, slot, progress),
+ * which reads the slot's image through the project load (st_proj_load) and
+ * makes the slot active once it worked; its result byte is 0 when the load
+ * failed */
+int core_slot_load_body(void *model, int slot, void *progress);
+
+int core_slot_load(void *model, int slot, void *progress)
+{
+    int was = proj_slot, r;
+    slot_next = (unsigned)slot < 128 ? slot : -1;
+    r = core_slot_load_body(model, slot, progress);
+    slot_next = -1;
+    if (!(r & 255))
+        proj_slot = was;                /* stock keeps its active slot too */
+    return r;
+}
+
+/* the live project's slot, 0..127, or -1: the slot it was loaded from (set
+ * before ev_project), saved to last, or none (CREATE NEW, a project from
+ * SysEx or Overbridge). At boot, stock's own. Any task. */
+int core_project_slot(void)
+{
+    return proj_slot;
+}
+
+/* the layout ID the last loaded project image carried, read before core
+ * gives the stored project this build's header; 0 for none */
+unsigned core_project_layout_id(void)
+{
+    return loaded_id;
+}
+
+/* The guard. On, the live project's saved mod data is left as saved:
+ * core_store_set writes no further than the live item, and the stored
+ * project and a whole save's image keep their mod bytes (sounds, kits,
+ * global slots, the tagged store with its header); the save into any other
+ * target is as ever. Off, from on: the stored project then drops what this
+ * layout can't read and takes this build's header, as an unguarded load
+ * does. Every project load sets it again, CREATE NEW clears it. UI task. */
+void core_store_guard(int on)
+{
+    if (on)
+        guard = 1;
+    else if (guard) {
+        guard = 0;
+        stored_clear();
+    }
+}
+
+int core_store_guarded(void)
+{
+    return guard;
+}
+
+/* per-project mode, from ev_boot_drive (before the boot's project load): a
+ * project load whose image carries a layout ID this build can't read (not
+ * its own, not an ancestor) turns the guard on, before ev_project. Off (the
+ * default), such a load drops that data, as before. */
+void core_store_guard_auto(int on)
+{
+    guard_auto = on != 0;
 }
 
 /* ev_boot_drive: f(), once at boot, from the site 0x401061e8 in main()
@@ -1108,6 +1330,9 @@ void core_boot_drive(void)
     const ev_boot_drive_t *f;
     for (f = ev_boot_drive; *f; f++)
         (*f)();
+    slot_next = ACTIVE_BYTE;            /* (0.12) the boot's load: stock's active slot, kept from its last load or save */
+    if ((unsigned)slot_next >= 128)
+        slot_next = -1;
 }
 
 /* ev_drive_format: f(fs), from the site 0x40074af6 in FORMAT +DRIVE

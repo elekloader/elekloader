@@ -16,8 +16,8 @@ repository; a draft is never one, nor a release whose .elemod files are all core
 --apply runs packaging/submit_mod.py's update check (--update) on each newer release of one repository, oldest
 first, on the same catalog, so a mod updated twice ends on its newest file. That check takes only newer files of
 mods the repository already has in the shop, keeps their cards' text, and leaves out older files, new mods, cores,
-held entries and a pre-release over a release. The result's same_repo_update is true when every change is such an
-update (what the workflow merges by itself).
+held entries, a pre-release over a release, and a second file of one release for the same card. The result's
+same_repo_update is true when every change is such an update (what the workflow merges by itself).
 
 Exit 0: the catalog changed; 2: nothing to update; 1: a release could not be read.
 """

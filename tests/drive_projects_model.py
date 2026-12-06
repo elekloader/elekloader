@@ -54,6 +54,10 @@ def known_index(states):
     return _seal(raw)
 
 
+# an item's mod bytes by scope (proj.h PJ_SOUND_BYTES, PJ_KIT_BYTES): the Rytm's; the A4's test sets its own
+BYTES = {'sound': 7, 'kit': 8}
+
+
 def _bits_get(b, o):
     return b[o >> 3] >> (7 - (o & 7)) & 1
 
@@ -62,7 +66,7 @@ def convert(known, live, used, scope, item_id, gen, bits):
     """known: [state] (the index's layouts), live: the live state, used: the flashed build's used bits by
     scope -> (the converted bytes, the mask of live bits written), or None for an item no known layout
     wrote"""
-    n = 7 if scope == 'sound' else 8
+    n = BYTES[scope]
     for L in known:
         if (item_id == L['id'] or item_id in L['ids'][:MAX_IDS]) and item_id \
                 and L['scopes'][scope]['gen'] == gen:

@@ -33,7 +33,7 @@ typedef u32 (*held_fn)(u32 code);
 #define DTCN0 (*(volatile u32 *)0xfc07000c)          /* bus clock count (dl.h, "boot time") */
 
 extern char core_desc[];
-void dl_flush(void);
+void dl_flush(u32 lo, u32 hi);
 
 /* stock's heap (core-ar2 rows.c): main() has set it up and run the static constructors,
  * which use it, before the site (0x40100718 onwards). */
@@ -614,8 +614,9 @@ static void boot(void)
     loaded = dl_link((u32)core_desc, dl_boot_choice, n, 0, 0);   /* the stage at the top of the area */
     if (dl_status)                       /* the payloads skipped: the loaded mods' kept (skip.h), */
         dl_payload_keep(dl_status, dl_boot_choice, (int)dl_status_n);   /* before their drive_init */
-    dl_flush();                          /* after the area, the tables and the sites (each site's
-                                          * lines already pushed by dl_apply_site) */
+    dl_flush(dl_used_lo, dl_used_hi);    /* the area the layout placed (code, .bss, +Drive
+                                          * tables), after the link; each site's lines already
+                                          * pushed by dl_apply_site */
     write_store();                       /* a set that left none loaded parks its fields too */
     pj_boot();                           /* per-project mods (proj.h), from the placement just written */
     t_link = DTCN0;
