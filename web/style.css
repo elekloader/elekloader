@@ -198,7 +198,7 @@ h1 { margin: 0 0 6px; font-size: 32px; line-height: 1.1; font-weight: 800; lette
 /* the front page: a tile per device. Its picture is a mask, so the ink is the text colour (app.js deviceThumbs) */
 .home-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .device-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
-.device-tile { --dev: #b9b9c0; display: flex; flex-direction: column; min-width: 0; padding: 12px 16px 14px; border-radius: var(--r);
+.device-tile { --dev: #b9b9c0; position: relative; display: flex; flex-direction: column; min-width: 0; padding: 12px 16px 14px; border-radius: var(--r);
   background: var(--surface); border: 1px solid var(--line); color: #c9c9cf; text-decoration: none;
   transition: border-color 0.2s, transform 0.2s, color 0.2s; }
 .device-tile:hover, .device-tile:focus-visible { border-color: var(--dev); color: var(--text); transform: translateY(-2px); }
@@ -211,15 +211,14 @@ h1 { margin: 0 0 6px; font-size: 32px; line-height: 1.1; font-weight: 800; lette
 .device-tile.soon { background-color: transparent; border-style: dashed; }
 .device-tile.soon .device-thumb, .device-tile.soon h3 { opacity: 0.55; }
 /* the mouse's light, glinting off the device's border in its colour: thin bright bands, clipped to the outline
-   (<art>-edge-*.webp, without the panel's lines), glow softly, fade with distance from the mouse and slide along it as it moves.
-   The picture's place and tilt are the script's (app.js deviceThumbs) */
+   (<art>-edge-poster.webp, without the panel's lines), glow softly, fade with distance from the mouse and slide
+   along it as it moves. Only the pictures near the mouse have it (.lit, app.js deviceThumbs) */
 .device-pic { position: relative; }
 .device-glint { display: none; }
-.moving .device-pic { will-change: transform; }
 /* the glow is on the box around the masked light: a filter comes before its own element's mask, and would be cut by it */
-.moving .device-glint { display: block; position: absolute; inset: 0; pointer-events: none;
+.lights .lit > .device-glint { display: block; position: absolute; inset: 0; pointer-events: none;
   filter: drop-shadow(0 0 2px var(--dev)) drop-shadow(0 0 7px var(--dev)); }
-.moving .device-glint i { position: absolute; inset: 0; --glint: color-mix(in srgb, var(--dev) 62%, #fff);
+.device-glint i { position: absolute; inset: 0; --glint: color-mix(in srgb, var(--dev) 62%, #fff);
   --near: radial-gradient(circle 230px at var(--lx, -999px) var(--ly, -999px), #000, rgba(0, 0, 0, 0.5) 45%, transparent);
   background:
     repeating-linear-gradient(118deg, transparent 0 12px, var(--glint) 21px 26px, transparent 35px 74px),
@@ -229,29 +228,15 @@ h1 { margin: 0 0 6px; font-size: 32px; line-height: 1.1; font-weight: 800; lette
   -webkit-mask-size: 100% 100%; mask-size: 100% 100%; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
   -webkit-mask-position: center; mask-position: center;
   -webkit-mask-composite: source-in; mask-composite: intersect; }
-.moving .turning .device-glint i { -webkit-mask-image: var(--edge-sheet), var(--near); mask-image: var(--edge-sheet), var(--near);
-  -webkit-mask-size: 900% 500%, 100% 100%; mask-size: 900% 500%, 100% 100%;
-  -webkit-mask-position: var(--px, 50%) var(--py, 50%), center; mask-position: var(--px, 50%) var(--py, 50%), center; }
+/* the mouse's nudge: the script says where to, and this transition moves the picture there and back, a little past
+   its place first (the curve goes over 1), like something afloat */
+.moving .device-pic { transform: perspective(700px) translate(var(--tx, 0px), var(--ty, 0px)) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition: transform 1.1s cubic-bezier(0.22, 1.3, 0.36, 1); }
 .device-thumb { position: relative; aspect-ratio: 560 / 480; background-color: currentColor;
   -webkit-mask: var(--poster) center / 100% 100% no-repeat; mask: var(--poster) center / 100% 100% no-repeat; }
 .device-thumb::after { content: ""; position: absolute; inset: 0; background: var(--dev); opacity: 0.9;
   -webkit-mask: var(--accent-poster) center / 100% 100% no-repeat; mask: var(--accent-poster) center / 100% 100% no-repeat; }
-/* with the sheet of views in: 9 across, 5 down, and the script says which one shows */
-.turning > .device-thumb { -webkit-mask-image: var(--sheet); mask-image: var(--sheet); -webkit-mask-size: 900% 500%; mask-size: 900% 500%;
-  -webkit-mask-position: var(--px, 50%) var(--py, 50%); mask-position: var(--px, 50%) var(--py, 50%); }
-.turning > .device-thumb::after { -webkit-mask-image: var(--accent-sheet); mask-image: var(--accent-sheet);
-  -webkit-mask-size: 900% 500%; mask-size: 900% 500%;
-  -webkit-mask-position: var(--px, 50%) var(--py, 50%); mask-position: var(--px, 50%) var(--py, 50%); }
-.submit-mod { white-space: nowrap; text-decoration: none; }
-/* with a stock file in: done, now, then */
-.next { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
-.next-step { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line-2);
-  background: var(--surface); color: var(--muted); font-size: 13.5px; }
-.next-note { flex-basis: 100%; margin: 4px 0 0; color: var(--muted); font-size: 13.5px; }
-.next-note a { color: var(--accent-hi); }
-.next-step.done { border-color: rgba(69, 183, 135, 0.35); background: rgba(69, 183, 135, 0.08); color: var(--ok); }
-.next-step.now { border-color: rgba(255, 212, 0, 0.45); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.next-sep { color: var(--faint); }
+
 
 /* ---- the library: chips, then a shelf per kind of mod ---- */
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 8px; }
@@ -763,4 +748,9 @@ html[data-page="builder"] .shop-only { display: none !important; }
   .device-tile { padding: 8px 10px 10px; }
   .device-tile h3 { font-size: 14.5px; }
   .device-tile .blurb { font-size: 12.5px; }
+}
+
+/* ?motion in the address: the nudge moves even where the browser asks for less motion (the rule above stops it) */
+@media (prefers-reduced-motion: reduce) {
+  .forced .device-pic { transition: transform 1.1s cubic-bezier(0.22, 1.3, 0.36, 1) !important; }
 }
