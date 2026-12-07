@@ -162,7 +162,7 @@ def test_the_page_script_parses():
     node = shutil.which('node')
     if not node:
         return
-    src = os.path.join(ROOT, 'web', 'app.js')
+    src = os.path.join(os.environ.get('ELEKLOADER_WEB') or os.path.join(ROOT, 'web'), 'app.js')   # where the page is
     with tempfile.TemporaryDirectory() as d:
         mjs = os.path.join(d, 'app.mjs')
         shutil.copy(src, mjs)

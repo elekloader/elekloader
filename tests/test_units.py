@@ -1140,8 +1140,7 @@ def test_the_site_names_its_files_with_its_version_and_lists_the_devices():
         return      # under Pyodide (tests/test_web.mjs) the site has the package only: nothing to build
     sys.path.insert(0, pack)
     import build_web
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web', 'index.html'),
-              encoding='utf-8') as fh:
+    with open(os.path.join(build_web.web_dir(), 'index.html'), encoding='utf-8') as fh:
         html = fh.read()
     out = build_web.stamp(html, 'abc123')
     assert 'src="app.js?v=abc123"' in out and 'href="style.css?v=abc123"' in out
@@ -2073,7 +2072,7 @@ def test_the_builder_page_names_the_shops_site():
         except SystemExit:
             pass
     # the page's parts: the shop's hidden on the builder, its links to the shop's site shown only there
-    web = os.path.join(build_web.ROOT, 'web')
+    web = build_web.web_dir()
     with open(os.path.join(web, 'style.css'), encoding='utf-8') as fh:
         css = fh.read()
     assert 'html[data-page="builder"] .shop-only { display: none !important; }' in css
@@ -2086,12 +2085,52 @@ def test_the_builder_page_names_the_shops_site():
     assert page.count('data-shop-link') >= 4 and 'shop-banner builder-only' in page
 
 
+def test_the_page_comes_from_the_folder_named_and_the_engines_side_from_here():
+    """build_web.page_files: the page's files and devices/ from --web (or $ELEKLOADER_WEB), the worker and the Python
+    bridge always from this repository's web/; a page folder missing one of the page's files is refused."""
+    build_web = build_web_module()
+    if build_web is None:
+        return
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        for n in build_web.PAGE_FILES:
+            with open(os.path.join(d, n), 'wb') as fh:
+                fh.write(b'page ' + n.encode())
+        os.mkdir(os.path.join(d, 'devices'))
+        for n in ('a-poster.webp', 'notes.txt'):
+            with open(os.path.join(d, 'devices', n), 'wb') as fh:
+                fh.write(b'x')
+        site = build_web.page_files(d)
+        assert all(site[n] == b'page ' + n.encode() for n in build_web.PAGE_FILES)
+        assert site['devices/a-poster.webp'] == b'x' and 'devices/notes.txt' not in site
+        for n in build_web.ENGINE_FILES:
+            with open(os.path.join(build_web.ROOT, 'web', n), 'rb') as fh:
+                assert site[n] == fh.read(), n
+        old = os.environ.get('ELEKLOADER_WEB')
+        os.environ['ELEKLOADER_WEB'] = d
+        try:
+            assert build_web.web_dir() == os.path.abspath(d) and build_web.page_files()['app.js'] == b'page app.js'
+            assert build_web.web_dir('elsewhere') == os.path.abspath('elsewhere')      # --web wins
+        finally:
+            if old is None:
+                del os.environ['ELEKLOADER_WEB']
+            else:
+                os.environ['ELEKLOADER_WEB'] = old
+        os.remove(os.path.join(d, 'telos.js'))
+        try:
+            build_web.page_files(d)
+            raise AssertionError('half a page was taken')
+        except SystemExit:
+            pass
+
+
 def test_every_element_the_page_script_asks_for_is_on_the_page():
     """app.js's $('id') lookups: each id is in index.html, or app.js makes it (el(..., {id: ...})). The TELOS page's
     steps and its banner are among them (tg-*, telos-banner)."""
-    web = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web')
-    if not os.path.exists(os.path.join(web, 'app.js')):
+    build_web = build_web_module()
+    if build_web is None:
         return      # under Pyodide (tests/test_web.mjs) the site has the package only
+    web = build_web.web_dir()
     with open(os.path.join(web, 'app.js'), encoding='utf-8') as fh:
         js = fh.read()
     with open(os.path.join(web, 'index.html'), encoding='utf-8') as fh:
