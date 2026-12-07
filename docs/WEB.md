@@ -23,7 +23,7 @@ the page. Nothing is uploaded, and the site hosts no firmware.
 
 The page is an app with two views:
 - **Mods** (`#library`), where the page opens. Until a stock file is in, it
-  starts with what the page does; the device dropdown above the cards is
+  starts with what the page does; the filter field above the cards is
   where you pick your device, and the stock OS file goes in on the Build
   page (which links the device's newest OS on Elektron's site). A file
   dropped while the engine loads goes in once it is ready.
@@ -34,8 +34,13 @@ The page is an app with two views:
   the build, a line under it says Send puts a mod on the unit and + Add
   builds it into the firmware. Below are the
   mods, every mod as a card on a shelf per kind (Sampling, Performance, ...;
-  your own files last). The sidebar's Categories, the device dropdown and the search
-  filter them, and Sort orders them.
+  your own files last). One filter field under Sources filters them: words
+  search the mods, and a device or a category picked from the list under the
+  field sits in it as a chip (its × or Backspace takes it out). The list shows
+  each with its count of mods, the biggest categories first. Kinds that mean
+  the same go under one name (`KIND_SAME` in app.js: Effects is Effect,
+  Utilities is Utility, MIDI is MIDI and USB, Machines and the sequencer is
+  Machines). Sort orders them.
 - **Build** (`#build`): your stock OS file, your mods (the list, the profile,
   the details), the check, and Build firmware, then the downloads. Under the
   list are the two ways to add a mod: **Add from the library**, and **Add
@@ -43,8 +48,7 @@ The page is an app with two views:
   `.elemod` dropped anywhere on the page is added too.)
 
 Around them:
-- **The sidebar**: the two views, the categories of mod with their counts,
-  and your profiles.
+- **The sidebar**: the views and your profiles.
 - **Profiles**: a profile is one stock OS (its device, OS version and file)
   and the mods you tick for it. Each shows its stock OS under its name and
   how many mods it has ticked. Picking one switches both: its stock file
@@ -108,8 +112,8 @@ of its own instead of crowding the shelves: the shop repository's `sections.json
 section (`id`, `title`, `nav`, `blurb`, optional `tools`: pages of the site such
 as `#splash`, listed under it) and its
 packs, one repository each. Its mods leave the Mod Shop's shelves; the side
-bar links the section's page (`#s/<id>`, a shelf per pack, the device chips
-and the search work there), and the Mod Shop shows one row that opens it
+bar links the section's page (`#s/<id>`, a shelf per pack; the filter field
+moves there, with the section's devices), and the Mod Shop shows one row that opens it
 (with a search, how many match there). A repository's later releases land in
 its section by themselves. `build_web.py` checks the file and publishes it as
 `shop/sections.json`. The first: **Splash & screens**, DigiSplash and
