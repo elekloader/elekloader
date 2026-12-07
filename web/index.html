@@ -23,7 +23,7 @@
 <div class="app">
 
 <aside class="side" aria-label="Navigation">
-  <a class="brand" href="#library" aria-label="elekloader: the mods">
+  <a class="brand" href="#home" aria-label="elekloader: the devices">
     <span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 3.5 6.5 13h5l-1 7.5 7-9.5h-5z"/></svg></span>
     <span class="brand-text"><strong>elekloader</strong><small>Elektron firmware mods</small></span></a>
   <nav class="side-nav">
@@ -87,19 +87,24 @@
       <span class="btn primary">Check out TELOS</span></a>
     <button type="button" class="tb-close" id="telos-banner-close" aria-label="Hide the TELOS banner" title="Hide">&times;</button>
   </div>
-  <section class="view" id="view-library" aria-label="Mods">
-    <!-- the first visit: what this is (until a stock file is in); the device picker is the shelves' own -->
-    <section class="welcome" id="welcome" aria-labelledby="welcome-title">
-      <p class="eyebrow">Get started</p>
+  <!-- the shop's front page (no address, or #home): what this is, and a tile per device that opens its mods
+       (app.js renderHome; the pictures are web/devices/) -->
+  <section class="view shop-only" id="view-home" aria-labelledby="welcome-title" hidden>
+    <section class="welcome" id="welcome">
+      <p class="eyebrow">Mod Shop</p>
       <h1 id="welcome-title">Custom firmware for your Elektron box</h1>
-      <p class="sub">New machines and features for the Digitakt, Digitone and Octatrack, built here in your
-        browser from Elektron's own OS file. You flash the result like any OS update.</p>
+      <p class="sub">New machines, effects and features, built here in your browser from Elektron's own OS file.
+        You flash the result like any OS update.</p>
       <ul class="trust">
         <li>Nothing is uploaded: it all happens in this tab</li>
         <li>Only the main OS changes, so the stock OS always takes it back</li>
         <li>Free and open source</li>
       </ul>
     </section>
+    <h2 class="list-h home-h">Pick your device <a class="btn ghost small" id="home-all" href="#library">Browse every mod &rarr;</a></h2>
+    <div class="device-tiles" id="home-devices"></div>
+  </section>
+  <section class="view" id="view-library" aria-label="Mods">
     <!-- with a stock file in: where you are, and what's next -->
     <header class="page-head" id="lib-head" hidden>
       <p class="eyebrow" id="lib-eyebrow">Library</p>

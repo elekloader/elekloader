@@ -21,9 +21,24 @@ drop in your stock OS file, tick mods, and download the patched `.syx` (and,
 for the Octatrack, the `.bin`), with the build manifest. The build runs in
 the page. Nothing is uploaded, and the site hosts no firmware.
 
-The page is an app with two views:
-- **Mods** (`#library`), where the page opens. Until a stock file is in, it
-  starts with what the page does; the filter field above the cards is
+The shop opens on its front page (`#home`, and the site's address alone):
+what the page does, and a tile per device with its count of mods. A tile
+opens the Mod Shop with that device in the filter; a device elekloader has
+no profile for yet (the Syntakt, the Analog Heat) links to Contribute.
+The tiles' pictures are `web/devices/`: line drawings of our own models of
+the devices, without Elektron's name or symbol, each a mask the page inks
+in its own colours (`DEVICE_TILES` in app.js has each device's picture,
+colour and line). With a mouse, the pictures float: each drifts a pixel or
+two, the mouse moving past pushes it gently, and a picture that has drifted
+shows the device from a little to that side (`<name>-turn.webp` holds 9 x 5
+views, fetched for the tiles on screen when the mouse first moves). The
+mouse's light glints in the device's colour on the device's border
+(`<name>-edge-*.webp`: the outline without the panel's lines). A phone, or
+a visitor who asked for less motion, keeps the still `<name>-poster.webp`
+(`?motion` in the address moves it anyway, for trying it). The builder has no front page.
+
+Its two main views:
+- **Mods** (`#library`). The filter field above the cards is
   where you pick your device, and the stock OS file goes in on the Build
   page (which links the device's newest OS on Elektron's site). A file
   dropped while the engine loads goes in once it is ready.

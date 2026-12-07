@@ -10,6 +10,7 @@
 
 The site holds:
   - web/'s files (the page, its worker and the Python bridge);
+  - devices/: web/devices/'s pictures of the devices, for the front page's tiles;
   - elekloader.zip: the elekloader package exactly as the commit has it
     (`git archive HEAD elekloader`: committed files only, nothing changed),
     zipped the same way every time, so its sha256 follows from the commit:
@@ -584,6 +585,10 @@ def main(argv=None):
     for n in WEB_FILES:
         with open(os.path.join(ROOT, 'web', n), 'rb') as fh:
             site[n] = fh.read()
+    for n in sorted(os.listdir(os.path.join(ROOT, 'web', 'devices'))):     # the front page's pictures of the devices
+        if n.endswith('.webp'):
+            with open(os.path.join(ROOT, 'web', 'devices', n), 'rb') as fh:
+                site['devices/' + n] = fh.read()
     for n in ('LICENSE', 'NOTICE'):
         with open(os.path.join(ROOT, n), 'rb') as fh:
             site[n + '.txt'] = fh.read()

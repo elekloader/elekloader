@@ -194,6 +194,54 @@ h1 { margin: 0 0 6px; font-size: 32px; line-height: 1.1; font-weight: 800; lette
 .drop.mini .drop-ico { flex: none; width: 26px; height: 26px; }
 .drop.mini.waiting { cursor: progress; opacity: 0.65; }
 .list-h { margin: 30px 0 12px; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+
+/* the front page: a tile per device. Its picture is a mask, so the ink is the text colour (app.js deviceThumbs) */
+.home-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.device-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
+.device-tile { --dev: #b9b9c0; display: flex; flex-direction: column; min-width: 0; padding: 12px 16px 14px; border-radius: var(--r);
+  background: var(--surface); border: 1px solid var(--line); color: #c9c9cf; text-decoration: none;
+  transition: border-color 0.2s, transform 0.2s, color 0.2s; }
+.device-tile:hover, .device-tile:focus-visible { border-color: var(--dev); color: var(--text); transform: translateY(-2px); }
+.device-tile.yours { border-color: var(--accent-line); }
+.device-tile h3 { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; padding-top: 11px; color: var(--text);
+  border-top: 2px solid color-mix(in srgb, var(--dev) 55%, transparent); font-size: 16.5px; font-weight: 700; }
+.device-tile h3::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--dev); }
+.device-tile .blurb { margin: 3px 0 0; color: var(--muted); font-size: 13.5px; }
+.device-tile .meta { margin: 8px 0 0; color: var(--faint); font: 12px var(--mono); }
+.device-tile.soon { background-color: transparent; border-style: dashed; }
+.device-tile.soon .device-thumb, .device-tile.soon h3 { opacity: 0.55; }
+/* the mouse's light, glinting off the device's border in its colour: thin bright bands, clipped to the outline
+   (<art>-edge-*.webp, without the panel's lines), glow softly, fade with distance from the mouse and slide along it as it moves.
+   The picture's place and tilt are the script's (app.js deviceThumbs) */
+.device-pic { position: relative; }
+.device-glint { display: none; }
+.moving .device-pic { will-change: transform; }
+/* the glow is on the box around the masked light: a filter comes before its own element's mask, and would be cut by it */
+.moving .device-glint { display: block; position: absolute; inset: 0; pointer-events: none;
+  filter: drop-shadow(0 0 2px var(--dev)) drop-shadow(0 0 7px var(--dev)); }
+.moving .device-glint i { position: absolute; inset: 0; --glint: color-mix(in srgb, var(--dev) 62%, #fff);
+  --near: radial-gradient(circle 230px at var(--lx, -999px) var(--ly, -999px), #000, rgba(0, 0, 0, 0.5) 45%, transparent);
+  background:
+    repeating-linear-gradient(118deg, transparent 0 12px, var(--glint) 21px 26px, transparent 35px 74px),
+    repeating-linear-gradient(64deg, transparent 0 38px, var(--glint) 45px 48px, transparent 55px 112px);
+  background-position: calc(var(--lx, 0px) * 0.55) 0, calc(var(--lx, 0px) * -0.35) calc(var(--ly, 0px) * 0.45);
+  -webkit-mask-image: var(--edge-poster), var(--near); mask-image: var(--edge-poster), var(--near);
+  -webkit-mask-size: 100% 100%; mask-size: 100% 100%; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  -webkit-mask-position: center; mask-position: center;
+  -webkit-mask-composite: source-in; mask-composite: intersect; }
+.moving .turning .device-glint i { -webkit-mask-image: var(--edge-sheet), var(--near); mask-image: var(--edge-sheet), var(--near);
+  -webkit-mask-size: 900% 500%, 100% 100%; mask-size: 900% 500%, 100% 100%;
+  -webkit-mask-position: var(--px, 50%) var(--py, 50%), center; mask-position: var(--px, 50%) var(--py, 50%), center; }
+.device-thumb { position: relative; aspect-ratio: 560 / 480; background-color: currentColor;
+  -webkit-mask: var(--poster) center / 100% 100% no-repeat; mask: var(--poster) center / 100% 100% no-repeat; }
+.device-thumb::after { content: ""; position: absolute; inset: 0; background: var(--dev); opacity: 0.9;
+  -webkit-mask: var(--accent-poster) center / 100% 100% no-repeat; mask: var(--accent-poster) center / 100% 100% no-repeat; }
+/* with the sheet of views in: 9 across, 5 down, and the script says which one shows */
+.turning > .device-thumb { -webkit-mask-image: var(--sheet); mask-image: var(--sheet); -webkit-mask-size: 900% 500%; mask-size: 900% 500%;
+  -webkit-mask-position: var(--px, 50%) var(--py, 50%); mask-position: var(--px, 50%) var(--py, 50%); }
+.turning > .device-thumb::after { -webkit-mask-image: var(--accent-sheet); mask-image: var(--accent-sheet);
+  -webkit-mask-size: 900% 500%; mask-size: 900% 500%;
+  -webkit-mask-position: var(--px, 50%) var(--py, 50%); mask-position: var(--px, 50%) var(--py, 50%); }
 .submit-mod { white-space: nowrap; text-decoration: none; }
 /* with a stock file in: done, now, then */
 .next { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
@@ -708,3 +756,11 @@ html[data-page="builder"] .shop-only { display: none !important; }
 .filter-pop .opt .n { margin-left: auto; color: var(--faint); font: 12px var(--mono); }
 .kdot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: hsl(var(--h, 0) 55% 55%); }
 .kdot.own { background: var(--outline); }
+
+/* the front page on a phone: two tiles across */
+@media (max-width: 760px) {
+  .device-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .device-tile { padding: 8px 10px 10px; }
+  .device-tile h3 { font-size: 14.5px; }
+  .device-tile .blurb { font-size: 12.5px; }
+}
