@@ -9,8 +9,8 @@
     python packaging/build_web.py --catalog-list catalog.json [--thumbs]   # what to download
 
 The site holds:
-  - web/'s files (the page, its worker and the Python bridge);
-  - devices/: web/devices/'s pictures of the devices, for the front page's tiles;
+  - the page (--web, by default web/: the page's files and devices/, the front
+    page's pictures of the devices), with web/'s worker and Python bridge;
   - elekloader.zip: the elekloader package exactly as the commit has it
     (`git archive HEAD elekloader`: committed files only, nothing changed),
     zipped the same way every time, so its sha256 follows from the commit:
@@ -79,7 +79,12 @@ PYODIDE_URL = ('https://github.com/pyodide/pyodide/releases/download/%s/pyodide-
 # what the page needs: the loader, the runtime, the standard library, the lock file
 PYODIDE_FILES = ('pyodide.mjs', 'pyodide.asm.mjs', 'pyodide.asm.wasm', 'python_stdlib.zip',
                  'pyodide-lock.json')
-WEB_FILES = ('index.html', 'style.css', 'app.js', 'worker.js', 'bridge.py', 'splash.js', 'gif.js', 'telos.js')
+# The page: what a visitor sees, in one folder (--web, or $ELEKLOADER_WEB; by default this repository's web/), so the
+# shop's site can be made from a page kept in the shop's own repository (docs/WEB.md, "Where the page is").
+PAGE_FILES = ('index.html', 'style.css', 'app.js', 'splash.js', 'gif.js', 'telos.js')
+# The engine's side of the page, always this repository's web/: the worker that runs Pyodide and its Python layer
+# change with the package, not with the page.
+ENGINE_FILES = ('worker.js', 'bridge.py')
 # licences under which the site may pass a mod on (SPDX identifiers)
 SHOP_LICENCES = {'GPL-2.0', 'GPL-2.0-only', 'GPL-2.0-or-later', 'GPL-3.0', 'GPL-3.0-only',
                  'GPL-3.0-or-later', 'LGPL-2.1-or-later', 'LGPL-3.0-or-later', 'MIT',
@@ -452,6 +457,32 @@ def engine_files():
 SHOP_URL = 'https://elekloader.github.io/shop/'
 
 
+def web_dir(given=None):
+    """The folder the page is in: --web, else $ELEKLOADER_WEB, else this repository's web/."""
+    return os.path.abspath(given or os.environ.get('ELEKLOADER_WEB') or os.path.join(ROOT, 'web'))
+
+
+def page_files(web=None):
+    """The site's own files: the page from `web` (web_dir: PAGE_FILES and devices/, the front page's pictures of
+    the devices) and the engine's side from this repository's web/ (ENGINE_FILES). -> {path in the site: bytes}.
+    A page folder without one of the page's files is refused: half a page from each place would be neither."""
+    web = web_dir(web)
+    site = {}
+    for folder, names in ((web, PAGE_FILES), (os.path.join(ROOT, 'web'), ENGINE_FILES)):
+        for n in names:
+            p = os.path.join(folder, n)
+            if not os.path.isfile(p):
+                sys.exit('%s: the page needs it (--web %s)' % (p, web))
+            with open(p, 'rb') as fh:
+                site[n] = fh.read()
+    devices = os.path.join(web, 'devices')
+    for n in sorted(os.listdir(devices)) if os.path.isdir(devices) else ():
+        if n.endswith('.webp'):
+            with open(os.path.join(devices, n), 'rb') as fh:
+                site['devices/' + n] = fh.read()
+    return site
+
+
 def page_mode(html, page, shop_url=SHOP_URL):
     """index.html as the page `page` is: 'shop' (the whole page, as it is) or 'builder' (elekloader's page for your
     own .elemod files: <html data-page="builder" data-shop-url>; app.js and style.css hide the shop and send its
@@ -542,6 +573,8 @@ def main(argv=None):
     ap.add_argument('--thumbs', action='store_true', help='with --catalog-list: the thumbnails too, as '
                                                          '"thumb-release repo tag file sha256" or "thumb-commit repo commit path sha256"')
     ap.add_argument('--no-thumbs', action='store_true', help="leave the shop's thumbnails out (SHOP_THUMBS=false)")
+    ap.add_argument('--web', metavar='DIR', help="the folder the page is in: %s and devices/ (default: "
+                                                 "$ELEKLOADER_WEB, else this repository's web/)" % ', '.join(PAGE_FILES))
     ap.add_argument('--page', default='shop', choices=('shop', 'builder'),
                     help="the page: the whole shop (default), or elekloader's builder for your own files, whose shop "
                          "links go to --shop-url")
@@ -581,14 +614,7 @@ def main(argv=None):
         telos_ready.annotate([e for e, _ in items], a.telos, {e['sha256']: raw for e, raw in items if raw})
     if os.path.exists(a.out):
         shutil.rmtree(a.out)
-    site = {}
-    for n in WEB_FILES:
-        with open(os.path.join(ROOT, 'web', n), 'rb') as fh:
-            site[n] = fh.read()
-    for n in sorted(os.listdir(os.path.join(ROOT, 'web', 'devices'))):     # the front page's pictures of the devices
-        if n.endswith('.webp'):
-            with open(os.path.join(ROOT, 'web', 'devices', n), 'rb') as fh:
-                site['devices/' + n] = fh.read()
+    site = page_files(a.web)
     for n in ('LICENSE', 'NOTICE'):
         with open(os.path.join(ROOT, n), 'rb') as fh:
             site[n + '.txt'] = fh.read()

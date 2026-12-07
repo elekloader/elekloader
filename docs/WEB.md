@@ -568,6 +568,19 @@ The Pyodide release is pinned by version and sha256 in `build_web.py`
 (`PYODIDE_VERSION`, `PYODIDE_SHA256`). To move to a newer one, change both,
 then build and run the checks below.
 
+## Where the page is
+
+The site is made from two parts. **The page** is what a visitor sees:
+`index.html`, `style.css`, `app.js`, `splash.js`, `gif.js`, `telos.js` and
+`devices/`. `build_web.py` takes it from one folder: `--web DIR`, else
+`$ELEKLOADER_WEB`, else this repository's `web/`. So a site can be built
+from a page kept in another repository, and a change to that page needs no
+change here. A folder missing one of the page's files is refused.
+**The engine's side** is `worker.js` and `bridge.py`, always this
+repository's `web/`: they change with the package. The page tests read the
+same folder (`tests/test_units.py`, `tests/test_telos_ready.py` and
+`tests/test_telos_view.mjs` honour `$ELEKLOADER_WEB`).
+
 ## The workflow
 
 `.github/workflows/pages.yml` runs on every push to main, and by hand. It:

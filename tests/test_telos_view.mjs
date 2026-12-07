@@ -34,7 +34,10 @@ function check(what, ok, detail = '') {
 
 // ---- the site: the page and its engine, as packaging/build_web.py lays them out --------------------------------
 const site = mkdtempSync(join(tmpdir(), 'telos-page-'));
-for (const n of ['index.html', 'style.css', 'app.js', 'worker.js', 'telos.js']) copyFileSync(join(ROOT, 'web', n), join(site, n));
+// the page from where it is kept ($ELEKLOADER_WEB, else web/), the worker from here
+const WEB = process.env.ELEKLOADER_WEB || join(ROOT, 'web');
+for (const n of ['index.html', 'style.css', 'app.js', 'telos.js']) copyFileSync(join(WEB, n), join(site, n));
+copyFileSync(join(ROOT, 'web', 'worker.js'), join(site, 'worker.js'));
 execFileSync('node', [join(ROOT, 'js', 'tools', 'build.ts'), join(site, 'engine')], { stdio: 'ignore' });
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
