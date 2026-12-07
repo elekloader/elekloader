@@ -37,6 +37,10 @@ const secs = ms => (ms / 1000).toFixed(1) + ' s';
 const hex = n => '0x' + n.toString(16).padStart(8, '0');
 const base = p => p.slice(p.lastIndexOf('/') + 1);
 
+// authors name their mods' kinds freely: the names that mean the same kind go under one
+const KIND_SAME = { Effects: 'Effect', Utilities: 'Utility', MIDI: 'MIDI and USB', 'Machines and the sequencer': 'Machines' };
+const kindOf = c => KIND_SAME[(c || '').trim()] || (c || '').trim();
+
 // ---- the engine (worker.js) ---------------------------------------------------------
 
 class Engine {
@@ -406,7 +410,7 @@ function libEntries() {
   for (const g of shopGroups(shop.items)) {
     const e = g[g.length - 1];
     out.push({ shop: g, title: e.title || e.id, id: e.id || e.title, version: e.version || '',
-      device: e.device, category: e.category || '', author: e.author || '', license: e.license || '',
+      device: e.device, category: kindOf(e.category), author: e.author || '', license: e.license || '',
       summary: e.summary || e.description || '', oses: g.map(x => x.os).filter(Boolean),
       available: g.some(x => x.available), onUnit: e.on_unit || '', repo: e.repo,
       telos: g.filter(x => x.telos).map(x => Object.assign({ os: x.os }, x.telos)),
@@ -423,7 +427,7 @@ function libEntries() {
     ds.sort((a, b) => cmpVer(a.os || '', b.os || ''));
     const d = ds[0];
     out.push({ own: ds, title: d.title || d.id, id: d.id, version: d.version || '', device: d.for_device,
-      category: d.category || (d.format === 1 ? 'Whole build' : ''), author: d.author || '',
+      category: kindOf(d.category) || (d.format === 1 ? 'Whole build' : ''), author: d.author || '',
       license: d.license || '', summary: d.description || '', oses: ds.map(x => x.os).filter(Boolean),
       available: true });
   }
@@ -940,20 +944,104 @@ function renderNext() {
 // ---- the library: the kinds in the sidebar, device chips, a shelf per kind ----
 
 const KIND_HUE = { Sampling: 196, Performance: 268, Framework: 24, 'Whole build': 140, Synthesis: 232,
-  Sequencer: 176, Sound: 290, Utilities: 48,
+  Sequencer: 176, Sound: 290, Utility: 48, Machines: 68,
   // octabam's kinds (elekloader.sdk.octabam takes its CATEGORY_TITLE)
-  'Machines and the sequencer': 68, 'Parts, Kits and scenes': 104, 'MIDI and USB': 312, Fixes: 350 };
+  'Parts, Kits and scenes': 104, 'MIDI and USB': 312, Fixes: 350 };
 
-// a kind in the sidebar: its colour, its name, how many
-function kindItem(label, n, on, onclick, swatch) {
-  return el('li', {}, el('button', { type: 'button', class: 'side-item' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick },
-    swatch, label, el('span', { class: 'n' }, String(n))));
+// ---- the filter field: the search, with the device and the kind as chips in it ----
+let facets = { devices: [], kinds: [] };
+let secDevices = [];                               // a section's page offers its own devices
+let popAt = -1;                                    // the highlighted suggestion, -1 for none
+
+function kindDot(hue) {
+  const d = el('span', { class: 'kdot' + (hue == null ? ' own' : ''), 'aria-hidden': 'true' });
+  if (hue != null) d.style.setProperty('--h', String(hue));
+  return d;
 }
 
-function swatchFor(kind) {
-  const sw = el('span', { class: 'swatch' });
-  sw.style.setProperty('--h', String(KIND_HUE[kind] ?? 330));
-  return sw;
+// the chips in the field: the device and the kind picked, each with its ×
+function filterChips() {
+  const chip = (what, value, off) => el('span', { class: 'fchip' }, el('b', {}, what), value,
+    el('button', { type: 'button', 'aria-label': `Remove the ${what} filter, ${value}`,
+      onclick: e => { e.stopPropagation(); off(); $('search').focus(); } }, '\u00d7'));
+  const d = pickable().find(x => x.key === lib.device);
+  const chips = [];
+  if (lib.device) chips.push(chip('device', d ? d.name : lib.device, () => setFilter('device', null)));
+  if (lib.type && view() !== 'section') {
+    chips.push(chip('category', lib.type === OWN ? 'Your files' : lib.type, () => setFilter('type', null)));
+  }
+  $('filter-chips').replaceChildren(...chips);
+  $('search').placeholder = chips.length ? 'Filter more' : 'Filter mods by name, device or category';
+}
+
+// what the list under the field offers for the words typed so far
+function filterOptions() {
+  const q = $('search').value.trim().toLowerCase();
+  const hit = s => !q || s.toLowerCase().includes(q);
+  const devs = (view() === 'section' ? secDevices : facets.devices).filter(d => d.key !== lib.device && hit(d.name));
+  const kinds = view() === 'section' ? [] : facets.kinds.filter(k => k.k !== lib.type && hit(k.label));
+  return [...devs.map(d => ({ group: 'Devices', label: d.name, n: d.n, pick: () => setFilter('device', d.key) })),
+    ...kinds.map(k => ({ group: 'Categories', label: k.label, n: k.n, hue: k.hue, dot: true, pick: () => setFilter('type', k.k) }))];
+}
+
+function renderPop(open) {
+  const pop = $('filter-pop'), input = $('search');
+  const opts = open ? filterOptions() : [];
+  popAt = Math.min(popAt, opts.length - 1);
+  pop.hidden = !opts.length;
+  input.setAttribute('aria-expanded', String(!!opts.length));
+  input.removeAttribute('aria-activedescendant');
+  let group = '';
+  pop.replaceChildren(...opts.flatMap((o, i) => {
+    const head = o.group !== group ? [el('li', { class: 'grp', role: 'presentation' }, o.group)] : [];
+    group = o.group;
+    const li = el('li', { id: 'fopt-' + i, class: 'opt' + (i === popAt ? ' active' : ''), role: 'option',
+      'aria-selected': String(i === popAt), onmousedown: e => e.preventDefault(), onclick: () => chooseFilter(o) },
+    o.dot ? kindDot(o.hue) : '', o.label, el('span', { class: 'n' }, String(o.n)));
+    if (i === popAt) {
+      input.setAttribute('aria-activedescendant', li.id);
+      requestAnimationFrame(() => li.scrollIntoView({ block: 'nearest' }));
+    }
+    return [...head, li];
+  }));
+  pop.opts = opts;
+}
+
+function chooseFilter(o) {
+  $('search').value = '';
+  lib.query = '';
+  popAt = -1;
+  o.pick();
+  renderPop(true);
+}
+
+function wireFilter() {
+  const input = $('search');
+  input.addEventListener('focus', () => renderPop(true));
+  input.addEventListener('blur', () => { popAt = -1; renderPop(false); });
+  input.addEventListener('keydown', e => {
+    const opts = $('filter-pop').opts || [];
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      popAt = e.key === 'ArrowDown' ? Math.min(popAt + 1, opts.length - 1) : Math.max(popAt - 1, -1);
+      renderPop(true);
+    } else if (e.key === 'Enter' && popAt >= 0 && opts[popAt]) {
+      e.preventDefault();
+      chooseFilter(opts[popAt]);
+    } else if (e.key === 'Escape' && !$('filter-pop').hidden) {
+      e.preventDefault();
+      popAt = -1;
+      renderPop(false);
+    } else if (e.key === 'Backspace' && !input.value && (lib.type || lib.device)) {
+      // the last chip goes, as in any field of tags
+      setFilter(lib.type && view() !== 'section' ? 'type' : 'device', null);
+      renderPop(true);
+    }
+  });
+  // a click on the field's padding or its chips' gaps types into it
+  $('filter').addEventListener('mousedown', e => {
+    if (e.target === $('filter') || e.target === $('filter-chips')) { e.preventDefault(); input.focus(); }
+  });
 }
 
 function renderLibrary() {
@@ -961,18 +1049,11 @@ function renderLibrary() {
   const all = every.filter(en => !en.section);     // the Mod Shop's shelves: the sections have pages of their own
   const sd = dev();
   const devs = pickable();
-  const inLib = view() === 'library';
   renderStart(all);
   renderSections(every);
   const forDev = lib.device ? all.filter(en => en.device === lib.device) : all;
   const kinds = [...new Set(all.filter(en => !en.own).map(en => en.category).filter(Boolean))];
   const ownN = forDev.filter(en => en.own).length;
-  $('nav-types').replaceChildren(
-    kindItem('All mods', forDev.length, inLib && !lib.type, () => setFilter('type', null), el('span', { class: 'swatch all' })),
-    ...kinds.map(k => kindItem(k, forDev.filter(en => !en.own && en.category === k).length, inLib && lib.type === k,
-      () => setFilter('type', k), swatchFor(k))),
-    ownN || lib.type === OWN ? kindItem('Your files', ownN, inLib && lib.type === OWN, () => setFilter('type', OWN),
-      el('span', { class: 'swatch own' })) : '');
   // the opt-in groups: a chip each, which brings its mods onto the shelves (and its count of mods)
   $('opt-groups').replaceChildren(...shop.optional.map(g => {
     const on = !!(S.include || {})[g.id];
@@ -988,18 +1069,20 @@ function renderLibrary() {
   }));
   // the devices with mods (or the one picked): a device without any would only be an empty list
   const withMods = devs.filter(d => d.key === lib.device || all.some(en => en.device === d.key));
-  // the device: one dropdown, each device with its count of mods (yours marked)
-  const devSel = el('select', { id: 'f-device', class: 'dev-filter', 'aria-label': 'Device',
-    onchange: e => setFilter('device', e.target.value || null) },
-  ...[{ key: '', name: 'All devices' }, ...withMods].map(d => el('option', { value: d.key || '' },
-    `${d.name}${sd && sd.key === d.key ? ' (yours)' : ''} · ${all.filter(en => !d.key || en.device === d.key).length}`)));
-  devSel.value = lib.device || '';
-  $('device-buttons').replaceChildren(devSel);
+  // what the filter field offers: each device with its count of mods (yours marked), and the kinds, the biggest first
+  const kindN = k => forDev.filter(en => !en.own && en.category === k).length;
+  facets = {
+    devices: withMods.map(d => ({ key: d.key, name: d.name + (sd && sd.key === d.key ? ' (yours)' : ''),
+      n: all.filter(en => en.device === d.key).length })),
+    kinds: [...kinds.filter(k => kindN(k)).sort((a, b) => kindN(b) - kindN(a) || a.localeCompare(b))
+      .map(k => ({ k, label: k, n: kindN(k), hue: KIND_HUE[k] ?? 330 })),
+    ...ownN ? [{ k: OWN, label: 'Your files', n: ownN, hue: null }] : []] };
+  filterChips();
   $('f-sort').value = lib.sort;
   const chosen = devs.find(d => d.key === lib.device);
   $('device-note').textContent = !chosen
     ? (sd ? `Every device's mods. Your stock file is for the ${sd.name}.`
-      : 'Every device\'s mods. Pick your device to see the ones that fit it.')
+      : 'Every device\'s mods. Pick your device in the filter to see the ones that fit it.')
     : sd && sd.key === chosen.key ? `For your ${sd.name}, OS ${st.stock.os}: what you add for that OS is ticked for your build.`
       : sd ? `Your stock file is for the ${sd.name}, so mods for the ${chosen.name} can't go into this build.`
         : `Mods for the ${chosen.name}. To build, you need its stock OS ${chosen.os} file.`;
@@ -1082,14 +1165,9 @@ function renderSections(every) {
   $('sec-sub').textContent = x.blurb;
   const mine = every.filter(en => en.section === x.id);
   const sd = dev();
-  const devs = pickable().filter(d => d.key === lib.device || mine.some(en => en.device === d.key));
-  $('sec-devices').replaceChildren(...[{ key: null, name: 'All' }, ...devs].map(d => {
-    const pressed = lib.device === d.key;
-    return el('button', { type: 'button', class: 'chip' + (pressed ? ' on' : ''), 'aria-pressed': String(pressed),
-      onclick: () => setFilter('device', d.key) },
-    sd && sd.key === d.key ? el('span', { class: 'yours', title: 'Your stock file is for this device' }) : '',
-    d.name, el('span', { class: 'n' }, String(mine.filter(en => !d.key || en.device === d.key).length)));
-  }));
+  // the filter field offers this section's devices here
+  secDevices = pickable().filter(d => d.key === lib.device || mine.some(en => en.device === d.key))
+    .map(d => ({ key: d.key, name: d.name + (sd && sd.key === d.key ? ' (yours)' : ''), n: mine.filter(en => en.device === d.key).length }));
   const q = lib.query.trim().toLowerCase();        // the device and the search; the Mod Shop's kinds are not here
   const shown = sorted(mine.filter(en => forDev(en)
     && (!q || [en.title, en.id, en.summary, en.category, en.author].join(' ').toLowerCase().includes(q))));
@@ -1385,6 +1463,9 @@ function route() {
   }
   const v = view(), cp = cpage();
   for (const n of ['library', 'build', 'make', 'splash', 'section', 'submit', 'contribute', 'telos']) $('view-' + n).hidden = v !== n;
+  // one filter field: in the Mod Shop, or in the section's page that shows
+  const fh = $(v === 'section' ? 'sec-filter-host' : 'lib-filter-host');
+  if ($('filter').parentNode !== fh) fh.append($('filter'));
   for (const p of CPAGES) $('cp-' + p).hidden = p !== cp;
   for (const a of document.querySelectorAll('[data-cpage]')) {
     a.classList.toggle('on', v === 'contribute' && a.dataset.cpage === cp);
@@ -2604,7 +2685,10 @@ function wire() {
     lib.query = e.target.value;
     if (view() !== 'library' && view() !== 'section') location.hash = '#library';
     renderLibrary();
+    popAt = -1;
+    renderPop(true);
   });
+  wireFilter();
   $('f-sort').addEventListener('change', e => setFilter('sort', e.target.value || 'collection'));
   // Make your own mod and Submit your mod: the agent prompts, copied (the text is selectable if the clipboard is blocked)
   for (const [button, prompt, note] of [['copy-make', 'make-prompt', 'make-note'], ['copy-prompt', 'agent-prompt', 'copy-note']]) {

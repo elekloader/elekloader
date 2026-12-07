@@ -10,7 +10,7 @@
 <meta name="referrer" content="no-referrer">
 <title>elekloader</title>
 <meta name="description" content="Custom firmware for Elektron devices, built in your browser from your own stock OS file and the mods you choose. Nothing is uploaded.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23f5cf45'/%3E%3Cpath d='M13.5 3.5 6.5 13h5l-1 7.5 7-9.5h-5z' fill='%23161616'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23ffd400'/%3E%3Cpath d='M13.5 3.5 6.5 13h5l-1 7.5 7-9.5h-5z' fill='%23141414'/%3E%3C/svg%3E">
 <meta name="theme-color" content="#131316">
 <meta name="engine" content="engine">
 <link rel="stylesheet" href="style.css">
@@ -36,7 +36,7 @@
     <a class="nav-link" id="nav-build" href="#build">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 3.5 6.5 13h5l-1 7.5 7-9.5h-5z"/></svg>Build Firmware<span class="badge" id="nav-count">0</span></a>
     <a class="nav-link" id="nav-telos" href="#telos" title="The mods in TELOS's store on a unit running a build with TELOS, over USB MIDI">
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M12 6v13M8 19h8"/></svg>TELOS mods</a>
+      <svg class="ico tau" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.8 5.4h14.6M11.4 5.4v8.6a4.6 4.6 0 0 0 4.6 4.6h1.4"/></svg>TELOS mods</a>
     <a class="nav-link" id="nav-make" href="#make">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>Make your own mod!</a>
     <a class="nav-link shop-only" id="nav-submit" href="#submit">
@@ -51,8 +51,6 @@
       <a class="sub-link" href="#contribute/pr" data-cpage="pr">Your first pull request</a>
       <a class="sub-link" href="#contribute/test" data-cpage="test">Test before you flash</a>
     </div>
-    <h3 class="side-h shop-only">Categories</h3>
-    <ul class="side-list shop-only" id="nav-types"></ul>
     <h3 class="side-h">Profiles
       <button type="button" class="round" id="save-profile" title="New profile: a stock OS and its mods" aria-label="New profile">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></h3>
@@ -69,8 +67,6 @@
 </aside>
 
 <header class="topbar" id="topbar">
-  <label class="search shop-only"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
-    <input type="search" id="search" placeholder="Search mods" aria-label="Search mods" autocomplete="off"></label>
   <a class="btn shop-btn builder-only" data-shop-link href="https://elekloader.github.io/shop/"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>Browse the Mod Shop</a>
   <span class="grow"></span>
   <a class="btn outline" href="#build" id="cfg-btn">
@@ -81,7 +77,7 @@
   <!-- the TELOS banner: on the shop's Mods and the builder's Build until closed (app.js renderTelosBanner) -->
   <div class="telos-banner" id="telos-banner" hidden>
     <a class="tb-link" href="#telos">
-      <span class="banner-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M12 6v13M8 19h8"/></svg></span>
+      <span class="banner-ico tau-tile" aria-hidden="true"><svg class="ico tau" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.8 5.4h14.6M11.4 5.4v8.6a4.6 4.6 0 0 0 4.6 4.6h1.4"/></svg></span>
       <span class="promo-text"><strong>New: TELOS. Flash once, then keep your mods on the unit.</strong>
         <span>Send mods over USB and switch them on and off, with no new firmware each time. For the Digitone, Digitakt,
           Digitone II, Digitakt II, the Models, Analog Rytm MKII and Analog Four MKII.</span></span>
@@ -109,7 +105,6 @@
     </header>
     <h2 class="list-h" id="list-title">Browse the mods</h2>
     <div class="filters lib-device">
-      <span id="device-buttons"></span>
       <p class="device-note" id="device-note"></p>
     </div>
     <div class="filters lib-sources">
@@ -135,6 +130,15 @@
           <a href="#splash" title="Your own picture or animation on the boot screen, made into a mod here">Make a splash screen</a>
         </div>
       </details>
+    </div>
+    <!-- one field for every filter: words search the mods, and a device or a category picked from its list sits in it as a chip;
+         route() moves it into a section's page while one shows -->
+    <div id="lib-filter-host">
+      <div class="search filter lib-filter" id="filter"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+        <span class="fchips" id="filter-chips"></span>
+        <input type="search" id="search" placeholder="Filter mods by name, device or category" aria-label="Filter mods" autocomplete="off"
+          role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="filter-pop">
+        <ul class="filter-pop" id="filter-pop" role="listbox" aria-label="Devices and categories" hidden></ul></div>
     </div>
     <div class="section-promos" id="lib-sections"></div>
     <div class="shelves" id="lib-cards"></div>
@@ -565,9 +569,7 @@ python -m elekloader.patch --stock Digitakt_OS1.53.syx --mod mods/core/out/core-
       </div>
     </header>
     <nav class="cnav chips secnav" data-secnav aria-label="This section's pages"></nav>
-    <div class="filters">
-      <span class="chips" id="sec-devices" role="group" aria-label="Device"></span>
-    </div>
+    <div id="sec-filter-host"></div>
     <div class="shelves" id="sec-packs"></div>
   </section>
 
@@ -823,7 +825,7 @@ python -m elekloader.patch --stock Digitakt_OS1.53.syx --mod mods/core/out/core-
   <a class="tab" id="tab-build" href="#build">
     <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 3.5 6.5 13h5l-1 7.5 7-9.5h-5z"/></svg>Build Firmware<span class="badge" id="tab-count">0</span></a>
   <a class="tab" id="tab-telos" href="#telos">
-    <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M12 6v13M8 19h8"/></svg>TELOS</a>
+    <svg class="ico tau" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.8 5.4h14.6M11.4 5.4v8.6a4.6 4.6 0 0 0 4.6 4.6h1.4"/></svg>TELOS</a>
   <a class="tab" id="tab-make" href="#make">
     <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>Make</a>
   <a class="tab shop-only" id="tab-submit" href="#submit">
