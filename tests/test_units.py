@@ -1140,7 +1140,10 @@ def test_the_site_names_its_files_with_its_version_and_lists_the_devices():
         return      # under Pyodide (tests/test_web.mjs) the site has the package only: nothing to build
     sys.path.insert(0, pack)
     import build_web
-    with open(os.path.join(build_web.web_dir(), 'index.html'), encoding='utf-8') as fh:
+    web = page_or_skip(build_web)
+    if web is None:
+        return
+    with open(os.path.join(web, 'index.html'), encoding='utf-8') as fh:
         html = fh.read()
     out = build_web.stamp(html, 'abc123')
     assert 'src="app.js?v=abc123"' in out and 'href="style.css?v=abc123"' in out
@@ -2032,6 +2035,16 @@ def shop_list_or_skip(path):
     return None
 
 
+def page_or_skip(build_web):
+    """The folder the page is in (build_web.web_dir: $ELEKLOADER_WEB, else site/ of the shop's repository beside its
+    list), or None, said, where there is none (docs/WEB.md, "Where the page is")."""
+    web = build_web.web_dir()
+    if os.path.isfile(os.path.join(web, 'index.html')):
+        return web
+    print('  skipped: no page at %s (git clone https://github.com/elekloader/shop build/shop-list)' % web)
+    return None
+
+
 def test_the_shops_list_can_come_from_another_repository():
     """$ELEKLOADER_CATALOG: the shop's list from a clone of its own repository (SHOP_REPO), sections beside it."""
     build_web = build_web_module()
@@ -2072,7 +2085,9 @@ def test_the_builder_page_names_the_shops_site():
         except SystemExit:
             pass
     # the page's parts: the shop's hidden on the builder, its links to the shop's site shown only there
-    web = build_web.web_dir()
+    web = page_or_skip(build_web)
+    if web is None:
+        return
     with open(os.path.join(web, 'style.css'), encoding='utf-8') as fh:
         css = fh.read()
     assert 'html[data-page="builder"] .shop-only { display: none !important; }' in css
@@ -2111,10 +2126,11 @@ def test_the_page_comes_from_the_folder_named_and_the_engines_side_from_here():
         try:
             assert build_web.web_dir() == os.path.abspath(d) and build_web.page_files()['app.js'] == b'page app.js'
             assert build_web.web_dir('elsewhere') == os.path.abspath('elsewhere')      # --web wins
+            del os.environ['ELEKLOADER_WEB']                                            # neither: beside the shop's list
+            assert build_web.web_dir() == os.path.join(os.path.dirname(os.path.abspath(build_web.catalog_path())), 'site')
         finally:
-            if old is None:
-                del os.environ['ELEKLOADER_WEB']
-            else:
+            os.environ.pop('ELEKLOADER_WEB', None)
+            if old is not None:
                 os.environ['ELEKLOADER_WEB'] = old
         os.remove(os.path.join(d, 'telos.js'))
         try:
@@ -2130,7 +2146,9 @@ def test_every_element_the_page_script_asks_for_is_on_the_page():
     build_web = build_web_module()
     if build_web is None:
         return      # under Pyodide (tests/test_web.mjs) the site has the package only
-    web = build_web.web_dir()
+    web = page_or_skip(build_web)
+    if web is None:
+        return
     with open(os.path.join(web, 'app.js'), encoding='utf-8') as fh:
         js = fh.read()
     with open(os.path.join(web, 'index.html'), encoding='utf-8') as fh:

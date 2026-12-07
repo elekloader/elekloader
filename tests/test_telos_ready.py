@@ -156,13 +156,17 @@ def test_an_unchecked_flash_note_says_so():
 
 
 def test_the_page_script_parses():
-    """web/app.js holds the pills; a stray newline in a string stops the whole page (skipped without node)."""
+    """The page's app.js (the shop's: $ELEKLOADER_WEB, else build/shop-list/site) holds the pills; a stray newline in a
+    string stops the whole page (skipped without node, or without the page)."""
     import shutil
     import subprocess
     node = shutil.which('node')
     if not node:
         return
-    src = os.path.join(os.environ.get('ELEKLOADER_WEB') or os.path.join(ROOT, 'web'), 'app.js')   # where the page is
+    src = os.path.join(os.environ.get('ELEKLOADER_WEB') or os.path.join(ROOT, 'build', 'shop-list', 'site'), 'app.js')
+    if not os.path.isfile(src):
+        print('  skipped: no page at %s (git clone https://github.com/elekloader/shop build/shop-list)' % src)
+        return
     with tempfile.TemporaryDirectory() as d:
         mjs = os.path.join(d, 'app.mjs')
         shutil.copy(src, mjs)

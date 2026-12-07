@@ -1,7 +1,7 @@
 # elekloader in the browser
 
-elekloader's patcher as a static web page, in two builds of the same `web/`
-(`build_web.py --page`):
+elekloader's patcher as a static web page, in two builds of the same page
+(`build_web.py --page`; the page is the shop's, see "Where the page is"):
 
 - **The Mod Shop**, <https://elekloader.github.io/shop/>: the whole page below, built by
   [elekloader/shop](https://github.com/elekloader/shop) with its list.
@@ -567,9 +567,16 @@ then build and run the checks below.
 ## Where the page is
 
 The page (`index.html`, `style.css`, `app.js`, `splash.js`, `gif.js`,
-`telos.js`, `devices/`) comes from one folder: `build_web.py --web DIR`,
-else `$ELEKLOADER_WEB`, else `web/`. The page tests read the same folder.
-`worker.js` and `bridge.py`, the engine's side, are always `web/`'s.
+`telos.js`, `devices/`) is the shop's:
+[elekloader/shop](https://github.com/elekloader/shop)'s `site/`. A change
+to it is a pull request there, and a merge there redeploys both sites.
+`build_web.py` and the page tests read it from one folder: `--web DIR`,
+else `$ELEKLOADER_WEB`, else `site/` beside the shop's list (the workflows'
+clone, `build/shop-list`); without it the page tests are skipped, said.
+This repository's `web/` is the engine's side, `worker.js` and `bridge.py`.
+A change the page and the engine's side must make together goes in here
+first, keeping the old page working; the shop then moves `elekloader.ref`
+with its page.
 
 ## The workflow
 
@@ -596,6 +603,7 @@ cores, run the workflow by hand to put them on the site.
 ## Build and try it locally
 
 ```bash
+git clone https://github.com/elekloader/shop build/shop-list    # the list and the page
 curl -fLO "$(python packaging/build_web.py --pyodide-url)"
 python packaging/build_web.py --pyodide pyodide-core-314.0.7.tar.bz2 --core core-*.elemod --out build/site   # the release's cores
 node tests/test_web.mjs build/site

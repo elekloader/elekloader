@@ -85,7 +85,7 @@ this one keeps to the timer.
   with PIT3 delivered. All 180 of the intro's presents showed the frame its
   tick names, the picture changed on every second tick as its sequence said,
   and nothing was drawn after the intro handed over (49 ticks).
-- **In the page:** the GIF decoder (`web/gif.js`) against Pillow's frames
+- **In the page:** the GIF decoder (the page's `gif.js`) against Pillow's frames
   for 18 GIFs, pixel for pixel; a splash made, added, checked and built with
   a stock Digitakt 1.54; the mod's frame read back as the preview shows it.
 - **Not yet on a unit.**

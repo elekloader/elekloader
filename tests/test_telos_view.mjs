@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The page's TELOS view (web/index.html#telos, web/telos.js) in a browser, against a mocked Web MIDI port, needing no
+// The page's TELOS view (the shop's site/index.html#telos and telos.js) in a browser, against a mocked Web MIDI port, needing no
 // firmware and no unit. The mock answers TELOS's requests as the Analog Rytm MKII's Drive Loader does
 // (mods/drive-loader-ar2/TELOS.md; telos's tests/test_telos.py FakeRytm, in JavaScript): a flat list of /mods' files,
 // a same-name upload over the file where it is, END with `on` running SET, SET refused S_NO_FIT by the build's check,
@@ -14,7 +14,7 @@
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, copyFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, copyFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,8 +34,12 @@ function check(what, ok, detail = '') {
 
 // ---- the site: the page and its engine, as packaging/build_web.py lays them out --------------------------------
 const site = mkdtempSync(join(tmpdir(), 'telos-page-'));
-// the page from where it is kept ($ELEKLOADER_WEB, else web/), the worker from here
-const WEB = process.env.ELEKLOADER_WEB || join(ROOT, 'web');
+// the page from where it is kept (the shop's repository: $ELEKLOADER_WEB, else build/shop-list/site), the worker from here
+const WEB = process.env.ELEKLOADER_WEB || join(ROOT, 'build', 'shop-list', 'site');
+if (!existsSync(join(WEB, 'app.js'))) {
+  console.log(`SKIP: no page at ${WEB} (git clone https://github.com/elekloader/shop build/shop-list)`);
+  process.exit(0);
+}
 for (const n of ['index.html', 'style.css', 'app.js', 'telos.js']) copyFileSync(join(WEB, n), join(site, n));
 copyFileSync(join(ROOT, 'web', 'worker.js'), join(site, 'worker.js'));
 execFileSync('node', [join(ROOT, 'js', 'tools', 'build.ts'), join(site, 'engine')], { stdio: 'ignore' });

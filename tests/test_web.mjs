@@ -103,7 +103,7 @@ check('the check asks for the stock file first', !chk.ok && /stock firmware firs
 const b = JSON.parse(bridge.call('build', JSON.stringify({ enabled: [], version: '2.0a', name: 'x.syx' }), undefined, null));
 check('the build asks for the stock file first', !b.ok && /stock firmware first/.test(b.error), b.error);
 
-// the Splash screen maker (web/splash.js): its frames -> a mod the page adds as a file of yours
+// the Splash screen maker (the page's splash.js): its frames -> a mod the page adds as a file of yours
 const sp = info.splash || { targets: [] };
 check('the splash maker knows its devices', sp.targets.length >= 4 && sp.rate === 15,
   sp.targets.map(t => `${t.device} ${t.os}`).join(', '));
