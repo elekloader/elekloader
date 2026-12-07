@@ -503,7 +503,7 @@ function setFilter(k, v) {
   S['lib' + k[0].toUpperCase() + k.slice(1)] = v;
   saveSettings();
   // a section's page keeps its own filters; anywhere else the choice shows in the library
-  if (view() !== 'section' && location.hash !== '#library' && location.hash !== '') location.hash = '#library';
+  if (view() !== 'section' && view() !== 'library') location.hash = '#library';
   renderLibrary();
 }
 
@@ -916,7 +916,6 @@ const DOWNLOADS = {
 
 function renderStart(all) {    // all: the Mod Shop's entries, not the sections' (a splash is on its own page)
   const s = st.stock, sd = dev();
-  $('welcome').hidden = !!sd;
   $('lib-head').hidden = !sd;
   $('list-title').hidden = !!sd;
   if (sd) renderNext();
@@ -1111,6 +1110,176 @@ function renderLibrary() {
       : `No mods ${chosen ? 'for the ' + chosen.name + ' ' : ''}here yet. Add your own with + Add your own .elemod.`));
   }
   renderNeed();
+  renderHome(every);
+}
+
+// ---- the front page (#home, and the shop's address alone): a tile per device, which opens its mods ----
+
+// The devices' pictures (web/devices/<art>-poster.webp and the rest; line drawings of our own models, see
+// docs/WEB.md, "The front page"), each device's colour, and what it is. `soon`: a device elekloader has no profile for.
+const DEVICE_TILES = [
+  { key: 'digitakt-mk1', art: 'digitakt', name: 'Digitakt', blurb: '8 voice drum computer & sampler', colour: '#f2c230' },
+  { key: 'digitone-mk1', art: 'digitone', name: 'Digitone', blurb: 'Polyphonic digital synthesizer', colour: '#2fb5a8' },
+  { key: 'octatrack', art: 'octatrack', name: 'Octatrack', blurb: '8 track performance sampler', colour: '#dc143c' },
+  { key: 'analog-rytm-mk2', art: 'rytm', name: 'Analog Rytm MKII', blurb: '8 voice analog drum computer & sampler' },
+  { key: 'analog-four-mk2', art: 'analog-four', name: 'Analog Four MKII', blurb: '4 voice analog synthesizer' },
+  { key: 'digitakt-mk2', art: 'digitakt2', name: 'Digitakt II', blurb: '16 track drum computer & stereo sampler', colour: '#f2c230' },
+  { key: 'digitone-mk2', art: 'digitone2', name: 'Digitone II', blurb: '16 track polyphonic digital synthesizer', colour: '#2fb5a8' },
+  { key: 'model-samples', art: 'model-samples', name: 'Model:Samples', blurb: '6 track sample based groovebox', colour: '#e8501e' },
+  { key: 'model-cycles', art: 'model-cycles', name: 'Model:Cycles', blurb: '6 track FM based groovebox', colour: '#3f86c9' },
+  { art: 'syntakt', name: 'Syntakt', blurb: '12 track drum computer & synthesizer', colour: '#ff7a2a', soon: true },
+  { art: 'analog-heat', name: 'Analog Heat', blurb: 'Dynamic sound processor', colour: '#ff5a36', soon: true },
+];
+let homeTiles = null;                              // the tiles, built once: [{ t, meta }]
+
+// to the Mod Shop with this device in the filter (null: every device's mods)
+function browseDevice(key) {
+  Object.assign(lib, { device: key, type: null, query: '' });
+  Object.assign(S, { libDevice: key, libType: null });
+  saveSettings();
+  $('search').value = '';
+  location.hash = '#library';
+}
+
+function renderHome(every) {
+  if (BUILDER) return;
+  if (!homeTiles) {
+    homeTiles = DEVICE_TILES.map(t => {
+      const meta = el('p', { class: 'meta' }, t.soon ? 'Not supported yet. Want to help add it?' : '\u00a0');
+      const thumb = el('div', { class: 'device-thumb', 'aria-hidden': 'true' });
+      thumb.dataset.art = t.art;
+      const a = el('a', { class: 'device-tile' + (t.soon ? ' soon' : ''), href: t.soon ? '#contribute' : '#library',
+        onclick: t.soon ? null : e => { e.preventDefault(); browseDevice(t.key); } },
+      // the picture, and over it the mouse's light on its border (style.css; outside the picture's mask, so it can glow)
+      el('div', { class: 'device-pic' }, thumb, el('div', { class: 'device-glint', 'aria-hidden': 'true' }, el('i'))),
+      el('h3', {}, t.name), el('p', { class: 'blurb' }, t.blurb), meta);
+      if (t.colour) a.style.setProperty('--dev', t.colour);
+      return { t, meta, a };
+    });
+    $('home-devices').replaceChildren(...homeTiles.map(x => x.a));
+    $('home-all').addEventListener('click', e => { e.preventDefault(); browseDevice(null); });
+    deviceThumbs(homeTiles.map(x => x.a.firstChild.firstChild));
+  }
+  const sd = dev();
+  for (const { t, meta, a } of homeTiles) {
+    if (t.soon) continue;
+    const n = every.filter(en => !en.own && en.device === t.key).length;
+    const yours = !!sd && sd.key === t.key;
+    a.classList.toggle('yours', yours);
+    meta.textContent = (shop.all.length ? (n ? `${n} mod${n === 1 ? '' : 's'}` : 'No mods yet') : '\u00a0')
+      + (yours ? ` · yours, OS ${st.stock.os}` : '');
+  }
+}
+
+// The tiles' pictures float: each drifts a pixel or two on its own, and the mouse moving past pushes it gently the
+// way it goes; a spring brings it back. A picture is one drawing used as a mask (the ink is the text colour), with
+// the device's coloured parts as a second mask over it. <art>-turn.webp holds COLS x ROWS views of the device, so a
+// picture that has drifted aside also shows the view from a little to that side: a slight sway in depth, with a few
+// degrees of tilt between two views. The mouse's light glints in the device's colour on the device's border only
+// (<art>-edge-*.webp: the outline without the panel's lines; style.css, --lx/--ly), with a soft glow around it.
+// Everything is set on the picture's box (.device-pic), which holds the drawing and the light. The sheets are fetched for
+// the tiles on screen once the mouse first moves.
+// Without a mouse, or when the visitor asked for less motion, the still picture stays (?motion in the address
+// moves it anyway, for trying it where the browser asks for less).
+function deviceThumbs(thumbs) {
+  const COLS = 9, ROWS = 5;
+  const MAX = 9, TURN = 0.5;                       // px a picture drifts at most; the part of the sheet's views it uses
+  const K = 38, C = 4.6, PUSH = 0.2, NEAR = 230;   // the spring, its damping, the mouse's push and how far it reaches
+  const url = (t, part) => `url("${site(`devices/${t.dataset.art}-${part}.webp`)}")`;
+  for (const t of thumbs) {
+    t.parentNode.style.setProperty('--poster', url(t, 'poster'));
+    t.parentNode.style.setProperty('--accent-poster', url(t, 'accent-poster'));
+    t.parentNode.style.setProperty('--edge-poster', url(t, 'edge-poster'));
+  }
+  if (!matchMedia('(hover: hover) and (pointer: fine)').matches
+      || (matchMedia('(prefers-reduced-motion: reduce)').matches && !new URLSearchParams(location.search).has('motion'))) return;
+  $('home-devices').classList.add('moving');
+  thumbs.forEach((t, i) => Object.assign(t, { x: 0, y: 0, vx: 0, vy: 0, phase: i * 1.7, col: COLS >> 1, row: ROWS >> 1 }));
+  const visible = new Set();                       // only pictures on screen are fetched and moved
+  let mx = 0, my = 0, moved = false, stale = true, lit = false, running = false, last = 0;
+  const load = t => {
+    if (t.asked) return;
+    t.asked = true;
+    // decoded first, so the still picture stays until the sheets can be drawn
+    Promise.all(['turn', 'accent-turn', 'edge-turn'].map(part => {
+      const img = new Image();
+      img.src = site(`devices/${t.dataset.art}-${part}.webp`).href;
+      return img.decode();
+    })).then(() => {
+      t.parentNode.style.setProperty('--sheet', url(t, 'turn'));
+      t.parentNode.style.setProperty('--accent-sheet', url(t, 'accent-turn'));
+      t.parentNode.style.setProperty('--edge-sheet', url(t, 'edge-turn'));
+      t.parentNode.classList.add('turning');
+      t.shown = '';
+    }, () => {});
+  };
+  function tick(now) {
+    if (!visible.size) { running = false; return; }
+    requestAnimationFrame(tick);
+    const dt = Math.min(0.05, (now - last) / 1000 || 0), s = now / 1000;
+    last = now;
+    if (stale) {                                   // where each picture rests; read again only after a scroll or a resize
+      for (const t of visible) {
+        const r = t.getBoundingClientRect();
+        Object.assign(t, { x0: r.left - t.x, y0: r.top - t.y, w: r.width, h: r.height });
+      }
+      stale = false;
+      lit = moved;
+    }
+    for (const t of visible) {
+      // the spring pulls toward a point that wanders slowly: the drift of something afloat
+      t.vx += (-K * (t.x - 2.2 * Math.sin(s * 0.55 + t.phase)) - C * t.vx) * dt;
+      t.vy += (-K * (t.y - 1.8 * Math.sin(s * 0.43 + t.phase * 1.3)) - C * t.vy) * dt;
+      t.x = Math.max(-MAX, Math.min(MAX, t.x + t.vx * dt));
+      t.y = Math.max(-MAX, Math.min(MAX, t.y + t.vy * dt));
+      const nx = t.x / MAX, ny = t.y / MAX;
+      const pose = `perspective(700px) translate(${t.x.toFixed(1)}px, ${t.y.toFixed(1)}px) `
+        + `rotateY(${(nx * 5).toFixed(1)}deg) rotateX(${(-ny * 4).toFixed(1)}deg)`;
+      if (pose !== t.pose) t.parentNode.style.transform = t.pose = pose;
+      if (lit) {                                   // where the light is, from the picture's corner
+        t.parentNode.style.setProperty('--lx', (mx - t.x0 - t.x).toFixed(0) + 'px');
+        t.parentNode.style.setProperty('--ly', (my - t.y0 - t.y).toFixed(0) + 'px');
+      }
+      if (!t.parentNode.classList.contains('turning')) continue;
+      // the view for where it has drifted; it changes only once well past the middle between two views
+      const col = (nx * TURN + 1) / 2 * (COLS - 1), row = (ny * TURN + 1) / 2 * (ROWS - 1);
+      if (Math.abs(col - t.col) > 0.62) t.col = Math.round(col);
+      if (Math.abs(row - t.row) > 0.62) t.row = Math.round(row);
+      const shown = t.col + ',' + t.row;
+      if (shown === t.shown) continue;
+      t.shown = shown;
+      t.parentNode.style.setProperty('--px', t.col / (COLS - 1) * 100 + '%');
+      t.parentNode.style.setProperty('--py', t.row / (ROWS - 1) * 100 + '%');
+    }
+    lit = false;
+  }
+  const run = () => { if (!running && visible.size) { running = true; last = performance.now(); requestAnimationFrame(tick); } };
+  const io = new IntersectionObserver(es => {
+    for (const e of es) {
+      if (e.isIntersecting) { visible.add(e.target); if (moved) load(e.target); } else visible.delete(e.target);
+    }
+    stale = true;
+    run();
+  });
+  thumbs.forEach(t => io.observe(t));
+  addEventListener('pointermove', e => {
+    if (!visible.size) return;
+    const dx = moved ? e.clientX - mx : 0, dy = moved ? e.clientY - my : 0;
+    mx = e.clientX; my = e.clientY;
+    if (!moved) { moved = true; visible.forEach(load); }
+    lit = true;
+    for (const t of visible) {                     // the push: the mouse's own movement, weaker with distance
+      if (t.w == null) continue;
+      const ax = mx - (t.x0 + t.w / 2), ay = my - (t.y0 + t.h / 2);
+      const f = PUSH * Math.exp(-(ax * ax + ay * ay) / (2 * NEAR * NEAR));
+      t.vx = Math.max(-70, Math.min(70, t.vx + dx * f));
+      t.vy = Math.max(-70, Math.min(70, t.vy + dy * f));
+    }
+  }, { passive: true });
+  const shifted = () => { stale = true; };
+  $('content').addEventListener('scroll', shifted, { passive: true });
+  addEventListener('scroll', shifted, { passive: true });
+  addEventListener('resize', shifted);
 }
 
 // ---- the shop's sections (shop/sections.json): a page each, #s/<id>, a pack (one repository) per shelf ----
@@ -1437,7 +1606,8 @@ function toast(text) {
 
 // ---- the frame: the three views, your setup, the counts ----
 
-const view = () => location.hash === '#build' ? 'build' : location.hash === '#submit' ? 'submit'
+const view = () => !BUILDER && ['', '#', '#home'].includes(location.hash) ? 'home'      // the shop's front page
+  : location.hash === '#build' ? 'build' : location.hash === '#submit' ? 'submit'
   : location.hash === '#make' ? 'make' : location.hash === '#splash' ? 'splash'
   : location.hash === '#telos' ? 'telos'
   : /^#s\//.test(location.hash) ? 'section'
@@ -1462,7 +1632,7 @@ function route() {
     if (!['build', 'make', 'contribute', 'telos'].includes(view())) history.replaceState(null, '', '#build');
   }
   const v = view(), cp = cpage();
-  for (const n of ['library', 'build', 'make', 'splash', 'section', 'submit', 'contribute', 'telos']) $('view-' + n).hidden = v !== n;
+  for (const n of ['home', 'library', 'build', 'make', 'splash', 'section', 'submit', 'contribute', 'telos']) $('view-' + n).hidden = v !== n;
   // one filter field: in the Mod Shop, or in the section's page that shows
   const fh = $(v === 'section' ? 'sec-filter-host' : 'lib-filter-host');
   if ($('filter').parentNode !== fh) fh.append($('filter'));
@@ -1474,7 +1644,7 @@ function route() {
   }
   $('nav-csub').hidden = v !== 'contribute';
   const page = v === 'contribute' && cp !== 'overview' ? $('cp-' + cp).querySelector('h1').textContent : null;
-  document.title = (page || { build: 'Build Firmware', make: 'Make your own mod!', splash: 'Splash screen maker', section: 'Mod Shop', submit: 'Submit your mod', contribute: 'Contribute', library: 'Mod Shop', telos: 'TELOS mods' }[v]) + ' · elekloader';
+  document.title = (page || { build: 'Build Firmware', make: 'Make your own mod!', splash: 'Splash screen maker', section: 'Mod Shop', submit: 'Submit your mod', contribute: 'Contribute', library: 'Mod Shop', telos: 'TELOS mods', home: 'Mods for Elektron devices' }[v]) + ' · elekloader';
   if (v === 'splash') openSplash();
   $('content').scrollTop = 0;
   $('topbar').classList.remove('solid');
