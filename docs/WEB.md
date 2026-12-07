@@ -25,16 +25,12 @@ The shop opens on its front page (`#home`, and the site's address alone):
 what the page does, and a tile per device with its count of mods. A tile
 opens the Mod Shop with that device in the filter; a device elekloader has
 no profile for yet (the Syntakt, the Analog Heat) links to Contribute.
-The tiles' pictures are `web/devices/`: line drawings of our own models of
-the devices, without Elektron's name or symbol, each a mask the page inks
-in its own colours (`DEVICE_TILES` in app.js has each device's picture,
-colour and line). Each picture is one still drawing, `<name>-poster.webp`.
+The tiles' pictures are `devices/`: still line drawings of our own models,
+without Elektron's name or symbol, used as masks (`DEVICE_TILES` in app.js).
 With a mouse, its light glints in the device's colour on the border of the
-devices near it (`<name>-edge-poster.webp`: the outline without the panel's
-lines), and the mouse moving past a picture nudges it a few pixels, with a
-slight tilt; it settles back. Nothing runs while the mouse is still. For a
-visitor who asked for less motion the light stays and the nudge goes
-(`?motion` in the address brings it back, for trying it). The builder has no front page.
+devices near it, and moving past a picture nudges it; nothing runs while
+the mouse is still. For a visitor who asked for less motion the nudge goes
+(`?motion` brings it back). The builder has no front page.
 
 Its two main views:
 - **Mods** (`#library`). The filter field above the cards is
@@ -570,16 +566,10 @@ then build and run the checks below.
 
 ## Where the page is
 
-The site is made from two parts. **The page** is what a visitor sees:
-`index.html`, `style.css`, `app.js`, `splash.js`, `gif.js`, `telos.js` and
-`devices/`. `build_web.py` takes it from one folder: `--web DIR`, else
-`$ELEKLOADER_WEB`, else this repository's `web/`. So a site can be built
-from a page kept in another repository, and a change to that page needs no
-change here. A folder missing one of the page's files is refused.
-**The engine's side** is `worker.js` and `bridge.py`, always this
-repository's `web/`: they change with the package. The page tests read the
-same folder (`tests/test_units.py`, `tests/test_telos_ready.py` and
-`tests/test_telos_view.mjs` honour `$ELEKLOADER_WEB`).
+The page (`index.html`, `style.css`, `app.js`, `splash.js`, `gif.js`,
+`telos.js`, `devices/`) comes from one folder: `build_web.py --web DIR`,
+else `$ELEKLOADER_WEB`, else `web/`. The page tests read the same folder.
+`worker.js` and `bridge.py`, the engine's side, are always `web/`'s.
 
 ## The workflow
 

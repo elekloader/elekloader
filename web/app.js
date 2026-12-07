@@ -1115,8 +1115,8 @@ function renderLibrary() {
 
 // ---- the front page (#home, and the shop's address alone): a tile per device, which opens its mods ----
 
-// The devices' pictures (web/devices/<art>-poster.webp and the rest; line drawings of our own models, see
-// docs/WEB.md, "The front page"), each device's colour, and what it is. `soon`: a device elekloader has no profile for.
+// The devices' pictures (web/devices/<art>-poster.webp and the rest; line drawings of our own models;
+// docs/WEB.md), each device's colour, and what it is. `soon`: a device elekloader has no profile for.
 const DEVICE_TILES = [
   { key: 'digitakt-mk1', art: 'digitakt', name: 'Digitakt', blurb: '8 voice drum computer & sampler', colour: '#f2c230' },
   { key: 'digitone-mk1', art: 'digitone', name: 'Digitone', blurb: 'Polyphonic digital synthesizer', colour: '#2fb5a8' },
