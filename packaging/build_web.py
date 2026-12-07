@@ -9,8 +9,9 @@
     python packaging/build_web.py --catalog-list catalog.json [--thumbs]   # what to download
 
 The site holds:
-  - the page (--web, by default web/: the page's files and devices/, the front
-    page's pictures of the devices), with web/'s worker and Python bridge;
+  - the page (--web, by default site/ of the shop's repository beside its
+    list: the page's files and devices/, the front page's pictures of the
+    devices), with web/'s worker and Python bridge;
   - elekloader.zip: the elekloader package exactly as the commit has it
     (`git archive HEAD elekloader`: committed files only, nothing changed),
     zipped the same way every time, so its sha256 follows from the commit:
@@ -79,8 +80,8 @@ PYODIDE_URL = ('https://github.com/pyodide/pyodide/releases/download/%s/pyodide-
 # what the page needs: the loader, the runtime, the standard library, the lock file
 PYODIDE_FILES = ('pyodide.mjs', 'pyodide.asm.mjs', 'pyodide.asm.wasm', 'python_stdlib.zip',
                  'pyodide-lock.json')
-# The page: what a visitor sees, in one folder (--web, or $ELEKLOADER_WEB; by default this repository's web/), so the
-# shop's site can be made from a page kept in the shop's own repository (docs/WEB.md, "Where the page is").
+# The page: what a visitor sees. It is the shop's, kept in the shop's repository (elekloader/shop's site/), and read
+# from one folder: --web, or $ELEKLOADER_WEB, else site/ beside the shop's list (docs/WEB.md, "Where the page is").
 PAGE_FILES = ('index.html', 'style.css', 'app.js', 'splash.js', 'gif.js', 'telos.js')
 # The engine's side of the page, always this repository's web/: the worker that runs Pyodide and its Python layer
 # change with the package, not with the page.
@@ -431,7 +432,7 @@ def stamp(html, token, engine='engine'):
     out = html
     for a in ('src="app.js"', 'href="style.css"', '<meta name="engine" content="engine">'):
         if out.count(a) != 1:
-            sys.exit('web/index.html: expected one %s' % a)
+            sys.exit('index.html: expected one %s' % a)
     for a in ('src="app.js"', 'href="style.css"'):
         out = out.replace(a, a[:-1] + '?v=%s"' % token)
     return out.replace('<meta name="engine" content="engine">', '<meta name="engine" content="%s">' % engine)
@@ -458,8 +459,10 @@ SHOP_URL = 'https://elekloader.github.io/shop/'
 
 
 def web_dir(given=None):
-    """The folder the page is in: --web, else $ELEKLOADER_WEB, else this repository's web/."""
-    return os.path.abspath(given or os.environ.get('ELEKLOADER_WEB') or os.path.join(ROOT, 'web'))
+    """The folder the page is in: --web, else $ELEKLOADER_WEB, else site/ beside the shop's list (catalog_path):
+    a clone of the shop's repository holds both."""
+    return os.path.abspath(given or os.environ.get('ELEKLOADER_WEB')
+                           or os.path.join(os.path.dirname(os.path.abspath(catalog_path())), 'site'))
 
 
 def page_files(web=None):
@@ -472,7 +475,8 @@ def page_files(web=None):
         for n in names:
             p = os.path.join(folder, n)
             if not os.path.isfile(p):
-                sys.exit('%s: the page needs it (--web %s)' % (p, web))
+                sys.exit('%s: the page needs it. The page is the shop\'s (--web, $ELEKLOADER_WEB, or site/ beside the '
+                         'list): git clone https://github.com/elekloader/shop build/shop-list' % p)
             with open(p, 'rb') as fh:
                 site[n] = fh.read()
     devices = os.path.join(web, 'devices')
@@ -495,7 +499,7 @@ def page_mode(html, page, shop_url=SHOP_URL):
         sys.exit('--shop-url: an https:// address ending in /, not %r' % shop_url)
     tag = '<html lang="en">'
     if html.count(tag) != 1:
-        sys.exit('web/index.html: expected one %s' % tag)
+        sys.exit('index.html: expected one %s' % tag)
     return html.replace(tag, '<html lang="en" data-page="builder" data-shop-url="%s">' % shop_url)
 
 
@@ -574,7 +578,7 @@ def main(argv=None):
                                                          '"thumb-release repo tag file sha256" or "thumb-commit repo commit path sha256"')
     ap.add_argument('--no-thumbs', action='store_true', help="leave the shop's thumbnails out (SHOP_THUMBS=false)")
     ap.add_argument('--web', metavar='DIR', help="the folder the page is in: %s and devices/ (default: "
-                                                 "$ELEKLOADER_WEB, else this repository's web/)" % ', '.join(PAGE_FILES))
+                                                 "$ELEKLOADER_WEB, else site/ beside the shop's list)" % ', '.join(PAGE_FILES))
     ap.add_argument('--page', default='shop', choices=('shop', 'builder'),
                     help="the page: the whole shop (default), or elekloader's builder for your own files, whose shop "
                          "links go to --shop-url")

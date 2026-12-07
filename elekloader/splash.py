@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Boot splash mods without a toolchain: your frames -> a format-2 .elemod.
 
-The shop's Splash screen maker (web/splash.js) turns a PNG or a GIF into
+The shop's Splash screen maker (the page's splash.js) turns a PNG or a GIF into
 128x64 one-bit frames and a sequence, and hands them to make() through the
 page's engine (web/bridge.py). The mod is examples/splash/splash.s, assembled:
 its code has no relocations and only five 32-bit fields differ from one OS to
