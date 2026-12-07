@@ -1171,112 +1171,75 @@ function renderHome(every) {
   }
 }
 
-// The tiles' pictures float: each drifts a pixel or two on its own, and the mouse moving past pushes it gently the
-// way it goes; a spring brings it back. A picture is one drawing used as a mask (the ink is the text colour), with
-// the device's coloured parts as a second mask over it. <art>-turn.webp holds COLS x ROWS views of the device, so a
-// picture that has drifted aside also shows the view from a little to that side: a slight sway in depth, with a few
-// degrees of tilt between two views. The mouse's light glints in the device's colour on the device's border only
-// (<art>-edge-*.webp: the outline without the panel's lines; style.css, --lx/--ly), with a soft glow around it.
-// Everything is set on the picture's box (.device-pic), which holds the drawing and the light. The sheets are fetched for
-// the tiles on screen once the mouse first moves.
-// Without a mouse, or when the visitor asked for less motion, the still picture stays (?motion in the address
-// moves it anyway, for trying it where the browser asks for less).
+// The tiles' pictures and the mouse. A picture is one still drawing used as a mask (the ink is the text colour), with
+// the device's coloured parts as a second mask over it. Nothing here runs while the mouse is still:
+// - the mouse's light glints in the device's colour on the border of the devices near it (<art>-edge-poster.webp:
+//   the outline without the panel's lines; style.css, --lx/--ly on .device-pic.lit);
+// - the mouse moving past a picture nudges it the way it goes, with a few degrees of tilt, and it settles back.
+//   The script only sets where to (--tx/--ty/--rx/--ry, a few times a second); the browser's own transition moves it.
+// Without a mouse the pictures are still. When the visitor asked for less motion, the light stays and the nudge
+// goes (?motion in the address brings it back, for trying it where the browser asks for less).
 function deviceThumbs(thumbs) {
-  const COLS = 9, ROWS = 5;
-  const MAX = 9, TURN = 0.5;                       // px a picture drifts at most; the part of the sheet's views it uses
-  const K = 38, C = 4.6, PUSH = 0.2, NEAR = 230;   // the spring, its damping, the mouse's push and how far it reaches
   const url = (t, part) => `url("${site(`devices/${t.dataset.art}-${part}.webp`)}")`;
   for (const t of thumbs) {
-    t.parentNode.style.setProperty('--poster', url(t, 'poster'));
-    t.parentNode.style.setProperty('--accent-poster', url(t, 'accent-poster'));
-    t.parentNode.style.setProperty('--edge-poster', url(t, 'edge-poster'));
+    for (const part of ['poster', 'accent-poster', 'edge-poster']) t.parentNode.style.setProperty('--' + part, url(t, part));
   }
-  if (!matchMedia('(hover: hover) and (pointer: fine)').matches
-      || (matchMedia('(prefers-reduced-motion: reduce)').matches && !new URLSearchParams(location.search).has('motion'))) return;
-  $('home-devices').classList.add('moving');
-  thumbs.forEach((t, i) => Object.assign(t, { x: 0, y: 0, vx: 0, vy: 0, phase: i * 1.7, col: COLS >> 1, row: ROWS >> 1 }));
-  const visible = new Set();                       // only pictures on screen are fetched and moved
-  let mx = 0, my = 0, moved = false, stale = true, lit = false, running = false, last = 0;
-  const load = t => {
-    if (t.asked) return;
-    t.asked = true;
-    // decoded first, so the still picture stays until the sheets can be drawn
-    Promise.all(['turn', 'accent-turn', 'edge-turn'].map(part => {
-      const img = new Image();
-      img.src = site(`devices/${t.dataset.art}-${part}.webp`).href;
-      return img.decode();
-    })).then(() => {
-      t.parentNode.style.setProperty('--sheet', url(t, 'turn'));
-      t.parentNode.style.setProperty('--accent-sheet', url(t, 'accent-turn'));
-      t.parentNode.style.setProperty('--edge-sheet', url(t, 'edge-turn'));
-      t.parentNode.classList.add('turning');
-      t.shown = '';
-    }, () => {});
+  if (!matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+  const less = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const force = new URLSearchParams(location.search).has('motion');
+  const grid = $('home-devices'), nudge = !less || force;
+  grid.classList.add('lights');
+  grid.classList.toggle('moving', nudge);
+  grid.classList.toggle('forced', less && force);
+  const NEAR = 230;                                // px from a picture within which the mouse lights and nudges it
+  let rects = null, mx = 0, my = 0, px = 0, py = 0, queued = false, pushed = 0, rest = 0;
+  const still = t => {
+    if (!t.nudged) return;
+    t.nudged = false;
+    for (const v of ['--tx', '--ty', '--rx', '--ry']) t.parentNode.style.removeProperty(v);
   };
-  function tick(now) {
-    if (!visible.size) { running = false; return; }
-    requestAnimationFrame(tick);
-    const dt = Math.min(0.05, (now - last) / 1000 || 0), s = now / 1000;
-    last = now;
-    if (stale) {                                   // where each picture rests; read again only after a scroll or a resize
-      for (const t of visible) {
-        const r = t.getBoundingClientRect();
-        Object.assign(t, { x0: r.left - t.x, y0: r.top - t.y, w: r.width, h: r.height });
+  function update() {
+    queued = false;
+    if ($('view-home').hidden) return;
+    // where each picture is: read again only after a scroll or a resize (the tile holds its box; the box itself moves)
+    rects ||= thumbs.map(t => {
+      const box = t.parentNode, r = box.parentNode.getBoundingClientRect();
+      return { x: r.left + box.offsetLeft, y: r.top + box.offsetTop, w: box.offsetWidth, h: box.offsetHeight };
+    });
+    const now = performance.now(), push = nudge && now - pushed > 90;
+    const vx = mx - px, vy = my - py;              // how the mouse moved since the last nudge
+    thumbs.forEach((t, i) => {
+      const r = rects[i], box = t.parentNode;
+      const ox = Math.max(r.x - mx, 0, mx - r.x - r.w), oy = Math.max(r.y - my, 0, my - r.y - r.h);
+      const near = ox * ox + oy * oy < NEAR * NEAR;
+      if (near !== !!t.lit) box.classList.toggle('lit', t.lit = near);
+      if (near) {                                  // where the light is, from the picture's corner
+        box.style.setProperty('--lx', Math.round(mx - r.x) + 'px');
+        box.style.setProperty('--ly', Math.round(my - r.y) + 'px');
       }
-      stale = false;
-      lit = moved;
+      if (!push) return;
+      if (!near) { still(t); return; }
+      const cx = mx - r.x - r.w / 2, cy = my - r.y - r.h / 2;
+      const f = 0.14 * Math.exp(-(cx * cx + cy * cy) / (2 * 200 * 200));      // weaker with distance
+      const tx = Math.max(-6, Math.min(6, vx * f)), ty = Math.max(-5, Math.min(5, vy * f));
+      t.nudged = true;
+      box.style.setProperty('--tx', tx.toFixed(1) + 'px');
+      box.style.setProperty('--ty', ty.toFixed(1) + 'px');
+      box.style.setProperty('--ry', (tx / 6 * 5).toFixed(1) + 'deg');
+      box.style.setProperty('--rx', (-ty / 5 * 4).toFixed(1) + 'deg');
+    });
+    if (push) {
+      pushed = now; px = mx; py = my;
+      clearTimeout(rest);                          // the mouse stopped: everything settles back
+      rest = setTimeout(() => thumbs.forEach(still), 260);
     }
-    for (const t of visible) {
-      // the spring pulls toward a point that wanders slowly: the drift of something afloat
-      t.vx += (-K * (t.x - 2.2 * Math.sin(s * 0.55 + t.phase)) - C * t.vx) * dt;
-      t.vy += (-K * (t.y - 1.8 * Math.sin(s * 0.43 + t.phase * 1.3)) - C * t.vy) * dt;
-      t.x = Math.max(-MAX, Math.min(MAX, t.x + t.vx * dt));
-      t.y = Math.max(-MAX, Math.min(MAX, t.y + t.vy * dt));
-      const nx = t.x / MAX, ny = t.y / MAX;
-      const pose = `perspective(700px) translate(${t.x.toFixed(1)}px, ${t.y.toFixed(1)}px) `
-        + `rotateY(${(nx * 5).toFixed(1)}deg) rotateX(${(-ny * 4).toFixed(1)}deg)`;
-      if (pose !== t.pose) t.parentNode.style.transform = t.pose = pose;
-      if (lit) {                                   // where the light is, from the picture's corner
-        t.parentNode.style.setProperty('--lx', (mx - t.x0 - t.x).toFixed(0) + 'px');
-        t.parentNode.style.setProperty('--ly', (my - t.y0 - t.y).toFixed(0) + 'px');
-      }
-      if (!t.parentNode.classList.contains('turning')) continue;
-      // the view for where it has drifted; it changes only once well past the middle between two views
-      const col = (nx * TURN + 1) / 2 * (COLS - 1), row = (ny * TURN + 1) / 2 * (ROWS - 1);
-      if (Math.abs(col - t.col) > 0.62) t.col = Math.round(col);
-      if (Math.abs(row - t.row) > 0.62) t.row = Math.round(row);
-      const shown = t.col + ',' + t.row;
-      if (shown === t.shown) continue;
-      t.shown = shown;
-      t.parentNode.style.setProperty('--px', t.col / (COLS - 1) * 100 + '%');
-      t.parentNode.style.setProperty('--py', t.row / (ROWS - 1) * 100 + '%');
-    }
-    lit = false;
   }
-  const run = () => { if (!running && visible.size) { running = true; last = performance.now(); requestAnimationFrame(tick); } };
-  const io = new IntersectionObserver(es => {
-    for (const e of es) {
-      if (e.isIntersecting) { visible.add(e.target); if (moved) load(e.target); } else visible.delete(e.target);
-    }
-    stale = true;
-    run();
-  });
-  thumbs.forEach(t => io.observe(t));
   addEventListener('pointermove', e => {
-    if (!visible.size) return;
-    const dx = moved ? e.clientX - mx : 0, dy = moved ? e.clientY - my : 0;
     mx = e.clientX; my = e.clientY;
-    if (!moved) { moved = true; visible.forEach(load); }
-    lit = true;
-    for (const t of visible) {                     // the push: the mouse's own movement, weaker with distance
-      if (t.w == null) continue;
-      const ax = mx - (t.x0 + t.w / 2), ay = my - (t.y0 + t.h / 2);
-      const f = PUSH * Math.exp(-(ax * ax + ay * ay) / (2 * NEAR * NEAR));
-      t.vx = Math.max(-70, Math.min(70, t.vx + dx * f));
-      t.vy = Math.max(-70, Math.min(70, t.vy + dy * f));
-    }
+    if (!pushed) { px = mx; py = my; pushed = 1; }  // the first movement seen: nothing to measure it from yet
+    if (!queued) { queued = true; requestAnimationFrame(update); }
   }, { passive: true });
-  const shifted = () => { stale = true; };
+  const shifted = () => { rects = null; };
   $('content').addEventListener('scroll', shifted, { passive: true });
   addEventListener('scroll', shifted, { passive: true });
   addEventListener('resize', shifted);
