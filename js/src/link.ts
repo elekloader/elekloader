@@ -159,6 +159,7 @@ export class Mod2 implements AnyMod {
   inits: Map<string, number>
   offsets: Map<string, number>
   handles: string[]
+  inline: string[] = []
   regions: Region[]
   names: string[]
   needsCore: string | null
@@ -331,6 +332,7 @@ export class Mod2 implements AnyMod {
       this.inits = store.parseInits(doc)
       this.offsets = store.parseOffsets(doc)
       this.handles = store.parseHandles(doc)
+      this.inline = store.parseInline(doc)
     } catch (e) {
       if (e instanceof ModError) throw new ModError(`${name}: ${e.message}`)
       throw e
@@ -754,7 +756,12 @@ export function check(mods: Mod2[], image: Uint8Array): string[] {
       fields.set(sym, m)
     }
   }
-  if (tables.has(store.IDS_TABLE)) for (const x of [...store.GEN_SYMS, store.LOCK_DST, store.FX_LOCK_DST]) fields.set(x, null)
+  if (tables.has(store.IDS_TABLE)) {
+    for (const x of [...store.GEN_SYMS, store.LOCK_DST, store.FX_LOCK_DST]) fields.set(x, null)
+    // core-ar2 0.27: the extension's RAM, sizes, generations, handles and stamp (0 where none)
+    for (const x of [store.EXT_SYM, ...store.EXT_GEO_SYMS, ...Object.values(store.EXT_HANDLES), ...store.EXT_STAMP.map(([nm]) => nm)])
+      fields.set(x, null)
+  }
   for (const m of mods) {
     for (const x of m.imports) {
       if (owner.has(x) || tables.has(x) || LINKER_SYMS.has(x) || sized.has(x) || m.weak.has(x)
@@ -1047,7 +1054,16 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
 
   // mod storage: the fields' places from the lockfile, as symbols and the IDs' table
   const keeps = core.imports.includes(store.GEN_SYMS[0])
-  const decls: store.Decl[] = order.flatMap(m => m.storage.map(([sym, scope, bits]) => [m.id, sym, scope, bits] as store.Decl))
+  // core-ar2 0.27: a core that imports __ext_ram keeps each field in its item's extension record unless the field is
+  // declared "inline"
+  const ext = keeps && core.imports.includes(store.EXT_SYM) && store.extSpec(dev.key, core.version) !== null
+  const inline = new Set(order.flatMap(m => m.inline.map(sym => m.id + '\0' + sym)))
+  if (inline.size && !ext) {
+    const users = [...new Set([...inline].map(k => k.split('\0')[0]))].sort(cmp)
+    throw new ModError(`${users.join(', ')} declare${users.length === 1 ? 's' : ''} inline storage fields, which ${core.label()} does not keep (no extension storage)`)
+  }
+  const decls: store.Decl[] = order.flatMap(m => m.storage.map(([sym, scope, bits]) =>
+    [m.id, sym, ext ? store.extScope(scope, inline.has(m.id + '\0' + sym)) : scope, bits] as store.Decl))
   let newLock: store.Lock | null = null, storeNotes: string[] = [], storeSyms = new Map<string, number>()
   if (decls.length && !keeps) {
     const users = [...new Set(decls.map(d => d[0]))].sort(cmp)
@@ -1073,6 +1089,15 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
       if (lfos.some(k => scopeOf.get(k[0] + '\0' + k[1]) === scope) && core.imports.includes(dst) && bits)
         // the core keeps a code as an LFO destination: the sound's LFO, the FX LFO
         decls.push([core.id, dst, scope, bits])
+    if (ext) {
+      // the core's own inline fields: a handle in each item whose scope has extension fields, and the project's stamp
+      // once any scope has one
+      const xs = new Set(decls.map(d => d[2]).filter(sc => store.XSCOPES.includes(sc)))
+      for (const [scope, sym] of Object.entries(store.EXT_HANDLES).sort((a, b) => cmp(a[0], b[0])))
+        if ([...xs].some(x => store.EXT_HANDLE_OF[x] === scope))
+          decls.push([core.id, sym, scope, store.extSpec(dev.key)!.handleBits[scope]])
+      if (xs.size) for (const [sym, bits] of store.EXT_STAMP) decls.push([core.id, sym, 'project', bits])
+    }
     const ccs = order.flatMap(m => m.ccs.map(sym => [m.id, sym] as [string, string]))
     if (ccs.length && !tables.has(store.CCS_TABLE)) {
       const users = [...new Set(ccs.map(k => k[0]))].sort(cmp)
@@ -1091,9 +1116,12 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     const pins = order.flatMap(m => [...m.offsets].map(([sym, v]) => [m.id, sym, v] as [string, string, number]))
     ;[newLock, storeNotes] = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive, pins)
     let ids: Uint8Array[]
-    ;[storeSyms, ids] = store.symbols(newLock)
+    ;[storeSyms, ids] = store.symbols(newLock, dev.key)
     if (!storeSyms.has(store.LOCK_DST)) storeSyms.set(store.LOCK_DST, 0)    // not placed: no LFO field
     if (!storeSyms.has(store.FX_LOCK_DST)) storeSyms.set(store.FX_LOCK_DST, 0)
+    if (ext)                                 // no extension field: no handle, no stamp, no RAM
+      for (const nm of [...Object.values(store.EXT_HANDLES), ...store.EXT_STAMP.map(([n]) => n), ...store.EXT_GEO_SYMS])
+        if (!storeSyms.has(nm)) storeSyms.set(nm, 0)
     for (const [table, made] of [[store.CODES_TABLE, (l: store.Lock) => store.codeEntries(l, lfos, rough, routes)], [store.CCS_TABLE, store.ccEntries], [store.INITS_TABLE, store.initEntries], [store.HANDLES_TABLE, (l: store.Lock) => store.handleEntries(l, handles)]] as const)
       if (tables.has(table))
         made(newLock).forEach((data, i) => entries.get(table)!.push([-1, '', i, core, { to: table, order: -1, data, relocs: [], claims: [], i, linker: true }]))
@@ -1361,7 +1389,15 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
       at += m.size('.bss')
     }
   }
-  const bssEnd = align(at, 4)
+  let bssEnd = align(at, 4)
+  // core-ar2 0.27: the loaded project's extension, as many sectors as the fields need, after every .bss (cleared with
+  // it); none without an extension field
+  const geo = newLock !== null && core.imports.includes(store.EXT_SYM) ? store.extGeometry(newLock, dev.key) : null
+  let extRam = 0
+  if (geo) {
+    extRam = align(bssEnd, 16)
+    bssEnd = extRam + geo.ram
+  }
   if (payMods.length && bssEnd > ddrEnd)
     throw new ModError(`the payloads (${payEnd - payAt} bytes) and the mods need RAM to ${hex8(bssEnd)}, past ${hex8(ddrEnd)} `
       + `(${bssEnd - ddrEnd} bytes over): the area has room for ${Math.max(0, payEnd - payAt - (bssEnd - ddrEnd))} bytes of payload`)
@@ -1429,6 +1465,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     if (dspTables.has(c)) dspSym.add('\0' + c)
   }
   for (const [k, v] of storeSyms) glob.set(k, v)
+  if (core.imports.includes(store.EXT_SYM)) glob.set(store.EXT_SYM, geo ? extRam : 0)
   if (withDesc) glob.set(desc.SYM, descAt)
   for (const [k, v] of [['__run_load', runLoad], ['__run_start', ddrBase], ['__run_words', Math.floor((runEnd - ddrBase) / 4)],
     ['__bss_start', runEnd], ['__bss_end', bssEnd], ['__bss_words', Math.floor((bssEnd - runEnd) / 4)]] as [string, number][]) glob.set(k, v)

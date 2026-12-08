@@ -348,6 +348,7 @@ class Mod2:
             self.inits = store.parse_inits(doc)
             self.offsets = store.parse_offsets(doc)
             self.handles = store.parse_handles(doc)
+            self.inline = store.parse_inline(doc)
         except ModError as e:
             raise ModError('%s: %s' % (name, e))
         self.copied = [(_int(c['lo'], name), _int(c['hi'], name), _int(c['to'], name))
@@ -808,6 +809,9 @@ def check(mods, image):
             fields[sym] = m
     if store.IDS_TABLE in tables:
         fields.update({x: None for x in store.GEN_SYMS + (store.LOCK_DST, store.FX_LOCK_DST)})
+        # core-ar2 0.27: the extension's RAM, sizes, generations, handles and stamp (0 where none)
+        fields.update({x: None for x in (store.EXT_SYM, '__xsz1', '__xsz2', '__xsz3', '__xgen1', '__xgen2')
+                       + tuple(store.EXT_HANDLES.values()) + tuple(nm for nm, _b in store.EXT_STAMP)})
     for m in mods:
         for x in m.imports:
             if x in owner or x in tables or x in LINKER_SYMS or x in sized or x in m.weak \
@@ -1078,7 +1082,16 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
 
     # mod storage: the fields' places from the lockfile, as symbols and the IDs' table
     keeps = store.GEN_SYMS[0] in core.imports
-    decls = [(m.id, sym, scope, bits) for m in order for sym, scope, bits in m.storage]
+    # core-ar2 0.27: a core that imports __ext_ram keeps each field in its item's extension record unless the
+    # field is declared "inline"
+    ext = keeps and store.EXT_SYM in core.imports and store.ext_spec(dev.key, core.version) is not None
+    inline = {(m.id, sym) for m in order for sym in getattr(m, 'inline', ())}
+    if inline and not ext:
+        users = sorted({k[0] for k in inline})
+        raise ModError('%s declare%s inline storage fields, which %s does not keep (no extension storage)'
+                       % (', '.join(users), 's' if len(users) == 1 else '', core.label()))
+    decls = [(m.id, sym, store.ext_scope(scope, (m.id, sym) in inline) if ext else scope, bits)
+             for m in order for sym, scope, bits in m.storage]
     new_lock, store_notes, store_syms = None, [], {}
     if decls and not keeps:
         users = sorted({d[0] for d in decls})
@@ -1108,6 +1121,15 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
             if any(scope_of.get(k) == scope for k in lfos) and dst in core.imports and bits:
                 # the core keeps a code as an LFO destination: the sound's LFO, the FX LFO
                 decls.append((core.id, dst, scope, bits))
+        if ext:
+            # the core's own inline fields: a handle in each item whose scope has extension fields, and the
+            # project's stamp once any scope has one
+            xs = {d[2] for d in decls if d[2] in store.XSCOPES}
+            for scope, sym in sorted(store.EXT_HANDLES.items()):
+                if any(store.EXT_HANDLE_OF.get(x) == scope for x in xs):
+                    decls.append((core.id, sym, scope, store.ext_spec(dev.key)['handle_bits'][scope]))
+            if xs:
+                decls += [(core.id, sym, 'project', bits) for sym, bits in store.EXT_STAMP]
         ccs = [(m.id, sym) for m in order for sym in m.ccs]
         if ccs and store.CCS_TABLE not in tables:
             raise ModError('%s give%s lockable parameters CCs, which %s does not keep (no table %s)'
@@ -1129,6 +1151,11 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
         store_syms, ids = store.symbols(new_lock, dev.key)
         store_syms.setdefault(store.LOCK_DST, 0)    # not placed: no LFO field
         store_syms.setdefault(store.FX_LOCK_DST, 0)
+        if ext:                                     # no extension field: no handle, no stamp, no RAM
+            for nm in list(store.EXT_HANDLES.values()) + [nm for nm, _b in store.EXT_STAMP]:
+                store_syms.setdefault(nm, 0)
+            for nm in ('__xsz1', '__xsz2', '__xsz3', '__xgen1', '__xgen2'):
+                store_syms.setdefault(nm, 0)
         for table, made in ((store.CODES_TABLE, lambda l: store.code_entries(l, lfos, rough, routes)),
                             (store.CCS_TABLE, store.cc_entries), (store.INITS_TABLE, store.init_entries),
                             (store.HANDLES_TABLE, lambda l: store.handle_entries(l, handles))):
@@ -1387,6 +1414,14 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     pay_end = at
     run_end = _align(at, 4)
     bss_end = _align(lay_out(order, '.bss', run_end, base), 4)
+    # core-ar2 0.27: the loaded project's extension, as many sectors as the fields need, after every .bss
+    # (cleared with it); none without an extension field
+    geo = store.ext_geometry(new_lock, dev.key) if new_lock is not None and store.EXT_SYM in core.imports \
+        else None
+    ext_ram = 0
+    if geo is not None:
+        ext_ram = _align(bss_end, 16)
+        bss_end = ext_ram + geo['ram']
     if pay_mods and bss_end > ddr_end:
         raise ModError('the payloads (%d bytes) and the mods need RAM to 0x%08x, past 0x%08x (%d bytes over): '
                        'the area has room for %d bytes of payload'
@@ -1442,6 +1477,8 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
         if c in dsp_tables:
             dspsym.add((None, c))
     glob.update(store_syms)
+    if store.EXT_SYM in core.imports:
+        glob[store.EXT_SYM] = ext_ram if geo is not None else 0
     if with_desc:
         glob[desc.SYM] = desc_at
     glob.update({'__run_load': run_load, '__run_start': ddr_base,

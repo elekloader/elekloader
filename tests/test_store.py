@@ -211,7 +211,7 @@ def test_a_mods_storage_declarations():
 
 def test_lockfiles_it_refuses():
     good, _ = store.allocate(None, [], DEV)
-    for k, v in (('elekloader_store', 3), ('device', 'digitakt'), ('id', '0x0'), ('fields', {})):
+    for k, v in (('elekloader_store', 4), ('device', 'digitakt'), ('id', '0x0'), ('fields', {})):
         bad = dict(good, **{k: v})
         refused(store.allocate, bad, [], DEV)
 
@@ -521,6 +521,34 @@ def test_pins_it_refuses():
                                                                     'offset': bad}]})
     assert store.parse_offsets({'storage': [{'sym': 'a', 'scope': 'sound', 'bits': 3, 'offset': 30},
                                             {'sym': 'b', 'scope': 'sound', 'bits': 3}]}) == {'a': 30}
+
+
+def test_extension_fields_get_their_own_scopes_and_a_format_3_lockfile():
+    # core-ar2 0.27: a field not declared inline goes to its scope's extension; a lockfile with none keeps
+    # its format, its scopes and its ID
+    plain, _ = store.allocate(None, [('a', 'x', 'sound', 4)], DEV)
+    assert store.scopes_of(plain) == store.SCOPES and plain['elekloader_store'] == 1
+    assert store.ext_geometry(plain, DEV) is None
+    lock, _ = store.allocate(plain, [('a', 'x', 'sound', 4), ('a', 'big', 'xsound', 32), ('a', 'p', 'xtrack', 9),
+                                     ('core', 'core_xh_sound', 'sound', 12)], DEV)
+    assert lock['elekloader_store'] == 3 and store.scopes_of(lock) == store.SCOPES + store.XSCOPES
+    assert where(lock)['big'] == ('xsound', 0, 32) and where(lock)['x'] == ('sound', 0, 4)
+    assert lock['ancestors'] == [plain['id']]
+    store.check_lock(json.loads(store.dumps(lock)), DEV)
+    geo = store.ext_geometry(lock, DEV)
+    assert geo['size']['xsound'] == 4 and geo['size']['xtrack'] == 2
+    assert geo['record']['pattern'] == 13 * 2 and geo['count']['sound'] == 4095 and geo['count']['kit'] == 0
+    assert geo['at'] == {'project': 0, 'global': 0, 'sound': 0, 'kit': 4095 * 4, 'pattern': 4095 * 4}
+    assert geo['sectors'] == 1 + -(-(4095 * 4 + 255 * 26) // 504) and geo['ram'] == 512 * geo['sectors']
+    syms, _t = store.symbols(lock, DEV)
+    assert syms['big'] >> 28 == 7 and syms['__xsz1'] == 4 << 16 and syms['__xsz3'] == 2 << 16
+    assert syms['__xgen2'] & 0xffff == geo['sectors']
+    # the A4 keeps no extension
+    assert 'no extension' in refused(store.allocate, None, [('a', 'big', 'xsound', 8)], 'analog-four-mk2')
+    assert store.ext_spec(DEV, '0.26') is None and store.ext_spec(DEV, '0.27') is not None
+    assert store.parse_inline({'storage': [{'sym': 'a', 'scope': 'sound', 'bits': 3, 'inline': True},
+                                           {'sym': 'b', 'scope': 'sound', 'bits': 3}]}) == ['a']
+    assert store.ext_scope('kit', False) == 'xkit' and store.ext_scope('kit', True) == 'kit'
 
 
 if __name__ == '__main__':

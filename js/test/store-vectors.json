@@ -6270,6 +6270,533 @@
     }
    ]
   },
+  "core 0.27: extension fields": {
+   "steps": [
+    [
+     [
+      "a",
+      "s",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "k",
+      "kit",
+      4
+     ],
+     [
+      "core",
+      "core_xh_sound",
+      "sound",
+      12
+     ],
+     [
+      "core",
+      "core_x_id",
+      "project",
+      32
+     ],
+     [
+      "core",
+      "core_x_count",
+      "project",
+      32
+     ]
+    ],
+    [
+     [
+      "a",
+      "s",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "k",
+      "kit",
+      4
+     ],
+     [
+      "b",
+      "t",
+      "xtrack",
+      20
+     ],
+     [
+      "b",
+      "p",
+      "xpattern",
+      9
+     ],
+     [
+      "b",
+      "j",
+      "xproject",
+      32
+     ],
+     [
+      "core",
+      "core_xh_pattern",
+      "pattern",
+      8
+     ],
+     [
+      "core",
+      "core_xh_sound",
+      "sound",
+      12
+     ],
+     [
+      "core",
+      "core_x_id",
+      "project",
+      32
+     ],
+     [
+      "core",
+      "core_x_count",
+      "project",
+      32
+     ]
+    ],
+    [
+     [
+      "b",
+      "t",
+      "xtrack",
+      20
+     ],
+     [
+      "b",
+      "p",
+      "xpattern",
+      9
+     ],
+     [
+      "core",
+      "core_xh_pattern",
+      "pattern",
+      8
+     ],
+     [
+      "core",
+      "core_x_id",
+      "project",
+      32
+     ],
+     [
+      "core",
+      "core_x_count",
+      "project",
+      32
+     ]
+    ]
+   ],
+   "core": "0.27",
+   "results": [
+    {
+     "lock": {
+      "elekloader_store": 3,
+      "device": "analog-rytm-mk2",
+      "id": "0x4b029955",
+      "ancestors": [],
+      "split": {
+       "track": 2,
+       "pattern": 4
+      },
+      "generation": {
+       "sound": 1,
+       "kit": 1,
+       "global": 1,
+       "track": 1,
+       "pattern": 1,
+       "project": 1,
+       "xsound": 1,
+       "xkit": 1,
+       "xglobal": 1,
+       "xtrack": 1,
+       "xpattern": 1,
+       "xproject": 1
+      },
+      "next": {
+       "sound": 12,
+       "kit": 4,
+       "global": 0,
+       "track": 0,
+       "pattern": 0,
+       "project": 64,
+       "xsound": 32,
+       "xkit": 0,
+       "xglobal": 0,
+       "xtrack": 0,
+       "xpattern": 0,
+       "xproject": 0
+      },
+      "fields": [
+       {
+        "mod": "core",
+        "sym": "core_xh_sound",
+        "scope": "sound",
+        "offset": 0,
+        "bits": 12
+       },
+       {
+        "mod": "a",
+        "sym": "k",
+        "scope": "kit",
+        "offset": 0,
+        "bits": 4
+       },
+       {
+        "mod": "core",
+        "sym": "core_x_count",
+        "scope": "project",
+        "offset": 0,
+        "bits": 32
+       },
+       {
+        "mod": "core",
+        "sym": "core_x_id",
+        "scope": "project",
+        "offset": 32,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s",
+        "scope": "xsound",
+        "offset": 0,
+        "bits": 32
+       }
+      ],
+      "freed": []
+     },
+     "notes": [
+      "a new lockfile, layout ID 0x4b029955: projects and sounds saved by builds with other layouts load their mod data at defaults",
+      "a k: 4 bits of kit storage at bit 0",
+      "a s: 32 bits of xsound storage at bit 0",
+      "core core_x_count: 32 bits of project storage at bit 0",
+      "core core_x_id: 32 bits of project storage at bit 32",
+      "core core_xh_sound: 12 bits of sound storage at bit 0"
+     ],
+     "symbols": {
+      "__store_gen": 16843009,
+      "__store_gen2": 16843268,
+      "core_xh_sound": 318767104,
+      "k": 553648128,
+      "core_x_count": 1744830464,
+      "core_x_id": 1744830496,
+      "s": 2013265920,
+      "__xsz1": 262144,
+      "__xsz2": 0,
+      "__xsz3": 0,
+      "__xgen1": 16843009,
+      "__xgen2": 16842786
+     },
+     "ids": [
+      "4b029955"
+     ],
+     "json": "{\n \"elekloader_store\": 3,\n \"device\": \"analog-rytm-mk2\",\n \"id\": \"0x4b029955\",\n \"ancestors\": [],\n \"split\": {\n  \"track\": 2,\n  \"pattern\": 4\n },\n \"generation\": {\n  \"sound\": 1,\n  \"kit\": 1,\n  \"global\": 1,\n  \"track\": 1,\n  \"pattern\": 1,\n  \"project\": 1,\n  \"xsound\": 1,\n  \"xkit\": 1,\n  \"xglobal\": 1,\n  \"xtrack\": 1,\n  \"xpattern\": 1,\n  \"xproject\": 1\n },\n \"next\": {\n  \"sound\": 12,\n  \"kit\": 4,\n  \"global\": 0,\n  \"track\": 0,\n  \"pattern\": 0,\n  \"project\": 64,\n  \"xsound\": 32,\n  \"xkit\": 0,\n  \"xglobal\": 0,\n  \"xtrack\": 0,\n  \"xpattern\": 0,\n  \"xproject\": 0\n },\n \"fields\": [\n  {\n   \"mod\": \"core\",\n   \"sym\": \"core_xh_sound\",\n   \"scope\": \"sound\",\n   \"offset\": 0,\n   \"bits\": 12\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"k\",\n   \"scope\": \"kit\",\n   \"offset\": 0,\n   \"bits\": 4\n  },\n  {\n   \"mod\": \"core\",\n   \"sym\": \"core_x_count\",\n   \"scope\": \"project\",\n   \"offset\": 0,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"core\",\n   \"sym\": \"core_x_id\",\n   \"scope\": \"project\",\n   \"offset\": 32,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s\",\n   \"scope\": \"xsound\",\n   \"offset\": 0,\n   \"bits\": 32\n  }\n ],\n \"freed\": []\n}\n",
+     "layout_id": 1258461525
+    },
+    {
+     "lock": {
+      "elekloader_store": 3,
+      "device": "analog-rytm-mk2",
+      "id": "0xe401d21f",
+      "ancestors": [
+       "0x4b029955"
+      ],
+      "split": {
+       "track": 2,
+       "pattern": 4
+      },
+      "generation": {
+       "sound": 1,
+       "kit": 1,
+       "global": 1,
+       "track": 1,
+       "pattern": 1,
+       "project": 1,
+       "xsound": 1,
+       "xkit": 1,
+       "xglobal": 1,
+       "xtrack": 1,
+       "xpattern": 1,
+       "xproject": 1
+      },
+      "next": {
+       "sound": 12,
+       "kit": 4,
+       "global": 0,
+       "track": 0,
+       "pattern": 8,
+       "project": 64,
+       "xsound": 32,
+       "xkit": 0,
+       "xglobal": 0,
+       "xtrack": 20,
+       "xpattern": 9,
+       "xproject": 32
+      },
+      "fields": [
+       {
+        "mod": "core",
+        "sym": "core_xh_sound",
+        "scope": "sound",
+        "offset": 0,
+        "bits": 12
+       },
+       {
+        "mod": "a",
+        "sym": "k",
+        "scope": "kit",
+        "offset": 0,
+        "bits": 4
+       },
+       {
+        "mod": "core",
+        "sym": "core_xh_pattern",
+        "scope": "pattern",
+        "offset": 0,
+        "bits": 8
+       },
+       {
+        "mod": "core",
+        "sym": "core_x_count",
+        "scope": "project",
+        "offset": 0,
+        "bits": 32
+       },
+       {
+        "mod": "core",
+        "sym": "core_x_id",
+        "scope": "project",
+        "offset": 32,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s",
+        "scope": "xsound",
+        "offset": 0,
+        "bits": 32
+       },
+       {
+        "mod": "b",
+        "sym": "t",
+        "scope": "xtrack",
+        "offset": 0,
+        "bits": 20
+       },
+       {
+        "mod": "b",
+        "sym": "p",
+        "scope": "xpattern",
+        "offset": 0,
+        "bits": 9
+       },
+       {
+        "mod": "b",
+        "sym": "j",
+        "scope": "xproject",
+        "offset": 0,
+        "bits": 32
+       }
+      ],
+      "freed": []
+     },
+     "notes": [
+      "b j: 32 bits of xproject storage at bit 0",
+      "b p: 9 bits of xpattern storage at bit 0",
+      "b t: 20 bits of xtrack storage at bit 0",
+      "core core_xh_pattern: 8 bits of pattern storage at bit 0",
+      "layout ID 0xe401d21f (from 0x4b029955, whose projects it still reads)"
+     ],
+     "symbols": {
+      "__store_gen": 16843009,
+      "__store_gen2": 16843268,
+      "core_xh_sound": 318767104,
+      "k": 553648128,
+      "core_xh_pattern": 1375731712,
+      "core_x_count": 1744830464,
+      "core_x_id": 1744830496,
+      "s": 2013265920,
+      "t": 2768240640,
+      "p": 2990538752,
+      "j": 3355443200,
+      "__xsz1": 262144,
+      "__xsz2": 4,
+      "__xsz3": 196610,
+      "__xgen1": 16843009,
+      "__xgen2": 16842807
+     },
+     "ids": [
+      "e401d21f",
+      "4b029955"
+     ],
+     "json": "{\n \"elekloader_store\": 3,\n \"device\": \"analog-rytm-mk2\",\n \"id\": \"0xe401d21f\",\n \"ancestors\": [\n  \"0x4b029955\"\n ],\n \"split\": {\n  \"track\": 2,\n  \"pattern\": 4\n },\n \"generation\": {\n  \"sound\": 1,\n  \"kit\": 1,\n  \"global\": 1,\n  \"track\": 1,\n  \"pattern\": 1,\n  \"project\": 1,\n  \"xsound\": 1,\n  \"xkit\": 1,\n  \"xglobal\": 1,\n  \"xtrack\": 1,\n  \"xpattern\": 1,\n  \"xproject\": 1\n },\n \"next\": {\n  \"sound\": 12,\n  \"kit\": 4,\n  \"global\": 0,\n  \"track\": 0,\n  \"pattern\": 8,\n  \"project\": 64,\n  \"xsound\": 32,\n  \"xkit\": 0,\n  \"xglobal\": 0,\n  \"xtrack\": 20,\n  \"xpattern\": 9,\n  \"xproject\": 32\n },\n \"fields\": [\n  {\n   \"mod\": \"core\",\n   \"sym\": \"core_xh_sound\",\n   \"scope\": \"sound\",\n   \"offset\": 0,\n   \"bits\": 12\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"k\",\n   \"scope\": \"kit\",\n   \"offset\": 0,\n   \"bits\": 4\n  },\n  {\n   \"mod\": \"core\",\n   \"sym\": \"core_xh_pattern\",\n   \"scope\": \"pattern\",\n   \"offset\": 0,\n   \"bits\": 8\n  },\n  {\n   \"mod\": \"core\",\n   \"sym\": \"core_x_count\",\n   \"scope\": \"project\",\n   \"offset\": 0,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"core\",\n   \"sym\": \"core_x_id\",\n   \"scope\": \"project\",\n   \"offset\": 32,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s\",\n   \"scope\": \"xsound\",\n   \"offset\": 0,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"b\",\n   \"sym\": \"t\",\n   \"scope\": \"xtrack\",\n   \"offset\": 0,\n   \"bits\": 20\n  },\n  {\n   \"mod\": \"b\",\n   \"sym\": \"p\",\n   \"scope\": \"xpattern\",\n   \"offset\": 0,\n   \"bits\": 9\n  },\n  {\n   \"mod\": \"b\",\n   \"sym\": \"j\",\n   \"scope\": \"xproject\",\n   \"offset\": 0,\n   \"bits\": 32\n  }\n ],\n \"freed\": []\n}\n",
+     "layout_id": 3825324575
+    },
+    {
+     "lock": {
+      "elekloader_store": 3,
+      "device": "analog-rytm-mk2",
+      "id": "0xd52590f2",
+      "ancestors": [
+       "0xe401d21f",
+       "0x4b029955"
+      ],
+      "split": {
+       "track": 2,
+       "pattern": 4
+      },
+      "generation": {
+       "sound": 1,
+       "kit": 1,
+       "global": 1,
+       "track": 1,
+       "pattern": 1,
+       "project": 1,
+       "xsound": 1,
+       "xkit": 1,
+       "xglobal": 1,
+       "xtrack": 1,
+       "xpattern": 1,
+       "xproject": 1
+      },
+      "next": {
+       "sound": 12,
+       "kit": 4,
+       "global": 0,
+       "track": 0,
+       "pattern": 8,
+       "project": 64,
+       "xsound": 32,
+       "xkit": 0,
+       "xglobal": 0,
+       "xtrack": 20,
+       "xpattern": 9,
+       "xproject": 32
+      },
+      "fields": [
+       {
+        "mod": "core",
+        "sym": "core_xh_pattern",
+        "scope": "pattern",
+        "offset": 0,
+        "bits": 8
+       },
+       {
+        "mod": "core",
+        "sym": "core_x_count",
+        "scope": "project",
+        "offset": 0,
+        "bits": 32
+       },
+       {
+        "mod": "core",
+        "sym": "core_x_id",
+        "scope": "project",
+        "offset": 32,
+        "bits": 32
+       },
+       {
+        "mod": "b",
+        "sym": "t",
+        "scope": "xtrack",
+        "offset": 0,
+        "bits": 20
+       },
+       {
+        "mod": "b",
+        "sym": "p",
+        "scope": "xpattern",
+        "offset": 0,
+        "bits": 9
+       }
+      ],
+      "freed": [
+       {
+        "mod": "core",
+        "sym": "core_xh_sound",
+        "scope": "sound",
+        "offset": 0,
+        "bits": 12
+       },
+       {
+        "mod": "a",
+        "sym": "k",
+        "scope": "kit",
+        "offset": 0,
+        "bits": 4
+       },
+       {
+        "mod": "a",
+        "sym": "s",
+        "scope": "xsound",
+        "offset": 0,
+        "bits": 32
+       },
+       {
+        "mod": "b",
+        "sym": "j",
+        "scope": "xproject",
+        "offset": 0,
+        "bits": 32
+       }
+      ]
+     },
+     "notes": [
+      "core core_xh_sound (sound): no longer in the build; its bits are kept, so it gets its values back if it returns",
+      "a k (kit): no longer in the build; its bits are kept, so it gets its values back if it returns",
+      "a s (xsound): no longer in the build; its bits are kept, so it gets its values back if it returns",
+      "b j (xproject): no longer in the build; its bits are kept, so it gets its values back if it returns",
+      "layout ID 0xd52590f2 (from 0xe401d21f, whose projects it still reads)"
+     ],
+     "symbols": {
+      "__store_gen": 16843009,
+      "__store_gen2": 16843268,
+      "core_xh_pattern": 1375731712,
+      "core_x_count": 1744830464,
+      "core_x_id": 1744830496,
+      "t": 2768240640,
+      "p": 2990538752,
+      "__xsz1": 262144,
+      "__xsz2": 4,
+      "__xsz3": 196610,
+      "__xgen1": 16843009,
+      "__xgen2": 16842807
+     },
+     "ids": [
+      "d52590f2",
+      "e401d21f",
+      "4b029955"
+     ],
+     "json": "{\n \"elekloader_store\": 3,\n \"device\": \"analog-rytm-mk2\",\n \"id\": \"0xd52590f2\",\n \"ancestors\": [\n  \"0xe401d21f\",\n  \"0x4b029955\"\n ],\n \"split\": {\n  \"track\": 2,\n  \"pattern\": 4\n },\n \"generation\": {\n  \"sound\": 1,\n  \"kit\": 1,\n  \"global\": 1,\n  \"track\": 1,\n  \"pattern\": 1,\n  \"project\": 1,\n  \"xsound\": 1,\n  \"xkit\": 1,\n  \"xglobal\": 1,\n  \"xtrack\": 1,\n  \"xpattern\": 1,\n  \"xproject\": 1\n },\n \"next\": {\n  \"sound\": 12,\n  \"kit\": 4,\n  \"global\": 0,\n  \"track\": 0,\n  \"pattern\": 8,\n  \"project\": 64,\n  \"xsound\": 32,\n  \"xkit\": 0,\n  \"xglobal\": 0,\n  \"xtrack\": 20,\n  \"xpattern\": 9,\n  \"xproject\": 32\n },\n \"fields\": [\n  {\n   \"mod\": \"core\",\n   \"sym\": \"core_xh_pattern\",\n   \"scope\": \"pattern\",\n   \"offset\": 0,\n   \"bits\": 8\n  },\n  {\n   \"mod\": \"core\",\n   \"sym\": \"core_x_count\",\n   \"scope\": \"project\",\n   \"offset\": 0,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"core\",\n   \"sym\": \"core_x_id\",\n   \"scope\": \"project\",\n   \"offset\": 32,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"b\",\n   \"sym\": \"t\",\n   \"scope\": \"xtrack\",\n   \"offset\": 0,\n   \"bits\": 20\n  },\n  {\n   \"mod\": \"b\",\n   \"sym\": \"p\",\n   \"scope\": \"xpattern\",\n   \"offset\": 0,\n   \"bits\": 9\n  }\n ],\n \"freed\": [\n  {\n   \"mod\": \"core\",\n   \"sym\": \"core_xh_sound\",\n   \"scope\": \"sound\",\n   \"offset\": 0,\n   \"bits\": 12\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"k\",\n   \"scope\": \"kit\",\n   \"offset\": 0,\n   \"bits\": 4\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s\",\n   \"scope\": \"xsound\",\n   \"offset\": 0,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"b\",\n   \"sym\": \"j\",\n   \"scope\": \"xproject\",\n   \"offset\": 0,\n   \"bits\": 32\n  }\n ]\n}\n",
+     "layout_id": 3576008946
+    }
+   ]
+  },
+  "core 0.27: an extension past its room": {
+   "steps": [
+    [
+     [
+      "a",
+      "s",
+      "xsound",
+      1025
+     ]
+    ]
+   ],
+   "core": "0.27",
+   "results": [
+    {
+     "error": "the mods need 1025 bits of xsound storage; the analog-rytm-mk2 has 1024"
+    }
+   ]
+  },
   "a4: every scope": {
    "steps": [
     [
@@ -6715,6 +7242,25 @@
     },
     {
      "error": "the mods need 160 bits of kit storage; the analog-four-mk2 has 128"
+    }
+   ]
+  },
+  "a4: no extension": {
+   "steps": [
+    [
+     [
+      "a",
+      "s",
+      "xsound",
+      8
+     ]
+    ]
+   ],
+   "core": null,
+   "device": "analog-four-mk2",
+   "results": [
+    {
+     "error": "the analog-four-mk2 keeps no extension storage"
     }
    ]
   },
@@ -19824,6 +20370,171 @@
     "fields": [],
     "freed": []
    }
+  },
+  "extension in format 2": {
+   "lock": {
+    "elekloader_store": 2,
+    "device": "analog-rytm-mk2",
+    "id": "0x828a73b9",
+    "ancestors": [],
+    "split": {
+     "track": 2,
+     "pattern": 4
+    },
+    "generation": {
+     "sound": 1,
+     "kit": 1,
+     "global": 1,
+     "track": 1,
+     "pattern": 1,
+     "project": 1,
+     "xsound": 1,
+     "xkit": 1,
+     "xglobal": 1,
+     "xtrack": 1,
+     "xpattern": 1,
+     "xproject": 1
+    },
+    "next": {
+     "sound": 0,
+     "kit": 0,
+     "global": 0,
+     "track": 0,
+     "pattern": 0,
+     "project": 0,
+     "xsound": 0,
+     "xkit": 0,
+     "xglobal": 0,
+     "xtrack": 0,
+     "xpattern": 0,
+     "xproject": 0
+    },
+    "fields": [],
+    "freed": []
+   },
+   "error": "lockfile: extension scopes in a lockfile of format 2, or for a device with no extension"
+  },
+  "extension in format 3": {
+   "lock": {
+    "elekloader_store": 3,
+    "device": "analog-rytm-mk2",
+    "id": "0x828a73b9",
+    "ancestors": [],
+    "split": {
+     "track": 2,
+     "pattern": 4
+    },
+    "generation": {
+     "sound": 1,
+     "kit": 1,
+     "global": 1,
+     "track": 1,
+     "pattern": 1,
+     "project": 1,
+     "xsound": 1,
+     "xkit": 1,
+     "xglobal": 1,
+     "xtrack": 1,
+     "xpattern": 1,
+     "xproject": 1
+    },
+    "next": {
+     "sound": 0,
+     "kit": 0,
+     "global": 0,
+     "track": 0,
+     "pattern": 0,
+     "project": 0,
+     "xsound": 0,
+     "xkit": 0,
+     "xglobal": 0,
+     "xtrack": 0,
+     "xpattern": 0,
+     "xproject": 0
+    },
+    "fields": [],
+    "freed": []
+   },
+   "error": null,
+   "result": {
+    "elekloader_store": 3,
+    "device": "analog-rytm-mk2",
+    "id": "0x828a73b9",
+    "ancestors": [],
+    "split": {
+     "track": 2,
+     "pattern": 4
+    },
+    "generation": {
+     "sound": 1,
+     "kit": 1,
+     "global": 1,
+     "track": 1,
+     "pattern": 1,
+     "project": 1,
+     "xsound": 1,
+     "xkit": 1,
+     "xglobal": 1,
+     "xtrack": 1,
+     "xpattern": 1,
+     "xproject": 1
+    },
+    "next": {
+     "sound": 0,
+     "kit": 0,
+     "global": 0,
+     "track": 0,
+     "pattern": 0,
+     "project": 0,
+     "xsound": 0,
+     "xkit": 0,
+     "xglobal": 0,
+     "xtrack": 0,
+     "xpattern": 0,
+     "xproject": 0
+    },
+    "fields": [],
+    "freed": []
+   }
+  },
+  "extension scope without its keys": {
+   "lock": {
+    "elekloader_store": 3,
+    "device": "analog-rytm-mk2",
+    "id": "0x828a73b9",
+    "ancestors": [],
+    "split": {
+     "track": 2,
+     "pattern": 4
+    },
+    "generation": {
+     "sound": 1,
+     "kit": 1,
+     "global": 1,
+     "track": 1,
+     "pattern": 1,
+     "project": 1
+    },
+    "next": {
+     "sound": 0,
+     "kit": 0,
+     "global": 0,
+     "track": 0,
+     "pattern": 0,
+     "project": 0
+    },
+    "fields": [
+     {
+      "mod": "a",
+      "sym": "x",
+      "scope": "xkit",
+      "offset": 0,
+      "bits": 4
+     }
+    ],
+    "freed": []
+   },
+   "error": "lockfile: a bad entry in \"fields\""
   }
  },
  "kind_locks": {
@@ -20499,6 +21210,7 @@
    "cvs": [],
    "inits": {},
    "handles": [],
+   "inline": [],
    "offsets": {}
   },
   "not a list": {
@@ -20616,6 +21328,7 @@
    "cvs": [],
    "inits": {},
    "handles": [],
+   "inline": [],
    "offsets": {}
   },
   "lock kit": {
@@ -20652,6 +21365,7 @@
    "cvs": [],
    "inits": {},
    "handles": [],
+   "inline": [],
    "offsets": {}
   },
   "lock global": {
@@ -20698,6 +21412,7 @@
    "cvs": [],
    "inits": {},
    "handles": [],
+   "inline": [],
    "offsets": {}
   },
   "track cv": {
@@ -20746,6 +21461,7 @@
    ],
    "inits": {},
    "handles": [],
+   "inline": [],
    "offsets": {}
   },
   "track fx": {
@@ -20846,6 +21562,7 @@
    "cvs": [],
    "inits": {},
    "handles": [],
+   "inline": [],
    "offsets": {}
   },
   "cc without lock": {
@@ -20919,6 +21636,7 @@
    "cvs": [],
    "inits": {},
    "handles": [],
+   "inline": [],
    "offsets": {}
   },
   "lfo without lock": {
@@ -21004,6 +21722,7 @@
    "cvs": [],
    "inits": {},
    "handles": [],
+   "inline": [],
    "offsets": {}
   },
   "mod": {
@@ -21067,6 +21786,7 @@
    "cvs": [],
    "inits": {},
    "handles": [],
+   "inline": [],
    "offsets": {}
   },
   "mod without lock": {
@@ -21187,6 +21907,7 @@
    "cvs": [],
    "inits": {},
    "handles": [],
+   "inline": [],
    "offsets": {
     "a": 30,
     "b": 0
@@ -21230,6 +21951,71 @@
     ]
    },
    "error": "storage field a: offset True (its first bit in the scope, 0 or more)"
+  },
+  "inline": {
+   "doc": {
+    "storage": [
+     {
+      "sym": "a",
+      "scope": "sound",
+      "bits": 3,
+      "inline": true
+     },
+     {
+      "sym": "b",
+      "scope": "kit",
+      "bits": 3,
+      "inline": false
+     },
+     {
+      "sym": "c",
+      "scope": "kit",
+      "bits": 3
+     }
+    ]
+   },
+   "ok": [
+    [
+     "a",
+     "sound",
+     3
+    ],
+    [
+     "b",
+     "kit",
+     3
+    ],
+    [
+     "c",
+     "kit",
+     3
+    ]
+   ],
+   "locks": [],
+   "ccs": [],
+   "lfos": [],
+   "rough": [],
+   "routes": [],
+   "cvs": [],
+   "inits": {},
+   "handles": [],
+   "inline": [
+    "a"
+   ],
+   "offsets": {}
+  },
+  "inline type": {
+   "doc": {
+    "storage": [
+     {
+      "sym": "a",
+      "scope": "sound",
+      "bits": 3,
+      "inline": 1
+     }
+    ]
+   },
+   "error": "storage field 'a': \"inline\" is true or false"
   }
  },
  "knob_runs": {

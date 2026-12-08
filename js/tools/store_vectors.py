@@ -58,6 +58,17 @@ CORE_RUNS = {
     'core 0.2: sound full': ('0.2', [[F('a', 's', 'sound', 24), F('b', 's2', 'sound', 1)]]),
     'core 0.3: sound past 24 bits': ('0.3', [[F('a', 's', 'sound', 24)],
                                              [F('a', 's', 'sound', 24), F('b', 's2', 'sound', 32)]]),
+    # core-ar2 0.27: extension fields (the linker gives a field its scope's extension unless it is inline), the core's
+    # handles and stamp inline, then a pattern's and a track's, then one dropped
+    'core 0.27: extension fields': ('0.27', [
+        [F('a', 's', 'xsound', 32), F('a', 'k', 'kit', 4), F('core', 'core_xh_sound', 'sound', 12),
+         F('core', 'core_x_id', 'project', 32), F('core', 'core_x_count', 'project', 32)],
+        [F('a', 's', 'xsound', 32), F('a', 'k', 'kit', 4), F('b', 't', 'xtrack', 20), F('b', 'p', 'xpattern', 9),
+         F('b', 'j', 'xproject', 32), F('core', 'core_xh_pattern', 'pattern', 8), F('core', 'core_xh_sound', 'sound', 12),
+         F('core', 'core_x_id', 'project', 32), F('core', 'core_x_count', 'project', 32)],
+        [F('b', 't', 'xtrack', 20), F('b', 'p', 'xpattern', 9), F('core', 'core_xh_pattern', 'pattern', 8),
+         F('core', 'core_x_id', 'project', 32), F('core', 'core_x_count', 'project', 32)]]),
+    'core 0.27: an extension past its room': ('0.27', [[F('a', 's', 'xsound', 1025)]]),
 }
 # runs on another device (each scope's room is that device's): the Analog Four MKII (core-a4mk2)
 DEV_RUNS = {
@@ -65,6 +76,7 @@ DEV_RUNS = {
     'a4: room': ('analog-four-mk2', [[F('a', 's', 'sound', 32), F('a', 'k%d' % i, 'kit', 32)] for i in range(1)]
                  + [[F('a', 's', 'sound', 32)] + [F('a', 'k%d' % i, 'kit', 32) for i in range(4)]]
                  + [[F('a', 's', 'sound', 32)] + [F('a', 'k%d' % i, 'kit', 32) for i in range(5)]]),
+    'a4: no extension': ('analog-four-mk2', [[F('a', 's', 'xsound', 8)]]),
     'a4: the split grows': ('analog-four-mk2', [[F('a', 't1', 'track', 16)],
                                                 [F('a', 't1', 'track', 16), F('a', 't2', 'track', 9)],
                                                 [F('a', 't1', 'track', 16), F('a', 't2', 'track', 9),
@@ -295,6 +307,15 @@ LOCKS = {
                          next=dict(store.fresh(DEV)['next'], kit=4)),
     # an older lockfile, with an ID not from a hash: kept while nothing changes
     'random id': dict(store.fresh(DEV), id='0x5a17c0de', ancestors=['0x00000007']),
+    # core-ar2 0.27: extension scopes need format 3
+    'extension in format 2': dict(store.fresh(DEV), elekloader_store=2,
+                                  generation=dict(store.fresh(DEV)['generation'], **{x: 1 for x in store.XSCOPES}),
+                                  next=dict(store.fresh(DEV)['next'], **{x: 0 for x in store.XSCOPES})),
+    'extension in format 3': dict(store.fresh(DEV), elekloader_store=3,
+                                  generation=dict(store.fresh(DEV)['generation'], **{x: 1 for x in store.XSCOPES}),
+                                  next=dict(store.fresh(DEV)['next'], **{x: 0 for x in store.XSCOPES})),
+    'extension scope without its keys': dict(store.fresh(DEV), elekloader_store=3,
+                                             fields=[{'mod': 'a', 'sym': 'x', 'scope': 'xkit', 'offset': 0, 'bits': 4}]),
 }
 DECLS = {
     'ok': {'storage': [{'sym': 'a_b1', 'scope': 'kit', 'bits': 3}]},
@@ -339,6 +360,9 @@ DECLS = {
     'offset negative': {'storage': [{'sym': 'a', 'scope': 'sound', 'bits': 3, 'offset': -1}]},
     'offset type': {'storage': [{'sym': 'a', 'scope': 'sound', 'bits': 3, 'offset': '30'}]},
     'offset bool': {'storage': [{'sym': 'a', 'scope': 'sound', 'bits': 3, 'offset': True}]},
+    'inline': {'storage': [{'sym': 'a', 'scope': 'sound', 'bits': 3, 'inline': True},
+                           {'sym': 'b', 'scope': 'kit', 'bits': 3, 'inline': False}, {'sym': 'c', 'scope': 'kit', 'bits': 3}]},
+    'inline type': {'storage': [{'sym': 'a', 'scope': 'sound', 'bits': 3, 'inline': 1}]},
 }
 
 # pinned fields ("offset"): each run is steps of [decls, pins ([mod, sym, offset]), core]
@@ -561,6 +585,7 @@ def main():
                                   'ccs': store.parse_ccs(doc), 'lfos': store.parse_lfos(doc),
                                   'rough': store.parse_rough(doc), 'routes': store.parse_routes(doc),
                                   'cvs': store.parse_cvs(doc), 'inits': store.parse_inits(doc), 'handles': store.parse_handles(doc),
+                                  'inline': store.parse_inline(doc),
                                   'offsets': store.parse_offsets(doc)}
         except ModError as e:
             out['decls'][name] = {'doc': doc, 'error': str(e)}

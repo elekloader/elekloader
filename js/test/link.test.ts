@@ -463,3 +463,37 @@ test('a Taktone build (forConverter): its spans protected with their guard, but 
   const [c] = withDevice([m], t)
   assert.ok(c.dev === t && m.dev === dt && c instanceof Mod2)
 })
+
+test('extension fields (core-ar2 0.27): each field in its item\'s extension unless "inline", the core\'s handle and stamp, the RAM after .bss (tests/test_link_refusals.py)', () => {
+  const ar = ANALOG_RYTM_MK2, real = ar.releases.find(x => x.version === '1.74')!
+  const image = new Uint8Array(real.mainLen)
+  for (let i = 0; i < image.length; i += 2) image.set([0x4e, 0x71], i)
+  const rel = { version: 'SYN', syxSha256: sha(new TextEncoder().encode('synthetic extension')), mainSha256: sha(image), mainLen: image.length, binSha256: '' }
+  ar.releases.push(rel)
+  try {
+    const target = targetOf(ar, rel)
+    const core = (ext: boolean) => ({ elemod: 2, id: 'core', version: '1', target,
+      sections: { '.boot': { align: 4, len: 2, parts: [['hex', '4e75']] }, '.bss': { align: 4, size: 8 } }, symbols: { core_fn: ['.boot', 0] }, exports: ['core_fn'],
+      collections: { ev_x: { entry: 4 }, core_store_ids: { entry: 4 } },
+      imports: ['__store_gen', '__store_gen2', ...(ext ? ['__ext_ram'] : [])] })
+    const mod = { elemod: 2, id: 'm', version: '1', target, requires: ['core'], sections: {}, imports: ['core_fn'],
+      storage: [{ sym: 'st_x', scope: 'sound', bits: 4 }, { sym: 'st_i', scope: 'sound', bits: 4, inline: true }] }
+    const mods = (...docs: Record<string, any>[]) => docs.map(d => new Mod2(structuredClone(d), d.id))
+    assert.throws(() => link(mods(core(false), mod), image),
+      { message: 'm declares inline storage fields, which core 1 does not keep (no extension storage)' })
+    const out = link(mods(core(true), mod), image)
+    assert.deepEqual(out.store!.fields.map(f => [f.mod, f.sym, f.scope, f.offset, f.bits]), [
+      ['core', 'core_xh_sound', 'sound', 0, 12], ['m', 'st_i', 'sound', 12, 4], ['core', 'core_x_count', 'project', 0, 32],
+      ['core', 'core_x_id', 'project', 32, 32], ['m', 'st_x', 'xsound', 0, 4]])
+    assert.equal(out.store!.elekloader_store, 3)
+    // the extension's RAM after .bss, 16-aligned: 10 sectors (a 1-byte record for each of 4095 sounds, and the header)
+    const [b0, b1] = out.layout.bss
+    assert.equal(b1, ((b0 + 8 + 15) & ~15) + 10 * 512)
+    const plain = link(mods(core(true), { ...mod, storage: [mod.storage[1]] }), image)
+    assert.equal(plain.store!.elekloader_store, 1)       // inline fields alone: no extension, no handle, no stamp
+    assert.deepEqual(plain.store!.fields.map(f => f.sym), ['st_i'])
+    assert.equal(plain.layout.bss[1], plain.layout.bss[0] + 8)
+  } finally {
+    ar.releases.splice(ar.releases.indexOf(rel), 1)
+  }
+})

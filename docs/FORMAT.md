@@ -435,11 +435,10 @@ lockable one or one with an `init` can take `"handle": true` (core-ar2
 the mark is not in the lockfile or the layout ID, and it is refused with
 a core that has no table `core_handles`. Any field can take `"offset": N`,
 its first bit in the scope: the allocator places it there and nowhere else
-(below). Only a core
+(below), and `"inline": true` (core-ar2 0.27; docs/ADAPTING.md, "Extension storage"). Only a core
 that imports `__store_gen` takes them (core-ar2 from 0.2, core-a4mk2); with another
 core a mod that declares storage is refused. A scope's room can depend on
-the core's version (a sound's: 24 bits with core-ar2 0.2, 56 from 0.3,
-which is for OS 1.74 only: a 1.73 build has 0.2's 24; 32 with core-a4mk2 0.1). The
+the core's version (docs/ADAPTING.md has each core's). The
 linker:
 
 - reads the build's lockfile, or starts one, and places every field
@@ -473,8 +472,8 @@ linker:
   unit; `elekloader.patch --lockfile-from` takes it back out of a build;
 - returns the new lockfile, which the build's manifest carries as `store`.
 
-The lockfile is JSON: `elekloader_store` (1, or 2 once a field has an
-`init`, which an older elekloader refuses), `device`, `id`, `ancestors`,
+The lockfile is JSON: `elekloader_store` (1; 2 with an `init`, 3 with an
+extension scope, which an older elekloader refuses), `device`, `id`, `ancestors`,
 `split` (`track`, `pattern`: bytes per item in the tagged store),
 `generation` and `next` (per scope: its generation and the bit after the
 last any field used; below it, only gaps a pinned field left were never

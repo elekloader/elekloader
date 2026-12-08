@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { allocate, ccEntries, checkFlags, checkLock, fresh, knobs, machines, poolIds, codeEntries, dumps, fromImage, handleEntries, initEntries, layoutId, parseCcs, parseCvs, parseDecls, parseHandles, parseInits, parseLfos, parseOffsets, parseLocks, parseRough, parseRoutes, symbols, trailer, type Decl, type Lock } from '../src/store.ts'
+import { allocate, ccEntries, checkFlags, checkLock, fresh, knobs, machines, poolIds, codeEntries, dumps, fromImage, handleEntries, initEntries, layoutId, parseCcs, parseCvs, parseDecls, parseHandles, parseInline, parseInits, parseLfos, parseOffsets, parseLocks, parseRough, parseRoutes, symbols, trailer, type Decl, type Lock } from '../src/store.ts'
 
 const V = JSON.parse(readFileSync(new URL('./store-vectors.json', import.meta.url), 'utf8'))
 const DEV = 'analog-rytm-mk2'
@@ -25,7 +25,7 @@ test('a run of builds: the same lockfiles, notes, symbols and IDs', () => {
       lock = l
       assert.deepEqual(l, want.lock, `${name} step ${i}: lockfile`)
       assert.deepEqual(notes, want.notes, `${name} step ${i}: notes`)
-      const [syms, tab] = symbols(l)
+      const [syms, tab] = symbols(l, dev)
       assert.deepEqual(Object.fromEntries(syms), want.symbols, `${name} step ${i}: symbols`)
       assert.deepEqual(tab.map(hex), want.ids, `${name} step ${i}: IDs`)
       assert.equal(layoutId(l), want.layout_id, `${name} step ${i}: layout ID`)
@@ -188,6 +188,7 @@ test('a mod\'s "storage": what it reads, and what it refuses', () => {
       assert.deepEqual(parseCvs(c.doc), c.cvs, name)
       assert.deepEqual(Object.fromEntries(parseInits(c.doc)), c.inits, name)
       assert.deepEqual(parseHandles(c.doc), c.handles, name)
+      assert.deepEqual(parseInline(c.doc), c.inline, name)
       assert.deepEqual(Object.fromEntries(parseOffsets(c.doc)), c.offsets, name)
     }
   }

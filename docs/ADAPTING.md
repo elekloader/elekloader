@@ -1997,6 +1997,45 @@ repacks the scope (its generation goes up). A field whose `offset` changes
 moves there, and its data is dropped. +Drive mods can't pin fields: the
 Drive Loader places them itself, and refuses `offset` as a format error.
 
+**Extension storage (core-ar2 0.27).** With core-ar2 0.27 a field goes in its
+item's record in the project's extension, raw eMMC beside the project's
+slot that the stock OS never touches, so a scope has far more room:
+
+| scope | room per item | records |
+|---|---|---|
+| `sound` | 128 bytes | 4095 |
+| `kit` | 1024 bytes | 255 |
+| `global` | 64 bytes | the 4 slots |
+| `track` | 96 bytes | in its pattern's record |
+| `pattern` | 768 bytes | 255 |
+| `project` | 8184 bytes | 1 |
+
+A field the stock bytes must carry (one an item takes with it into the
++Drive library, a SysEx dump or another project) says so with
+`"inline": true` and stays in the item's own bytes, with the room in the
+table above. The mod reads and writes a field through `core_store_get` and
+`core_store_set` either way. Each sound, kit and pattern with extension
+fields holds a handle to its record (a field of core's own, inline), and
+the project holds a random ID and a save counter that its extension repeats:
+an extension whose stamp differs from the project's (the project was saved
+by stock or by another unit, or the extension by another project) loads at
+defaults. Records follow their items through copy and paste of tracks and
+projects. The extension's sectors (as many as the build's fields need, at
+most 2 MiB) are held in RAM after the mods' `.bss`, and a changed sector is
+written back on a UI tick.
+
+The lockfile keeps these scopes as `xsound`, `xkit`, `xglobal`, `xtrack`,
+`xpattern` and `xproject` (format 3, all six from the first such field; the
+layout ID counts them only then). Core's own inline fields come with them:
+`core_xh_sound`, `core_xh_kit` and `core_xh_pattern` (12, 8 and 8 bits)
+where their scope has extension fields, and `core_x_id` and `core_x_count`
+(32 bits each, project) once any does. The linker defines `__xsz1` (a
+sound's and a kit's record bytes, 16 bits each, high to low), `__xsz2` (a
+global slot's, the project's), `__xsz3` (a pattern track's part, the
+pattern's own), `__xgen1` (the xsound, xkit, xglobal and xtrack
+generations), `__xgen2` (xpattern, xproject, then the sectors in the low 16
+bits) and `__ext_ram`; each is 0 without an extension field.
+
 **What is checked.** Sounds and kits carry the layout ID and their
 generation in their own spare bytes and are checked on every load. Pattern
 tracks, patterns, the project and globals are checked against the header of

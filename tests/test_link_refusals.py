@@ -938,6 +938,16 @@ def _(B):
              [keeper(B), handled])], [handles, handled]
 
 
+@row('link', '<> declare<> inline storage fields, which <> does not keep (no extension storage)',
+     device='analog-rytm-mk2')
+def _(B):
+    inl = B.other('m', storage=[{'sym': 'st_i', 'scope': 'sound', 'bits': 4, 'inline': True}])
+    ext = keeper(B)
+    ext['imports'] = ext['imports'] + ['__ext_ram']
+    return [('m declares inline storage fields, which core 1 does not keep (no extension storage)',
+             [keeper(B), inl])], [ext, inl]
+
+
 @row('link', '<> imports <> but declares no table <>', device='analog-rytm-mk2')
 def _(B):
     # check() refuses a core that imports the generation symbols without the table, unless a mod
@@ -1387,7 +1397,7 @@ def test_digitakt_fixtures():
 
 
 def test_analog_rytm_fixtures():
-    assert run_rows('analog-rytm-mk2') == 23
+    assert run_rows('analog-rytm-mk2') == 24
 
 
 def test_analog_rytm_mk1_fixtures():
@@ -1704,6 +1714,29 @@ def test_knob_ids_are_given_from_555_past_fixed_ids_and_written_as_abs32_and_abs
         k = link.Mod2(mods[2], 'k')
         assert link.id_problems([k, link.Mod2(fixed, 'f')], B.img, {'k': 558}) == \
             ['k 1 and f 1 both take ids 558..560 (core_param_locks, core_param_locks)']
+
+
+def test_extension_fields_go_to_their_items_records_with_the_cores_handle_stamp_and_ram():
+    """core-ar2 0.27: a core that imports __ext_ram keeps a field in its item's extension record unless it is
+    "inline"; the core's handle and stamp are placed inline, and the extension's RAM follows .bss (js/test/link.test.ts)."""
+    with Bench('analog-rytm-mk2') as B:
+        core = keeper(B)
+        core['imports'] = core['imports'] + ['__ext_ram']
+        core['sections']['.bss'] = {'align': 4, 'size': 8}
+        m = B.other('m', storage=[{'sym': 'st_x', 'scope': 'sound', 'bits': 4},
+                                  {'sym': 'st_i', 'scope': 'sound', 'bits': 4, 'inline': True}])
+        out = link.link([link.Mod2(d, d['id']) for d in (core, m)], B.img)
+        assert [(f['mod'], f['sym'], f['scope'], f['offset'], f['bits']) for f in out.store['fields']] == [
+            ('core', 'core_xh_sound', 'sound', 0, 12), ('m', 'st_i', 'sound', 12, 4),
+            ('core', 'core_x_count', 'project', 0, 32), ('core', 'core_x_id', 'project', 32, 32),
+            ('m', 'st_x', 'xsound', 0, 4)]
+        assert out.store['elekloader_store'] == 3
+        m['storage'] = m['storage'][1:]     # inline fields alone: no extension, no handle, no stamp
+        plain = link.link([link.Mod2(d, d['id']) for d in (core, m)], B.img)
+        assert [f['sym'] for f in plain.store['fields']] == ['st_i'] and plain.store['elekloader_store'] == 1
+        b0, b1 = out.layout['bss']          # 10 sectors: a 1-byte record for each of 4095 sounds, and the header
+        p0, p1 = plain.layout['bss']
+        assert b0 == p0 and b1 == ((p1 + 15) & ~15) + 10 * 512
 
 
 def test_knob_ids_on_the_analog_four_mk2_start_at_0x200_and_stay_below_the_drive_range():
