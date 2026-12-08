@@ -1492,6 +1492,96 @@ before it calls any handler.
 added at the end of `.run`; its `.boot` is 0.2's with the invalidation and
 the call inserted.
 
+### Events and std1 (core-mc and core-ms 0.5, Models)
+
+core-mc 0.5 and core-ms 0.5 add the firmware's moments as events, at 24
+more sites each (`mods/core-mc/events.s` and `../core/render.s`, built by
+both cores with each Model's addresses), and the standard events (std1)
+through a `std` map, so a std1 mod links on both Models as on the
+Digitakt mk1, the Digitone mk1, the Rytm and the A4. Each Model:Samples
+address is its own, read in its image (twin.py, then the code compared);
+the two images are not one shift apart. A mod on them says
+`"resources": {"core": "0.5"}`; `model-cycles/core.h` has the prototypes.
+Handlers get the routine's own arguments; one that may take returns
+nonzero.
+
+| event | when | context |
+|---|---|---|
+| `ev_boot_ui()` | the init task's end: the working project loaded, before the UI task starts | init task |
+| `ev_idle()` | over and over where the init task spun (`bra .`) | init task, never block |
+| `ev_usb(configured)` | the USB stack configured (1) or dropped (0) the device | its callbacks |
+| `ev_seq_tick()` | each sequencer tick, playing or not (about 300 a second in digiemu) | interrupt |
+| `ev_pattern_switch(seq)` | the sequencer takes up a pattern: `*(uint32_t *)(seq + 0x77f2) & 0x7f` | UI task or interrupt |
+| `ev_midi_in(msg, len, source)`, may take | every message the MIDI task dispatches; source 8 or 0x10 DIN, 2 or 4 USB | MIDI task |
+| `ev_midi_cc(track, cc, value, flags)`, may take | a CC at the CC router, before the stock applies it | MIDI task |
+| `ev_midi_pc(channel, program, flags)`, may take | a program change | MIDI task |
+| `ev_midi_out(len, buf, port)`, may take | each send, and each real-time byte as `(buf, 1, -1)` | the sender's |
+| `ev_view(op, container, a, b)` | before the view stack changes: 0 push, 1 replace, 2 pop | UI task |
+| `ev_mute(this, track, muted)` | before a track's mute changes (FUNCTION + a pad, the mute CCs) | UI or MIDI task |
+| `ev_key_leds(mgr, container)` | each LED frame, before the views' | UI task |
+| `ev_settings(menu)` | SETTINGS > Device Config is built (at boot), after its last row | UI task |
+| `ev_voice_on(voice, track, event)` | a full trig starts a track's voice (voice = track, 0-5) | the render: interrupt |
+| `ev_render_in()`, `ev_render_out()` | the audio render's entry and exit (1500 a second) | interrupt |
+| `ev_param_turn(view, id, delta, knob)`, may take | a parameter page's knob, before the edit; delta the stock's step (8.8) | UI task |
+| `ev_param_set(this, id, value, track, send)` | a sound parameter set (knobs, CCs), value 8.8 | UI or MIDI task |
+| `ev_project_new(project)` | the working project was made a new one | UI or job task |
+
+`id` is the index into the firmware's parameter table (the Cycles' 76
+rows, the Samples' 50). `knob` is the knob's encoder number less one, the
+number std1's `ev_enc` gives it (`model-cycles/keys.h`).
+`fw_led_set(mgr, led, state, 0)` sets an LED: state 2 lit, 1 dark; the
+Models' LEDs have one colour. The render events run before the render
+saves the EMAC and after it restores it: a handler must not use it.
+
+The Models' SETTINGS menu (the Config Menu) is a list of submenu views,
+each a page with an icon, not a list of rows: a row there would need a view
+of its own. Device Config is the one submenu built of rows (std::function
+MenuItems, as the Digitakt mk1's SETTINGS), so `ev_settings` and
+`core_setting_add` put a mod's rows at its end.
+
+std1 (`"events": "std1"`): the map sends `ev_boot` (Model:Cycles only),
+`ev_boot_done` (`ev_boot_ui`), `ev_idle`, `ev_tick`, `ev_crash`, `ev_draw`,
+`ev_key_leds`, `ev_settings`, `ev_view`, `ev_param_turn`, `ev_midi_cc`,
+`ev_midi_pc`, `ev_seq_tick`, `ev_render_in` and `ev_voice_start`
+(`ev_voice_on`) to the native tables, and `ev_key`, `ev_enc`, `ev_usb`,
+`ev_pattern`, `ev_mute`, `ev_param_set`, `ev_project`, `ev_midi_in`,
+`ev_sysex_in` and `ev_midi_out` to `std_` tables that `std.c`'s thunks walk
+from core's own handlers, and `ev_mode`, `ev_voice_end` and `ev_clip` to
+`std_` tables that `stdext.c` walks, at 15 sites of `stdext.s`
+(`model-cycles/ui.h` has their numbers):
+- `ev_mode`: grid recording (`MODE_GRID_REC`) and live recording
+  (`MODE_LIVE_REC`), the UI state's bytes compared at each tick, so a mode
+  set and cleared within one tick is not heard. The Models have no song
+  mode or step recording;
+- `ev_voice_end(voice)`: in the audio interrupt, at the render's call, for
+  a started voice whose track's gate ends in that block (its trig's length
+  ran out, a live note off, or the sequencer stopped every track), or
+  before a started voice starts again. Each start gets one end; a trig with
+  an endless length ends only at the next start;
+- `ev_clip(pre, c)`: at the entries of the clipboard's routines, in the UI
+  task: pattern (with its kit) copy, paste and clear, from FUNC + RECORD /
+  STOP / PLAY, the PATTERN-held selection (once per pattern) and SETTINGS >
+  PATTERN > CLEAR; in grid recording the active track's sequence, its page
+  (PAGE held) and the held trigs (copy and paste); a track's sound (TRACK
+  held). Before (pre 1) a handler's nonzero takes the operation: stock does
+  nothing and shows nothing. After (pre 0) only when it acted. An undo (the
+  same key again, when stock's one-step history undoes) brings neither.
+
+Not mapped:
+- `ev_boot` on the Model:Samples: its core has no `.boot` hook, and one
+  would change 0.4's `.boot` (the call sits between the copy and the SRAM
+  copy; the Samples' bootstrap's caches were not read);
+- `ev_seq_midi`: no MIDI tracks. The tracks' own note sends (the audio
+  interrupt's record for the note-out task, which core-ar2 reports on the
+  Rytm) are not hooked.
+
+The device numbers are in `model-cycles/keys.h` (the keys, the 16
+encoders, `CORE_TICK_HZ`), `leds.h`, `params.h`, `ports.h` and `ui.h`, the
+same on both Models; the helpers `core_redraw`, `core_post`, `core_timer`,
+`core_setting_add`, `core_px`, `core_fill`, `core_text` (the small font,
+9 rows, 6 pixels a character) and `core_blit` are std1.h's.
+`examples/std-check-mc` subscribes to each, and builds for both Models.
+
 ### Machine pages (core 3.0 and machine-pages, Digitakt mk1)
 
 Every machine mod used to hook the SRC page itself (its layout, labels,

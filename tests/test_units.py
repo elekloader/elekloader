@@ -2592,6 +2592,31 @@ def test_core_ar2_0_23_sample_intake():
     assert '#define CORE_INTAKE_START 0' in h and '#define CORE_INTAKE_STOP 1' in h
 
 
+def test_core_mc_0_5_key_leds_hand_the_manager_first():
+    """core-mc and core-ms 0.5's ev_key_leds (mods/core-mc/events.s, both Models'): a handler gets the
+    LED manager, then the views' container, so one written f(mgr) (std1's, core-dt2 1.1's and Modwerk's
+    Model:Cycles base's prototype) is called right. tests/test_models_key_leds.py runs it."""
+    import re
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+    mdir = os.path.join(root, 'mods', 'core-mc')
+    if not os.path.exists(os.path.join(mdir, 'events.s')):
+        return      # under Pyodide (tests/test_web.mjs): a few of the repository's files, not its folders
+    with open(os.path.join(mdir, 'events.s'), encoding='utf-8') as fh:
+        asm = fh.read()
+    body = asm[asm.index('core_key_leds:'):asm.index('| ---- voices and parameters')]
+    assert re.search(r'jsr\s+LEDS_GET\n\s+movea\.l\s+%d0, %a3', body)
+    # the container (under the 24 saved bytes and the return), then the manager on top: f(mgr, container)
+    assert re.search(r'move\.l\s+28\(%sp\), -\(%sp\)[^\n]*\n\s+move\.l\s+%a3, -\(%sp\)\n\s+jsr\s+\(%a0\)\n\s+addq\.l\s+#8, %sp', body)
+    assert re.search(r'9:\s+jmp\s+VIEW_LEDS', body)
+    for core in ('core-mc', 'core-ms'):
+        with open(os.path.join(root, 'mods', core, 'mod.json'), encoding='utf-8') as fh:
+            doc = json.load(fh)
+        assert doc['collections']['ev_key_leds'] == 4 and doc['std']['ev_key_leds'] == 'ev_key_leds', core
+        assert [x['target'] for x in doc['sites'] if x.get('target') == 'core_key_leds'] == ['core_key_leds'], core
+    with open(os.path.join(root, 'elekloader', 'sdk', 'include', 'model-cycles', 'core.h'), encoding='utf-8') as fh:
+        assert 'typedef void (*ev_key_leds_fn)(void *mgr, void *container);' in fh.read()
+
+
 def test_core_a4mk2_0_7_std_map():
     """core-a4mk2 0.7 serves std1 at the sites it owns: each map entry is a std1.h event and one
     of core's tables, the native table for the same prototype or its first part, a std_ table of
