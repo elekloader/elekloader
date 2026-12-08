@@ -139,7 +139,8 @@ typedef int32_t (*ev_midi_pc_fn)(int32_t channel, int32_t program, int32_t flags
 typedef int32_t (*ev_midi_out_fn)(int32_t a, int32_t b, int32_t port);
 typedef void (*ev_view_fn)(int32_t op, void *container, void *a, void *b);  /* UI: 0 push, 1 replace, 2 pop */
 typedef void (*ev_mute_fn)(void *self, int32_t track, int32_t muted);  /* before; muted: the low byte */
-typedef void (*ev_key_leds_fn)(void *container);        /* UI: each LED frame, before the views' */
+/* UI: each LED frame, before the views'; mgr is the LED manager (fw_leds()), container the views' */
+typedef void (*ev_key_leds_fn)(void *mgr, void *container);
 typedef void (*ev_voice_on_fn)(int32_t voice, int32_t track, void *event);  /* the render: interrupt */
 typedef void (*ev_render_in_fn)(void);                  /* the audio render's entry: interrupt */
 typedef void (*ev_render_out_fn)(void);                 /* its exit */

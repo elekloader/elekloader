@@ -2,7 +2,7 @@
 /* Copyright (C) 2026 irpina and the elekloader contributors. */
 /* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* std1 on the Model:Cycles and the Model:Samples (core-mc and core-ms 0.5): the LEDs. ev_key_leds
- * (container) is core's: each LED frame, after the frame's LEDs are cleared and before the views
+ * (mgr, container) is core's: each LED frame, after the frame's LEDs are cleared and before the views
  * set theirs, and the first setter of an LED wins, so an LED a handler sets stays over the view's.
  * core_led_set(mgr, led, colour) sets one through the stock's own setter (fw_led_set(fw_leds(),
  * led, state, 0), core.h): colour nonzero lights it (state 2), 0 keeps it dark (state 1, claimed);

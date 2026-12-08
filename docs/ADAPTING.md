@@ -1518,7 +1518,7 @@ nonzero.
 | `ev_midi_out(len, buf, port)`, may take | each send, and each real-time byte as `(buf, 1, -1)` | the sender's |
 | `ev_view(op, container, a, b)` | before the view stack changes: 0 push, 1 replace, 2 pop | UI task |
 | `ev_mute(this, track, muted)` | before a track's mute changes (FUNCTION + a pad, the mute CCs) | UI or MIDI task |
-| `ev_key_leds(container)` | each LED frame, before the views set theirs | UI task |
+| `ev_key_leds(mgr, container)` | each LED frame, before the views' | UI task |
 | `ev_settings(menu)` | SETTINGS > Device Config is built (at boot), after its last row | UI task |
 | `ev_voice_on(voice, track, event)` | a full trig starts a track's voice (voice = track, 0-5) | the render: interrupt |
 | `ev_render_in()`, `ev_render_out()` | the audio render's entry and exit (1500 a second) | interrupt |
@@ -1528,8 +1528,8 @@ nonzero.
 
 `id` is the index into the firmware's parameter table (the Cycles' 76
 rows, the Samples' 50). `knob` is the knob's encoder number less one, the
-number std1's `ev_enc` gives it (`model-cycles/keys.h`). `fw_leds()` and
-`fw_led_set(leds, led, state, 0)` set an LED: state 2 lit, 1 dark; the
+number std1's `ev_enc` gives it (`model-cycles/keys.h`).
+`fw_led_set(mgr, led, state, 0)` sets an LED: state 2 lit, 1 dark; the
 Models' LEDs have one colour. The render events run before the render
 saves the EMAC and after it restores it: a handler must not use it.
 

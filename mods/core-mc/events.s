@@ -354,15 +354,36 @@ core_mute:
         movem.l %d2-%d5/%a2-%a3, (%sp)
         jmp     MUTE_SET + 8
 
-| ev_key_leds: f(void *container). Each UI tick's LED frame (0x40006a76),
-| after the LEDs are cleared and before the views set theirs (VIEW_LEDS
-| 0x40076ca2): the first setter of an LED wins, so a handler's LEDs stay over
-| the stock views'. Set them with fw_led_set(fw_leds(), led, state, 0)
-| (core.h). The UI task.
+| ev_key_leds: f(void *mgr, void *container). Each UI tick's LED frame
+| (0x40006a76), after the LEDs are cleared and before the views set theirs
+| (VIEW_LEDS 0x40076ca2): the first setter of an LED wins, so a handler's
+| LEDs stay over the stock views'. mgr is the LED manager the frame cleared,
+| asked for again as the frame itself does after the views (LEDS_GET, a
+| getter once the manager exists); container is the views' (4(sp) here). Set
+| an LED with fw_led_set(mgr, led, state, 0) (core.h). The manager comes first
+| as it does on the Digitakt II (core-dt2 1.1's ev_key_leds, f(mgr)) and in
+| Modwerk's Model:Cycles base, so a handler written f(mgr) is called right.
+| The UI task; every register comes back as it went.
         .globl  core_key_leds
 core_key_leds:
-        NOTIFY  ev_key_leds, 1
-        jmp     VIEW_LEDS
+        tst.l   ev_key_leds
+        beq.s   9f
+        lea     -24(%sp), %sp
+        movem.l %d0-%d1/%a0-%a3, (%sp)
+        jsr     LEDS_GET
+        movea.l %d0, %a3                | the LED manager
+        lea     ev_key_leds, %a2
+1:      move.l  (%a2)+, %d0
+        beq.s   2f
+        movea.l %d0, %a0
+        move.l  28(%sp), -(%sp)         | the container
+        move.l  %a3, -(%sp)
+        jsr     (%a0)
+        addq.l  #8, %sp
+        bra.s   1b
+2:      movem.l (%sp), %d0-%d1/%a0-%a3
+        lea     24(%sp), %sp
+9:      jmp     VIEW_LEDS
 
 | ---- voices and parameters -----------------------------------------------------------
 | ev_voice_on: f(int voice, int track, void *event). A track's voice starts:

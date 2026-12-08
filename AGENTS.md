@@ -103,7 +103,7 @@ ELEKLOADER_DT2_SYX=... python tests/test_digitakt2.py
 ELEKLOADER_AR2_SYX=... python tests/test_rytm_mk2.py
 ELEKLOADER_A4_SYX=... python tests/test_analog_four_mk2.py
 ELEKLOADER_DN2_SYX=... python tests/test_digitone2.py
-ELEKLOADER_MC_SYX=... ELEKLOADER_MS_SYX=... python tests/test_model_cycles.py    # core-mc 0.1-0.5, core-ms 0.4-0.5
+ELEKLOADER_MC_SYX=... ELEKLOADER_MS_SYX=... python tests/test_model_cycles.py    # core-mc and core-ms to 0.5
 ELEKLOADER_DN2_SYX=... ELEKLOADER_CROSS=... ELEKLOADER_DIGIKIT=... ELEKLOADER_DIGI_EMUD_COUPLED=... ELEKLOADER_DN2_EMU_READY=... SELACHE=... python tests/test_dn2_filter_capture.py   # the filter capture, in DigiKit's coupled emulator
 ELEKLOADER_DIGIKIT=... SELACHE=... python tests/test_dn2_dispatch.py   # machines-dn2's dispatcher, in DigiKit's SHARC runner
 ELEKLOADER_RELEASES=<folder of stock files> python tests/test_releases.py   # every known release, and the cores for it
