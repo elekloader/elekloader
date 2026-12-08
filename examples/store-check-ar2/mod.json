@@ -30,5 +30,6 @@
   {"event": "ev_project", "fn": "sc_project", "order": 60}
  ],
  "resources": {"names": ["settings:STORE CHECK"], "core": "0.3"},
+ "weak": ["core_ext_dropped"],
  "requires": ["core"]
 }

@@ -85,6 +85,9 @@ static unsigned phase;                          /* the UI tick's scan: the step 
 unsigned core_ext_dropped;                      /* writes a full scope dropped (stats) */
 static unsigned log_n, loading, log_dropped;   /* a project load's write log (S5, below) */
 static void log_replay(int keep);
+void core_store_stage_replay(int keep);                       /* store.c: a load's staged conversions */
+int core_store_stage_get(unsigned field, void *item, int index, unsigned *raw);
+extern unsigned core_store_stage_dropped;
 
 static unsigned short irq_mask(void)
 {
@@ -512,7 +515,7 @@ void core_ext_tick(void *ctrl)
     }
     phase = phase < 128 / KITS_A_TICK ? phase + 1 : 0;
     ext_tick(&X, &io, work_sector());
-    core_ext_dropped = X.dropped + log_dropped;
+    core_ext_dropped = X.dropped + log_dropped + core_store_stage_dropped;
     unlock();
 }
 
@@ -660,10 +663,13 @@ static unsigned char *record(unsigned scope, unsigned char *item, int index, int
  * previous project's, and the loaded items' handles name the next one's:
  * a field written then (ev_store_adopt moving a field out of an item's
  * spare bits into its record) is kept in this log, and core_ext_finish
- * writes it once the loaded project's records are in. A read then gets the
- * value logged for it, else the default. A full log drops the write and
- * counts it in core_ext_dropped. */
-#define LOG_N 8192                       /* a project: about 3,200 sounds (twin kits), 1,677 tracks, 385 kits and patterns */
+ * writes it once the loaded project's records are in, after the moved
+ * fields store.c staged (one entry an item, whatever the fields). A read
+ * then gets the value logged for it, else the staged conversion's, else
+ * the default. A full log drops the write and counts it in
+ * core_ext_dropped. */
+#define LOG_N 4096                       /* the handlers' writes and the project's moves; the moves into the
+                                            extension wait in store.c's stage, one entry an item */
 static unsigned log_field[LOG_N], log_value[LOG_N];
 static void *log_item[LOG_N];
 static unsigned char log_index[LOG_N];
@@ -679,6 +685,11 @@ static void put_field(unsigned field, void *item, int index, unsigned value)
 }
 
 /* st_proj_load, before stock's load (any task; the boot's too) */
+int core_ext_loading(void)
+{
+    return loading;
+}
+
 void core_ext_load_begin(void)
 {
     unsigned short sr;
@@ -696,6 +707,7 @@ static void log_replay(int keep)
     unsigned i;
     unsigned short sr;
     loading = 0;                         /* the load job is done: nothing logs now */
+    core_store_stage_replay(keep);       /* the conversions first, so a handler's write wins */
     for (i = 0; keep && i < log_n; i++) {
         sr = irq_mask();
         put_field(log_field[i], log_item[i], log_index[i], log_value[i]);
@@ -720,8 +732,11 @@ unsigned core_ext_get(unsigned field, void *item, int index)
 {
     unsigned char *r;
     unsigned i;
-    if (loading)
-        return (i = (unsigned)log_find(field, item, index)) != (unsigned)-1 ? log_value[i] : 0;
+    if (loading) {
+        if ((i = (unsigned)log_find(field, item, index)) != (unsigned)-1)
+            return log_value[i];
+        return core_store_stage_get(field, item, index, &i) ? i : 0;
+    }
     r = record(field >> 28, item, index, 0);
     return r ? ext_get(r, field & 0xffff, field >> 22 & 63) : 0;
 }

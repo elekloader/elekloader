@@ -45,6 +45,10 @@ extern void core_additem(void *menu, const void *row);
 extern void sc_label(void);
 
 static volatile unsigned sc_ticks;
+/* (1.3) core-ar2 0.27's count of extension writes it had to drop; a weak
+ * import, so it reads 0 on a core without it */
+extern volatile unsigned core_ext_dropped;
+static volatile unsigned char sc_lost;
 volatile unsigned sc_proj_n, sc_proj_how, sc_proj_dropped;
 
 void sc_project(int how, unsigned dropped)
@@ -77,6 +81,7 @@ void sc_tick(void *ctrl)
         redraw = 1;
     }
     if (col == 6) {
+        sc_lost = core_ext_dropped != 0;
         sc_rounds++;
         redraw = 1;
     }
@@ -190,6 +195,8 @@ void sc_draw(void *bmp, void *ctrl)
         if (bad)
             FILLRECT(bmp, 8 * col, 0, 8 * col + 5, bad - 1, 1);
     }
+    if (sc_lost)                         /* (1.3) the core dropped writes */
+        FILLRECT(bmp, 56, 0, 59, 15, 1);
     FILLRECT(bmp, 64, 0, 100, 16, 0);
     if (sc_proj_n & 15)
         FILLRECT(bmp, 64, 0, 64 + 2 * (sc_proj_n & 15) - 1, 1, 1);

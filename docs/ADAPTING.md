@@ -2030,9 +2030,12 @@ entry), and core reads each old item's old bits into the field when it
 loads (sounds and kits before `ev_store_adopt`; global slots, patterns,
 their tracks and the project too). It reads only items saved under a
 layout ID the build knows, at the generation the move names. A write
-during a project load (such a conversion, or an `ev_store_adopt` handler's)
-waits until the project's records are in; a read meanwhile gives it back,
-or the default. Records follow their items through copy and paste of tracks and
+into the extension during a project load waits until the project's records
+are in: a conversion waits as one entry for its item (room for every item
+of a project, whatever its fields), an `ev_store_adopt` handler's write as
+one entry for the field (4096 a load), and the handlers' writes go in last.
+A read meanwhile gives the handler's value, else the conversion's, else the
+default. A write with no room is dropped and counted in `core_ext_dropped`. Records follow their items through copy and paste of tracks and
 projects. The extension's sectors (as many as the build's fields need, at
 most 2 MiB) are held in RAM after the mods' `.bss`, and a changed sector is
 written back on a UI tick. No field crosses a sector, so a power cut leaves
