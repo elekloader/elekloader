@@ -2004,7 +2004,7 @@ slot that the stock OS never touches, so a scope has far more room:
 | scope | room per item | records |
 |---|---|---|
 | `sound` | 128 bytes | 4095 |
-| `kit` | 1024 bytes | 255 |
+| `kit` | 1024 bytes | 511 |
 | `global` | 64 bytes | the 4 slots |
 | `track` | 96 bytes | in its pattern's record |
 | `pattern` | 768 bytes | 255 |
@@ -2027,7 +2027,7 @@ written back on a UI tick.
 The lockfile keeps these scopes as `xsound`, `xkit`, `xglobal`, `xtrack`,
 `xpattern` and `xproject` (format 3, all six from the first such field; the
 layout ID counts them only then). Core's own inline fields come with them:
-`core_xh_sound`, `core_xh_kit` and `core_xh_pattern` (12, 8 and 8 bits)
+`core_xh_sound`, `core_xh_kit` and `core_xh_pattern` (12, 9 and 8 bits)
 where their scope has extension fields, and `core_x_id` and `core_x_count`
 (32 bits each, project) once any does. The linker defines `__xsz1` (a
 sound's and a kit's record bytes, 16 bits each, high to low), `__xsz2` (a

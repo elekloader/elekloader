@@ -317,7 +317,7 @@ DEVICES = {
         'ext': {'from': '0.27', 'tracks': 13,
                 'room': {'xsound': 128 * 8, 'xkit': 1024 * 8, 'xglobal': 64 * 8, 'xtrack': 96 * 8,
                          'xpattern': 768 * 8, 'xproject': 8184 * 8},
-                'handle_bits': {'sound': 12, 'kit': 8, 'pattern': 8}},
+                'handle_bits': {'sound': 12, 'kit': 9, 'pattern': 8}},
     },
     'analog-four-mk2': {                            # core-a4mk2 (mods/core-a4mk2/store.c)
         'fixed': {'sound': 32, 'kit': 128, 'global': 64},
