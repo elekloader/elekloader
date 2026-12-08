@@ -461,6 +461,12 @@ export function blobBytes(mod: Mod, image: Uint8Array): Uint8Array {
 }
 
 /** Format-1 mods -> the patched main OS image. ModError with every problem the check finds. */
+/** -> shallow copies of mods that see `dev` (forConverter's profile) as their device: the checks and the linker then
+ * apply the converter's needs. The mods themselves are unchanged. */
+export function withDevice<T extends { dev: Device }>(mods: T[], dev: Device): T[] {
+  return mods.map(m => Object.assign(Object.create(Object.getPrototypeOf(m)), m, { dev }) as T)
+}
+
 export function apply(mods: Mod[], image: Uint8Array): Uint8Array {
   const rel = mods[0].rel
   if (sha(image) !== rel.mainSha256) throw new ModError(`the stock main OS is not ${mods[0].dev.name} ${rel.version}`)

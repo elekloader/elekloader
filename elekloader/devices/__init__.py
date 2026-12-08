@@ -37,6 +37,25 @@ class Release:
                                  # lists them so no +Drive site goes there (desc.py, ABI 1.2)
 
 
+@dataclass(frozen=True)
+class Converter:
+    """Another product a device's builds are made for: a converter of someone
+    else's turns the finished build into that product's firmware. Its build
+    is the device's, with the converter's needs added (Device.for_converter)."""
+    key: str                     # 'taktone'
+    name: str                    # what the page and the log call it
+    spans: dict                  # OS version -> ((address, bytes), ...): the main OS bytes the
+                                 # converter rewrites; no mod byte may come within `guard` of one
+    guard: int = 0               # ... the bytes either side the converter also wants stock
+    allow: tuple = ()            # ((address, bytes), ...): spans the converter takes over from a
+                                 # build (its startup call): exempt from the above
+    ddr_top: int = 0             # the linker's areas end here at most (the converter's RAM above)
+    convert: str = ''            # where the user converts the build, said to them
+    recovery: str = ''           # how to get the converted unit back to stock (the device's own is not)
+    url: str = ''
+    notes: str = ''
+
+
 @dataclass
 class Device:
     key: str                     # 'digitakt-mk1'
@@ -118,6 +137,32 @@ class Device:
     update_max: int = None       # maximum decoded update bytes (8-byte preamble + container)
     no_link: tuple = ()          # ((lo, hi, why), ...): firmware routines no mod may link to (a
                                  # symbol or relocation inside one is refused); ordinary calls only
+    converters: dict = field(default_factory=dict)   # key -> Converter: products built through one
+    converter: object = None     # the Converter this profile was made for (for_converter), or None
+
+    def for_converter(self, key, release):
+        """-> this profile as a build for converter `key` sees it: the converter's spans (and their
+        guard) protected, the linker's areas below its RAM. The key, the releases and the mods
+        that fit stay the device's own."""
+        import dataclasses
+        t = self.converters.get(key)
+        if t is None:
+            raise UnknownFirmware('%s builds are not made for %s (known: %s)'
+                                  % (self.name, key, ', '.join(sorted(self.converters)) or 'none'))
+        spans = t.spans.get(release.version)
+        if spans is None:
+            raise UnknownFirmware('%s takes %s OS %s, not %s'
+                                  % (t.name, self.name, ', '.join(sorted(t.spans)), release.version))
+        allow = set(t.allow)
+        prot = tuple((a - t.guard, a + n + t.guard, '%s rewrites 0x%08x' % (t.name, a))
+                     for a, n in spans if (a, n) not in allow)
+
+        def cap(area):
+            return (area[0], min(area[1], t.ddr_top)) if t.ddr_top else area
+        return dataclasses.replace(
+            self, protected=tuple(self.protected) + prot, ddr=cap(self.ddr),
+            core_ddr=tuple((v, cap(a)) for v, a in self.core_ddr),
+            areas={k: (cap(a) if k == 'ddr' else a) for k, a in self.areas.items()}, converter=t)
 
     def release_for(self, syx_sha256=None, main_sha256=None):
         for r in self.releases.values():
@@ -129,7 +174,7 @@ class Device:
 
     def linkable(self):
         """Whether format-2 mods (a core, the linker's areas) exist for it."""
-        return self.ddr[1] > self.ddr[0]
+        return self.ddr[1] > self.ddr[0] or any(a[1] > a[0] for _v, a in self.core_ddr)
 
     def ddr_for(self, core_version):
         """The linker's area for .run, tables and .bss with a core of this version."""

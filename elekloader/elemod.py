@@ -448,6 +448,18 @@ def blob_bytes(mod, image):
     return bytes(out)
 
 
+def with_device(mods, dev):
+    """-> shallow copies of mods that see `dev` (Device.for_converter's profile) as their device:
+    the checks and the linker then apply the converter's needs. The mods themselves are unchanged."""
+    import copy
+    out = []
+    for m in mods:
+        c = copy.copy(m)
+        c.dev = dev
+        out.append(c)
+    return out
+
+
 def apply(mods, image):
     """Format-1 mods -> the patched main OS image. Raises ModError with every
     problem the check finds; nothing is applied unless all of them combine."""

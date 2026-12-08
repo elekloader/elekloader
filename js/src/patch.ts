@@ -14,8 +14,8 @@
 //   7. the .syx and, for a device with a card file (the Octatrack), the .bin; OUT.json (a manifest with every hash);
 //      and, for linked mods, OUT.map.json (every symbol's address).
 import { sha } from './bytes.ts'
-import { SYX_FAMILIES, UnknownFirmware } from './devices.ts'
-import { type AnyMod, Mod, ModError, apply, formatOf, get, pyEq, readJson } from './elemod.ts'
+import { SYX_FAMILIES, UnknownFirmware, forConverter } from './devices.ts'
+import { type AnyMod, Mod, ModError, apply, formatOf, get, pyEq, readJson, withDevice } from './elemod.ts'
 import * as formats from './formats.ts'
 import { Mod2, link, type Linked } from './link.ts'
 import { dumps, hex8, hexw, repr, str, truthy } from './py.ts'
@@ -51,9 +51,11 @@ const pad = (s: string, n: number) => s + ' '.repeat(Math.max(0, n - s.length))
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 
 /** -> [outputs {syx[, bin]} or null, manifest]. Throws PatchError. `stock` is the stock file (or Elektron's zip).
- * lock: the mod-storage lockfile, or null for a new one; the new one is the manifest's `store`. */
+ * lock: the mod-storage lockfile, or null for a new one; the new one is the manifest's `store`. converter: a key of
+ * the device's converters ('taktone'): a build for it, its needs checked (forConverter). */
 export async function build(stock: File, modFiles: File[], version: string | null = null, checkOnly = false,
-  log: (line: string) => void = () => {}, lock: Lock | null = null): Promise<[formats.Outputs | null, Record<string, any>]> {
+  log: (line: string) => void = () => {}, lock: Lock | null = null,
+  converter: string | null = null): Promise<[formats.Outputs | null, Record<string, any>]> {
   let parsed: formats.Parsed, dev, rel
   try {
     [parsed, dev, rel] = await formats.load(stock.data)
@@ -79,7 +81,18 @@ export async function build(stock: File, modFiles: File[], version: string | nul
     mods.push(m)
   }
   if (!mods.length) throw new PatchError('no mods given')
-  const v2 = mods.filter(m => m.format === 2) as Mod2[]
+  let built = mods
+  if (converter) {
+    try {
+      dev = forConverter(dev, converter, rel)
+    } catch (e) {
+      if (e instanceof UnknownFirmware) throw new PatchError(e.message)
+      throw e
+    }
+    built = withDevice(mods, dev)
+    log(`for ${dev.converter!.name}: ${dev.converter!.convert}`)
+  }
+  const v2 = built.filter(m => m.format === 2) as Mod2[]
   let linked: Linked | null = null
   let img: Uint8Array
   try {
@@ -89,7 +102,7 @@ export async function build(stock: File, modFiles: File[], version: string | nul
       linked = link(v2, img0, lock, dsp)
       img = linked.image
     } else {
-      img = apply(mods as Mod[], img0)
+      img = apply(built as Mod[], img0)
     }
   } catch (e) {
     if (e instanceof ModError) throw new PatchError(e.message)
@@ -104,6 +117,7 @@ export async function build(stock: File, modFiles: File[], version: string | nul
   }
   const man: Record<string, any> = {
     patcher: 'elekloader', device: dev.key,
+    ...(dev.converter ? { converter: { key: dev.converter.key, name: dev.converter.name, convert: dev.converter.convert, recovery: dev.converter.recovery, url: dev.converter.url } } : {}),
     stock: { path: abspath(stock.path), sha256: parsed.sha256, os: rel.version, main_sha256: sha(img0) },
     mods: mods.map(m => ({
       id: m.id, version: m.version, file: m.name, sha256: m.sha256, format: m.format, sites: m.sites.length,

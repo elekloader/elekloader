@@ -2,9 +2,9 @@
 // The linker's checks that need no firmware: tests/test_units.py's counterparts.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ANALOG_FOUR_MK2, ANALOG_RYTM_MK2, DIGITONE_MK2, DIGITAKT_MK1, DIGITONE_MK1, OCTATRACK, devices, targetOf } from '../src/devices.ts'
+import { ANALOG_FOUR_MK2, ANALOG_RYTM_MK2, DIGITONE_MK2, DIGITAKT_MK1, DIGITONE_MK1, OCTATRACK, UnknownFirmware, devices, forConverter, linkable, targetOf } from '../src/devices.ts'
 import { sha } from '../src/bytes.ts'
-import { Mod, check as check1 } from '../src/elemod.ts'
+import { Mod, check as check1, withDevice } from '../src/elemod.ts'
 import { Mod2, check, ddrFor, imageProblems, link, payloadId } from '../src/link.ts'
 
 test('a parameter slot claims its sound slot (soundslot:<n>), from its own bytes or the stock image', () => {
@@ -447,4 +447,19 @@ test('a std1 mod subscribes through the core\'s std map (tests/test_link_refusal
   assert.throws(() => core({ ev_key: 3 }), /core: "std" maps each standard event's name to a table of the core/)
   assert.throws(() => mod('m', null, sub('ev_key', true)), /m contribution 0: a standard event's subscription \("std": true\) needs the mod's "events"/)
   assert.throws(() => new Mod2({ ...mod('m', null).doc, std: { ev_key: 'ev_x' } }, 'm'), /m: a "std" map is a core's \(the mod with \.boot\)/)
+})
+
+test('a Taktone build (forConverter): its spans protected with their guard, but its startup call; RAM below 0x47BE0000', () => {
+  const dt = DIGITAKT_MK1, r = dt.releases.find(x => x.version === '1.54')!
+  const t = forConverter(dt, 'taktone', r)
+  assert.equal(t.protected.length, dt.protected.length + 28)
+  assert.deepEqual(t.protected.find(p => p[2] === 'Taktone rewrites 0x4008d5ae'), [0x4008d5ae - 32, 0x4008d5ae + 3 + 32, 'Taktone rewrites 0x4008d5ae'])
+  assert.ok(!t.protected.some(p => p[0] <= 0x40000538 && 0x40000538 < p[1]), 'the startup site stays free for core')
+  assert.deepEqual(ddrFor(t, '4.4'), [0x47bc0000, 0x47be0000])
+  assert.ok(linkable(t) && t.converter!.key === 'taktone' && !dt.converter)
+  assert.throws(() => forConverter(dt, 'x', r), (e: Error) => e instanceof UnknownFirmware && e.message === 'Digitakt mk1 builds are not made for x (known: taktone)')
+  assert.throws(() => forConverter(dt, 'taktone', { ...r, version: 'SYN' }), (e: Error) => e.message === 'Taktone takes Digitakt mk1 OS 1.53, 1.54, not SYN')
+  const m = new Mod2({ elemod: 2, id: 'm', version: '1', target: targetOf(dt, r), sections: { '.run': { align: 4, parts: [['hex', '4e75']] } } }, 'm')
+  const [c] = withDevice([m], t)
+  assert.ok(c.dev === t && m.dev === dt && c instanceof Mod2)
 })

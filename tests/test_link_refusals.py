@@ -2069,22 +2069,6 @@ def o_tab_of(blk, name):
     raise KeyError(name)
 
 
-if __name__ == '__main__':
-    import traceback
-    ok = failed = 0
-    for n in sorted(k for k in globals() if k.startswith('test_')):
-        try:
-            globals()[n]()
-            print('ok      %s' % n)
-            ok += 1
-        except Exception:
-            print('FAIL    %s' % n)
-            traceback.print_exc()
-            failed += 1
-    print('%d passed, %d failed' % (ok, failed))
-    sys.exit(1 if failed else 0)
-
-
 def test_the_build_descriptor_opens_the_lock_tables_to_the_loader():
     """+Drive storage (descriptor ABI 1.2): the tables the linker fills from storage get spare entries
     the loader alone may fill (F_LOADER, not F_MORE): 32 lock codes and CCs, 32 inits held to 63 in
@@ -2127,3 +2111,52 @@ def test_the_build_descriptor_opens_the_lock_tables_to_the_loader():
         d = desc.decode(*(lambda o: (o.image, desc.find(o.image)[0]))(link.link(mods, B.img)))
         assert d['prelink'] == [(B.at(0x10), B.at(0x40), desc.PRE_CODE), (B.at(0x80), B.at(0x90), desc.PRE_DATA)]
         assert 'pre-link 0x%08x-0x%08x code' % (B.at(0x10), B.at(0x40)) in desc.dump(d)
+
+
+def test_a_taktone_build_keeps_taktones_bytes_and_ram():
+    """Device.for_converter('taktone'): a site within 32 bytes of a span Taktone rewrites is refused,
+    and the same mods link as a plain Digitakt build; Taktone's startup call stays core's site;
+    the linker's area ends at 0x47BE0000, where Taktone puts its payload; a release Taktone does
+    not take is refused."""
+    with Bench('digitakt-mk1') as B:
+        tdev = B.dev.for_converter('taktone', B.dev.releases['1.53'])
+
+        def build(at, n=4, kind='data', core='4.0'):
+            docs = B.plain()
+            docs[0]['version'] = core
+            docs[1]['sites'] = [B.site(at, n, kind)]
+            return [link.Mod2(d, d['id']) for d in docs]
+        near = build(0x4008d5ae - 4)
+        assert link.link(near, B.img).image is not None              # a Digitakt build: fine
+        try:
+            link.link(elemod.with_device(near, tdev), B.img)
+            assert False, 'linked'
+        except ModError as e:
+            assert 'Taktone rewrites 0x4008d5ae' in str(e), e
+        far = elemod.with_device(build(0x4008d5ae - 40), tdev)
+        L = link.link(far, B.img)
+        assert L.layout['ddr'][0] == 0x47bc0000 and L.layout['ddr_size'] == 0x20000, L.layout
+        assert all(m.dev is B.dev for m in near), 'with_device changed the mods themselves'
+        start = elemod.with_device(build(0x40000538, 6, 'code'), tdev)   # Taktone chains this call
+        assert link.link(start, B.img).image is not None
+        try:
+            B.dev.for_converter('taktone', B.rel)
+            assert False, 'took a release Taktone does not'
+        except devices.UnknownFirmware as e:
+            assert 'Taktone takes Digitakt mk1 OS 1.53, 1.54, not SYN' in str(e), e
+
+
+if __name__ == '__main__':
+    import traceback
+    ok = failed = 0
+    for n in sorted(k for k in globals() if k.startswith('test_')):
+        try:
+            globals()[n]()
+            print('ok      %s' % n)
+            ok += 1
+        except Exception:
+            print('FAIL    %s' % n)
+            traceback.print_exc()
+            failed += 1
+    print('%d passed, %d failed' % (ok, failed))
+    sys.exit(1 if failed else 0)

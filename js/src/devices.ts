@@ -113,6 +113,52 @@ export type Device = {
   dspPayloads: Record<string, Range>            // tag -> [address, length]: DSP code the main OS uploads at boot
   dspAreas: [string, number, number, string, string][]   // [tag, lo, hi, name, what]: P words a mod frees by claiming name
   recovery: string
+  converters?: Record<string, Converter>         // key -> Converter: products built through one
+  converter?: Converter | null                   // the Converter this profile was made for (forConverter)
+}
+
+/** Another product a device's builds are made for: a converter of someone else's turns the finished build into
+ * that product's firmware. Its build is the device's, with the converter's needs added (forConverter). */
+export type Converter = {
+  key: string
+  name: string
+  spans: Record<string, [number, number][]>      // OS version -> [address, bytes]: the main OS bytes it rewrites
+  guard: number                                  // ... and the bytes either side it also wants stock
+  allow: [number, number][]                      // spans it takes over from a build (its startup call): exempt
+  ddrTop: number                                 // the linker's areas end here at most (0: no limit)
+  convert: string                                // where the user converts the build, said to them
+  recovery: string                               // how to get the converted unit back to stock (the device's own is not)
+  url: string
+  notes: string
+}
+
+// Taktone (water-feature/taktone, its converter at 306b930): a Digitakt 1.53 or 1.54 build on an original
+// Digitone. The evidence is in elekloader/devices/digitakt_mk1.py.
+const TT_COMMON: [number, number][] = [[0x4000053b, 3], [0x40000fcd, 1], [0x40000fdb, 1], [0x40001fab, 1], [0x40001fad, 1],
+  [0x40068f4c, 8], [0x40068f67, 1], [0x40068f6b, 3], [0x40068f71, 1], [0x40068f78, 2],
+  [0x40068f7d, 1], [0x40068f87, 1], [0x40068f91, 1], [0x40068fba, 6], [0x40068fc2, 8],
+  [0x4008d5ae, 3], [0x4008d5b2, 5], [0x4008d5b8, 8]]
+export const TAKTONE: Converter = {
+  key: 'taktone',
+  name: 'Taktone',
+  spans: {
+    '1.53': [...TT_COMMON, [0x400d35d4, 4], [0x400d3762, 4], [0x400d377c, 4], [0x400d381c, 4],
+      [0x400d385a, 4], [0x400d387e, 4], [0x400d3922, 4], [0x400d3930, 4],
+      [0x400e64ee, 4], [0x400e67ba, 4], [0x4020db00, 4]],
+    '1.54': [...TT_COMMON, [0x400d37fc, 4], [0x400d398a, 4], [0x400d39a4, 4], [0x400d3a44, 4],
+      [0x400d3a82, 4], [0x400d3aa6, 4], [0x400d3b4a, 4], [0x400d3b58, 4],
+      [0x400e6716, 4], [0x400e69e2, 4], [0x4020deb0, 4]],
+  },
+  guard: 32,
+  allow: [[0x4000053b, 3]],
+  ddrTop: 0x47be0000,
+  convert: 'convert the .syx with Taktone (it also needs the stock Digitakt OS of the same version '
+    + 'and the Digitone OS 1.43); send its -recovery.syx to a Digitone on stock, its other .syx '
+    + 'to one already on Taktone',
+  recovery: 'hold FUNC while powering on the Digitone, press TRIG 4 (OS UPGRADE) and send the stock '
+    + 'Digitone OS .syx over DIN MIDI',
+  url: 'https://water-feature.github.io/taktone/',
+  notes: 'Digitakt OS on an original Digitone',
 }
 
 const rel = (version: string, syxSha256: string, mainSha256: string, mainLen: number, binSha256 = ''): Release =>
@@ -142,6 +188,7 @@ export const DIGITAKT_MK1: Device = {
   slotClaims: [['core_machines', 0, 128, 'machine']],   // a machine's descriptor names its id at +0
   tableLimits: { sdk_alpha_machines: 32 },   // machine-pages' SDK machines
   recovery: 'hold FUNC while powering on for the startup menu, then send the stock .syx',
+  converters: { taktone: TAKTONE },
 }
 
 export const DIGITAKT_MK2: Device = {
@@ -512,7 +559,25 @@ export function releaseFor(d: Device, syxSha256?: string, mainSha256?: string): 
 }
 
 /** Whether format-2 mods (a core, the linker's areas) exist for it. */
-export const linkable = (d: Device): boolean => d.ddr[1] > d.ddr[0]
+export const linkable = (d: Device): boolean => d.ddr[1] > d.ddr[0] || d.coreDdr.some(([, a]) => a[1] > a[0])
+
+/** -> this profile as a build for converter `key` sees it: the converter's spans (and their guard) protected, the
+ * linker's areas below its RAM. The key, the releases and the mods that fit stay the device's own. */
+export function forConverter(d: Device, key: string, r: Release): Device {
+  const t = (d.converters ?? {})[key]
+  if (t === undefined)
+    throw new UnknownFirmware(`${d.name} builds are not made for ${key} (known: ${Object.keys(d.converters ?? {}).sort().join(', ') || 'none'})`)
+  const spans = t.spans[r.version]
+  if (spans === undefined) throw new UnknownFirmware(`${t.name} takes ${d.name} OS ${Object.keys(t.spans).sort().join(', ')}, not ${r.version}`)
+  const prot = spans.filter(([a, n]) => !t.allow.some(([x, m]) => x === a && m === n))
+    .map(([a, n]): [number, number, string] => [a - t.guard, a + n + t.guard, `${t.name} rewrites 0x${a.toString(16).padStart(8, '0')}`])
+  const cap = (a: Range): Range => (t.ddrTop ? [a[0], Math.min(a[1], t.ddrTop)] : a)
+  return {
+    ...d, protected: [...d.protected, ...prot], ddr: cap(d.ddr),
+    coreDdr: d.coreDdr.map(([v, a]): [string, Range] => [v, cap(a)]),
+    areas: Object.fromEntries(Object.entries(d.areas).map(([k, a]) => [k, k === 'ddr' ? cap(a) : a])), converter: t,
+  }
+}
 
 /** Where an appended blob loads: the stock main OS's end. */
 export const imageEnd = (d: Device, r: Release): number => d.mainLoad + r.mainLen

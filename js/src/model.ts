@@ -5,8 +5,8 @@
 // in-memory file store instead of folders. The stock file, the library (the user's mods, and folders listed beside
 // it, such as the site's cores), describe(), the live check, build(), with_requirements and suggested_name.
 import { sha } from './bytes.ts'
-import type { Device, Release } from './devices.ts'
-import { type AnyMod, EXTS, ModError, cmpVersions, coreTakes, get, pickCore } from './elemod.ts'
+import { type Device, type Release, UnknownFirmware, forConverter } from './devices.ts'
+import { type AnyMod, EXTS, ModError, cmpVersions, coreTakes, get, pickCore, withDevice } from './elemod.ts'
 import * as formats from './formats.ts'
 import { type Mod2, ddrFor, link } from './link.ts'
 import { apply, type Mod } from './elemod.ts'
@@ -165,6 +165,7 @@ export class LoaderModel {
   img: Uint8Array | null = null
   dev: Device | null = null
   rel: Release | null = null
+  converter: string | null = null          // a key of the device's converters: builds for that one
   private parsed: formats.Parsed | null = null
   private sharc: Uint8Array | null = null
   private mods = new Map<string, [number, AnyMod]>()
@@ -287,12 +288,26 @@ export class LoaderModel {
     return d
   }
 
+  /** The stock's device as a build for this.converter sees it (forConverter), or the device itself without one. */
+  converterDev(): Device | null {
+    if (this.dev !== null && this.converter) return forConverter(this.dev, this.converter, this.rel!)
+    return this.dev
+  }
+
   /** -> {ok, headline, problems, status: {path: [state, text]}, ...}. */
   check(paths: string[]): Record<string, any> {
     const descs = new Map(paths.map(p => [p, this.describe(p)]))
     const status: Record<string, [string, string]> = {}
     if (!this.stock.ok) {
       return { ok: false, headline: 'Choose your stock firmware first', problems: [this.stock.error ?? 'no stock firmware'], status }
+    }
+    if (this.converter) {
+      try {
+        this.converterDev()
+      } catch (e) {
+        if (!(e instanceof UnknownFirmware)) throw e
+        return { ok: false, headline: 'Not for this converter', problems: [e.message], status }
+      }
     }
     const other = paths.filter(p => !descs.get(p)!.fits)
     if (other.length) {
@@ -308,6 +323,7 @@ export class LoaderModel {
     let L
     try {
       mods = paths.map(p => this.mod(p))
+      if (this.converter) mods = withDevice(mods, this.converterDev()!)
       const v2 = mods.filter(m => m.format === 2)
       if (v2.length && v2.length !== mods.length) {
         const whole = paths.filter(p => this.mod(p).format !== 2).map(p => descs.get(p)!.label)
@@ -353,7 +369,7 @@ export class LoaderModel {
   async build(paths: string[], version: string | null, outPath: string, log: (line: string) => void = () => {},
     lock: Lock | null = null) {
     const [outputs, man] = await patchBuild({ path: this.stock.path, data: this.store.read(this.stock.path) },
-      paths.map(p => ({ path: p, data: this.store.read(p) })), version || null, false, log, lock)
+      paths.map(p => ({ path: p, data: this.store.read(p) })), version || null, false, log, lock, this.converter)
     const files = save(outputs!, man, outPath)
     for (const f of files) this.store.write(f.path, f.data)
     const f = man.output
