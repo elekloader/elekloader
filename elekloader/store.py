@@ -273,6 +273,8 @@ EXT_HANDLES = {'sound': 'core_xh_sound', 'kit': 'core_xh_kit', 'pattern': 'core_
 EXT_HANDLE_OF = {'xsound': 'sound', 'xkit': 'kit', 'xtrack': 'pattern', 'xpattern': 'pattern'}
 # the project's stamp: an ID and a save counter, inline in the project's bytes, which the extension's header repeats
 EXT_STAMP = (('core_x_id', 32), ('core_x_count', 32))
+# where the core's own extension fields sit: each handle at bit 0 of its scope, the stamp at the project's bits 0..63
+EXT_PINS = {'core_xh_sound': 0, 'core_xh_kit': 0, 'core_xh_pattern': 0, 'core_x_id': 0, 'core_x_count': 32}
 EXT_PAYLOAD = 504                                # each 512 B sector's bytes before its 8 B footer
 MAX_ANCESTORS = 15
 MAX_BITS = 32

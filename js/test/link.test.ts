@@ -483,8 +483,8 @@ test('extension fields (core-ar2 0.27): each field in its item\'s extension unle
       { message: 'm declares inline storage fields, which core 1 does not keep (no extension storage)' })
     const out = link(mods(core(true), mod), image)
     assert.deepEqual(out.store!.fields.map(f => [f.mod, f.sym, f.scope, f.offset, f.bits]), [
-      ['core', 'core_xh_sound', 'sound', 0, 12], ['m', 'st_i', 'sound', 12, 4], ['core', 'core_x_count', 'project', 0, 32],
-      ['core', 'core_x_id', 'project', 32, 32], ['m', 'st_x', 'xsound', 0, 4]])
+      ['core', 'core_xh_sound', 'sound', 0, 12], ['m', 'st_i', 'sound', 12, 4], ['core', 'core_x_id', 'project', 0, 32],
+      ['core', 'core_x_count', 'project', 32, 32], ['m', 'st_x', 'xsound', 0, 4]])
     assert.equal(out.store!.elekloader_store, 3)
     // the extension's RAM after .bss, 16-aligned: 10 sectors (a 1-byte record for each of 4095 sounds, and the header)
     const [b0, b1] = out.layout.bss

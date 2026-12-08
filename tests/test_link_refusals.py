@@ -1728,7 +1728,7 @@ def test_extension_fields_go_to_their_items_records_with_the_cores_handle_stamp_
         out = link.link([link.Mod2(d, d['id']) for d in (core, m)], B.img)
         assert [(f['mod'], f['sym'], f['scope'], f['offset'], f['bits']) for f in out.store['fields']] == [
             ('core', 'core_xh_sound', 'sound', 0, 12), ('m', 'st_i', 'sound', 12, 4),
-            ('core', 'core_x_count', 'project', 0, 32), ('core', 'core_x_id', 'project', 32, 32),
+            ('core', 'core_x_id', 'project', 0, 32), ('core', 'core_x_count', 'project', 32, 32),
             ('m', 'st_x', 'xsound', 0, 4)]
         assert out.store['elekloader_store'] == 3
         m['storage'] = m['storage'][1:]     # inline fields alone: no extension, no handle, no stamp

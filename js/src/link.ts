@@ -1114,6 +1114,9 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
       throw new ModError(`${users.join(', ')} mark${users.length === 1 ? 's' : ''} storage fields as handles, which ${core.label()} does not keep (no table ${store.HANDLES_TABLE})`)
     }
     const pins = order.flatMap(m => [...m.offsets].map(([sym, v]) => [m.id, sym, v] as [string, string, number]))
+    // the core's own extension fields sit on fixed bits: each handle at its scope's bit 0, the stamp at the project's
+    // bits 0..63, so another mod's fields never move them
+    for (const d of decls) if (d[0] === core.id && Object.hasOwn(store.EXT_PINS, d[1])) pins.push([core.id, d[1], store.EXT_PINS[d[1]]])
     ;[newLock, storeNotes] = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive, pins)
     let ids: Uint8Array[]
     ;[storeSyms, ids] = store.symbols(newLock, dev.key)

@@ -50,6 +50,8 @@ export const EXT_HANDLES: Record<string, string> = { sound: 'core_xh_sound', kit
 export const EXT_HANDLE_OF: Record<string, string> = { xsound: 'sound', xkit: 'kit', xtrack: 'pattern', xpattern: 'pattern' }
 /** The project's stamp: an ID and a save counter, inline in the project's bytes, which the extension's header repeats. */
 export const EXT_STAMP: [string, number][] = [['core_x_id', 32], ['core_x_count', 32]]
+/** Where the core's own extension fields sit: each handle at bit 0 of its scope, the stamp at the project's bits 0..63. */
+export const EXT_PINS: Record<string, number> = { core_xh_sound: 0, core_xh_kit: 0, core_xh_pattern: 0, core_x_id: 0, core_x_count: 32 }
 export const EXT_PAYLOAD = 504                 // each 512 B sector's bytes before its 8 B footer
 export const EXT_SECTORS = 4096                // 2 MiB a project's extension
 export const EXT_GEO_SYMS = ['__xsz1', '__xsz2', '__xsz3', '__xgen1', '__xgen2']

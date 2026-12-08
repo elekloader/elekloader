@@ -1146,6 +1146,9 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
             raise ModError('%s mark%s storage fields as handles, which %s does not keep (no table %s)'
                            % (', '.join(users), 's' if len(users) == 1 else '', core.label(), store.HANDLES_TABLE))
         pins = {(m.id, sym): v for m in order for sym, v in m.offsets.items()}
+        # the core's own extension fields sit on fixed bits: each handle at its scope's bit 0, the stamp at the
+        # project's bits 0..63, so another mod's fields never move them
+        pins.update({(core.id, d[1]): store.EXT_PINS[d[1]] for d in decls if d[0] == core.id and d[1] in store.EXT_PINS})
         new_lock, store_notes = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive,
                                                pins)
         store_syms, ids = store.symbols(new_lock, dev.key)

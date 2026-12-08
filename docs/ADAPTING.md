@@ -2013,7 +2013,7 @@ slot that the stock OS never touches, so a scope has far more room:
 A field the stock bytes must carry (one an item takes with it into the
 +Drive library, a SysEx dump or another project) says so with
 `"inline": true` and stays in the item's own bytes, with the room in the
-table above. The mod reads and writes a field through `core_store_get` and
+table above less the item's handle. The mod reads and writes a field through `core_store_get` and
 `core_store_set` either way. Each sound, kit and pattern with extension
 fields holds a handle to its record (a field of core's own, inline), and
 the project holds a random ID and a save counter that its extension repeats:
@@ -2027,9 +2027,11 @@ written back on a UI tick.
 The lockfile keeps these scopes as `xsound`, `xkit`, `xglobal`, `xtrack`,
 `xpattern` and `xproject` (format 3, all six from the first such field; the
 layout ID counts them only then). Core's own inline fields come with them:
-`core_xh_sound`, `core_xh_kit` and `core_xh_pattern` (12, 9 and 8 bits)
-where their scope has extension fields, and `core_x_id` and `core_x_count`
-(32 bits each, project) once any does. The linker defines `__xsz1` (a
+`core_xh_sound`, `core_xh_kit` and `core_xh_pattern` (12, 9 and 8 bits, at
+bit 0 of their scope) where their scope has extension fields, and
+`core_x_id` and `core_x_count` (the project's bits 0..63) once any does. A
+repack of an item scope zeroes its handles with its fields, so its items'
+records load at defaults too. The linker defines `__xsz1` (a
 sound's and a kit's record bytes, 16 bits each, high to low), `__xsz2` (a
 global slot's, the project's), `__xsz3` (a pattern track's part, the
 pattern's own), `__xgen1` (the xsound, xkit, xglobal and xtrack
