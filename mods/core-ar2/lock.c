@@ -52,6 +52,8 @@
 #define SOUND_VT 0x401dce24u                  /* SoundParameterSet's vtable */
 #define FX_VT 0x401dcea0u                     /* FxParameterSet's */
 #define SC_KIT 2                              /* a field descriptor's scope (bits 28..31) */
+#define SC_XKIT 8                             /* (0.28) a kit field in the kit's extension record */
+#define IS_KIT(f) ((f) >> 28 == SC_KIT || (f) >> 28 == SC_XKIT)
 #define FX_TRACK 12
 #define LIST_APPEND ((void (*)(void *, int *))0x40197a94)   /* (vector, &id) */
 #define RANDOM ((unsigned (*)(void))0x4002a6e0)   /* as stock's randomize uses */
@@ -123,7 +125,7 @@ static void make(void)
                     by_code[code] = *p;
                     lfo_ok[code] = !!(c[1] & LFO);
                     route_ok[code] = !!(c[1] & ROUTE);
-                    kit_ok[code] = (*p)->field >> 28 == SC_KIT;
+                    kit_ok[code] = IS_KIT((*p)->field);
                     cut(shorts[code - FIRST_CODE], (*p)->short_name, SHORT_MAX);
                     cut(names[code - FIRST_CODE], (*p)->name, NAME_MAX);
                     cut(categories[code - FIRST_CODE], (*p)->category, CATEGORY_MAX);
@@ -168,7 +170,7 @@ static int is_kit(unsigned code)
  * sound field on a drum track? */
 int core_lock_on_track(const struct core_lock_param *p, int track)
 {
-    return p && (unsigned)track < 13 && (p->field >> 28 == SC_KIT) == (track == FX_TRACK);
+    return p && (unsigned)track < 13 && IS_KIT(p->field) == (track == FX_TRACK);
 }
 
 /* (0.10) a field's code in one probe or a few: an open hash of the fields in
