@@ -412,6 +412,32 @@ static void t_stamps(void)
     printf("ok %s\n", name);
 }
 
+/* a project paste's copy: the source's records and home under its stamp,
+ * nothing under another; the home a load reads says a pasted slot's are
+ * another slot's (its first save gives a new ID) */
+static void t_copy(void)
+{
+    const char *name = "a project paste copies the extension under its stamp, home included";
+    struct ext_geo g;
+    struct ext *x, *y;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    x = fresh(&g);
+    fill(x, 10, 3);
+    x->home = 5;
+    ext_write_all(x, &io, SLOT, 7, 2);
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, SLOT, 7, 2) == EXT_LOADED && y->home == 5, "home read back");
+    CHECK(ext_copy(y, &io, SLOT, SLOT + 5000, 7, 2) == 0, "copy");
+    CHECK(ext_load(y, &io, SLOT + 5000, 7, 2) == EXT_LOADED && holds(y, 10, 3) && y->home == 5, "copied, home the source's");
+    CHECK(ext_copy(y, &io, SLOT, SLOT + 5000, 8, 2) == 0, "another stamp");
+    CHECK(ext_load(y, &io, SLOT + 5000, 7, 2) == EXT_DEFAULTS && blank(y, 10) && y->home == EXT_NOHOME, "none copied");
+    CHECK(ext_load(y, &io, SLOT, 7, 2) == EXT_LOADED && holds(y, 10, 3), "source kept");
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
 static void t_handles(void)
 {
     const char *name = "handles: shared ones cloned, held ones never given before a save, foreign ones kept apart";
@@ -573,6 +599,7 @@ int main(int argc, char **argv)
     t_generation();
     t_stamps();
     t_handles();
+    t_copy();
     t_patterns();
     t_big_records();
     return fails != 0;

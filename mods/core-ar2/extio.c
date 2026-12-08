@@ -370,6 +370,7 @@ void core_ext_new(int boot_wait)
     cur_count = 0;
     stamp(cur_id, cur_count);
     ext_clear(&X);
+    X.home = EXT_NOHOME;
     phase = 0;
     if (!boot_wait) {
         live = 1;
@@ -419,6 +420,7 @@ void core_ext_finish(int boot, int slot)
         count = 0;
         stamp(id, count);
         ext_clear(&X);
+        X.home = EXT_NOHOME;
         r = EXT_DEFAULTS;
     } else if (boot) {
         b = BOOT_STATE;
@@ -431,6 +433,7 @@ void core_ext_finish(int boot, int slot)
         r = ext_load(&X, &io, SLOT_SECTOR(slot), id, count);
     else {
         ext_clear(&X);
+        X.home = EXT_NOHOME;
         r = EXT_DEFAULTS;
     }
     cur_id = id;
@@ -448,21 +451,31 @@ void core_ext_finish(int boot, int slot)
  * pre handlers, before stock serializes): records no item names back to
  * defaults, the slot's extension written whole under the next count, the
  * working one's changed sectors and then its header under it, and the
- * project's stamp last, so stock writes it with the project. */
+ * project's stamp last, so stock writes it with the project. A save into a
+ * slot other than the records' home (SAVE PROJECT AS, the first save of a
+ * new, pasted or unmatched project) gives the project a new ID, count 1,
+ * so two slots never share a stamp (decided 2026-12-08). */
 void core_ext_save(int slot)
 {
-    unsigned n;
+    unsigned id, n, was;
     if (!ready || !live || slot < 0 || slot >= 128 || core_store_guarded())
         return;
     lock();
     scan_all();
     ext_cleanup(&X);
-    n = cur_count + 1;
-    if (!ext_write_all(&X, &io, SLOT_SECTOR(slot), cur_id, n) && !ext_flush(&X, &io, work_sector()) &&
-        !ext_write_header(&X, &io, work_sector(), cur_id, n)) {
+    was = X.home;
+    if ((unsigned)slot == was)
+        id = cur_id, n = cur_count + 1;
+    else
+        id = mint(), n = 1;
+    X.home = (unsigned)slot;
+    if (!ext_write_all(&X, &io, SLOT_SECTOR(slot), id, n) && !ext_flush(&X, &io, work_sector()) &&
+        !ext_write_header(&X, &io, work_sector(), id, n)) {
+        cur_id = id;
         cur_count = n;
-        stamp(cur_id, n);
-    }
+        stamp(id, n);
+    } else
+        X.home = was;
     unlock();
 }
 

@@ -17,8 +17,9 @@
  * an extension is a header sector, then the payload sectors; each ends in a
  * footer (a magic, its number, a CRC-32 of the rest), so one torn write
  * costs the records in one sector. The header names the project (its ID and save
- * counter, which the project's own stamp repeats) and the layout the
- * records were written in; a load reads them back only under the same
+ * counter, which the project's own stamp repeats), the slot the records
+ * were last saved to (home; a project paste copies it, so a pasted slot's
+ * says the source's) and the layout the records were written in; a load reads them back only under the same
  * stamp, and moves them where the build's layout differs (a record grown,
  * a scope that gained records), dropping what a repack's generation left
  * behind. A bulk write invalidates the header first and writes it last.
@@ -144,6 +145,7 @@ void ext_setup(struct ext *x, unsigned char *ram, const struct ext_geo *g)
     x->cursor = 1;
     x->dropped = 0;
     x->bad = 0;
+    x->home = EXT_NOHOME;
     ext_clear(x);
 }
 
@@ -370,6 +372,7 @@ static void header(const struct ext *x, unsigned char *p, unsigned id, unsigned 
     put32(p + 12, count);
     for (k = 0; k < XG_N; k++)
         p[16 + k] = x->g.gen[k];
+    put16(p + 22, x->home);
     for (k = 0; k < XS_N; k++) {
         put16(p + 24 + 8 * k, x->g.rec[k]);
         put16(p + 26 + 8 * k, x->g.count[k]);
@@ -466,12 +469,14 @@ int ext_load(struct ext *x, const struct ext_io *io, unsigned base, unsigned id,
     ext_clear(x);
     x->bad = 0;
     x->cursor = 1;
+    x->home = EXT_NOHOME;
     if (!x->g.sectors || !id)
         return EXT_DEFAULTS;
     if (io->read(io->ctx, base, x->stage))
         return EXT_FAILED;
     if (!header_read(x->stage, &o, id, count))
         return EXT_DEFAULTS;
+    x->home = get16(x->stage + 22);
     eq = same(&o, &x->g);
     for (s = 1; s < o.sectors; s++) {
         if (io->read(io->ctx, base + s, x->stage) || !footer_ok(x->stage, s)) {

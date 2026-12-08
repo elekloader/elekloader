@@ -19,6 +19,7 @@ enum { XG_SOUND, XG_KIT, XG_GLOBAL, XG_TRACK, XG_PATTERN, XG_PROJECT, XG_N };   
 #define EXT_HPATTERN 4608
 #define EXT_HMAX 4864
 #define EXT_MAXREC 4095                 /* records a scope may have in a header */
+#define EXT_NOHOME 0xffff               /* struct ext's home: records saved to no slot */
 
 /* what the linked fields need (store.ext_geometry): bytes a record, records,
  * first payload byte, per XS_ scope; records to a sector's payload (0: a
@@ -46,6 +47,7 @@ struct ext {
     unsigned cursor;                    /* the next sector ext_tick looks at */
     unsigned dropped;                   /* writes a full scope dropped */
     unsigned bad;                       /* sectors the last load found bad */
+    unsigned home;                      /* the slot the records were saved to (the header's), EXT_NOHOME none */
     unsigned char dirty[EXT_MAXSEC / 8];
     unsigned char used[EXT_HMAX / 8];   /* named by an item (the last scan, and records given since) */
     unsigned char shared[EXT_HMAX / 8]; /* named twice in the last scan */
