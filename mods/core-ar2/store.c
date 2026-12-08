@@ -528,6 +528,7 @@ void core_ext_set(unsigned field, void *item, int index, unsigned value);
 void core_ext_boot_init(void);
 void core_ext_new(int boot_wait);
 void core_ext_finish(int boot, int slot);
+void core_ext_load_begin(void);
 void core_ext_save(int slot);
 int core_ext_clip_item(const unsigned char *src);
 extern char core_xh_sound[], core_xh_kit[];
@@ -1043,8 +1044,11 @@ static void stored_clear(void)
 
 int st_proj_load(void *live, unsigned char *src, void *progress)
 {
-    int r = st_proj_load_body(live, src, progress), i;
-    unsigned char *from = is_image(src) ? src : st_image;
+    int r, i;
+    unsigned char *from;
+    core_ext_load_begin();              /* (0.27) the load's field writes wait for core_ext_finish */
+    r = st_proj_load_body(live, src, progress);
+    from = is_image(src) ? src : st_image;
     if (boot_wait && from == S) {
         const volatile unsigned *ids = core_store_ids;
         core_rows_now_reset();

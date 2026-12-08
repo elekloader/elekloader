@@ -2021,7 +2021,12 @@ an extension whose stamp differs from the project's (the project was saved
 by stock or by another unit, or the extension by another project) loads at
 defaults. A save into another slot than the records were last saved to
 (SAVE PROJECT AS, a pasted project's first save) gives the project a new
-ID, so no two slots share a stamp. Records follow their items through copy and paste of tracks and
+ID, so no two slots share a stamp. A mod moving a field into its extension
+sets it from the old bytes in `ev_store_adopt`, which runs for a sound or kit
+when its scope was repacked: core's handle is pinned at bit 0 of the item's
+spare bits, so the first extension field of a scope whose bit 0 a field
+held or holds repacks it. Patterns have no adopt event. During a project load such a write waits until the project's
+records are in (a read meanwhile gives it back, or the default). Records follow their items through copy and paste of tracks and
 projects. The extension's sectors (as many as the build's fields need, at
 most 2 MiB) are held in RAM after the mods' `.bss`, and a changed sector is
 written back on a UI tick. No field crosses a sector, so a power cut leaves

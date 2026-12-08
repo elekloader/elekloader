@@ -83,6 +83,8 @@ static unsigned char live;                      /* the RAM holds the live projec
 static unsigned cur_id, cur_count;              /* the stamp those records are under */
 static unsigned phase;                          /* the UI tick's scan: the step it is at */
 unsigned core_ext_dropped;                      /* writes a full scope dropped (stats) */
+static unsigned log_n, loading, log_dropped;   /* a project load's write log (S5, below) */
+static void log_replay(int keep);
 
 static unsigned short irq_mask(void)
 {
@@ -401,6 +403,7 @@ void core_ext_finish(int boot, int slot)
         ext_clear(&X);
         cur_id = cur_count = 0;
         live = 0;
+        log_replay(0);
         unlock();
         return;
     }
@@ -408,7 +411,8 @@ void core_ext_finish(int boot, int slot)
     id = core_store_get((unsigned)core_x_id, 0, 0);
     count = core_store_get((unsigned)core_x_count, 0, 0);
     if (!boot && slot < 0 && live && id && id == cur_id && count == cur_count) {
-        unlock();                        /* the same project's records: kept */
+        log_replay(1);                   /* the same project's records: kept */
+        unlock();
         return;
     }
     if (live)
@@ -441,9 +445,10 @@ void core_ext_finish(int boot, int slot)
     scan_all();
     ext_settle(&X);
     clip_rehome();
+    live = 1;
+    log_replay(1);                       /* fields the load wrote (ev_store_adopt) */
     if (r != EXT_FAILED)
         ext_write_all(&X, &io, work_sector(), id, count);
-    live = 1;
     unlock();
 }
 
@@ -506,7 +511,7 @@ void core_ext_tick(void *ctrl)
     }
     phase = phase < 128 / KITS_A_TICK ? phase + 1 : 0;
     ext_tick(&X, &io, work_sector());
-    core_ext_dropped = X.dropped;
+    core_ext_dropped = X.dropped + log_dropped;
     unlock();
 }
 
@@ -649,13 +654,20 @@ static unsigned char *record(unsigned scope, unsigned char *item, int index, int
 }
 
 /* field: its descriptor (store.py's: scope 28..31, width 22..27, offset 0..15) */
-unsigned core_ext_get(unsigned field, void *item, int index)
-{
-    unsigned char *r = record(field >> 28, item, index, 0);
-    return r ? ext_get(r, field & 0xffff, field >> 22 & 63) : 0;
-}
+/* ---- during a project load (S5) ----
+ * From st_proj_load's start to core_ext_finish the records in RAM are the
+ * previous project's, and the loaded items' handles name the next one's:
+ * a field written then (ev_store_adopt moving a field out of an item's
+ * spare bits into its record) is kept in this log, and core_ext_finish
+ * writes it once the loaded project's records are in. A read then gets the
+ * value logged for it, else the default. A full log drops the write and
+ * counts it in core_ext_dropped. */
+#define LOG_N 4096
+static unsigned log_field[LOG_N], log_value[LOG_N];
+static void *log_item[LOG_N];
+static unsigned char log_index[LOG_N];
 
-void core_ext_set(unsigned field, void *item, int index, unsigned value)
+static void put_field(unsigned field, void *item, int index, unsigned value)
 {
     unsigned o = field & 0xffff, w = field >> 22 & 63;
     unsigned char *r = record(field >> 28, item, index, !!value);   /* a zero into no record: nothing to keep */
@@ -663,4 +675,57 @@ void core_ext_set(unsigned field, void *item, int index, unsigned value)
         return;
     ext_put(r, o, w, value);
     ext_touch(&X, r + (o >> 3), ((o & 7) + w + 7) >> 3);
+}
+
+/* st_proj_load, before stock's load (any task; the boot's too) */
+void core_ext_load_begin(void)
+{
+    unsigned short sr;
+    if (!ready)
+        return;
+    sr = irq_mask();
+    log_n = 0;
+    loading = 1;
+    irq_restore(sr);
+}
+
+/* core_ext_finish, under the lock: the log into the loaded project's records */
+static void log_replay(int keep)
+{
+    unsigned i;
+    unsigned short sr = irq_mask();
+    loading = 0;
+    for (i = 0; keep && i < log_n; i++)
+        put_field(log_field[i], log_item[i], log_index[i], log_value[i]);
+    log_n = 0;
+    irq_restore(sr);
+}
+
+unsigned core_ext_get(unsigned field, void *item, int index)
+{
+    unsigned char *r;
+    unsigned i;
+    if (loading) {
+        for (i = log_n; i--; )
+            if (log_field[i] == field && log_item[i] == item && log_index[i] == (unsigned)index)
+                return log_value[i];
+        return 0;
+    }
+    r = record(field >> 28, item, index, 0);
+    return r ? ext_get(r, field & 0xffff, field >> 22 & 63) : 0;
+}
+
+void core_ext_set(unsigned field, void *item, int index, unsigned value)
+{
+    if (loading) {
+        if (log_n < LOG_N) {
+            log_field[log_n] = field;
+            log_item[log_n] = item;
+            log_index[log_n] = (unsigned char)index;
+            log_value[log_n++] = value;
+        } else
+            log_dropped++;
+        return;
+    }
+    put_field(field, item, index, value);
 }
