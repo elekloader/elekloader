@@ -732,6 +732,7 @@ static void moved_set(const struct moved *mv, int c, void *item, int index)
  * written at once, as before. */
 static unsigned short irq_mask(void);
 static void irq_restore(unsigned short sr);
+static void write_through(unsigned scope, unsigned char *item, int index);
 #define STAGE_N 5632
 #define STAGE_BYTES 32768
 struct staged { void *item; unsigned short off; unsigned char scope, gen, index, len; };
@@ -786,10 +787,19 @@ static void stage_reset(void)
 void core_store_stage_replay(int keep)
 {
     unsigned i;
+    unsigned short sr;
     for (i = 0; keep && i < stage_n; i++) {
         staged_src = stage_b + stage_e[i].off;
         staged_len = stage_e[i].len;
         moved_from(stage_e[i].scope, stage_e[i].gen, 0, 0, 0, 0, 0, stage_e[i].item, stage_e[i].index, MV_EXT);
+        /* the stored project's copy takes the item as converted (its
+         * handle, this layout's ID and generation), as an edit's would:
+         * else a power cycle before a save reloads the old copy, which
+         * converts again into new records while the first ones are still
+         * held, and a full project runs out of them */
+        sr = irq_mask();
+        write_through(stage_e[i].scope, stage_e[i].item, stage_e[i].index);
+        irq_restore(sr);
     }
     staged_src = 0;
     stage_reset();
