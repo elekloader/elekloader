@@ -2592,6 +2592,38 @@ def test_core_ar2_0_23_sample_intake():
     assert '#define CORE_INTAKE_START 0' in h and '#define CORE_INTAKE_STOP 1' in h
 
 
+def test_core_ar2_0_27_fx_sends():
+    """core-ar2 0.27's ev_fx_sends (fx.s), Modwerk's Rytm base's event: the delay's site, core's
+    since the FX skip, calls each entry with the delay's and the reverb's send buses before core's
+    delay routine, the whole MAC unit saved around them; a render table with spare room declares
+    it, fx.h gives the prototype and modwerk/fx-sends.h Modwerk's name for it.
+    tests/test_core_ar2_fx_sends.py runs it."""
+    import re
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+    mdir = os.path.join(root, 'mods', 'core-ar2')
+    if not os.path.exists(os.path.join(mdir, 'mod.json')):
+        return      # under Pyodide (tests/test_web.mjs): a few of the repository's files, not its folders
+    with open(os.path.join(mdir, 'mod.json'), encoding='utf-8') as fh:
+        doc = json.load(fh)
+    site = [x for x in doc['sites'] if x['addr'] == '0x4010e7c4']
+    assert site == [{'addr': '0x4010e7c4', 'stock': '4ebaf25e36398000fbb6', 'op': 'jsr', 'target': 'core_fx_delay_site'}]
+    assert doc['collections']['ev_fx_sends'] == {'entry': 4, 'render': True, 'spare': 256}
+    with open(os.path.join(mdir, 'fx.s'), encoding='utf-8') as fh:
+        asm = fh.read()
+    body = asm[asm.index('core_fx_delay_site:'):asm.index('core_fx_reverb_site:')]
+    assert re.search(r'tst\.l\s+ev_fx_sends\n\s+beq\s+9f', body)
+    assert re.search(r'pea\s+REVERB_BUS\n\s+pea\s+DELAY_BUS\n\s+jsr\s+\(%a0\)', body)
+    assert re.search(r'9:\s+jsr\s+core_fx_delay\n\s+move\.w\s+0x8000fbb6,%d3\n\s+rts', body)
+    for reg in ('macsr', 'acc0', 'acc1', 'acc2', 'acc3', 'accext01', 'accext23', 'mask'):      # read, then put back
+        assert re.search(r'move\.l\s+%' + reg + r',%d', body) and re.search(r'move\.l\s+%d[01],%' + reg + r'\n', body), reg
+    assert re.search(r'\.equ\s+DELAY_BUS, 0x80007a44', asm) and re.search(r'\.equ\s+REVERB_BUS, 0x80007b44', asm)
+    inc = os.path.join(root, 'elekloader', 'sdk', 'include', 'analog-rytm-mk2')
+    with open(os.path.join(inc, 'fx.h'), encoding='utf-8') as fh:
+        assert 'typedef void core_fx_sends_fn(int32_t *delay_bus, int32_t *reverb_bus);' in fh.read()
+    with open(os.path.join(inc, 'modwerk', 'fx-sends.h'), encoding='utf-8') as fh:
+        assert 'typedef void mw_fx_sends_fn(int *delay_send, int *reverb_send);' in fh.read()
+
+
 def test_core_a4mk2_0_7_std_map():
     """core-a4mk2 0.7 serves std1 at the sites it owns: each map entry is a std1.h event and one
     of core's tables, the native table for the same prototype or its first part, a std_ table of
