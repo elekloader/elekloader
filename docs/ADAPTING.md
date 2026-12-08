@@ -2049,7 +2049,7 @@ records load at defaults too. `moves` is not part of the layout: each
 entry gives `mod`, `sym`, the old `scope`, `offset` and `bits`, the
 scope's `generation` then and the `split` then; an entry goes when its
 field's width changes or its scope's generation comes round again, and
-the newest 64 are kept. A move from a layout older than the lockfile's
+the newest 256 are kept. A move from a layout older than the lockfile's
 last one is kept only if that build's lockfile recorded it. The linker defines `__xsz1` (a
 sound's and a kit's record bytes, 16 bits each, high to low), `__xsz2` (a
 global slot's, the project's), `__xsz3` (a pattern track's part, the

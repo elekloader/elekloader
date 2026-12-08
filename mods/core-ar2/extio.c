@@ -663,7 +663,7 @@ static unsigned char *record(unsigned scope, unsigned char *item, int index, int
  * writes it once the loaded project's records are in. A read then gets the
  * value logged for it, else the default. A full log drops the write and
  * counts it in core_ext_dropped. */
-#define LOG_N 4096
+#define LOG_N 8192                       /* a project: about 3,200 sounds (twin kits), 1,677 tracks, 385 kits and patterns */
 static unsigned log_field[LOG_N], log_value[LOG_N];
 static void *log_item[LOG_N];
 static unsigned char log_index[LOG_N];

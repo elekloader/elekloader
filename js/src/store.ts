@@ -72,7 +72,7 @@ export const INITS_TABLE = 'core_field_inits'  // core-ar2 0.10: the fields' ini
 export const HANDLES_TABLE = 'core_handles'    // core-ar2 0.11: the handle fields' descriptors
 export const MOVES_TABLE = 'core_ext_moves'    // core-ar2 0.27: where moved fields were (moveEntries)
 export const MOVES_KEY = 'moves'               // the lockfile's moves (moves): not part of the layout
-export const MAX_MOVES = 64
+export const MAX_MOVES = 256
 export const KNOB_TOP = 0xFFFF                 // the last knob id: page knob lists hold 16 bits (abs16)
 export const MAX_INITS = 63                           // slots 1..63, in the descriptor's bits 16..21
 const LOCK_SCOPES = ['sound', 'kit']
@@ -989,6 +989,7 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
       throw new ModError(`${m}: storage field ${sy}: offset ${at} with ${bits} bits ends past the ${cap[s]} bits of ${s} storage the ${devKey} keeps for mods${more > cap[s] && at + bits <= more ? ` with core ${core} (${more} with core ${roomCore(devKey, lock.split, s, core as string)})` : ''}`)
     }
   }
+  const leave = new Set(gone.filter(f => want.get(keyOf(f.mod, f.sym))?.[0] === 'x' + f.scope).map(f => f.scope))
   for (const s of scopesOf(lock)) {
     const sum = fields.filter(f => f.scope === s).reduce((n, f) => n + f.bits, 0)
     if (sum > cap[s]) {
@@ -997,6 +998,10 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
     }
     if (fields.some(f => f.scope === s && f.offset !== null && f.offset + f.bits > cap[s])) {
       repack(s)                   // placed by a newer core, past what this one keeps
+      continue
+    }
+    if (leave.has(s) && !repacked.has(s)) {
+      repack(s)                   // (0.27) a field left for its extension: older items are converted
       continue
     }
     const pend = pending(s)
@@ -1095,6 +1100,8 @@ function keepMoves(lock: Lock, was: Map<string, Field>, gen0: Record<string, num
     seen.add(k)
     out.push(m)
   }
+  if (out.length > MAX_MOVES)
+    notes.push(`${out.length - MAX_MOVES} moves from older layouts dropped: items those layouts saved load them at defaults`)
   if (out.length) lock.moves = out.slice(0, MAX_MOVES)
   else delete lock.moves
 }

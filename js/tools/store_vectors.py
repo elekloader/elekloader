@@ -375,6 +375,14 @@ PP = [['sc', 'arp', 30], ['sc', 'tag', 42]]
 # where they were ("moves"); [decls, pins, core] a step, allocate's moves on
 XP = [['core', 'core_xh_sound', 0], ['core', 'core_xh_kit', 0]]
 MOVE_RUNS = {
+    'every scope a field leaves is repacked': [
+        [[F('a', 'g', 'global', 5), F('a', 't', 'track', 3), F('a', 'k', 'kit', 8), F('a', 'p', 'pattern', 4)],
+         [['a', 'k', 20]], '0.27'],
+        [[F('a', 'g', 'xglobal', 5), F('a', 't', 'xtrack', 3), F('a', 'k', 'xkit', 8), F('a', 'p', 'xpattern', 4),
+          F('core', 'core_xh_kit', 'kit', 9), F('core', 'core_xh_pattern', 'pattern', 8),
+          F('core', 'core_x_id', 'project', 32), F('core', 'core_x_count', 'project', 32)],
+         [['core', 'core_xh_kit', 0], ['core', 'core_xh_pattern', 0], ['core', 'core_x_id', 0],
+          ['core', 'core_x_count', 32]], '0.27']],
     'inline to the extension, and displaced': [
         [[F('a', 'x', 'sound', 4), F('a', 'y', 'sound', 6), F('a', 'k', 'kit', 8), F('a', 'p', 'pattern', 3),
           F('a', 'j', 'project', 16)], [], '0.27'],

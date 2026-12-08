@@ -634,7 +634,7 @@ static void adopt(unsigned scope, unsigned char *live, const unsigned char *src,
 extern const unsigned core_ext_moves[];
 static unsigned field_init(unsigned field);
 
-#define MOVES_MAX 64
+#define MOVES_MAX 256                    /* store.MAX_MOVES */
 struct moved { unsigned field, value; };
 
 /* byte k of an old scope's bytes in src: a stored sound, kit or global
@@ -662,13 +662,16 @@ static unsigned old_byte(unsigned scope, unsigned char *src, int n, int t, unsig
 }
 
 /* the moved fields' values an item of scope, saved under generation gen,
- * holds in src: into out, their number back */
-static int moved_from(unsigned scope, unsigned gen, unsigned char *src, int n, int t, struct moved *out)
+ * holds in src: each to set(field, value), or into out (at most max) */
+static int moved_from(unsigned scope, unsigned gen, unsigned char *src, int n, int t, struct moved *out, int max,
+                      void *item, int index)
 {
     const unsigned *m;
     unsigned o, w, i, k, v;
+    unsigned char *was = adopting;
     int c = 0;
-    for (m = core_ext_moves; *m && c < MOVES_MAX; m += 3) {
+    adopting = item;                     /* its stored copy keeps its own bytes, as in ev_store_adopt */
+    for (m = core_ext_moves; *m; m += 3) {
         if (m[0] >> 28 != scope || m[1] >> 24 != gen)
             continue;
         o = m[0] & 0xffff;
@@ -677,9 +680,15 @@ static int moved_from(unsigned scope, unsigned gen, unsigned char *src, int n, i
             k = o + i;
             v = v << 1 | (old_byte(scope, src, n, t, m[1], k >> 3) >> (7 - (k & 7)) & 1);
         }
-        out[c].field = m[2];
-        out[c++].value = v ^ field_init(m[2]);   /* the stored bits are value ^ init, init unchanged */
+        v ^= field_init(m[2]);           /* the stored bits are value ^ init, init unchanged */
+        if (!out)
+            core_store_set(m[2], item, index, v);
+        else if (c < max) {
+            out[c].field = m[2];
+            out[c++].value = v;
+        }
     }
+    adopting = was;
     return c;
 }
 
@@ -688,7 +697,7 @@ static void moved_set(const struct moved *mv, int c, void *item, int index)
 {
     unsigned char *was = adopting;
     int i;
-    adopting = item;                     /* its stored copy keeps its own bytes, as in ev_store_adopt */
+    adopting = item;
     for (i = 0; i < c; i++)
         core_store_set(mv[i].field, item, index, mv[i].value);
     adopting = was;
@@ -696,8 +705,7 @@ static void moved_set(const struct moved *mv, int c, void *item, int index)
 
 static void convert(unsigned scope, unsigned gen, unsigned char *src, int n, int t, void *item, int index)
 {
-    struct moved mv[MOVES_MAX];
-    moved_set(mv, moved_from(scope, gen, src, n, t, mv), item, index);
+    moved_from(scope, gen, src, n, t, 0, 0, item, index);
 }
 
 int st_sound_load(unsigned char *live, unsigned char *src)
@@ -1109,7 +1117,7 @@ static void proj_finish(unsigned char *from)
             dropped |= 1 << s;
     nmv = 0;                             /* (0.27) project fields moved since it was saved: read before the clear */
     if (!guard && from && st_image && known_id(store_id(from)) && !store_ok(from, SC_PROJECT))
-        nmv = moved_from(SC_PROJECT, B(store_byte(from, 3 + SC_PROJECT)), from, 0, 0, pmv);
+        nmv = moved_from(SC_PROJECT, B(store_byte(from, 3 + SC_PROJECT)), from, 0, 0, pmv, MOVES_MAX, 0, 0);
     if (guard) {
         if (from != S)
             guard_take(from);

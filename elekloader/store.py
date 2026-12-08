@@ -294,7 +294,7 @@ INITS_TABLE = 'core_field_inits'                # core-ar2 0.10: the fields' ini
 HANDLES_TABLE = 'core_handles'                  # core-ar2 0.11: the handle fields' descriptors
 MOVES_TABLE = 'core_ext_moves'                  # core-ar2 0.27: where moved fields were (move_entries)
 MOVES_KEY = 'moves'                             # the lockfile's moves (_moves): not part of the layout
-MAX_MOVES = 64
+MAX_MOVES = 256
 KNOB_TOP = 0xFFFF                               # the last knob id: page knob lists hold 16 bits (abs16)
 MAX_INITS = 63                                  # slots 1..63, in the descriptor's bits 16..21
 LOCK_SCOPES = ('sound', 'kit')
@@ -1240,6 +1240,7 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
                            % (k[0], k[1], pins[k], bits, cap[s], s, dev_key,
                               ' with core %s (%d with core %s)' % (core, more, _room_core(dev_key, lock['split'], s, core))
                               if more > cap[s] and pins[k] + bits <= more else ''))
+    leave = {f['scope'] for f in gone if want.get((f['mod'], f['sym']), ('',))[0] == 'x' + f['scope']}
     for s in scopes_of(lock):
         if sum(f['bits'] for f in fields if f['scope'] == s) > cap[s]:
             more = capacity(dev_key, lock['split'])[s]
@@ -1251,6 +1252,9 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
         if any(f['offset'] is not None and f['offset'] + f['bits'] > cap[s]
                for f in fields if f['scope'] == s):
             repack(s)                   # placed by a newer core, past what this one keeps
+            continue
+        if s in leave and s not in repacked:
+            repack(s)                   # (0.27) a field left for its extension: older items are converted
             continue
         pend = pending(s)
         if not pend:
@@ -1364,6 +1368,9 @@ def _moves(lock, was, gen0, split0, notes):
             continue                    # its field gone or resized, or its scope's generation back in use
         seen.add((m['mod'], m['sym'], m['scope'], m['generation']))
         out.append(m)
+    if len(out) > MAX_MOVES:
+        notes.append('%d moves from older layouts dropped: items those layouts saved load them at defaults'
+                     % (len(out) - MAX_MOVES))
     if out:
         lock[MOVES_KEY] = out[:MAX_MOVES]
     else:
