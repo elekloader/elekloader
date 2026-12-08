@@ -50,6 +50,9 @@ struct ext {
     unsigned char used[EXT_HMAX / 8];   /* named by an item (the last scan, and records given since) */
     unsigned char shared[EXT_HMAX / 8]; /* named twice in the last scan */
     unsigned char held[EXT_HMAX / 8];   /* not to be given before the next save */
+    unsigned char sused[EXT_HMAX / 8];  /* a scan's marks until ext_scan_end */
+    unsigned char sshared[EXT_HMAX / 8];
+    unsigned char scanning;             /* a scan is between its begin and its end */
     unsigned char stage[EXT_SECTOR];
 };
 
@@ -62,6 +65,7 @@ void ext_geo_from(struct ext_geo *g, unsigned xsz1, unsigned xsz2, unsigned xsz3
 void ext_setup(struct ext *x, unsigned char *ram, const struct ext_geo *g);
 unsigned char *ext_rec(struct ext *x, unsigned scope, unsigned h);
 unsigned char *ext_track(struct ext *x, unsigned h, unsigned t);
+unsigned ext_handles(const struct ext *x, unsigned scope);
 void ext_touch(struct ext *x, const unsigned char *at, unsigned len);
 unsigned ext_get(const unsigned char *rec, unsigned o, unsigned w);
 void ext_put(unsigned char *rec, unsigned o, unsigned w, unsigned v);
@@ -69,6 +73,7 @@ void ext_put(unsigned char *rec, unsigned o, unsigned w, unsigned v);
 void ext_clear(struct ext *x);
 void ext_scan_begin(struct ext *x);
 void ext_scan_mark(struct ext *x, unsigned scope, unsigned h);
+void ext_scan_end(struct ext *x);
 int ext_shared(const struct ext *x, unsigned scope, unsigned h);
 unsigned ext_alloc(struct ext *x, unsigned scope);
 unsigned ext_clone(struct ext *x, unsigned scope, unsigned h);

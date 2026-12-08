@@ -116,6 +116,7 @@ static void drain(struct ext *x)
  * new stamp (which stock writes with the project) */
 static int save(struct ext *x, unsigned id, unsigned count)
 {
+    ext_scan_end(x);
     ext_cleanup(x);
     if (ext_write_all(x, &io, SLOT, id, count) || ext_flush(x, &io, WORK) || ext_write_header(x, &io, WORK, id, count))
         return -1;
@@ -431,6 +432,7 @@ static void t_handles(void)
         ext_scan_mark(y, XS_SOUND, h);
     ext_scan_mark(y, XS_SOUND, 5);
     ext_scan_mark(y, XS_SOUND, 7);
+    ext_scan_end(y);
     ext_settle(y);
     CHECK(ext_shared(y, XS_SOUND, 5) && !ext_shared(y, XS_SOUND, 4), "shared");
     CHECK(blank(y, 0) && sget(y, XS_SOUND, 6, 0, 32) == 0 && sget(y, XS_SOUND, 7, 0, 32) == 1007, "settle zeroes what nobody names");
@@ -444,6 +446,7 @@ static void t_handles(void)
     ext_scan_begin(y);
     for (h = 1; h <= 5; h++)
         ext_scan_mark(y, XS_SOUND, h);
+    ext_scan_end(y);
     ext_cleanup(y);
     h = ext_alloc(y, XS_SOUND);
     CHECK(h == 6, "after the save the first free record is 6, got %u", h);
@@ -490,6 +493,7 @@ static void t_patterns(void)
     ext_scan_begin(x);
     ext_scan_mark(x, XS_PATTERN, n);
     ext_scan_mark(x, XS_PATTERN, n);
+    ext_scan_end(x);
     CHECK(ext_shared(x, XS_PATTERN, n), "shared");
     m = ext_clone(x, XS_PATTERN, n);
     CHECK(m == 2 && sget(x, XS_PATTERN, m, 0, 16) == 0x4242, "clone %u", m);
@@ -498,6 +502,7 @@ static void t_patterns(void)
     /* a save where only the clone is named: the first pattern and its tracks go back to defaults */
     ext_scan_begin(x);
     ext_scan_mark(x, XS_PATTERN, m);
+    ext_scan_end(x);
     ext_cleanup(x);
     CHECK(sget(x, XS_PATTERN, n, 0, 16) == 0, "own record released");
     for (t = 0; t < EXT_TRACKS; t++)

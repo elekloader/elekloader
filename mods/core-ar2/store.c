@@ -70,6 +70,7 @@
 #define SC_TRACK 4
 #define SC_PATTERN 5
 #define SC_PROJECT 6
+#define SC_XSOUND 7                     /* (0.27) the extension's scopes: xsound .. xproject */
 
 #define SOUND_HOME 0x6d
 #define SOUND_SPARE 0x70
@@ -521,6 +522,13 @@ const struct core_lock_param *core_lock_lfo(unsigned code);
 void core_routes_load(unsigned char *live, int ok);      /* routes.c, 0.9 */
 unsigned core_store_get(unsigned field, void *item, int index);
 void core_store_set(unsigned field, void *item, int index, unsigned value);
+/* (0.27) extio.c: the extension's fields and its project lifecycle */
+unsigned core_ext_get(unsigned field, void *item, int index);
+void core_ext_set(unsigned field, void *item, int index, unsigned value);
+void core_ext_boot_init(void);
+void core_ext_new(int boot_wait);
+void core_ext_finish(int boot, int slot);
+void core_ext_save(int slot);
 
 static void sound_bytes(unsigned char *to, const unsigned char *from);
 static void kit_bytes(unsigned char *to, const unsigned char *from);
@@ -950,6 +958,7 @@ int st_proj_init(void *project, int a, int b, int c)
     for (g = 0; g < 4; g++)
         for (j = 0; j < 5; j++)
             core_store_globals[g][j] = 0;
+    core_ext_new(boot_wait);            /* (0.27) a new ID, its records at defaults */
     project_event(0, 0);
     return r;
 }
@@ -968,6 +977,7 @@ void core_rows_forget(void);
 
 static void guard_take(const unsigned char *img);
 static void stored_clear(void);
+static int ext_boot;                    /* (0.27) core_boot_drive is finishing the boot's load */
 
 static void proj_finish(unsigned char *from)
 {
@@ -993,6 +1003,7 @@ static void proj_finish(unsigned char *from)
             guard_take(from);
     } else
         stored_clear();
+    core_ext_finish(ext_boot, proj_slot);    /* (0.27) the loaded project's extension */
     boot_done = 1;
     project_event(1, dropped);
 }
@@ -1042,6 +1053,7 @@ void core_store_boot_init(void)
         core_store_gens[s - 1] = built_gen(s);
     core_lfo_dsts[0] = (unsigned)core_lfo_dst;
     core_lfo_dsts[1] = (unsigned)core_fx_lfo_dst;
+    core_ext_boot_init();               /* (0.27) */
     boot_wait = 1;
 }
 
@@ -1120,6 +1132,7 @@ void core_boot_drive(void)
         return;
     boot_loaded = boot_done = 0;
     slot_next = ACTIVE_BYTE;            /* the working project's slot (stock's, kept from its last load or save) */
+    ext_boot = 1;
     if (layout_moved() || machines) {
         int reset = BOOT_FLAGS & 0xa;
         if (reset)
@@ -1130,6 +1143,7 @@ void core_boot_drive(void)
     }
     if (!boot_done)
         proj_finish(S);
+    ext_boot = 0;
 }
 
 /* ---- the project file calls: the serializers work on the file's buffer ---- */
@@ -1291,6 +1305,7 @@ int st_proj_save(void *model, int slot, void *progress)
         how = to >= 0 && to == active ? SAVE_SAME : SAVE_OTHER;
     how |= ((unsigned)to < 128 ? (unsigned)to : 255) << 8;
     save_event(1, how);
+    core_ext_save(to);                  /* (0.27) the extension, then the stamp stock saves */
     r = st_proj_save_body(model, slot, progress);
     if ((r & 255) && (unsigned)to < 128)
         proj_slot = to;                 /* (0.24) stock makes it the active slot */
@@ -1579,6 +1594,12 @@ unsigned core_store_get(unsigned field, void *item, int index)
     unsigned scope = field >> 28, w = field >> 22 & 63, o = field & 0xffff, v = 0, i, k, n;
     volatile unsigned char *base = field_base(scope, item, index);
     unsigned short sr;
+    if (scope >= SC_XSOUND) {                 /* (0.27) a field in its item's extension record */
+        sr = irq_mask();
+        v = core_ext_get(field, item, index);
+        irq_restore(sr);
+        return v ^ field_init(field);
+    }
     if (scope != SC_PROJECT && !base)
         return 0;
     n = ((o & 7) + w + 7) >> 3;               /* the bytes it spans */
@@ -1601,6 +1622,12 @@ void core_store_set(unsigned field, void *item, int index, unsigned value)
     unsigned scope = field >> 28, w = field >> 22 & 63, o = field & 0xffff, i;
     volatile unsigned char *base = field_base(scope, item, index), *p;
     unsigned short sr;
+    if (scope >= SC_XSOUND) {                 /* (0.27) into its item's extension record */
+        sr = irq_mask();
+        core_ext_set(field, item, index, value ^ field_init(field));
+        irq_restore(sr);
+        return;
+    }
     if (scope != SC_PROJECT && !base)
         return;
     value ^= field_init(field);

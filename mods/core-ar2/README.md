@@ -1261,9 +1261,8 @@ instructions.
 
 - **Mod storage (0.2)**, in an emulator (OS 1.74, 1.73) and on a unit (19 Oct
   2026), with [store-check-ar2](../../examples/store-check-ar2):
-  every field of every item kept through save, another project's load, the
-  load back, a power cycle, .arprj export and import, and a Total Recall
-  sync; an ancestor layout read all of it, a bumped kit generation read
+  every field of every item kept through save, another project's load and
+  back, a power cycle, .arprj export and import, and a Total Recall sync; an ancestor layout read all of it, a bumped kit generation read
   zeros for kits only, a fresh layout read zeros everywhere, CREATE NEW and
   a SysEx global cleared what they should, and `ev_project` came once at
   boot and once per load.

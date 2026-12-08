@@ -2,7 +2,7 @@
 /* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
 /* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.27: the project's extension, the records the linked mods'
- * extension fields live in (README, "Extension storage (0.27)"). No firmware
+ * extension fields live in (docs/ADAPTING.md, "Extension storage"). No firmware
  * address here: extio.c gives it the RAM, the block device and the items'
  * handles, and tests/core_ar2_ext_host.c runs it on a computer against a
  * fake card that tears writes and loses power between any two.
@@ -91,13 +91,19 @@ static unsigned rec_at(const struct ext_geo *g, unsigned k, unsigned r)
 }
 
 /* the handles a scope gives: a pattern's name its tracks' records too */
-static unsigned handles(const struct ext_geo *g, unsigned k)
+static unsigned handles_of(const struct ext_geo *g, unsigned k)
 {
     if (!bits_of[k] || !g->sectors)
         return 0;
     if (k == XS_PATTERN)
         return g->count[XS_PATTERN] || g->count[XS_TRACK] ? (1u << bits_of[k]) - 1 : 0;
     return g->count[k];
+}
+
+/* the handles scope k gives (0: none, or not a scope of handles) */
+unsigned ext_handles(const struct ext *x, unsigned k)
+{
+    return k < XS_N ? handles_of(&x->g, k) : 0;
 }
 
 /* the linker's __xsz1..3 and __xgen1..2 -> the layout (store.ext_geometry's) */
@@ -133,7 +139,7 @@ void ext_geo_from(struct ext_geo *g, unsigned xsz1, unsigned xsz2, unsigned xsz3
 
 void ext_setup(struct ext *x, unsigned char *ram, const struct ext_geo *g)
 {
-    x->g = *g;
+    copy((unsigned char *)&x->g, (const unsigned char *)g, sizeof *g);   /* no struct copy: no memcpy to link */
     x->pay = ram;
     x->cursor = 1;
     x->dropped = 0;
@@ -202,31 +208,45 @@ void ext_clear(struct ext *x)
     zero(x->used, sizeof x->used);
     zero(x->shared, sizeof x->shared);
     zero(x->held, sizeof x->held);
+    x->scanning = 0;
 }
 
-/* A scan of the live items: begin, mark each item's handle, and the marks
- * say which records are named (used) and which twice (shared). */
+/* A scan of the live items: begin, mark each item's handle, end; then the
+ * marks say which records are named (used) and which twice (shared). The
+ * marks go to maps of their own until the end, which swaps them in (the
+ * caller keeps the audio interrupt out of the end), so a write meanwhile
+ * still sees the last scan's; a record given meanwhile counts as named. */
 void ext_scan_begin(struct ext *x)
 {
-    zero(x->used, sizeof x->used);
-    zero(x->shared, sizeof x->shared);
+    zero(x->sused, sizeof x->sused);
+    zero(x->sshared, sizeof x->sshared);
+    x->scanning = 1;
+}
+
+void ext_scan_end(struct ext *x)
+{
+    if (!x->scanning)
+        return;
+    copy(x->used, x->sused, sizeof x->used);
+    copy(x->shared, x->sshared, sizeof x->shared);
+    x->scanning = 0;
 }
 
 void ext_scan_mark(struct ext *x, unsigned scope, unsigned h)
 {
     unsigned b;
-    if (scope >= XS_N || !h || h > handles(&x->g, scope))
+    if (scope >= XS_N || !h || h > handles_of(&x->g, scope))
         return;
     b = hbase[scope] + h;
-    if (bit(x->used, b))
-        set(x->shared, b);
-    set(x->used, b);
+    if (bit(x->sused, b))
+        set(x->sshared, b);
+    set(x->sused, b);
     set(x->held, b);
 }
 
 int ext_shared(const struct ext *x, unsigned scope, unsigned h)
 {
-    if (scope >= XS_N || !h || h > handles(&x->g, scope))
+    if (scope >= XS_N || !h || h > handles_of(&x->g, scope))
         return 0;
     return bit(x->shared, hbase[scope] + h);
 }
@@ -262,7 +282,7 @@ static int item(struct ext *x, unsigned k, unsigned h, int op, unsigned f)
 unsigned ext_alloc(struct ext *x, unsigned scope)
 {
     unsigned h, b, n;
-    if (scope >= XS_N || !(n = handles(&x->g, scope)))
+    if (scope >= XS_N || !(n = handles_of(&x->g, scope)))
         return 0;
     for (h = 1; h <= n; h++) {
         b = hbase[scope] + h;
@@ -270,6 +290,8 @@ unsigned ext_alloc(struct ext *x, unsigned scope)
             continue;
         set(x->used, b);
         set(x->held, b);
+        if (x->scanning)
+            set(x->sused, b);
         item(x, scope, h, 0, 0);
         return h;
     }
@@ -281,7 +303,7 @@ unsigned ext_alloc(struct ext *x, unsigned scope)
 unsigned ext_clone(struct ext *x, unsigned scope, unsigned h)
 {
     unsigned n = ext_alloc(x, scope);
-    if (n && h && h <= handles(&x->g, scope))
+    if (n && h && h <= handles_of(&x->g, scope))
         item(x, scope, n, 1, h);
     return n;
 }
@@ -306,7 +328,7 @@ static void release(struct ext *x, int keep)
 {
     unsigned k, h, b, n;
     for (k = XS_SOUND; k <= XS_PATTERN; k++)
-        for (h = 1, n = handles(&x->g, k); h <= n; h++) {
+        for (h = 1, n = handles_of(&x->g, k); h <= n; h++) {
             b = hbase[k] + h;
             if (bit(x->used, b)) {
                 set(x->held, b);
