@@ -758,7 +758,7 @@ export function check(mods: Mod2[], image: Uint8Array): string[] {
   }
   if (tables.has(store.IDS_TABLE)) {
     for (const x of [...store.GEN_SYMS, store.LOCK_DST, store.FX_LOCK_DST]) fields.set(x, null)
-    // core-ar2 0.27: the extension's RAM, sizes, generations, handles and stamp (0 where none)
+    // core-ar2 0.28: the extension's RAM, sizes, generations, handles and stamp (0 where none)
     for (const x of [store.EXT_SYM, ...store.EXT_GEO_SYMS, ...Object.values(store.EXT_HANDLES), ...store.EXT_STAMP.map(([nm]) => nm)])
       fields.set(x, null)
   }
@@ -1054,7 +1054,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
 
   // mod storage: the fields' places from the lockfile, as symbols and the IDs' table
   const keeps = core.imports.includes(store.GEN_SYMS[0])
-  // core-ar2 0.27: a core that imports __ext_ram keeps each field in its item's extension record unless the field is
+  // core-ar2 0.28: a core that imports __ext_ram keeps each field in its item's extension record unless the field is
   // declared "inline"
   const ext = keeps && core.imports.includes(store.EXT_SYM) && store.extSpec(dev.key, core.version) !== null
   const inline = new Set(order.flatMap(m => m.inline.map(sym => m.id + '\0' + sym)))
@@ -1394,7 +1394,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     }
   }
   let bssEnd = align(at, 4)
-  // core-ar2 0.27: the loaded project's extension, as many sectors as the fields need, after every .bss (cleared with
+  // core-ar2 0.28: the loaded project's extension, as many sectors as the fields need, after every .bss (cleared with
   // it); none without an extension field
   const geo = newLock !== null && core.imports.includes(store.EXT_SYM) ? store.extGeometry(newLock, dev.key) : null
   let extRam = 0

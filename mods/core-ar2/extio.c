@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
 /* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
-/* core-ar2 0.27: the project's extension on the Rytm (docs/ADAPTING.md,
+/* core-ar2 0.28: the project's extension on the Rytm (docs/ADAPTING.md,
  * "Extension storage"): ext.c's records given their RAM, the eMMC and the live
  * project's items. OS 1.74.
  *
@@ -392,7 +392,7 @@ void core_ext_new(int boot_wait)
  * one); slot, a LOAD PROJECT's slot (0..127, its extension), else -1: a load
  * from another source (a recall of the stored project, SysEx, Overbridge,
  * a file), which keeps the records when the stamp is the one they are under
- * and has none otherwise. A project with no stamp (saved before 0.27, or
+ * and has none otherwise. A project with no stamp (saved before 0.28, or
  * with no extension fields) gets a new ID now. A device failure leaves
  * every record at defaults and writes no extension. */
 void core_ext_finish(int boot, int slot)

@@ -237,7 +237,7 @@ keeps bits in) is placed as before, with a note naming the scope the loader
 repacks at its next boot. The key is not stored data: it is not part of the
 layout ID.
 
-Extension storage (core-ar2 0.27). A core that imports `__ext_ram` keeps
+Extension storage (core-ar2 0.28). A core that imports `__ext_ram` keeps
 records for each project in raw eMMC beside its slot, so the linker gives a
 field its scope's extension, "x" + scope (xsound, xkit, xglobal, xtrack,
 xpattern, xproject), unless the field is declared `"inline": true`. Those
@@ -263,12 +263,12 @@ import re
 
 from .elemod import ModError, _int, version_key
 
-FORMAT = 3                                      # 2 for a field's init (core-ar2 0.10), 3 for extension fields (0.27)
+FORMAT = 3                                      # 2 for a field's init (core-ar2 0.10), 3 for extension fields (0.28)
 SCOPES = ('sound', 'kit', 'global', 'track', 'pattern', 'project')
-# core-ar2 0.27: each scope's extension, records in raw eMMC beside the project ("Extension storage" above)
+# core-ar2 0.28: each scope's extension, records in raw eMMC beside the project ("Extension storage" above)
 XSCOPES = tuple('x' + s for s in SCOPES)
 SCOPE_NUM = {s: i + 1 for i, s in enumerate(SCOPES + XSCOPES)}
-EXT_SYM = '__ext_ram'                            # a core that keeps extension storage imports it (core-ar2 0.27)
+EXT_SYM = '__ext_ram'                            # a core that keeps extension storage imports it (core-ar2 0.28)
 # the core's own handle fields: the item's record in its scope's extension (a pattern's holds its tracks')
 EXT_HANDLES = {'sound': 'core_xh_sound', 'kit': 'core_xh_kit', 'pattern': 'core_xh_pattern'}
 EXT_HANDLE_OF = {'xsound': 'sound', 'xkit': 'kit', 'xtrack': 'pattern', 'xpattern': 'pattern'}
@@ -292,7 +292,7 @@ CV_FLAG = 0x800                                 # in core_lock_codes: a kit fiel
 FIRST_CODE, LAST_CODE = 42, 127                 # a device's codes unless its spec says others
 INITS_TABLE = 'core_field_inits'                # core-ar2 0.10: the fields' inits, by slot
 HANDLES_TABLE = 'core_handles'                  # core-ar2 0.11: the handle fields' descriptors
-MOVES_TABLE = 'core_ext_moves'                  # core-ar2 0.27: where moved fields were (move_entries)
+MOVES_TABLE = 'core_ext_moves'                  # core-ar2 0.28: where moved fields were (move_entries)
 MOVES_KEY = 'moves'                             # the lockfile's moves (_moves): not part of the layout
 MAX_MOVES = 256
 KNOB_TOP = 0xFFFF                               # the last knob id: page knob lists hold 16 bits (abs16)
@@ -317,10 +317,10 @@ DEVICES = {
         'fx_lock_dst': 7,                           # core_fx_lfo_dst (core-ar2 0.9): the same, for the FX LFO
         # of the pool, the CCs stock maps on the FX channel (0x413dcb14): a kit field (the FX track's) gets none of them
         'fx_ccs_taken': (84, 85),
-        # core-ar2 0.27: the extension, in raw eMMC beside each project slot (mods/core-ar2/ext.c). Bits a
+        # core-ar2 0.28: the extension, in raw eMMC beside each project slot (mods/core-ar2/ext.c). Bits a
         # record holds at most per item (a pattern's record holds its 13 tracks' and its own), and the
         # handle's width per scope that has one: 2**bits - 1 records
-        'ext': {'from': '0.27', 'tracks': 13,
+        'ext': {'from': '0.28', 'tracks': 13,
                 'room': {'xsound': 126 * 8, 'xkit': 1008 * 8, 'xglobal': 64 * 8, 'xtrack': 100 * 8,
                          'xpattern': 1008 * 8, 'xproject': 8064 * 8},
                 'handle_bits': {'sound': 12, 'kit': 9, 'pattern': 8}},
@@ -410,7 +410,7 @@ def _spec(dev_key):
 
 
 def ext_spec(dev_key, core=None):
-    """The device's extension (core-ar2 0.27) with a core of that version (None: the newest), or None."""
+    """The device's extension (core-ar2 0.28) with a core of that version (None: the newest), or None."""
     x = _spec(dev_key).get('ext')
     if x is None or core is not None and version_key(core) < version_key(x['from']):
         return None
@@ -521,7 +521,7 @@ def parse_handles(m):
 
 
 def parse_inline(m):
-    """A mod document's "storage" -> the syms of its fields declared "inline": true (core-ar2 0.27: kept in the
+    """A mod document's "storage" -> the syms of its fields declared "inline": true (core-ar2 0.28: kept in the
     item's own spare bits, not in its extension record)."""
     return [f['sym'] for f in m.get('storage', []) if isinstance(f, dict) and f.get('inline') is True]
 
@@ -1067,7 +1067,7 @@ def _first_fit(taken, bits, cap, page=None):
 
 
 def _page(scope):
-    """The bits an extension scope's field stays inside: a sector's payload (core-ar2 0.27)."""
+    """The bits an extension scope's field stays inside: a sector's payload (core-ar2 0.28)."""
     return 8 * EXT_PAYLOAD if scope in XSCOPES else None
 
 
@@ -1105,7 +1105,7 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
     drive: what the unit's +Drive keeps (drive_store.reserve), None to keep the
     lockfile's, False to drop it; pins: {(mod id, sym): offset} of the fields
     declared with an "offset", placed at that bit and nowhere else; moves:
-    the core converts moved fields (core-ar2 0.27, MOVES_TABLE), so the
+    the core converts moved fields (core-ar2 0.28, MOVES_TABLE), so the
     lockfile keeps where each field it moves was ("moves").
     -> (the new lockfile, [notes]). The lockfile given is not changed."""
     inits = {k: v for k, v in (inits or {}).items() if v}
@@ -1254,7 +1254,7 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
             repack(s)                   # placed by a newer core, past what this one keeps
             continue
         if s in leave and s not in repacked:
-            repack(s)                   # (0.27) a field left for its extension: older items are converted
+            repack(s)                   # (0.28) a field left for its extension: older items are converted
             continue
         pend = pending(s)
         if not pend:
@@ -1346,7 +1346,7 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
 def _moves(lock, was, gen0, split0, notes):
     """Each field this allocation moved (its scope or offset changed, or its scope was repacked) with its
     width and init the same: where it was, under its scope's generation then, into lock[MOVES_KEY], so the
-    core reads it from an item that generation saved (core-ar2 0.27). The moves an earlier build kept stay
+    core reads it from an item that generation saved (core-ar2 0.28). The moves an earlier build kept stay
     while their field still has their width; the newest MAX_MOVES are kept."""
     now = {(f['mod'], f['sym']): f for f in lock['fields']}
     out = []
@@ -1378,7 +1378,7 @@ def _moves(lock, was, gen0, split0, notes):
 
 
 def move_entries(lock):
-    """-> the table core_ext_moves' entries (core-ar2 0.27), 12 bytes each: where a field was (its scope,
+    """-> the table core_ext_moves' entries (core-ar2 0.28), 12 bytes each: where a field was (its scope,
     width and offset as a descriptor with no init), its scope's generation then with the split then (bits
     24..31, 8..15 and 0..7), and the field's descriptor now."""
     desc = descriptors(lock)
@@ -1590,7 +1590,7 @@ def symbols(lock, dev_key):
     for (mod, sym), d in descriptors(lock).items():
         out[sym] = d
     geo = ext_geometry(lock, dev_key)
-    if geo is not None:                 # core-ar2 0.27: the extension's record sizes and generations
+    if geo is not None:                 # core-ar2 0.28: the extension's record sizes and generations
         z, xg = geo['size'], lock['generation']
         out.update({
             '__xsz1': z['xsound'] << 16 | z['xkit'], '__xsz2': z['xglobal'] << 16 | z['xproject'],
@@ -1617,7 +1617,7 @@ def _ext_sectors(rec, count):
 
 
 def ext_geometry(lock, dev_key):
-    """The extension a lockfile's fields need (core-ar2 0.27), or None where it has none: {'size': {xscope:
+    """The extension a lockfile's fields need (core-ar2 0.28), or None where it has none: {'size': {xscope:
     bytes of an item's record part}, 'count': {scope: records}, 'at': {scope: first payload byte}, 'record':
     {scope: bytes a record}, 'sectors': the header sector and the payload's, 'ram': bytes}. The payload runs
     over each sector's first EXT_PAYLOAD bytes from sector 1: the project's record, the 4 global slots', the

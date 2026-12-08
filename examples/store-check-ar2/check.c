@@ -45,7 +45,7 @@ extern void core_additem(void *menu, const void *row);
 extern void sc_label(void);
 
 static volatile unsigned sc_ticks;
-/* (1.3) core-ar2 0.27's count of extension writes it had to drop; a weak
+/* (1.3) core-ar2 0.28's count of extension writes it had to drop; a weak
  * import, so it reads 0 on a core without it */
 extern volatile unsigned core_ext_dropped;
 static volatile unsigned char sc_lost;
@@ -97,7 +97,7 @@ void sc_tick(void *ctrl)
 
 /* a marker for item n of a field, cut to the field's width, never 0. From
  * 1.3 it depends on the field's width and its own salt, not on its
- * descriptor, so a build that moves the field (core-ar2 0.27's extension)
+ * descriptor, so a build that moves the field (core-ar2 0.28's extension)
  * expects the same markers an older build wrote */
 static unsigned mark(unsigned field, unsigned salt, unsigned n)
 {

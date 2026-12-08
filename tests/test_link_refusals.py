@@ -1717,7 +1717,7 @@ def test_knob_ids_are_given_from_555_past_fixed_ids_and_written_as_abs32_and_abs
 
 
 def test_extension_fields_go_to_their_items_records_with_the_cores_handle_stamp_and_ram():
-    """core-ar2 0.27: a core that imports __ext_ram keeps a field in its item's extension record unless it is
+    """core-ar2 0.28: a core that imports __ext_ram keeps a field in its item's extension record unless it is
     "inline"; the core's handle and stamp are placed inline, and the extension's RAM follows .bss (js/test/link.test.ts)."""
     with Bench('analog-rytm-mk2') as B:
         core = keeper(B)

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
 /* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
-/* core-ar2 0.27: the project's extension (ext.c), with no firmware address:
+/* core-ar2 0.28: the project's extension (ext.c), with no firmware address:
  * the records, their handles, and the sectors they go to the eMMC in. The
  * glue (extio.c) gives it the RAM, the block device and the items' handles. */
 #ifndef CORE_AR2_EXT_H

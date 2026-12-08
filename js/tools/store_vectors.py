@@ -58,9 +58,9 @@ CORE_RUNS = {
     'core 0.2: sound full': ('0.2', [[F('a', 's', 'sound', 24), F('b', 's2', 'sound', 1)]]),
     'core 0.3: sound past 24 bits': ('0.3', [[F('a', 's', 'sound', 24)],
                                              [F('a', 's', 'sound', 24), F('b', 's2', 'sound', 32)]]),
-    # core-ar2 0.27: extension fields (the linker gives a field its scope's extension unless it is inline), the core's
+    # core-ar2 0.28: extension fields (the linker gives a field its scope's extension unless it is inline), the core's
     # handles and stamp inline, then a pattern's and a track's, then one dropped
-    'core 0.27: extension fields': ('0.27', [
+    'core 0.28: extension fields': ('0.28', [
         [F('a', 's', 'xsound', 32), F('a', 'k', 'kit', 4), F('core', 'core_xh_sound', 'sound', 12),
          F('core', 'core_x_id', 'project', 32), F('core', 'core_x_count', 'project', 32)],
         [F('a', 's', 'xsound', 32), F('a', 'k', 'kit', 4), F('b', 't', 'xtrack', 20), F('b', 'p', 'xpattern', 9),
@@ -68,7 +68,7 @@ CORE_RUNS = {
          F('core', 'core_x_id', 'project', 32), F('core', 'core_x_count', 'project', 32)],
         [F('b', 't', 'xtrack', 20), F('b', 'p', 'xpattern', 9), F('core', 'core_xh_pattern', 'pattern', 8),
          F('core', 'core_x_id', 'project', 32), F('core', 'core_x_count', 'project', 32)]]),
-    'core 0.27: an extension past its room': ('0.27', [[F('a', 's', 'xsound', 1025)]]),
+    'core 0.28: an extension past its room': ('0.28', [[F('a', 's', 'xsound', 1025)]]),
 }
 # runs on another device (each scope's room is that device's): the Analog Four MKII (core-a4mk2)
 DEV_RUNS = {
@@ -310,7 +310,7 @@ LOCKS = {
                          next=dict(store.fresh(DEV)['next'], kit=4)),
     # an older lockfile, with an ID not from a hash: kept while nothing changes
     'random id': dict(store.fresh(DEV), id='0x5a17c0de', ancestors=['0x00000007']),
-    # core-ar2 0.27: extension scopes need format 3
+    # core-ar2 0.28: extension scopes need format 3
     'extension in format 2': dict(store.fresh(DEV), elekloader_store=2,
                                   generation=dict(store.fresh(DEV)['generation'], **{x: 1 for x in store.XSCOPES}),
                                   next=dict(store.fresh(DEV)['next'], **{x: 0 for x in store.XSCOPES})),
@@ -371,29 +371,29 @@ DECLS = {
 # pinned fields ("offset"): each run is steps of [decls, pins ([mod, sym, offset]), core]
 PS = [F('sc', 'arp', 'sound', 10), F('sc', 'tag', 'sound', 14)]
 PP = [['sc', 'arp', 30], ['sc', 'tag', 42]]
-# core-ar2 0.27 with core_ext_moves: fields moved into the extension, or off the handle's pinned bits, keep
+# core-ar2 0.28 with core_ext_moves: fields moved into the extension, or off the handle's pinned bits, keep
 # where they were ("moves"); [decls, pins, core] a step, allocate's moves on
 XP = [['core', 'core_xh_sound', 0], ['core', 'core_xh_kit', 0]]
 MOVE_RUNS = {
     'every scope a field leaves is repacked': [
         [[F('a', 'g', 'global', 5), F('a', 't', 'track', 3), F('a', 'k', 'kit', 8), F('a', 'p', 'pattern', 4)],
-         [['a', 'k', 20]], '0.27'],
+         [['a', 'k', 20]], '0.28'],
         [[F('a', 'g', 'xglobal', 5), F('a', 't', 'xtrack', 3), F('a', 'k', 'xkit', 8), F('a', 'p', 'xpattern', 4),
           F('core', 'core_xh_kit', 'kit', 9), F('core', 'core_xh_pattern', 'pattern', 8),
           F('core', 'core_x_id', 'project', 32), F('core', 'core_x_count', 'project', 32)],
          [['core', 'core_xh_kit', 0], ['core', 'core_xh_pattern', 0], ['core', 'core_x_id', 0],
-          ['core', 'core_x_count', 32]], '0.27']],
+          ['core', 'core_x_count', 32]], '0.28']],
     'inline to the extension, and displaced': [
         [[F('a', 'x', 'sound', 4), F('a', 'y', 'sound', 6), F('a', 'k', 'kit', 8), F('a', 'p', 'pattern', 3),
-          F('a', 'j', 'project', 16)], [], '0.27'],
+          F('a', 'j', 'project', 16)], [], '0.28'],
         [[F('a', 'x', 'xsound', 4), F('a', 'y', 'sound', 6), F('a', 'k', 'xkit', 8), F('a', 'p', 'pattern', 3),
           F('a', 'j', 'xproject', 16), F('core', 'core_xh_sound', 'sound', 12), F('core', 'core_xh_kit', 'kit', 9),
           F('core', 'core_x_id', 'project', 32), F('core', 'core_x_count', 'project', 32)],
-         XP + [['core', 'core_x_id', 0], ['core', 'core_x_count', 32]], '0.27'],
+         XP + [['core', 'core_x_id', 0], ['core', 'core_x_count', 32]], '0.28'],
         [[F('a', 'x', 'xsound', 5), F('a', 'y', 'sound', 6), F('a', 'k', 'xkit', 8), F('a', 'p', 'pattern', 3),
           F('a', 'j', 'xproject', 16), F('core', 'core_xh_sound', 'sound', 12), F('core', 'core_xh_kit', 'kit', 9),
           F('core', 'core_x_id', 'project', 32), F('core', 'core_x_count', 'project', 32)],
-         XP + [['core', 'core_x_id', 0], ['core', 'core_x_count', 32]], '0.27']],
+         XP + [['core', 'core_x_id', 0], ['core', 'core_x_count', 32]], '0.28']],
 }
 PIN_RUNS = {
     # sidecar-mods' sound fields on their old build's bits; other mods fill the gaps, and a repack keeps the pins

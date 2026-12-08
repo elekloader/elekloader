@@ -809,7 +809,7 @@ def check(mods, image):
             fields[sym] = m
     if store.IDS_TABLE in tables:
         fields.update({x: None for x in store.GEN_SYMS + (store.LOCK_DST, store.FX_LOCK_DST)})
-        # core-ar2 0.27: the extension's RAM, sizes, generations, handles and stamp (0 where none)
+        # core-ar2 0.28: the extension's RAM, sizes, generations, handles and stamp (0 where none)
         fields.update({x: None for x in (store.EXT_SYM, '__xsz1', '__xsz2', '__xsz3', '__xgen1', '__xgen2')
                        + tuple(store.EXT_HANDLES.values()) + tuple(nm for nm, _b in store.EXT_STAMP)})
     for m in mods:
@@ -1082,7 +1082,7 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
 
     # mod storage: the fields' places from the lockfile, as symbols and the IDs' table
     keeps = store.GEN_SYMS[0] in core.imports
-    # core-ar2 0.27: a core that imports __ext_ram keeps each field in its item's extension record unless the
+    # core-ar2 0.28: a core that imports __ext_ram keeps each field in its item's extension record unless the
     # field is declared "inline"
     ext = keeps and store.EXT_SYM in core.imports and store.ext_spec(dev.key, core.version) is not None
     inline = {(m.id, sym) for m in order for sym in getattr(m, 'inline', ())}
@@ -1418,7 +1418,7 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     pay_end = at
     run_end = _align(at, 4)
     bss_end = _align(lay_out(order, '.bss', run_end, base), 4)
-    # core-ar2 0.27: the loaded project's extension, as many sectors as the fields need, after every .bss
+    # core-ar2 0.28: the loaded project's extension, as many sectors as the fields need, after every .bss
     # (cleared with it); none without an extension field
     geo = store.ext_geometry(new_lock, dev.key) if new_lock is not None and store.EXT_SYM in core.imports \
         else None

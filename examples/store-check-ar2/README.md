@@ -23,11 +23,11 @@ field, and is never 0.
 
 From 1.3 a marker depends on the item, the field's width and a constant of
 its own, not on the field's descriptor: a build that moves a field
-(core-ar2 0.27 moves fields into the extension and converts old items)
+(core-ar2 0.28 moves fields into the extension and converts old items)
 expects the markers an older build wrote, so empty columns after such a
 flash mean the conversion kept every one.
 A bar right of the seven columns (x 56..59, y 0..15) shows that core-ar2
-0.27 or later dropped an extension write (`core_ext_dropped` is not 0);
+0.28 or later dropped an extension write (`core_ext_dropped` is not 0);
 built with an older core it reads 0, and the bar stays off.
 
 Seven columns at the bottom left then count the markers `core_store_get` no

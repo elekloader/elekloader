@@ -1,7 +1,7 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
 | Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
 | Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
-| core-ar2 0.27, the extension (extio.c): the track copy's and paste's first
+| core-ar2 0.28, the extension (extio.c): the track copy's and paste's first
 | instructions (the bytes their jmp sites replace), then a jump to the next.
 | Called like the stock routine. OS 1.74.
         .text

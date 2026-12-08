@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""core-ar2's extension (mods/core-ar2/ext.c, 0.27), built for the computer with tests/core_ar2_ext_host.c:
+"""core-ar2's extension (mods/core-ar2/ext.c, 0.28), built for the computer with tests/core_ar2_ext_host.c:
 fields back after ticks, a save and a power cycle; a power cut at any write of a save, torn or not, reading
 the new values, the old ones or defaults and never a mix; a torn tick write costing its own sector; a field
 set while its sector is written; records grown or a scope added between builds; a generation's repack; stamps;
@@ -42,7 +42,7 @@ def geometry_cases():
 def check_geometry(exe):
     bad = 0
     for decls in geometry_cases():
-        lock, _ = store.allocate(None, decls, DEV, '0.27')
+        lock, _ = store.allocate(None, decls, DEV, '0.28')
         syms, _ = store.symbols(lock, DEV)
         geo = store.ext_geometry(lock, DEV)
         args = [str(syms[k]) for k in ('__xsz1', '__xsz2', '__xsz3', '__xgen1', '__xgen2')]

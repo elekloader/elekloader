@@ -464,7 +464,7 @@ test('a Taktone build (forConverter): its spans protected with their guard, but 
   assert.ok(c.dev === t && m.dev === dt && c instanceof Mod2)
 })
 
-test('extension fields (core-ar2 0.27): each field in its item\'s extension unless "inline", the core\'s handle and stamp, the RAM after .bss (tests/test_link_refusals.py)', () => {
+test('extension fields (core-ar2 0.28): each field in its item\'s extension unless "inline", the core\'s handle and stamp, the RAM after .bss (tests/test_link_refusals.py)', () => {
   const ar = ANALOG_RYTM_MK2, real = ar.releases.find(x => x.version === '1.74')!
   const image = new Uint8Array(real.mainLen)
   for (let i = 0; i < image.length; i += 2) image.set([0x4e, 0x71], i)

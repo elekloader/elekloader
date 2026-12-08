@@ -159,7 +159,7 @@ test('pinned fields ("offset"): the same lockfiles, notes, symbols and IDs, and 
   }
 })
 
-test('moved fields (core-ar2 0.27): the same lockfiles with their moves, notes and core_ext_moves entries', () => {
+test('moved fields (core-ar2 0.28): the same lockfiles with their moves, notes and core_ext_moves entries', () => {
   for (const [name, run] of Object.entries<any>(V.move_runs)) {
     let lock: Lock | null = null
     run.steps.forEach(([decls, pins, core]: [Decl[], [string, string, number][], string | null], i: number) => {

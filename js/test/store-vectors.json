@@ -6270,7 +6270,7 @@
     }
    ]
   },
-  "core 0.27: extension fields": {
+  "core 0.28: extension fields": {
    "steps": [
     [
      [
@@ -6393,7 +6393,7 @@
      ]
     ]
    ],
-   "core": "0.27",
+   "core": "0.28",
    "results": [
     {
      "lock": {
@@ -6779,7 +6779,7 @@
     }
    ]
   },
-  "core 0.27: an extension past its room": {
+  "core 0.28: an extension past its room": {
    "steps": [
     [
      [
@@ -6790,7 +6790,7 @@
      ]
     ]
    ],
-   "core": "0.27",
+   "core": "0.28",
    "results": [
     {
      "error": "the mods need 1025 bits of xsound storage; the analog-rytm-mk2 has 1008"
@@ -27542,7 +27542,7 @@
        20
       ]
      ],
-     "0.27"
+     "0.28"
     ],
     [
      [
@@ -27617,7 +27617,7 @@
        32
       ]
      ],
-     "0.27"
+     "0.28"
     ]
    ],
    "results": [
@@ -27942,7 +27942,7 @@
       ]
      ],
      [],
-     "0.27"
+     "0.28"
     ],
     [
      [
@@ -28023,7 +28023,7 @@
        32
       ]
      ],
-     "0.27"
+     "0.28"
     ],
     [
      [
@@ -28104,7 +28104,7 @@
        32
       ]
      ],
-     "0.27"
+     "0.28"
     ]
    ],
    "results": [

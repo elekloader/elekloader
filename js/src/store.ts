@@ -38,13 +38,13 @@ import { sha } from './bytes.ts'
 import { ModError, cmpVersions, int } from './elemod.ts'
 import { dumps as pyDumps, repr, str } from './py.ts'
 
-export const FORMAT = 3                        // 2 for a field's init (core-ar2 0.10), 3 for extension fields (0.27)
+export const FORMAT = 3                        // 2 for a field's init (core-ar2 0.10), 3 for extension fields (0.28)
 export const SCOPES = ['sound', 'kit', 'global', 'track', 'pattern', 'project'] as const
 export type Scope = typeof SCOPES[number]
-/** core-ar2 0.27: each scope's extension, records in raw eMMC beside the project. */
+/** core-ar2 0.28: each scope's extension, records in raw eMMC beside the project. */
 export const XSCOPES = SCOPES.map(s => 'x' + s)
 const SCOPE_NUM: Record<string, number> = Object.fromEntries([...SCOPES, ...XSCOPES].map((s, i) => [s, i + 1]))
-export const EXT_SYM = '__ext_ram'             // a core that keeps extension storage imports it (core-ar2 0.27)
+export const EXT_SYM = '__ext_ram'             // a core that keeps extension storage imports it (core-ar2 0.28)
 /** The core's own handle fields: the item's record in its scope's extension (a pattern's holds its tracks'). */
 export const EXT_HANDLES: Record<string, string> = { sound: 'core_xh_sound', kit: 'core_xh_kit', pattern: 'core_xh_pattern' }
 export const EXT_HANDLE_OF: Record<string, string> = { xsound: 'sound', xkit: 'kit', xtrack: 'pattern', xpattern: 'pattern' }
@@ -70,7 +70,7 @@ export const CV_FLAG = 0x800                   // in core_lock_codes: a kit fiel
 const FIRST_CODE = 42, LAST_CODE = 127         // a device's codes unless its spec says others
 export const INITS_TABLE = 'core_field_inits'  // core-ar2 0.10: the fields' inits, by slot
 export const HANDLES_TABLE = 'core_handles'    // core-ar2 0.11: the handle fields' descriptors
-export const MOVES_TABLE = 'core_ext_moves'    // core-ar2 0.27: where moved fields were (moveEntries)
+export const MOVES_TABLE = 'core_ext_moves'    // core-ar2 0.28: where moved fields were (moveEntries)
 export const MOVES_KEY = 'moves'               // the lockfile's moves (moves): not part of the layout
 export const MAX_MOVES = 256
 export const KNOB_TOP = 0xFFFF                 // the last knob id: page knob lists hold 16 bits (abs16)
@@ -91,7 +91,7 @@ export type Lock = {
   drive?: Drive
   moves?: Move[]
 }
-/** Where a moved field was (core-ar2 0.27): its old scope, offset and width, that scope's generation then, the split
+/** Where a moved field was (core-ar2 0.28): its old scope, offset and width, that scope's generation then, the split
  * then. store._moves. */
 export type Move = { mod: string; sym: string; scope: string; offset: number; bits: number; generation: number
   split: { track: number; pattern: number } }
@@ -124,11 +124,11 @@ const DEVICES: Record<string, Spec> = {
     fxLockDst: 7,                               // core_fx_lfo_dst (core-ar2 0.9): the same, for the FX LFO
     // of the pool, the CCs stock maps on the FX channel (0x413dcb14): a kit field (the FX track's) gets none of them
     fxCcsTaken: [84, 85],
-    // core-ar2 0.27: the extension, in raw eMMC beside each project slot (mods/core-ar2/ext.c). Bits a record holds
+    // core-ar2 0.28: the extension, in raw eMMC beside each project slot (mods/core-ar2/ext.c). Bits a record holds
     // at most per item (a pattern's record holds its 13 tracks' and its own), and the handle's width per scope that
     // has one: 2**bits - 1 records
     ext: {
-      from: '0.27', tracks: 13,
+      from: '0.28', tracks: 13,
       room: { xsound: 126 * 8, xkit: 1008 * 8, xglobal: 64 * 8, xtrack: 100 * 8, xpattern: 1008 * 8, xproject: 8064 * 8 },
       handleBits: { sound: 12, kit: 9, pattern: 8 },
     },
@@ -210,7 +210,7 @@ function spec(devKey: string): Spec {
   return DEVICES[devKey]
 }
 
-/** The device's extension (core-ar2 0.27) with a core of that version (null: the newest), or null. store.ext_spec. */
+/** The device's extension (core-ar2 0.28) with a core of that version (null: the newest), or null. store.ext_spec. */
 export function extSpec(devKey: string, core: string | null = null): Ext | null {
   const x = spec(devKey).ext
   if (!x || core !== null && cmpVersions(core, x.from) < 0) return null
@@ -324,7 +324,7 @@ export function parseHandles(m: Record<string, any>): string[] {
   return st.filter((f: unknown) => isDict(f) && f.handle === true).map((f: Record<string, any>) => f.sym)
 }
 
-/** A mod document's "storage" -> the syms of its fields declared "inline": true (core-ar2 0.27: kept in the item's own
+/** A mod document's "storage" -> the syms of its fields declared "inline": true (core-ar2 0.28: kept in the item's own
  * spare bits, not in its extension record). store.parse_inline. */
 export function parseInline(m: Record<string, any>): string[] {
   const st = Object.hasOwn(m, 'storage') && Array.isArray(m.storage) ? m.storage : []
@@ -822,7 +822,7 @@ function firstFit(taken: [number, number][], bits: number, cap: number, page: nu
 /** Place fields from bit 0: the pinned ones at their offsets, then the others in (mod id, symbol) order, each at the
  * lowest bits clear of those placed; where that leaves one out, the others widest first. -> {mod id \0 sym: offset},
  * or null where they don't fit in cap bits. store._pack. */
-/** The bits an extension scope's field stays inside: a sector's payload (core-ar2 0.27). store._page. */
+/** The bits an extension scope's field stays inside: a sector's payload (core-ar2 0.28). store._page. */
 const pageOf = (scope: string) => XSCOPES.includes(scope) ? 8 * EXT_PAYLOAD : null
 
 function pack(fs: { mod: string; sym: string; bits: number }[], pins: Map<string, number>, cap: number, page: number | null = null): Map<string, number> | null {
@@ -1001,7 +1001,7 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
       continue
     }
     if (leave.has(s) && !repacked.has(s)) {
-      repack(s)                   // (0.27) a field left for its extension: older items are converted
+      repack(s)                   // (0.28) a field left for its extension: older items are converted
       continue
     }
     const pend = pending(s)
@@ -1080,7 +1080,7 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
 
 /** Each field this allocation moved (its scope or offset changed, or its scope was repacked) with its width and init
  * the same: where it was, under its scope's generation then, into lock.moves, so the core reads it from an item that
- * generation saved (core-ar2 0.27). The moves an earlier build kept stay while their field still has their width; the
+ * generation saved (core-ar2 0.28). The moves an earlier build kept stay while their field still has their width; the
  * newest MAX_MOVES are kept. store._moves. */
 function keepMoves(lock: Lock, was: Map<string, Field>, gen0: Record<string, number>, split0: Lock['split'], notes: string[]): void {
   const now = new Map(lock.fields.map(f => [f.mod + ' ' + f.sym, f]))
@@ -1106,7 +1106,7 @@ function keepMoves(lock: Lock, was: Map<string, Field>, gen0: Record<string, num
   else delete lock.moves
 }
 
-/** -> the table core_ext_moves' entries (core-ar2 0.27), 12 bytes each: where a field was (its scope, width and offset
+/** -> the table core_ext_moves' entries (core-ar2 0.28), 12 bytes each: where a field was (its scope, width and offset
  * as a descriptor with no init), its scope's generation then with the split then (bits 24..31, 8..15 and 0..7), and the
  * field's descriptor now. store.move_entries. */
 export function moveEntries(lock: Lock): Uint8Array[] {
@@ -1304,7 +1304,7 @@ export function symbols(lock: Lock, devKey: string | null = null): [Map<string, 
   const desc = descriptors(lock)
   for (const f of lock.fields) out.set(f.sym, desc.get(f.mod + '\0' + f.sym)!)
   const geo = devKey === null ? null : extGeometry(lock, devKey)
-  if (geo) {                            // core-ar2 0.27: the extension's record sizes and generations
+  if (geo) {                            // core-ar2 0.28: the extension's record sizes and generations
     const z = geo.size, xg = lock.generation
     out.set('__xsz1', ((z.xsound << 16) | z.xkit) >>> 0)
     out.set('__xsz2', ((z.xglobal << 16) | z.xproject) >>> 0)
@@ -1328,7 +1328,7 @@ function extSectors(rec: number, count: number): number {
   return rec <= EXT_PAYLOAD ? Math.ceil(count / Math.floor(EXT_PAYLOAD / rec)) : count * Math.ceil(rec / EXT_PAYLOAD)
 }
 
-/** The extension a lockfile's fields need (core-ar2 0.27), or null where it has none. The payload runs over each
+/** The extension a lockfile's fields need (core-ar2 0.28), or null where it has none. The payload runs over each
  * sector's first EXT_PAYLOAD bytes from sector 1: the project's record, the 4 global slots', the sounds', the kits',
  * the patterns' and their tracks' (13 a pattern, under the pattern's handle), each scope from a sector of its own; no
  * record smaller than a sector's payload crosses one, and a larger one starts a sector, so no field crosses a sector.

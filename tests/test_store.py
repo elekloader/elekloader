@@ -524,7 +524,7 @@ def test_pins_it_refuses():
 
 
 def test_extension_fields_get_their_own_scopes_and_a_format_3_lockfile():
-    # core-ar2 0.27: a field not declared inline goes to its scope's extension; a lockfile with none keeps
+    # core-ar2 0.28: a field not declared inline goes to its scope's extension; a lockfile with none keeps
     # its format, its scopes and its ID
     plain, _ = store.allocate(None, [('a', 'x', 'sound', 4)], DEV)
     assert store.scopes_of(plain) == store.SCOPES and plain['elekloader_store'] == 1
@@ -552,14 +552,14 @@ def test_extension_fields_get_their_own_scopes_and_a_format_3_lockfile():
     assert syms['__xgen2'] & 0xffff == geo['sectors']
     # the A4 keeps no extension
     assert 'no extension' in refused(store.allocate, None, [('a', 'big', 'xsound', 8)], 'analog-four-mk2')
-    assert store.ext_spec(DEV, '0.26') is None and store.ext_spec(DEV, '0.27') is not None
+    assert store.ext_spec(DEV, '0.26') is None and store.ext_spec(DEV, '0.28') is not None
     assert store.parse_inline({'storage': [{'sym': 'a', 'scope': 'sound', 'bits': 3, 'inline': True},
                                            {'sym': 'b', 'scope': 'sound', 'bits': 3}]}) == ['a']
     assert store.ext_scope('kit', False) == 'xkit' and store.ext_scope('kit', True) == 'kit'
 
 
 def test_moved_fields_keep_where_they_were():
-    # core-ar2 0.27: a field moved into its scope's extension, or displaced by the handle's pin at bit 0,
+    # core-ar2 0.28: a field moved into its scope's extension, or displaced by the handle's pin at bit 0,
     # keeps its old place, generation and split in the lockfile's "moves", for the core to convert old items
     old, _ = store.allocate(None, [('a', 'x', 'sound', 4), ('a', 'y', 'sound', 6), ('a', 'p', 'pattern', 3)], DEV)
     decls = [('a', 'x', 'xsound', 4), ('a', 'y', 'sound', 6), ('a', 'p', 'pattern', 3),

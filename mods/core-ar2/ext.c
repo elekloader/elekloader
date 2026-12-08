@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
 /* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
-/* core-ar2 0.27: the project's extension, the records the linked mods'
+/* core-ar2 0.28: the project's extension, the records the linked mods'
  * extension fields live in (docs/ADAPTING.md, "Extension storage"). No firmware
  * address here: extio.c gives it the RAM, the block device and the items'
  * handles, and tests/core_ar2_ext_host.c runs it on a computer against a

@@ -1997,7 +1997,7 @@ repacks the scope (its generation goes up). A field whose `offset` changes
 moves there, and its data is dropped. +Drive mods can't pin fields: the
 Drive Loader places them itself, and refuses `offset` as a format error.
 
-**Extension storage (core-ar2 0.27).** With core-ar2 0.27 a field goes in its
+**Extension storage (core-ar2 0.28).** With core-ar2 0.28 a field goes in its
 item's record in the project's extension, raw eMMC beside the project's
 slot that the stock OS never touches, so a scope has far more room:
 
