@@ -2021,7 +2021,7 @@ an extension whose stamp differs from the project's (the project was saved
 by stock or by another unit, or the extension by another project) loads at
 defaults. A save into another slot than the records were last saved to
 (SAVE PROJECT AS, a pasted project's first save) gives the project a new
-ID, so no two slots share a stamp. A mod moving a field into its extension
+ID, so two slots share a stamp only while they hold the same pasted copy. A mod moving a field into its extension
 sets it from the old bytes in `ev_store_adopt`, which runs for a sound or kit
 when its scope was repacked: core's handle is pinned at bit 0 of the item's
 spare bits, so the first extension field of a scope whose bit 0 a field

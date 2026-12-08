@@ -459,7 +459,8 @@ void core_ext_finish(int boot, int slot)
  * project's stamp last, so stock writes it with the project. A save into a
  * slot other than the records' home (SAVE PROJECT AS, the first save of a
  * new, pasted or unmatched project) gives the project a new ID, count 1,
- * so two slots never share a stamp (decided 2026-12-08). */
+ * so two slots share a stamp only while they hold the same pasted copy
+ * (decided 2026-12-08). */
 void core_ext_save(int slot)
 {
     unsigned id, n, was;
@@ -693,32 +694,47 @@ void core_ext_load_begin(void)
 static void log_replay(int keep)
 {
     unsigned i;
-    unsigned short sr = irq_mask();
-    loading = 0;
-    for (i = 0; keep && i < log_n; i++)
+    unsigned short sr;
+    loading = 0;                         /* the load job is done: nothing logs now */
+    for (i = 0; keep && i < log_n; i++) {
+        sr = irq_mask();
         put_field(log_field[i], log_item[i], log_index[i], log_value[i]);
+        irq_restore(sr);
+    }
     log_n = 0;
-    irq_restore(sr);
+}
+
+/* the log's entry for a field of an item, or -1 (interrupts masked). Only
+ * the run of entries at its end for this item is searched: a load adopts
+ * one item at a time, so its fields' entries follow each other */
+static int log_find(unsigned field, void *item, int index)
+{
+    unsigned i;
+    for (i = log_n; i-- && log_item[i] == item; )
+        if (log_field[i] == field && log_index[i] == (unsigned)index)
+            return (int)i;
+    return -1;
 }
 
 unsigned core_ext_get(unsigned field, void *item, int index)
 {
     unsigned char *r;
     unsigned i;
-    if (loading) {
-        for (i = log_n; i--; )
-            if (log_field[i] == field && log_item[i] == item && log_index[i] == (unsigned)index)
-                return log_value[i];
-        return 0;
-    }
+    if (loading)
+        return (i = (unsigned)log_find(field, item, index)) != (unsigned)-1 ? log_value[i] : 0;
     r = record(field >> 28, item, index, 0);
     return r ? ext_get(r, field & 0xffff, field >> 22 & 63) : 0;
 }
 
 void core_ext_set(unsigned field, void *item, int index, unsigned value)
 {
+    int k;
     if (loading) {
-        if (log_n < LOG_N) {
+        if ((k = log_find(field, item, index)) >= 0)
+            log_value[k] = value;        /* the field's last write */
+        else if (!value)
+            ;                            /* a default into no entry: nothing to keep */
+        else if (log_n < LOG_N) {
             log_field[log_n] = field;
             log_item[log_n] = item;
             log_index[log_n] = (unsigned char)index;
