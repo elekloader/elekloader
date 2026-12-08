@@ -540,6 +540,30 @@ int ext_write_all(struct ext *x, const struct ext_io *io, unsigned base, unsigne
     return ext_write_header(x, io, base, id, count);
 }
 
+/* The extension at sector from to sector to, sector for sector, when its
+ * header carries the stamp (id, count): to's header invalidated first and
+ * written last. Otherwise to's header is invalidated, so to has none (a
+ * project paste whose source's extension is not the copied project's). */
+int ext_copy(struct ext *x, const struct ext_io *io, unsigned from, unsigned to, unsigned id, unsigned count)
+{
+    struct ext_geo o;
+    unsigned s;
+    if (io->read(io->ctx, from, x->stage))
+        return -1;
+    s = id && header_read(x->stage, &o, id, count);
+    zero(x->stage, EXT_SECTOR);
+    if (io->write(io->ctx, to, x->stage))
+        return -1;
+    if (!s)
+        return 0;
+    for (s = 1; s < o.sectors; s++)
+        if (io->read(io->ctx, from + s, x->stage) || io->write(io->ctx, to + s, x->stage))
+            return -1;
+    if (io->read(io->ctx, from, x->stage))
+        return -1;
+    return io->write(io->ctx, to, x->stage) ? -1 : 0;
+}
+
 /* every dirty sector to the working mirror at base, now (a save, a load) */
 int ext_flush(struct ext *x, const struct ext_io *io, unsigned base)
 {

@@ -59,6 +59,16 @@ int core_store_guarded(void);
 #define LIVE_PATTERNS (LIVE_PROJECT + 85784)
 #define LIVE_PATTERN_SIZE 85760
 
+/* the clipboard (KB item-buffer-lifetimes): slot 0 the copy, slot 1 undo,
+ * each a shared pointer to a record whose word 0 is its kind's vtable and
+ * whose item bytes follow from +4 as the live item's */
+#define CLIPBOARD (*(unsigned char *volatile *)0x419f28b8)
+#define VT_SOUND 0x401cbd64u
+#define VT_KIT 0x401dc560u
+#define VT_PATTERN 0x401dd338u
+#define VT_PROJECT 0x401cbc5cu
+#define PROJECT_IMAGE 0x1f9f32                  /* a ProjectCopy's image, from +4 */
+
 #define SC_XSOUND 7                             /* store.py's SCOPE_NUM */
 #define SC_XKIT 8
 #define SC_XGLOBAL 9
@@ -169,9 +179,44 @@ static void scan_kits(int from, int to)
         }
 }
 
+/* the clipboard's record in slot (0 the copy, 1 undo), or 0 */
+static unsigned char *clip_record(int slot)
+{
+    unsigned char *c = CLIPBOARD;
+    return c ? *(unsigned char *volatile *)(c + 4 + 8 * slot) : 0;
+}
+
+/* the items a clipboard record holds, with their handle fields and scopes:
+ * a sound; a kit and its 12 sounds; a pattern (its handle names its
+ * tracks' records too). n of them, at most 13 */
+struct clip_item {
+    unsigned char *item;
+    unsigned field, xs;
+};
+
+static int clip_items(unsigned char *rec, struct clip_item *it)
+{
+    unsigned vt;
+    int t, n = 0;
+    if (!rec)
+        return 0;
+    vt = *(volatile unsigned *)rec;
+    if (vt == VT_SOUND) {
+        it[n].item = rec + 4, it[n].field = (unsigned)core_xh_sound, it[n++].xs = XS_SOUND;
+    } else if (vt == VT_KIT) {
+        it[n].item = rec + 4, it[n].field = (unsigned)core_xh_kit, it[n++].xs = XS_KIT;
+        for (t = 0; t < 12; t++)
+            it[n].item = rec + 4 + LIVE_KIT_SOUNDS + LIVE_SOUND_SIZE * t, it[n].field = (unsigned)core_xh_sound,
+            it[n++].xs = XS_SOUND;
+    } else if (vt == VT_PATTERN)
+        it[n].item = rec + 4, it[n].field = (unsigned)core_xh_pattern, it[n++].xs = XS_PATTERN;
+    return n;
+}
+
 static void scan_rest(void)
 {
-    int k;
+    int k, s, n;
+    struct clip_item it[13];
     unsigned fs = ext_handles(&X, XS_SOUND) ? (unsigned)core_xh_sound : 0;
     unsigned fp = ext_handles(&X, XS_PATTERN) ? (unsigned)core_xh_pattern : 0;
     if (fs)
@@ -182,6 +227,92 @@ static void scan_rest(void)
         for (k = 0; k < 128; k++)
             mark(XS_PATTERN, fp, LIVE_PATTERNS + LIVE_PATTERN_SIZE * k);
     }
+    for (s = 0; s < 2; s++)                     /* the copy and undo records name records too */
+        for (k = 0, n = clip_items(clip_record(s), it); k < n; k++)
+            if (ext_handles(&X, it[k].xs))
+                mark(it[k].xs, it[k].field, it[k].item);
+}
+
+/* ---- the clipboard across projects: its copy's records come along ----
+ * Stock keeps the copy through LOAD PROJECT and CREATE NEW (undo it empties
+ * at each). Before the records are replaced, the copy's items' records are
+ * kept here; after the new project's are in, each gets a record of the new
+ * project with the same values, and its handle. */
+#define STASH 4096
+static unsigned char stash[STASH];
+static struct clip_item kept[13];
+static unsigned short kept_n, kept_has;          /* items, and which of them had a record */
+
+/* the bytes item k's record holds (and a pattern's 13 tracks'), into or out of p */
+static unsigned item_bytes(unsigned xs, unsigned h, unsigned char *p, int in)
+{
+    unsigned t, n = 0, len, i;
+    unsigned char *r;
+    for (t = 0; t <= (xs == XS_PATTERN ? EXT_TRACKS : 0); t++) {
+        r = t ? ext_track(&X, h, t - 1) : ext_rec(&X, xs, h);
+        len = X.g.rec[t ? XS_TRACK : xs];
+        if (r)
+            for (i = 0; i < len; i++) {
+                if (in)
+                    r[i] = p[n + i];
+                else
+                    p[n + i] = r[i];
+            }
+        if (r && in)
+            ext_touch(&X, r, len);
+        n += r ? len : 0;
+    }
+    return n;
+}
+
+static unsigned item_size(unsigned xs)
+{
+    return X.g.rec[xs] + (xs == XS_PATTERN ? EXT_TRACKS * X.g.rec[XS_TRACK] : 0);
+}
+
+static void clip_keep(void)
+{
+    unsigned k, h, at = 0;
+    kept_n = clip_items(clip_record(0), kept);
+    kept_has = 0;
+    for (k = 0; k < kept_n; k++) {
+        h = kept[k].field && ext_handles(&X, kept[k].xs) ? core_store_get(kept[k].field, kept[k].item, 0) : 0;
+        if (!h || at + item_size(kept[k].xs) > STASH)
+            continue;
+        at += item_bytes(kept[k].xs, h, stash + at, 0);
+        kept_has |= 1 << k;
+    }
+}
+
+/* after the scan and settle of the new project's records */
+static void clip_rehome(void)
+{
+    unsigned k, h, at = 0;
+    for (k = 0; k < kept_n; k++) {
+        if (!kept[k].field)
+            continue;
+        h = 0;
+        if (kept_has >> k & 1) {
+            h = ext_alloc(&X, kept[k].xs);
+            if (h)
+                item_bytes(kept[k].xs, h, stash + at, 1);
+            at += item_size(kept[k].xs);
+        }
+        core_store_set(kept[k].field, kept[k].item, 0, h);
+    }
+    kept_n = 0;
+}
+
+/* (store.c's loads) does src, an item being loaded, belong to the clipboard?
+ * Then its handle is this project's. */
+int core_ext_clip_item(const unsigned char *src)
+{
+    unsigned char *r;
+    int s;
+    for (s = 0; s < 2; s++)
+        if ((r = clip_record(s)) && src >= r && src < r + 0x14f04)
+            return 1;
+    return 0;
 }
 
 static void scan_end(void)
@@ -231,14 +362,20 @@ void core_ext_new(int boot_wait)
     if (!ready)
         return;
     lock();
+    if (live && !boot_wait)
+        clip_keep();
+    else
+        kept_n = 0;
     cur_id = mint();
     cur_count = 0;
     stamp(cur_id, cur_count);
     ext_clear(&X);
     phase = 0;
     if (!boot_wait) {
-        ext_write_all(&X, &io, work_sector(), cur_id, cur_count);
         live = 1;
+        scan_all();
+        clip_rehome();
+        ext_write_all(&X, &io, work_sector(), cur_id, cur_count);
     }
     unlock();
 }
@@ -273,6 +410,10 @@ void core_ext_finish(int boot, int slot)
         unlock();                        /* the same project's records: kept */
         return;
     }
+    if (live)
+        clip_keep();
+    else
+        kept_n = 0;
     if (!id) {
         id = mint();
         count = 0;
@@ -296,6 +437,7 @@ void core_ext_finish(int boot, int slot)
     cur_count = count;
     scan_all();
     ext_settle(&X);
+    clip_rehome();
     if (r != EXT_FAILED)
         ext_write_all(&X, &io, work_sector(), id, count);
     live = 1;
@@ -352,6 +494,98 @@ void core_ext_tick(void *ctrl)
     phase = phase < 128 / KITS_A_TICK ? phase + 1 : 0;
     ext_tick(&X, &io, work_sector());
     core_ext_dropped = X.dropped;
+    unlock();
+}
+
+/* ---- track copy and paste: a track's record has no handle of its own ----
+ * 0x400c2f68(track) copies a track (its 0x395 bytes and its locks) into the
+ * clipboard's TrackCopy, 0x400c47c0(track, undo) pastes it back over a
+ * track: neither carries the track's record, which is the pattern's. Core
+ * keeps the copied track's record bytes at the copy and writes them into
+ * the target track's record at the paste (a record of its own first if its
+ * pattern shares one). The track object: its pattern object at word 11, its
+ * index at word 16; each object's data at its vtable's +0x28. A page paste
+ * carries only steps, so nothing. UNDO PASTE does not bring the record back. */
+static unsigned char track_kept[EXT_PAY];
+static unsigned char track_has;
+
+static unsigned char *track_pattern(void *track, int *t)
+{
+    unsigned *o = track, *p = (unsigned *)o[11];
+    if (!p)
+        return 0;
+    *t = (int)o[16];
+    return ((unsigned char *(*)(void *)) * (unsigned *)(p[0] + 0x28))(p);
+}
+
+static unsigned char *record(unsigned scope, unsigned char *item, int index, int make);
+
+int core_track_copy_body(void *track);
+int core_track_paste_body(void *track, int undo);
+
+int core_track_copy(void *track)
+{
+    int r = core_track_copy_body(track), t;
+    unsigned char *p, *rec;
+    unsigned i, n;
+    unsigned short sr;
+    if (!(r & 255) || !ready || !live || !X.g.rec[XS_TRACK])
+        return r;
+    p = track_pattern(track, &t);
+    sr = irq_mask();
+    rec = p && (unsigned)t < EXT_TRACKS ? record(SC_XTRACK, p, t, 0) : 0;
+    n = X.g.rec[XS_TRACK];
+    for (i = 0; i < n; i++)
+        track_kept[i] = rec ? rec[i] : 0;
+    track_has = 1;
+    irq_restore(sr);
+    return r;
+}
+
+int core_track_paste(void *track, int undo)
+{
+    int r = core_track_paste_body(track, undo), t, any = 0;
+    unsigned char *p, *rec;
+    unsigned i, n;
+    unsigned short sr;
+    if (!(r & 255) || !ready || !live || !track_has)
+        return r;
+    p = track_pattern(track, &t);
+    if (!p || (unsigned)t >= EXT_TRACKS)
+        return r;
+    n = X.g.rec[XS_TRACK];
+    for (i = 0; i < n; i++)
+        any |= track_kept[i];
+    sr = irq_mask();
+    rec = record(SC_XTRACK, p, t, any);
+    if (rec) {
+        for (i = 0; i < n; i++)
+            rec[i] = track_kept[i];
+        ext_touch(&X, rec, n);
+    }
+    irq_restore(sr);
+    return r;
+}
+
+/* ---- PASTE PROJECT (moments.c's core_slot_paste) ----
+ * The copied image goes over slot to. Its extension comes along from the
+ * copied slot's when that one's header carries the image's stamp (the
+ * image is the slot's saved project); otherwise slot to is left with none
+ * (its records load at defaults). From a file, none. Job task. */
+unsigned core_store_image_word(const unsigned char *img, unsigned field);    /* store.c */
+
+void core_ext_paste(int from, int to, int file)
+{
+    unsigned char *rec = clip_record(0);
+    unsigned id = 0, count = 0;
+    if (!ready || (unsigned)to >= 128)
+        return;
+    if (!file && (unsigned)from < 128 && rec && *(volatile unsigned *)rec == VT_PROJECT) {
+        id = core_store_image_word(rec + 4, (unsigned)core_x_id);
+        count = core_store_image_word(rec + 4, (unsigned)core_x_count);
+    }
+    lock();
+    ext_copy(&X, &io, SLOT_SECTOR((unsigned)from < 128 ? from : 0), SLOT_SECTOR(to), id, count);
     unlock();
 }
 

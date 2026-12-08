@@ -496,11 +496,14 @@ unsigned core_slot_copy(void *store, int slot)
  * copied project into a slot; (0.24) the copied slot in how's bits 8..15
  * (255: unknown). Job task. */
 unsigned core_slot_paste_body(void *store, int slot, int file);
+void core_ext_paste(int from, int to, int file);   /* extio.c (0.27) */
 
 unsigned core_slot_paste(void *store, int slot, int file)
 {
     unsigned r = core_slot_paste_body(store, slot, file);
     int from = copied;
+    if (r & 255)
+        core_ext_paste(from, slot, file);  /* (0.27) the copied slot's extension, when it is the image's */
     if ((unsigned)slot < 128)
         slot_event(slot, SLOT_PASTED | (unsigned)(from >= 0 ? from : 255) << 8 |
                              ((r & 255) ? 0 : SLOT_FAILED));

@@ -84,6 +84,7 @@ int ext_load(struct ext *x, const struct ext_io *io, unsigned base, unsigned id,
 int ext_write_all(struct ext *x, const struct ext_io *io, unsigned base, unsigned id, unsigned count);
 int ext_write_header(struct ext *x, const struct ext_io *io, unsigned base, unsigned id, unsigned count);
 int ext_flush(struct ext *x, const struct ext_io *io, unsigned base);
+int ext_copy(struct ext *x, const struct ext_io *io, unsigned from, unsigned to, unsigned id, unsigned count);
 int ext_tick(struct ext *x, const struct ext_io *io, unsigned base);
 unsigned ext_crc32(const unsigned char *p, unsigned n);
 

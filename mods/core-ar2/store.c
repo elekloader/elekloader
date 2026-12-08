@@ -529,6 +529,17 @@ void core_ext_boot_init(void);
 void core_ext_new(int boot_wait);
 void core_ext_finish(int boot, int slot);
 void core_ext_save(int slot);
+int core_ext_clip_item(const unsigned char *src);
+extern char core_xh_sound[], core_xh_kit[];
+
+/* (0.27) is src, a sound or kit being loaded, from the live project (its
+ * stored copy, the image being loaded, the clipboard)? Its handle names one
+ * of this project's records; one from anywhere else (the +Drive library, a
+ * SysEx dump) names another project's, so it loads with none. */
+static int own_item(const unsigned char *src)
+{
+    return in_image(S, src) || in_image(st_image, src) || core_ext_clip_item(src);
+}
 
 static void sound_bytes(unsigned char *to, const unsigned char *from);
 static void kit_bytes(unsigned char *to, const unsigned char *from);
@@ -615,6 +626,8 @@ int st_sound_load(unsigned char *live, unsigned char *src)
                 ok ? src[j < 3 ? SOUND_SPARE + j : SOUND_SPARE2 + j - 3] : 0;
         if (!ok)
             adopt(SC_SOUND, live, src, rd32(src + SOUND_SPARE + 3));
+        else if (!own_item(src))
+            core_store_set((unsigned)core_xh_sound, live, 0, 0);
         core_routes_load(live, ok);
         if (LFO_DST) {
             if (live[LIVE_DST] >= 42 && live[LIVE_DST] <= 127)
@@ -832,6 +845,8 @@ int st_kit_load(unsigned char *live, unsigned char *src)
             live[KIT_HOME + j] = ok ? src[KIT_SPARE + j] : 0;
         if (!ok)
             adopt(SC_KIT, live, src, id);
+        else if (!own_item(src))
+            core_store_set((unsigned)core_xh_kit, live, 0, 0);
         if (FX_LFO_DST) {
             if (live[LIVE_FX_DST] >= 42 && live[LIVE_FX_DST] <= 127)
                 live[LIVE_FX_DST] = FX_DST_NONE;
@@ -1587,6 +1602,18 @@ static unsigned field_init(unsigned field)
 {
     unsigned k = field >> 16 & 63;
     return k ? core_field_inits[k - 1] : 0;
+}
+
+/* (0.27) a byte-aligned 32-bit project field (the extension's stamp) in an
+ * image's tagged store; 0 when the image's store is not this layout's */
+unsigned core_store_image_word(const unsigned char *img, unsigned field)
+{
+    unsigned k = (field & 0xffff) >> 3, v = 0, i;
+    if (!field || !img || !store_ok((unsigned char *)img, SC_PROJECT))
+        return 0;
+    for (i = 0; i < 4; i++)
+        v = v << 8 | B(store_byte((unsigned char *)img, PROJECT_AT + k + i));
+    return v;
 }
 
 unsigned core_store_get(unsigned field, void *item, int index)
