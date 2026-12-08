@@ -87,7 +87,7 @@ LINKER_SYMS = {'__run_load', '__run_start', '__run_words', '__bss_start', '__bss
 STD_SETS = ('std1',)              # what a mod's "events" names (ADAPTING.md, "Standard events (std1)")
 MAX_SPARE = 4096                  # a table's spare entries (a collection's "spare")
 # the tables a build descriptor gives no spare entries: the linker fills them, from storage and payloads
-NO_SPARE = (PAYLOADS,)
+NO_SPARE = (PAYLOADS, store.MOVES_TABLE)
 # the tables the linker fills from storage that a build descriptor opens to the loader alone (desc.F_LOADER):
 # spare entries for the +Drive mods' fields, which a mod's own contributions may not take
 LOADER_ONLY = (store.IDS_TABLE, store.CODES_TABLE, store.CCS_TABLE, store.INITS_TABLE, store.HANDLES_TABLE)
@@ -1150,7 +1150,7 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
         # project's bits 0..63, so another mod's fields never move them
         pins.update({(core.id, d[1]): store.EXT_PINS[d[1]] for d in decls if d[0] == core.id and d[1] in store.EXT_PINS})
         new_lock, store_notes = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive,
-                                               pins)
+                                               pins, store.MOVES_TABLE in tables)
         store_syms, ids = store.symbols(new_lock, dev.key)
         store_syms.setdefault(store.LOCK_DST, 0)    # not placed: no LFO field
         store_syms.setdefault(store.FX_LOCK_DST, 0)
@@ -1161,7 +1161,8 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
                 store_syms.setdefault(nm, 0)
         for table, made in ((store.CODES_TABLE, lambda l: store.code_entries(l, lfos, rough, routes)),
                             (store.CCS_TABLE, store.cc_entries), (store.INITS_TABLE, store.init_entries),
-                            (store.HANDLES_TABLE, lambda l: store.handle_entries(l, handles))):
+                            (store.HANDLES_TABLE, lambda l: store.handle_entries(l, handles)),
+                            (store.MOVES_TABLE, store.move_entries)):
             if table in tables:
                 for i, data in enumerate(made(new_lock)):
                     entries[table].append((-1, '', i, core, {'data': data, 'relocs': [], 'linker': True}))

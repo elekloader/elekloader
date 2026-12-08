@@ -70,6 +70,9 @@ export const CV_FLAG = 0x800                   // in core_lock_codes: a kit fiel
 const FIRST_CODE = 42, LAST_CODE = 127         // a device's codes unless its spec says others
 export const INITS_TABLE = 'core_field_inits'  // core-ar2 0.10: the fields' inits, by slot
 export const HANDLES_TABLE = 'core_handles'    // core-ar2 0.11: the handle fields' descriptors
+export const MOVES_TABLE = 'core_ext_moves'    // core-ar2 0.27: where moved fields were (moveEntries)
+export const MOVES_KEY = 'moves'               // the lockfile's moves (moves): not part of the layout
+export const MAX_MOVES = 64
 export const KNOB_TOP = 0xFFFF                 // the last knob id: page knob lists hold 16 bits (abs16)
 export const MAX_INITS = 63                           // slots 1..63, in the descriptor's bits 16..21
 const LOCK_SCOPES = ['sound', 'kit']
@@ -86,7 +89,12 @@ export type Lock = {
   machines?: Machine[]; freed_machines?: Machine[]
   pool_ids?: PoolId[]; freed_pool_ids?: PoolId[]
   drive?: Drive
+  moves?: Move[]
 }
+/** Where a moved field was (core-ar2 0.27): its old scope, offset and width, that scope's generation then, the split
+ * then. store._moves. */
+export type Move = { mod: string; sym: string; scope: string; offset: number; bits: number; generation: number
+  split: { track: number; pattern: number } }
 export type PoolId = { pool: string; mod: string; index: number; id: number }
 /** What the unit's +Drive keeps (store.py, "drive"; drivestore.reserve): its live layout ID, each scope's low mark,
  * and the codes and CCs its fields and parked fields hold. Not stored data: not part of the layout ID. */
@@ -505,6 +513,21 @@ export function checkLock(lock: unknown, devKey: string): asserts lock is Lock {
       throw new ModError('lockfile: a CC for a field that has no lock code')
   }
   if (Object.hasOwn(lock, DRIVE_KEY)) checkDrive(lock[DRIVE_KEY], devKey)
+  if (Object.hasOwn(lock, MOVES_KEY)) {
+    const ms = lock[MOVES_KEY] as unknown
+    if (v < 3 || !Array.isArray(ms) || ms.length > MAX_MOVES)
+      throw new ModError(`lockfile: "${MOVES_KEY}" is a list of at most ${MAX_MOVES}, in format 3`)
+    const keys = ['mod', 'sym', 'scope', 'offset', 'bits', 'generation', 'split']
+    for (const m of ms as any[]) {
+      if (!isDict(m) || !sameKeys(m, keys) || typeof m.mod !== 'string' || typeof m.sym !== 'string'
+        || !SCOPES.includes(m.scope) || !whole(m.offset) || !(m.offset >= 0 && m.offset < 1 << 16)
+        || !whole(m.bits) || !(m.bits >= 1 && m.bits <= MAX_BITS)
+        || !whole(m.generation) || !(m.generation >= 1 && m.generation <= 255)
+        || !isDict(m.split) || !sameKeys(m.split, ['track', 'pattern'])
+        || !Object.values(m.split).every((x: any) => whole(x) && x >= 0 && x <= 255))
+        throw new ModError(`lockfile: a bad entry in "${MOVES_KEY}"`)
+    }
+  }
   checkKnobs(lock)
   checkMachines(lock)
   checkPoolIds(lock)
@@ -834,7 +857,8 @@ function pack(fs: { mod: string; sym: string; bits: number }[], pins: Map<string
  * store.allocate. */
 export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core: string | null = null,
   locks: [string, string][] = [], ccs: [string, string][] = [], inits: [string, string, number][] = [],
-  cvs: [string, string][] = [], drive: Drive | false | null = null, pins0: [string, string, number][] = []): [Lock, string[]] {
+  cvs: [string, string][] = [], drive: Drive | false | null = null, pins0: [string, string, number][] = [],
+  moves = false): [Lock, string[]] {
   const notes: string[] = []
   const initOf = new Map(inits.filter(([, , v]) => v).map(([m, sy, v]) => [m + '\0' + sy, v]))
   let lock: Lock
@@ -858,6 +882,7 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
     for (const s of XSCOPES) { lock.generation[s] = 1; lock.next[s] = 0 }   // the first extension field: its scopes start fresh
   }
   const gen0 = { ...lock.generation }, next0 = { ...lock.next }
+  const split0 = { ...lock.split }, was = new Map(lock.fields.map(f => [f.mod + ' ' + f.sym, { ...f }]))
   const want = new Map<string, [string, number, number]>()
   const keyOf = (mid: string, sym: string) => mid + '\0' + sym
   for (const [mid, sym, scope, bits] of decls) {
@@ -1014,6 +1039,8 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
     else notes.push(`${f.mod} ${f.sym}: ${f.bits} bits of ${f.scope} storage at bit ${f.offset}`)
   }
   lock.fields = fields.sort((a, b) => SCOPE_NUM[a.scope] - SCOPE_NUM[b.scope] || a.offset - b.offset)
+  if (moves) keepMoves(lock, was, gen0, split0, notes)
+  else delete lock.moves
   if (dr) driveBits(lock, dr, gen0, next0, cap, notes)
   // format 2 from the first init: an older elekloader refuses it rather than reading the inits' fields as 0; 3 from the
   // first extension field, which an older elekloader would read as no scope
@@ -1044,6 +1071,49 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
     notes.push(`layout ID ${lock.id} (from ${old}, whose projects it still reads)`)
   }
   return [lock, notes]
+}
+
+/** Each field this allocation moved (its scope or offset changed, or its scope was repacked) with its width and init
+ * the same: where it was, under its scope's generation then, into lock.moves, so the core reads it from an item that
+ * generation saved (core-ar2 0.27). The moves an earlier build kept stay while their field still has their width; the
+ * newest MAX_MOVES are kept. store._moves. */
+function keepMoves(lock: Lock, was: Map<string, Field>, gen0: Record<string, number>, split0: Lock['split'], notes: string[]): void {
+  const now = new Map(lock.fields.map(f => [f.mod + ' ' + f.sym, f]))
+  const out: Move[] = []
+  for (const f0 of [...was.values()].sort(byField)) {
+    const f1 = now.get(f0.mod + ' ' + f0.sym)
+    if (f1 === undefined || !SCOPES.includes(f0.scope) || f1.bits !== f0.bits || (f1.init ?? 0) !== (f0.init ?? 0)) continue
+    if (f1.scope === f0.scope && f1.offset === f0.offset && lock.generation[f0.scope] === gen0[f0.scope]) continue
+    out.push({ mod: f0.mod, sym: f0.sym, scope: f0.scope, offset: f0.offset, bits: f0.bits, generation: gen0[f0.scope],
+      split: { ...split0 } })
+    notes.push(`${f0.mod} ${f0.sym}: moved from bit ${f0.offset} of ${f0.scope} storage (generation ${gen0[f0.scope]}) to ${f1.scope}; the core converts it when it loads an item saved before`)
+  }
+  const seen = new Set(out.map(m => [m.mod, m.sym, m.scope, m.generation].join(' ')))
+  for (const m of lock.moves ?? []) {
+    const f1 = now.get(m.mod + ' ' + m.sym), k = [m.mod, m.sym, m.scope, m.generation].join(' ')
+    if (f1 === undefined || f1.bits !== m.bits || seen.has(k) || lock.generation[m.scope] === m.generation) continue
+    seen.add(k)
+    out.push(m)
+  }
+  if (out.length) lock.moves = out.slice(0, MAX_MOVES)
+  else delete lock.moves
+}
+
+/** -> the table core_ext_moves' entries (core-ar2 0.27), 12 bytes each: where a field was (its scope, width and offset
+ * as a descriptor with no init), its scope's generation then with the split then (bits 24..31, 8..15 and 0..7), and the
+ * field's descriptor now. store.move_entries. */
+export function moveEntries(lock: Lock): Uint8Array[] {
+  const desc = descriptors(lock), out: Uint8Array[] = []
+  for (const m of lock.moves ?? []) {
+    const d = desc.get(m.mod + ' ' + m.sym)
+    if (d === undefined) continue
+    const e = new Uint8Array(12), v = new DataView(e.buffer)
+    v.setUint32(0, ((SCOPE_NUM[m.scope] << 28) | (m.bits << 22) | m.offset) >>> 0)
+    v.setUint32(4, ((m.generation << 24) | (m.split.track << 8) | m.split.pattern) >>> 0)
+    v.setUint32(8, d)
+    out.push(e)
+  }
+  return out
 }
 
 /** Notes for each scope where the build meets the +Drive's bits: it grew past the +Drive's low mark, or repacked a

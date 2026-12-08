@@ -371,6 +371,8 @@ static int global_slot(const unsigned char *live)
     return live >= GLOBAL_LIVE && o % 228 == 0 && o / 228 < 4 ? (int)(o / 228) : -1;
 }
 
+static void convert(unsigned scope, unsigned gen, unsigned char *src, int n, int t, void *item, int index);
+
 /* ---- the pattern serializers: pattern-track, pattern and project data ---- */
 
 /* a live pattern's track and pattern fields into pattern n of an image's store */
@@ -415,6 +417,13 @@ int st_pat_load(unsigned char *live, unsigned char *src)
                 tok && j < T ? B(store_byte(img, HEADER + (13 * n + t) * T + j)) : 0;
     for (j = 0; j < HOME_BYTES; j++)
         live[PATTERN_HOME + j] = pok && j < P ? B(store_byte(img, PATTERNS_AT + P * n + j)) : 0;
+    if (n >= 0 && known_id(store_id(img))) {    /* (0.27) fields moved since it was saved */
+        if (!tok)
+            for (t = 0; t < 13; t++)
+                convert(SC_TRACK, B(store_byte(img, 3 + SC_TRACK)), img, n, t, live, t);
+        if (!pok)
+            convert(SC_PATTERN, B(store_byte(img, 3 + SC_PATTERN)), img, n, 0, live, 0);
+    }
     if (n == 0 && img != S) {           /* a whole project arrives: take its project data */
         if (store_ok(img, SC_PROJECT))
             store_copy(S, img, PROJECT_AT, STORE_BYTES);
@@ -615,6 +624,82 @@ static void adopt(unsigned scope, unsigned char *live, const unsigned char *src,
     adopting = 0;
 }
 
+/* ---- (0.27) fields the linker moved: core_ext_moves ----
+ * A field the build moved (into its scope's extension, or to other bits
+ * when its scope was repacked) keeps where it was in the lockfile: its old
+ * scope, width and offset, that scope's generation then and the store's
+ * split then, and its descriptor now. An item that generation saved, under
+ * a layout ID the build knows, gets the field's old bits as its value now,
+ * before ev_store_adopt's handlers run. Each entry is 3 words; 0 ends them. */
+extern const unsigned core_ext_moves[];
+static unsigned field_init(unsigned field);
+
+#define MOVES_MAX 64
+struct moved { unsigned field, value; };
+
+/* byte k of an old scope's bytes in src: a stored sound, kit or global
+ * slot, or an image's store (pattern n's track t, pattern n, the project)
+ * under the split (at bits 8..15 and 0..7) that generation had */
+static unsigned old_byte(unsigned scope, unsigned char *src, int n, int t, unsigned at, unsigned k)
+{
+    unsigned T = at >> 8 & 255, P = at & 255, o;
+    switch (scope) {
+    case SC_SOUND:
+        return k < SOUND_BYTES ? src[k < 3 ? SOUND_SPARE + k : SOUND_SPARE2 + k - 3] : 0;
+    case SC_KIT:
+        return k < 8 ? src[KIT_SPARE + k] : 0;
+    case SC_GLOBAL:
+        return k < 5 ? src[0x4b + k] : 0;
+    case SC_TRACK:
+        return k < T ? B(store_byte(src, HEADER + (13 * n + t) * T + k)) : 0;
+    case SC_PATTERN:
+        return k < P ? B(store_byte(src, HEADER + TRACKS * T + P * n + k)) : 0;
+    case SC_PROJECT:
+        o = HEADER + TRACKS * T + 129 * P + k;
+        return o < STORE_BYTES ? B(store_byte(src, o)) : 0;
+    }
+    return 0;
+}
+
+/* the moved fields' values an item of scope, saved under generation gen,
+ * holds in src: into out, their number back */
+static int moved_from(unsigned scope, unsigned gen, unsigned char *src, int n, int t, struct moved *out)
+{
+    const unsigned *m;
+    unsigned o, w, i, k, v;
+    int c = 0;
+    for (m = core_ext_moves; *m && c < MOVES_MAX; m += 3) {
+        if (m[0] >> 28 != scope || m[1] >> 24 != gen)
+            continue;
+        o = m[0] & 0xffff;
+        w = m[0] >> 22 & 63;
+        for (v = i = 0; i < w; i++) {
+            k = o + i;
+            v = v << 1 | (old_byte(scope, src, n, t, m[1], k >> 3) >> (7 - (k & 7)) & 1);
+        }
+        out[c].field = m[2];
+        out[c++].value = v ^ field_init(m[2]);   /* the stored bits are value ^ init, init unchanged */
+    }
+    return c;
+}
+
+/* the values into item (index): its live fields, or its records */
+static void moved_set(const struct moved *mv, int c, void *item, int index)
+{
+    unsigned char *was = adopting;
+    int i;
+    adopting = item;                     /* its stored copy keeps its own bytes, as in ev_store_adopt */
+    for (i = 0; i < c; i++)
+        core_store_set(mv[i].field, item, index, mv[i].value);
+    adopting = was;
+}
+
+static void convert(unsigned scope, unsigned gen, unsigned char *src, int n, int t, void *item, int index)
+{
+    struct moved mv[MOVES_MAX];
+    moved_set(mv, moved_from(scope, gen, src, n, t, mv), item, index);
+}
+
 int st_sound_load(unsigned char *live, unsigned char *src)
 {
     int r = st_sound_load_body(live, src), j;
@@ -625,6 +710,8 @@ int st_sound_load(unsigned char *live, unsigned char *src)
         for (j = 0; j < SOUND_BYTES; j++)
             live[SOUND_HOME + sound_at(j)] =
                 ok ? src[j < 3 ? SOUND_SPARE + j : SOUND_SPARE2 + j - 3] : 0;
+        if (!ok && known_id(rd32(src + SOUND_SPARE + 3)))   /* (0.27) */
+            convert(SC_SOUND, src[SOUND_SPARE + 7], src, 0, 0, live, 0);
         if (!ok)
             adopt(SC_SOUND, live, src, rd32(src + SOUND_SPARE + 3));
         else if (!own_item(src))
@@ -844,6 +931,8 @@ int st_kit_load(unsigned char *live, unsigned char *src)
         ok = st_image && known_id(id) && src[KIT_SPARE + 12] == gen(SC_KIT);
         for (j = 0; j < 8; j++)
             live[KIT_HOME + j] = ok ? src[KIT_SPARE + j] : 0;
+        if (!ok && known_id(id))                /* (0.27) */
+            convert(SC_KIT, src[KIT_SPARE + 12], src, 0, 0, live, 0);
         if (!ok)
             adopt(SC_KIT, live, src, id);
         else if (!own_item(src))
@@ -887,6 +976,8 @@ int st_glob_load(unsigned char *live, unsigned char *src)
         int ok = st_image && img && store_ok(img, SC_GLOBAL);
         for (j = 0; j < 5; j++)
             core_store_globals[g][j] = ok ? src[0x4b + j] : 0;
+        if (!ok && st_image && img && known_id(store_id(img)))   /* (0.27) */
+            convert(SC_GLOBAL, B(store_byte(img, 3 + SC_GLOBAL)), src, 0, 0, live, g);
     }
     return r;
 }
@@ -995,9 +1086,11 @@ static void guard_take(const unsigned char *img);
 static void stored_clear(void);
 static int ext_boot;                    /* (0.27) core_boot_drive is finishing the boot's load */
 
+static struct moved pmv[MOVES_MAX];
+
 static void proj_finish(unsigned char *from)
 {
-    int s;
+    int s, nmv;
     unsigned dropped = 0;
     /* (0.24) the load's slot and the layout its image carried; a layout
      * this build can't read turns the guard on in per-project mode, and
@@ -1014,11 +1107,15 @@ static void proj_finish(unsigned char *from)
     for (s = SC_GLOBAL; s <= SC_PROJECT; s++)
         if (!store_ok(from, s))
             dropped |= 1 << s;
+    nmv = 0;                             /* (0.27) project fields moved since it was saved: read before the clear */
+    if (!guard && from && st_image && known_id(store_id(from)) && !store_ok(from, SC_PROJECT))
+        nmv = moved_from(SC_PROJECT, B(store_byte(from, 3 + SC_PROJECT)), from, 0, 0, pmv);
     if (guard) {
         if (from != S)
             guard_take(from);
     } else
         stored_clear();
+    moved_set(pmv, nmv, 0, 0);
     core_ext_finish(ext_boot, proj_slot);    /* (0.27) the loaded project's extension */
     boot_done = 1;
     project_event(1, dropped);

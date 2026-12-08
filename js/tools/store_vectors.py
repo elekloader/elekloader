@@ -148,6 +148,9 @@ LOCKS = {
                                   next=dict(store.fresh(DEV)['next'], kit=4)),
     'device': dict(store.fresh(DEV), device='digitakt-mk1'),
     'id 0': dict(store.fresh(DEV), id='0x0'), 'id text': dict(store.fresh(DEV), id='abc'),
+    'moves in format 1': dict(store.fresh(DEV), moves=[{'mod': 'a', 'sym': 'x', 'scope': 'sound', 'offset': 0, 'bits': 4, 'generation': 1, 'split': {'track': 2, 'pattern': 4}}]),
+    'moves: generation 0': dict(store.fresh(DEV), elekloader_store=3, moves=[dict({'mod': 'a', 'sym': 'x', 'scope': 'sound', 'offset': 0, 'bits': 4, 'generation': 1, 'split': {'track': 2, 'pattern': 4}}, generation=0)]),
+    'moves: an extension scope': dict(store.fresh(DEV), elekloader_store=3, moves=[dict({'mod': 'a', 'sym': 'x', 'scope': 'sound', 'offset': 0, 'bits': 4, 'generation': 1, 'split': {'track': 2, 'pattern': 4}}, scope='xsound')]),
     'split': dict(store.fresh(DEV), split={'track': 2}),
     'split too big': dict(store.fresh(DEV), split={'track': 3, 'pattern': 4}),
     'generation 0': dict(store.fresh(DEV), generation=dict(store.fresh(DEV)['generation'], kit=0)),
@@ -368,6 +371,22 @@ DECLS = {
 # pinned fields ("offset"): each run is steps of [decls, pins ([mod, sym, offset]), core]
 PS = [F('sc', 'arp', 'sound', 10), F('sc', 'tag', 'sound', 14)]
 PP = [['sc', 'arp', 30], ['sc', 'tag', 42]]
+# core-ar2 0.27 with core_ext_moves: fields moved into the extension, or off the handle's pinned bits, keep
+# where they were ("moves"); [decls, pins, core] a step, allocate's moves on
+XP = [['core', 'core_xh_sound', 0], ['core', 'core_xh_kit', 0]]
+MOVE_RUNS = {
+    'inline to the extension, and displaced': [
+        [[F('a', 'x', 'sound', 4), F('a', 'y', 'sound', 6), F('a', 'k', 'kit', 8), F('a', 'p', 'pattern', 3),
+          F('a', 'j', 'project', 16)], [], '0.27'],
+        [[F('a', 'x', 'xsound', 4), F('a', 'y', 'sound', 6), F('a', 'k', 'xkit', 8), F('a', 'p', 'pattern', 3),
+          F('a', 'j', 'xproject', 16), F('core', 'core_xh_sound', 'sound', 12), F('core', 'core_xh_kit', 'kit', 9),
+          F('core', 'core_x_id', 'project', 32), F('core', 'core_x_count', 'project', 32)],
+         XP + [['core', 'core_x_id', 0], ['core', 'core_x_count', 32]], '0.27'],
+        [[F('a', 'x', 'xsound', 5), F('a', 'y', 'sound', 6), F('a', 'k', 'xkit', 8), F('a', 'p', 'pattern', 3),
+          F('a', 'j', 'xproject', 16), F('core', 'core_xh_sound', 'sound', 12), F('core', 'core_xh_kit', 'kit', 9),
+          F('core', 'core_x_id', 'project', 32), F('core', 'core_x_count', 'project', 32)],
+         XP + [['core', 'core_x_id', 0], ['core', 'core_x_count', 32]], '0.27']],
+}
 PIN_RUNS = {
     # sidecar-mods' sound fields on their old build's bits; other mods fill the gaps, and a repack keeps the pins
     'pins, gaps, a repack': [[PS, PP, '0.19'], [PS + [F('o', 'x', 'sound', 8)], PP, '0.19'],
@@ -460,7 +479,7 @@ POOL_LOCKS = {
 def main():
     out = {'runs': {}, 'lock_runs': {}, 'cc_runs': {}, 'init_runs': {}, 'handle_runs': {}, 'kind_runs': {},
            'locks': {}, 'kind_locks': {}, 'flags': {}, 'decls': {}, 'knob_runs': {}, 'knob_locks': {},
-           'machine_runs': {}, 'machine_locks': {}, 'pool_runs': {}, 'pool_locks': {}, 'pin_runs': {}}
+           'machine_runs': {}, 'machine_locks': {}, 'pool_runs': {}, 'pool_locks': {}, 'pin_runs': {}, 'move_runs': {}}
     def run(lock, steps, core, dev=DEV):
         res = []
         for decls in steps:
@@ -538,6 +557,19 @@ def main():
             except ModError as e:
                 res.append({'error': str(e)})
         out['pin_runs'][name] = {'steps': [list(st) for st in steps], 'results': res}
+    for name, steps in MOVE_RUNS.items():
+        lock, res = None, []
+        for decls, pins, core in steps:
+            try:
+                lock, notes = store.allocate(lock, [tuple(d) for d in decls], DEV, core,
+                                             pins={(m, s): v for m, s, v in pins}, moves=True)
+                syms, tab = store.symbols(lock, DEV)
+                res.append({'lock': lock, 'notes': notes, 'symbols': syms, 'ids': [t.hex() for t in tab],
+                            'moves_table': [t.hex() for t in store.move_entries(lock)],
+                            'json': store.dumps(lock), 'layout_id': store.layout_id(lock)})
+            except ModError as e:
+                res.append({'error': str(e)})
+        out['move_runs'][name] = {'steps': [list(st) for st in steps], 'results': res}
     for name, (decls, handles) in HANDLE_RUNS.items():
         lock, notes = store.allocate(None, [tuple(d) for d in decls], DEV)
         out['handle_runs'][name] = {'decls': decls, 'handles': handles, 'lock': lock,

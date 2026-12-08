@@ -250,7 +250,8 @@ extension fields (EXT_HANDLES, the item's record; a pattern's record holds
 its tracks' parts too) and the project's stamp (EXT_STAMP). ext_geometry
 gives the records' sizes, counts and places, which the linker passes as
 `__xsz1..3` and `__xgen1..2`, and the RAM the loaded project's extension
-takes after .bss.
+takes after .bss. A core with the table MOVES_TABLE converts moved fields: the
+lockfile's "moves" keep where each field was (_moves, move_entries).
 
 Nothing here is random: the same lockfile (or none) and mods always link to
 the same bytes.
@@ -291,6 +292,9 @@ CV_FLAG = 0x800                                 # in core_lock_codes: a kit fiel
 FIRST_CODE, LAST_CODE = 42, 127                 # a device's codes unless its spec says others
 INITS_TABLE = 'core_field_inits'                # core-ar2 0.10: the fields' inits, by slot
 HANDLES_TABLE = 'core_handles'                  # core-ar2 0.11: the handle fields' descriptors
+MOVES_TABLE = 'core_ext_moves'                  # core-ar2 0.27: where moved fields were (move_entries)
+MOVES_KEY = 'moves'                             # the lockfile's moves (_moves): not part of the layout
+MAX_MOVES = 64
 KNOB_TOP = 0xFFFF                               # the last knob id: page knob lists hold 16 bits (abs16)
 MAX_INITS = 63                                  # slots 1..63, in the descriptor's bits 16..21
 LOCK_SCOPES = ('sound', 'kit')
@@ -728,6 +732,13 @@ def check_lock(lock, dev_key):
             raise ModError('lockfile: a CC for a field that has no lock code')
     if DRIVE_KEY in lock:
         check_drive(lock[DRIVE_KEY], dev_key)
+    if MOVES_KEY in lock:
+        ms = lock[MOVES_KEY]
+        if v < 3 or not isinstance(ms, list) or len(ms) > MAX_MOVES:
+            raise ModError('lockfile: "%s" is a list of at most %d, in format 3' % (MOVES_KEY, MAX_MOVES))
+        for m in ms:
+            if not isinstance(m, dict) or set(m) != {'mod', 'sym', 'scope', 'offset', 'bits', 'generation', 'split'}                     or not isinstance(m['mod'], str) or not isinstance(m['sym'], str) or m['scope'] not in SCOPES                     or not _whole(m['offset']) or not 0 <= m['offset'] < 1 << 16                     or not _whole(m['bits']) or not 1 <= m['bits'] <= MAX_BITS                     or not _whole(m['generation']) or not 1 <= m['generation'] <= 255                     or not isinstance(m['split'], dict) or set(m['split']) != {'track', 'pattern'}                     or not all(_whole(m['split'][k]) and 0 <= m['split'][k] <= 255 for k in m['split']):
+                raise ModError('lockfile: a bad entry in "%s"' % MOVES_KEY)
     _check_knobs(lock)
     _check_machines(lock)
     _check_pool_ids(lock)
@@ -1084,7 +1095,8 @@ def _pack(fs, pins, cap, page=None):
     return None
 
 
-def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=(), drive=None, pins=None):
+def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=(), drive=None, pins=None,
+             moves=False):
     """lock: a lockfile (dict) or None for a new one; decls: [(mod id, sym,
     scope, bits)]; core: the build's core's version (None: the newest core's
     room); locks: [(mod id, sym)] of the lockable fields; ccs: those of them
@@ -1092,7 +1104,9 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
     than 0 (core-ar2 0.10); cvs: those declared "track": "cv" (core-a4mk2 0.5);
     drive: what the unit's +Drive keeps (drive_store.reserve), None to keep the
     lockfile's, False to drop it; pins: {(mod id, sym): offset} of the fields
-    declared with an "offset", placed at that bit and nowhere else.
+    declared with an "offset", placed at that bit and nowhere else; moves:
+    the core converts moved fields (core-ar2 0.27, MOVES_TABLE), so the
+    lockfile keeps where each field it moves was ("moves").
     -> (the new lockfile, [notes]). The lockfile given is not changed."""
     inits = {k: v for k, v in (inits or {}).items() if v}
     pins = dict(pins or {})
@@ -1116,6 +1130,7 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
         for s in XSCOPES:               # the first extension field: its scopes start fresh
             lock['generation'][s], lock['next'][s] = 1, 0
     gen0, next0 = dict(lock['generation']), dict(lock['next'])
+    split0, was = dict(lock['split']), {(f['mod'], f['sym']): dict(f) for f in lock['fields']}
     want = {}
     for mid, sym, scope, bits in decls:
         if any(k[1] == sym for k in want):
@@ -1284,6 +1299,10 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
             notes.append('%s %s: %d bits of %s storage at bit %d'
                          % (f['mod'], f['sym'], f['bits'], f['scope'], f['offset']))
     lock['fields'] = sorted(fields, key=lambda f: (SCOPE_NUM[f['scope']], f['offset']))
+    if moves:
+        _moves(lock, was, gen0, split0, notes)
+    else:
+        lock.pop(MOVES_KEY, None)
     if dr:
         _drive_bits(lock, dr, gen0, next0, cap, notes)
     # format 2 from the first init: an older elekloader refuses it rather than reading the inits' fields as 0;
@@ -1318,6 +1337,53 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
         lock['ancestors'] = anc[:MAX_ANCESTORS]
         notes.append('layout ID %s (from %s, whose projects it still reads)' % (lock['id'], old))
     return lock, notes
+
+
+def _moves(lock, was, gen0, split0, notes):
+    """Each field this allocation moved (its scope or offset changed, or its scope was repacked) with its
+    width and init the same: where it was, under its scope's generation then, into lock[MOVES_KEY], so the
+    core reads it from an item that generation saved (core-ar2 0.27). The moves an earlier build kept stay
+    while their field still has their width; the newest MAX_MOVES are kept."""
+    now = {(f['mod'], f['sym']): f for f in lock['fields']}
+    out = []
+    for k, f0 in sorted(was.items(), key=lambda kv: _field_key(kv[1])):
+        f1 = now.get(k)
+        if f1 is None or f0['scope'] not in SCOPES or f1['bits'] != f0['bits'] or                 f1.get('init', 0) != f0.get('init', 0):
+            continue
+        if (f1['scope'], f1['offset']) == (f0['scope'], f0['offset']) and                 lock['generation'][f0['scope']] == gen0[f0['scope']]:
+            continue
+        out.append({'mod': k[0], 'sym': k[1], 'scope': f0['scope'], 'offset': f0['offset'], 'bits': f0['bits'],
+                    'generation': gen0[f0['scope']], 'split': dict(split0)})
+        notes.append('%s %s: moved from bit %d of %s storage (generation %d) to %s; the core converts it '
+                     'when it loads an item saved before' % (k[0], k[1], f0['offset'], f0['scope'],
+                                                             gen0[f0['scope']], f1['scope']))
+    seen = {(m['mod'], m['sym'], m['scope'], m['generation']) for m in out}
+    for m in lock.get(MOVES_KEY, []):
+        f1 = now.get((m['mod'], m['sym']))
+        if f1 is None or f1['bits'] != m['bits'] or (m['mod'], m['sym'], m['scope'], m['generation']) in seen                 or lock['generation'][m['scope']] == m['generation']:
+            continue                    # its field gone or resized, or its scope's generation back in use
+        seen.add((m['mod'], m['sym'], m['scope'], m['generation']))
+        out.append(m)
+    if out:
+        lock[MOVES_KEY] = out[:MAX_MOVES]
+    else:
+        lock.pop(MOVES_KEY, None)
+
+
+def move_entries(lock):
+    """-> the table core_ext_moves' entries (core-ar2 0.27), 12 bytes each: where a field was (its scope,
+    width and offset as a descriptor with no init), its scope's generation then with the split then (bits
+    24..31, 8..15 and 0..7), and the field's descriptor now."""
+    desc = descriptors(lock)
+    out = []
+    for m in lock.get(MOVES_KEY, []):
+        d = desc.get((m['mod'], m['sym']))
+        if d is None:
+            continue
+        old = SCOPE_NUM[m['scope']] << 28 | m['bits'] << 22 | m['offset']
+        at = m['generation'] << 24 | m['split']['track'] << 8 | m['split']['pattern']
+        out.append(old.to_bytes(4, 'big') + at.to_bytes(4, 'big') + d.to_bytes(4, 'big'))
+    return out
 
 
 def _drive_bits(lock, dr, gen0, next0, cap, notes):

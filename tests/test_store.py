@@ -558,6 +558,39 @@ def test_extension_fields_get_their_own_scopes_and_a_format_3_lockfile():
     assert store.ext_scope('kit', False) == 'xkit' and store.ext_scope('kit', True) == 'kit'
 
 
+def test_moved_fields_keep_where_they_were():
+    # core-ar2 0.27: a field moved into its scope's extension, or displaced by the handle's pin at bit 0,
+    # keeps its old place, generation and split in the lockfile's "moves", for the core to convert old items
+    old, _ = store.allocate(None, [('a', 'x', 'sound', 4), ('a', 'y', 'sound', 6), ('a', 'p', 'pattern', 3)], DEV)
+    decls = [('a', 'x', 'xsound', 4), ('a', 'y', 'sound', 6), ('a', 'p', 'pattern', 3),
+             ('core', 'core_xh_sound', 'sound', 12)]
+    pins = {('core', 'core_xh_sound'): 0}
+    lock, notes = store.allocate(old, decls, DEV, None, (), (), None, (), None, pins, True)
+    ms = {m['sym']: m for m in lock['moves']}
+    assert set(ms) == {'x', 'y'}                       # p stays: its scope kept its generation
+    assert ms['x'] == {'mod': 'a', 'sym': 'x', 'scope': 'sound', 'offset': 0, 'bits': 4, 'generation': 1,
+                       'split': dict(old['split'])}
+    assert ms['y']['offset'] == 4 and where(lock)['y'] == ('sound', 12, 6) and lock['generation']['sound'] == 2
+    assert any('a x: moved from bit 0 of sound storage (generation 1)' in n for n in notes)
+    assert store.layout_id(lock) == int(lock['id'], 16)  # not part of the layout
+    store.check_lock(json.loads(store.dumps(lock)), DEV)
+    e = store.move_entries(lock)
+    d = store.descriptors(lock)
+    assert e[0] == (1 << 28 | 4 << 22 | 0).to_bytes(4, 'big') + (1 << 24 | old['split']['track'] << 8
+                                                                 | old['split']['pattern']).to_bytes(4, 'big')         + d[('a', 'x')].to_bytes(4, 'big')
+    # the next build keeps them while their field has the same width; without the core's table, none
+    again, _ = store.allocate(lock, decls, DEV, None, (), (), None, (), None, pins, True)
+    assert again['moves'] == lock['moves']
+    resized, _ = store.allocate(lock, [('a', 'x', 'xsound', 5)] + decls[1:], DEV, None, (), (), None, (), None,
+                                pins, True)
+    assert [m['sym'] for m in resized['moves']] == ['y']
+    plain, _ = store.allocate(old, decls, DEV, None, (), (), None, (), None, pins)
+    assert 'moves' not in plain
+    bad = json.loads(store.dumps(lock))
+    bad['moves'][0]['generation'] = 0
+    assert 'moves' in refused(store.check_lock, bad, DEV)
+
+
 if __name__ == '__main__':
     for name, fn in sorted(globals().items()):
         if name.startswith('test_'):

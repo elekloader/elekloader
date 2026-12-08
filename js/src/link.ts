@@ -61,7 +61,7 @@ const LINKER_SYMS = new Set(['__run_load', '__run_start', '__run_words', '__bss_
 export const STD_SETS = ['std1']             // what a mod's "events" names (ADAPTING.md, "Standard events (std1)")
 const MAX_SPARE = 4096                      // a table's spare entries (a collection's "spare")
 // the tables a build descriptor gives no spare entries: the linker fills them, from storage and payloads
-const NO_SPARE = [PAYLOADS]
+const NO_SPARE = [PAYLOADS, store.MOVES_TABLE]
 // the tables the linker fills from storage that a build descriptor opens to the loader alone (desc.F_LOADER):
 // spare entries for the +Drive mods' fields, which a mod's own contributions may not take
 const LOADER_ONLY = new Set([store.IDS_TABLE, store.CODES_TABLE, store.CCS_TABLE, store.INITS_TABLE, store.HANDLES_TABLE])
@@ -1117,7 +1117,8 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     // the core's own extension fields sit on fixed bits: each handle at its scope's bit 0, the stamp at the project's
     // bits 0..63, so another mod's fields never move them
     for (const d of decls) if (d[0] === core.id && Object.hasOwn(store.EXT_PINS, d[1])) pins.push([core.id, d[1], store.EXT_PINS[d[1]]])
-    ;[newLock, storeNotes] = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive, pins)
+    ;[newLock, storeNotes] = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive, pins,
+      tables.has(store.MOVES_TABLE))
     let ids: Uint8Array[]
     ;[storeSyms, ids] = store.symbols(newLock, dev.key)
     if (!storeSyms.has(store.LOCK_DST)) storeSyms.set(store.LOCK_DST, 0)    // not placed: no LFO field
@@ -1125,7 +1126,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     if (ext)                                 // no extension field: no handle, no stamp, no RAM
       for (const nm of [...Object.values(store.EXT_HANDLES), ...store.EXT_STAMP.map(([n]) => n), ...store.EXT_GEO_SYMS])
         if (!storeSyms.has(nm)) storeSyms.set(nm, 0)
-    for (const [table, made] of [[store.CODES_TABLE, (l: store.Lock) => store.codeEntries(l, lfos, rough, routes)], [store.CCS_TABLE, store.ccEntries], [store.INITS_TABLE, store.initEntries], [store.HANDLES_TABLE, (l: store.Lock) => store.handleEntries(l, handles)]] as const)
+    for (const [table, made] of [[store.CODES_TABLE, (l: store.Lock) => store.codeEntries(l, lfos, rough, routes)], [store.CCS_TABLE, store.ccEntries], [store.INITS_TABLE, store.initEntries], [store.HANDLES_TABLE, (l: store.Lock) => store.handleEntries(l, handles)], [store.MOVES_TABLE, store.moveEntries]] as const)
       if (tables.has(table))
         made(newLock).forEach((data, i) => entries.get(table)!.push([-1, '', i, core, { to: table, order: -1, data, relocs: [], claims: [], i, linker: true }]))
     const taken = new Set(order.flatMap(m => m.exports))

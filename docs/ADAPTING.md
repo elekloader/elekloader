@@ -2021,12 +2021,18 @@ an extension whose stamp differs from the project's (the project was saved
 by stock or by another unit, or the extension by another project) loads at
 defaults. A save into another slot than the records were last saved to
 (SAVE PROJECT AS, a pasted project's first save) gives the project a new
-ID, so two slots share a stamp only while they hold the same pasted copy. A mod moving a field into its extension
-sets it from the old bytes in `ev_store_adopt`, which runs for a sound or kit
-when its scope was repacked: core's handle is pinned at bit 0 of the item's
-spare bits, so the first extension field of a scope whose bit 0 a field
-held or holds repacks it. Patterns have no adopt event. During a project load such a write waits until the project's
-records are in (a read meanwhile gives it back, or the default). Records follow their items through copy and paste of tracks and
+ID, so two slots share a stamp only while they hold the same pasted copy.
+A field the build moves (into its extension, or to other bits when its
+scope is repacked, as the handle's pin at bit 0 does) keeps its value:
+the lockfile's `moves` list where it was, under which generation and
+split, the linker gives core that list as `core_ext_moves` (12 bytes an
+entry), and core reads each old item's old bits into the field when it
+loads (sounds and kits before `ev_store_adopt`; global slots, patterns,
+their tracks and the project too). It reads only items saved under a
+layout ID the build knows, at the generation the move names. A write
+during a project load (such a conversion, or an `ev_store_adopt` handler's)
+waits until the project's records are in; a read meanwhile gives it back,
+or the default. Records follow their items through copy and paste of tracks and
 projects. The extension's sectors (as many as the build's fields need, at
 most 2 MiB) are held in RAM after the mods' `.bss`, and a changed sector is
 written back on a UI tick. No field crosses a sector, so a power cut leaves
@@ -2039,7 +2045,12 @@ layout ID counts them only then). Core's own inline fields come with them:
 bit 0 of their scope) where their scope has extension fields, and
 `core_x_id` and `core_x_count` (the project's bits 0..63) once any does. A
 repack of an item scope zeroes its handles with its fields, so its items'
-records load at defaults too. The linker defines `__xsz1` (a
+records load at defaults too. `moves` is not part of the layout: each
+entry gives `mod`, `sym`, the old `scope`, `offset` and `bits`, the
+scope's `generation` then and the `split` then; an entry goes when its
+field's width changes or its scope's generation comes round again, and
+the newest 64 are kept. A move from a layout older than the lockfile's
+last one is kept only if that build's lockfile recorded it. The linker defines `__xsz1` (a
 sound's and a kit's record bytes, 16 bits each, high to low), `__xsz2` (a
 global slot's, the project's), `__xsz3` (a pattern track's part, the
 pattern's own), `__xgen1` (the xsound, xkit, xglobal and xtrack
