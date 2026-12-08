@@ -121,7 +121,7 @@ const DEVICES: Record<string, Spec> = {
     // has one: 2**bits - 1 records
     ext: {
       from: '0.27', tracks: 13,
-      room: { xsound: 128 * 8, xkit: 1024 * 8, xglobal: 64 * 8, xtrack: 96 * 8, xpattern: 768 * 8, xproject: 8184 * 8 },
+      room: { xsound: 126 * 8, xkit: 1008 * 8, xglobal: 64 * 8, xtrack: 100 * 8, xpattern: 1008 * 8, xproject: 8064 * 8 },
       handleBits: { sound: 12, kit: 9, pattern: 8 },
     },
   },
@@ -776,9 +776,19 @@ const byModSym = (a: { mod: string; sym: string }, b: { mod: string; sym: string
 const ceilDiv = (a: number, b: number) => Math.floor((a + b - 1) / b)
 const bySpan = (a: [number, number], b: [number, number]) => a[0] - b[0] || a[1] - b[1]
 
-/** The lowest bit where `bits` bits lie clear of the spans taken and inside cap, or null. store._first_fit. */
-function firstFit(taken: [number, number][], bits: number, cap: number): number | null {
+/** The lowest bit where `bits` bits lie clear of the spans taken and inside cap, or null; with a page, inside one page
+ * of that many bits (an extension field never crosses a sector). store._first_fit. */
+function firstFit(taken: [number, number][], bits: number, cap: number, page: number | null = null): number | null {
   let at = 0
+  if (page) {
+    for (;;) {
+      if (Math.floor(at / page) !== Math.floor((at + bits - 1) / page)) at = (Math.floor(at / page) + 1) * page
+      const hit = taken.filter(([a, b]) => at < b && a < at + bits).map(([, b]) => b)
+      if (!hit.length) break
+      at = Math.max(...hit)
+    }
+    return at + bits <= cap ? at : null
+  }
   for (const [a, b] of [...taken].sort(bySpan)) {
     if (at + bits <= a) break
     at = Math.max(at, b)
@@ -789,7 +799,10 @@ function firstFit(taken: [number, number][], bits: number, cap: number): number 
 /** Place fields from bit 0: the pinned ones at their offsets, then the others in (mod id, symbol) order, each at the
  * lowest bits clear of those placed; where that leaves one out, the others widest first. -> {mod id \0 sym: offset},
  * or null where they don't fit in cap bits. store._pack. */
-function pack(fs: { mod: string; sym: string; bits: number }[], pins: Map<string, number>, cap: number): Map<string, number> | null {
+/** The bits an extension scope's field stays inside: a sector's payload (core-ar2 0.27). store._page. */
+const pageOf = (scope: string) => XSCOPES.includes(scope) ? 8 * EXT_PAYLOAD : null
+
+function pack(fs: { mod: string; sym: string; bits: number }[], pins: Map<string, number>, cap: number, page: number | null = null): Map<string, number> | null {
   const free = fs.filter(f => !pins.has(f.mod + '\0' + f.sym))
   type F = { mod: string; sym: string; bits: number }
   for (const order of [byModSym, (a: F, b: F) => b.bits - a.bits || byModSym(a, b)]) {
@@ -803,7 +816,7 @@ function pack(fs: { mod: string; sym: string; bits: number }[], pins: Map<string
     }
     let ok = true
     for (const f of [...free].sort(order)) {
-      const at = firstFit(taken, f.bits, cap)
+      const at = firstFit(taken, f.bits, cap, page)
       if (at === null) { ok = false; break }
       out.set(f.mod + '\0' + f.sym, at)
       taken.push([at, at + f.bits])
@@ -906,7 +919,9 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
     lock.generation[scope] = bump(lock.generation[scope])
     lock.freed = lock.freed.filter(f => f.scope !== scope)
     const fs = fields.filter(f => f.scope === scope)
-    const at = pack(fs, pins, cap[scope])   // without pins, need() checked it fits
+    const at = pack(fs, pins, cap[scope], pageOf(scope))   // without pins or pages, need() checked it fits
+    if (at === null && pageOf(scope))
+      throw new ModError(`the mods' ${scope} fields do not fit in the ${cap[scope]} bits of ${scope} storage the ${devKey} has, each inside one sector's ${8 * EXT_PAYLOAD} bits`)
     if (at === null)
       throw new ModError(`the mods' ${scope} fields do not fit in the ${cap[scope]} bits of ${scope} storage the ${devKey} has, their pinned fields at their offsets`)
     for (const f of fs) f.offset = at.get(keyOf(f.mod, f.sym))!
@@ -974,7 +989,7 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
         const a0 = at
         if (taken.some(([a, b]) => a0 < b && a < a0 + f.bits)) { ok = false; break }   // the scope is packed again
       } else {
-        at = firstFit(taken, f.bits, cap[s])
+        at = firstFit(taken, f.bits, cap[s], pageOf(s))
         if (at === null) { ok = false; break }
       }
       placed.push([f, at])
@@ -1227,27 +1242,38 @@ export function symbols(lock: Lock, devKey: string | null = null): [Map<string, 
 export type ExtGeometry = { size: Record<string, number>; count: Record<string, number>; at: Record<string, number>;
   record: Record<string, number>; sectors: number; ram: number }
 
+const EXT_ORDER = ['project', 'global', 'sound', 'kit', 'pattern', 'track']
+
+/** The sectors count records of rec bytes take: as many as fit in a sector's payload each, or a record over several.
+ * store._ext_sectors. */
+function extSectors(rec: number, count: number): number {
+  if (!rec || !count) return 0
+  return rec <= EXT_PAYLOAD ? Math.ceil(count / Math.floor(EXT_PAYLOAD / rec)) : count * Math.ceil(rec / EXT_PAYLOAD)
+}
+
 /** The extension a lockfile's fields need (core-ar2 0.27), or null where it has none. The payload runs over each
- * sector's first EXT_PAYLOAD bytes from sector 1: the project's record, the 4 global slots', then the sounds', the
- * kits' and the patterns' (each the 13 tracks' parts, then its own); a scope with no field has no records. Throws
- * when it passes 2 MiB. store.ext_geometry. */
+ * sector's first EXT_PAYLOAD bytes from sector 1: the project's record, the 4 global slots', the sounds', the kits',
+ * the patterns' and their tracks' (13 a pattern, under the pattern's handle), each scope from a sector of its own; no
+ * record smaller than a sector's payload crosses one, and a larger one starts a sector, so no field crosses a sector.
+ * A scope with no field has no records. Throws when it passes 2 MiB. store.ext_geometry. */
 export function extGeometry(lock: { generation?: Record<string, number>; next: Record<string, number> }, devKey: string): ExtGeometry | null {
   if (!lock.generation || !Object.hasOwn(lock.generation, 'xsound')) return null
   const x = spec(devKey).ext!
   const size: Record<string, number> = Object.fromEntries(XSCOPES.map(s => [s, Math.ceil(lock.next[s] / 8)]))
   if (!Object.values(size).some(v => v)) return null
   const rec: Record<string, number> = { project: size.xproject, global: size.xglobal, sound: size.xsound, kit: size.xkit,
-    pattern: x.tracks * size.xtrack + size.xpattern }
+    pattern: size.xpattern, track: size.xtrack }
   const count: Record<string, number> = { project: 1, global: 4 }
   for (const s of ['sound', 'kit', 'pattern']) count[s] = (1 << x.handleBits[s]) - 1
+  count.track = count.pattern * x.tracks
   const at: Record<string, number> = {}
   let p = 0
-  for (const s of ['project', 'global', 'sound', 'kit', 'pattern']) {
+  for (const s of EXT_ORDER) {
     if (!rec[s]) count[s] = 0
     at[s] = p
-    p += count[s] * rec[s]
+    p += EXT_PAYLOAD * extSectors(rec[s], count[s])
   }
-  const sectors = 1 + Math.ceil(p / EXT_PAYLOAD)
+  const sectors = 1 + p / EXT_PAYLOAD
   if (sectors > EXT_SECTORS)
     throw new ModError(`the mods' extension fields need ${sectors} sectors of a project's extension; it has ${EXT_SECTORS}`)
   return { size, count, at, record: rec, sectors, ram: 512 * sectors }

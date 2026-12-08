@@ -6630,7 +6630,7 @@
       "__xsz2": 4,
       "__xsz3": 196610,
       "__xgen1": 16843009,
-      "__xgen2": 16842807
+      "__xgen2": 16842809
      },
      "ids": [
       "e401d21f",
@@ -6767,7 +6767,7 @@
       "__xsz2": 4,
       "__xsz3": 196610,
       "__xgen1": 16843009,
-      "__xgen2": 16842807
+      "__xgen2": 16842809
      },
      "ids": [
       "d52590f2",
@@ -6793,7 +6793,7 @@
    "core": "0.27",
    "results": [
     {
-     "error": "the mods need 1025 bits of xsound storage; the analog-rytm-mk2 has 1024"
+     "error": "the mods need 1025 bits of xsound storage; the analog-rytm-mk2 has 1008"
     }
    ]
   },

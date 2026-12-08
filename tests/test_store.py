@@ -537,9 +537,16 @@ def test_extension_fields_get_their_own_scopes_and_a_format_3_lockfile():
     store.check_lock(json.loads(store.dumps(lock)), DEV)
     geo = store.ext_geometry(lock, DEV)
     assert geo['size']['xsound'] == 4 and geo['size']['xtrack'] == 2
-    assert geo['record']['pattern'] == 13 * 2 and geo['count']['sound'] == 4095 and geo['count']['kit'] == 0
-    assert geo['at'] == {'project': 0, 'global': 0, 'sound': 0, 'kit': 4095 * 4, 'pattern': 4095 * 4}
-    assert geo['sectors'] == 1 + -(-(4095 * 4 + 255 * 26) // 504) and geo['ram'] == 512 * geo['sectors']
+    # 126 sound records to a sector, 252 track records; each scope from a sector of its own
+    assert geo['record']['track'] == 2 and geo['count']['track'] == 255 * 13 and geo['count']['pattern'] == 0
+    assert geo['count']['sound'] == 4095 and geo['count']['kit'] == 0
+    assert geo['at'] == {'project': 0, 'global': 0, 'sound': 0, 'kit': 33 * 504, 'pattern': 33 * 504,
+                         'track': 33 * 504}
+    assert geo['sectors'] == 1 + 33 + 14 and geo['ram'] == 512 * geo['sectors']
+    # no extension field crosses a sector's 4032 bits
+    paged, _ = store.allocate(None, [('a', 'f%03d' % i, 'xproject', 32) for i in range(125)]
+                              + [('a', 'g', 'xproject', 31), ('a', 'h', 'xproject', 2)], DEV)
+    assert where(paged)['g'] == ('xproject', 4000, 31) and where(paged)['h'] == ('xproject', 4032, 2)
     syms, _t = store.symbols(lock, DEV)
     assert syms['big'] >> 28 == 7 and syms['__xsz1'] == 4 << 16 and syms['__xsz3'] == 2 << 16
     assert syms['__xgen2'] & 0xffff == geo['sectors']

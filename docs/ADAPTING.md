@@ -2003,12 +2003,12 @@ slot that the stock OS never touches, so a scope has far more room:
 
 | scope | room per item | records |
 |---|---|---|
-| `sound` | 128 bytes | 4095 |
-| `kit` | 1024 bytes | 511 |
+| `sound` | 126 bytes | 4095 |
+| `kit` | 1008 bytes | 511 |
 | `global` | 64 bytes | the 4 slots |
-| `track` | 96 bytes | in its pattern's record |
-| `pattern` | 768 bytes | 255 |
-| `project` | 8184 bytes | 1 |
+| `track` | 100 bytes | 13 under each pattern's handle |
+| `pattern` | 1008 bytes | 255 |
+| `project` | 8064 bytes | 1 |
 
 A field the stock bytes must carry (one an item takes with it into the
 +Drive library, a SysEx dump or another project) says so with
@@ -2022,7 +2022,8 @@ by stock or by another unit, or the extension by another project) loads at
 defaults. Records follow their items through copy and paste of tracks and
 projects. The extension's sectors (as many as the build's fields need, at
 most 2 MiB) are held in RAM after the mods' `.bss`, and a changed sector is
-written back on a UI tick.
+written back on a UI tick. No field crosses a sector, so a power cut leaves
+each field with its new value, its old one or its default.
 
 The lockfile keeps these scopes as `xsound`, `xkit`, `xglobal`, `xtrack`,
 `xpattern` and `xproject` (format 3, all six from the first such field; the

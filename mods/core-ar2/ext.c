@@ -1,0 +1,547 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
+/* core-ar2 0.27: the project's extension, the records the linked mods'
+ * extension fields live in (README, "Extension storage (0.27)"). No firmware
+ * address here: extio.c gives it the RAM, the block device and the items'
+ * handles, and tests/core_ar2_ext_host.c runs it on a computer against a
+ * fake card that tears writes and loses power between any two.
+ *
+ * In RAM the payload is as on the card, EXT_PAY bytes a sector: the
+ * project's record, the 4 global slots', the sounds', the kits', the
+ * patterns' and their tracks' (13 a pattern, under its handle), each scope
+ * from a sector of its own, as store.ext_geometry lays them out. A record
+ * no larger than a sector's payload never crosses one (as many as fit go
+ * to each sector), a larger one starts a sector, and the linker keeps every
+ * field inside a sector, so no torn write leaves half a value. On the card
+ * an extension is a header sector, then the payload sectors; each ends in a
+ * footer (a magic, its number, a CRC-32 of the rest), so one torn write
+ * costs the records in one sector. The header names the project (its ID and save
+ * counter, which the project's own stamp repeats) and the layout the
+ * records were written in; a load reads them back only under the same
+ * stamp, and moves them where the build's layout differs (a record grown,
+ * a scope that gained records), dropping what a repack's generation left
+ * behind. A bulk write invalidates the header first and writes it last.
+ *
+ * Handles: an item (a sound, a kit, a pattern) names its record by a
+ * handle, 1..count, kept inline in its own bytes; 0 is none. Copies of an
+ * item share the handle until one of them is written (ext_shared, from the
+ * last scan of the live items), when the writer gets a record of its own
+ * (ext_clone). A record no item names any more is not given again before
+ * the next save: the stored project the card holds may still name it. */
+#include "ext.h"
+
+#define MAGIC 0x58543237u               /* "XT27" */
+#define FOOT 0x5853u                    /* "XS" */
+#define FORMAT 1
+
+static const unsigned bits_of[XS_N] = {0, 0, 12, 9, 8, 0};   /* store.py's handle_bits; none for the fixed scopes */
+static const unsigned hbase[XS_N] = {0, 0, EXT_HSOUND, EXT_HKIT, EXT_HPATTERN, 0};
+static const unsigned gen_of[XS_N] = {XG_PROJECT, XG_GLOBAL, XG_SOUND, XG_KIT, XG_PATTERN, XG_TRACK};
+
+static void put16(unsigned char *p, unsigned v) { p[0] = v >> 8; p[1] = v; }
+static void put32(unsigned char *p, unsigned v) { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
+static unsigned get16(const unsigned char *p) { return p[0] << 8 | p[1]; }
+static unsigned get32(const unsigned char *p) { return (unsigned)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+static void zero(unsigned char *p, unsigned n) { while (n--) *p++ = 0; }
+static void copy(unsigned char *d, const unsigned char *s, unsigned n) { while (n--) *d++ = *s++; }
+static int bit(const unsigned char *m, unsigned b) { return m[b >> 3] >> (b & 7) & 1; }
+static void set(unsigned char *m, unsigned b) { m[b >> 3] |= 1 << (b & 7); }
+static void clr(unsigned char *m, unsigned b) { m[b >> 3] &= ~(1 << (b & 7)); }
+
+unsigned ext_crc32(const unsigned char *p, unsigned n)
+{
+    static const unsigned t[16] = {
+        0x00000000, 0x1db71064, 0x3b6e20c8, 0x26d930ac, 0x76dc4190, 0x6b6b51f4, 0x4db26158, 0x5005713c,
+        0xedb88320, 0xf00f9344, 0xd6d6a3e8, 0xcb61b38c, 0x9b64c2b0, 0x86d3d2d4, 0xa00ae278, 0xbdbdf21c};
+    unsigned c = 0xffffffffu;
+    while (n--) {
+        c ^= *p++;
+        c = c >> 4 ^ t[c & 15];
+        c = c >> 4 ^ t[c & 15];
+    }
+    return ~c;
+}
+
+static unsigned payload(const struct ext_geo *g)
+{
+    return g->sectors ? (g->sectors - 1) * EXT_PAY : 0;
+}
+
+/* how a scope's records go to sectors: per a sector, or span sectors each */
+static void shape(struct ext_geo *g, unsigned k)
+{
+    g->per[k] = g->rec[k] && g->rec[k] <= EXT_PAY ? EXT_PAY / g->rec[k] : 0;
+    g->span[k] = g->rec[k] > EXT_PAY ? (g->rec[k] + EXT_PAY - 1) / EXT_PAY : 0;
+}
+
+static unsigned scope_bytes(const struct ext_geo *g, unsigned k)
+{
+    if (!g->rec[k] || !g->count[k])
+        return 0;
+    return EXT_PAY * (g->per[k] ? (g->count[k] + g->per[k] - 1) / g->per[k] : g->count[k] * g->span[k]);
+}
+
+/* record r (from 0) of scope k: its first payload byte */
+static unsigned rec_at(const struct ext_geo *g, unsigned k, unsigned r)
+{
+    if (g->per[k])
+        return g->at[k] + r / g->per[k] * EXT_PAY + r % g->per[k] * g->rec[k];
+    return g->at[k] + r * g->span[k] * EXT_PAY;
+}
+
+/* the handles a scope gives: a pattern's name its tracks' records too */
+static unsigned handles(const struct ext_geo *g, unsigned k)
+{
+    if (!bits_of[k] || !g->sectors)
+        return 0;
+    if (k == XS_PATTERN)
+        return g->count[XS_PATTERN] || g->count[XS_TRACK] ? (1u << bits_of[k]) - 1 : 0;
+    return g->count[k];
+}
+
+/* the linker's __xsz1..3 and __xgen1..2 -> the layout (store.ext_geometry's) */
+void ext_geo_from(struct ext_geo *g, unsigned xsz1, unsigned xsz2, unsigned xsz3, unsigned xgen1, unsigned xgen2)
+{
+    unsigned k, p = 0;
+    g->rec[XS_PROJECT] = xsz2 & 0xffff;
+    g->rec[XS_GLOBAL] = xsz2 >> 16;
+    g->rec[XS_SOUND] = xsz1 >> 16;
+    g->rec[XS_KIT] = xsz1 & 0xffff;
+    g->rec[XS_PATTERN] = xsz3 & 0xffff;
+    g->rec[XS_TRACK] = xsz3 >> 16;
+    g->count[XS_PROJECT] = 1;
+    g->count[XS_GLOBAL] = 4;
+    for (k = XS_SOUND; k <= XS_PATTERN; k++)
+        g->count[k] = (1u << bits_of[k]) - 1;
+    g->count[XS_TRACK] = g->count[XS_PATTERN] * EXT_TRACKS;
+    for (k = 0; k < XS_N; k++) {
+        if (!g->rec[k])
+            g->count[k] = 0;
+        shape(g, k);
+        g->at[k] = p;
+        p += scope_bytes(g, k);
+    }
+    for (k = 0; k < 4; k++)
+        g->gen[XG_SOUND + k] = xgen1 >> (24 - 8 * k);
+    g->gen[XG_PATTERN] = xgen2 >> 24;
+    g->gen[XG_PROJECT] = xgen2 >> 16;
+    g->sectors = xgen2 & 0xffff;
+    if (g->sectors > EXT_MAXSEC || (g->sectors && p > (g->sectors - 1) * EXT_PAY) || (!g->sectors && p))
+        g->sectors = 0;                 /* a layout the linker can't give: keep no extension */
+}
+
+void ext_setup(struct ext *x, unsigned char *ram, const struct ext_geo *g)
+{
+    x->g = *g;
+    x->pay = ram;
+    x->cursor = 1;
+    x->dropped = 0;
+    x->bad = 0;
+    ext_clear(x);
+}
+
+unsigned char *ext_rec(struct ext *x, unsigned scope, unsigned h)
+{
+    if (scope >= XS_N || !h || h > x->g.count[scope] || !x->g.sectors)
+        return 0;
+    return x->pay + rec_at(&x->g, scope, h - 1);
+}
+
+/* track t (0..12) of the pattern whose handle is h */
+unsigned char *ext_track(struct ext *x, unsigned h, unsigned t)
+{
+    if (!h || t >= EXT_TRACKS)
+        return 0;
+    return ext_rec(x, XS_TRACK, (h - 1) * EXT_TRACKS + t + 1);
+}
+
+/* bytes of the payload changed: their sectors go to the working mirror */
+void ext_touch(struct ext *x, const unsigned char *at, unsigned len)
+{
+    unsigned o = at - x->pay, s, e;
+    if (!len || !x->g.sectors)
+        return;
+    for (s = o / EXT_PAY, e = (o + len - 1) / EXT_PAY; s <= e; s++)
+        set(x->dirty, s + 1);
+}
+
+/* a field of a record: w bits from bit o, the first bit the top bit of the
+ * record's first byte (as core_store_get reads the items' own bytes) */
+unsigned ext_get(const unsigned char *rec, unsigned o, unsigned w)
+{
+    unsigned n = ((o & 7) + w + 7) >> 3, v = 0, i;
+    if (n <= 4) {
+        for (i = 0; i < n; i++)
+            v = v << 8 | rec[(o >> 3) + i];
+        v >>= 8 * n - (o & 7) - w;
+        return w < 32 ? v & ((1u << w) - 1) : v;
+    }
+    for (i = 0; i < w; i++, o++)
+        v = v << 1 | (rec[o >> 3] >> (7 - (o & 7)) & 1);
+    return v;
+}
+
+void ext_put(unsigned char *rec, unsigned o, unsigned w, unsigned v)
+{
+    unsigned i;
+    for (i = 0; i < w; i++, o++) {
+        unsigned b = 0x80 >> (o & 7);
+        if (v >> (w - 1 - i) & 1)
+            rec[o >> 3] |= b;
+        else
+            rec[o >> 3] &= ~b;
+    }
+}
+
+/* every record at defaults, nothing to write (CREATE NEW, a failed load) */
+void ext_clear(struct ext *x)
+{
+    zero(x->pay, x->g.sectors ? payload(&x->g) : 0);
+    zero(x->dirty, sizeof x->dirty);
+    zero(x->used, sizeof x->used);
+    zero(x->shared, sizeof x->shared);
+    zero(x->held, sizeof x->held);
+}
+
+/* A scan of the live items: begin, mark each item's handle, and the marks
+ * say which records are named (used) and which twice (shared). */
+void ext_scan_begin(struct ext *x)
+{
+    zero(x->used, sizeof x->used);
+    zero(x->shared, sizeof x->shared);
+}
+
+void ext_scan_mark(struct ext *x, unsigned scope, unsigned h)
+{
+    unsigned b;
+    if (scope >= XS_N || !h || h > handles(&x->g, scope))
+        return;
+    b = hbase[scope] + h;
+    if (bit(x->used, b))
+        set(x->shared, b);
+    set(x->used, b);
+    set(x->held, b);
+}
+
+int ext_shared(const struct ext *x, unsigned scope, unsigned h)
+{
+    if (scope >= XS_N || !h || h > handles(&x->g, scope))
+        return 0;
+    return bit(x->shared, hbase[scope] + h);
+}
+
+/* what handle h of scope k names: its record, and a pattern's 13 tracks';
+ * op 0 zeroes them (1 if any was not blank), 1 copies them from handle f */
+static int item(struct ext *x, unsigned k, unsigned h, int op, unsigned f)
+{
+    unsigned t, n, any = 0, i;
+    unsigned char *d, *s;
+    for (t = 0; t <= (k == XS_PATTERN ? EXT_TRACKS : 0); t++) {
+        unsigned sc = t ? XS_TRACK : k;
+        d = t ? ext_track(x, h, t - 1) : ext_rec(x, k, h);
+        if (!d)
+            continue;
+        n = x->g.rec[sc];
+        if (op) {
+            s = t ? ext_track(x, f, t - 1) : ext_rec(x, k, f);
+            if (s)
+                copy(d, s, n);
+        } else {
+            for (i = 0; i < n; i++)
+                any |= d[i];
+            zero(d, n);
+        }
+        ext_touch(x, d, n);
+    }
+    return any != 0;
+}
+
+/* a record of its own for an item, at defaults; 0 when the scope has none
+ * left (the write is dropped and counted) */
+unsigned ext_alloc(struct ext *x, unsigned scope)
+{
+    unsigned h, b, n;
+    if (scope >= XS_N || !(n = handles(&x->g, scope)))
+        return 0;
+    for (h = 1; h <= n; h++) {
+        b = hbase[scope] + h;
+        if (bit(x->used, b) || bit(x->held, b))
+            continue;
+        set(x->used, b);
+        set(x->held, b);
+        item(x, scope, h, 0, 0);
+        return h;
+    }
+    x->dropped++;
+    return 0;
+}
+
+/* a copy of record h for the item about to write it (copy-on-write) */
+unsigned ext_clone(struct ext *x, unsigned scope, unsigned h)
+{
+    unsigned n = ext_alloc(x, scope);
+    if (n && h && h <= handles(&x->g, scope))
+        item(x, scope, n, 1, h);
+    return n;
+}
+
+static int blank_item(struct ext *x, unsigned k, unsigned h)
+{
+    unsigned t, i;
+    const unsigned char *d;
+    for (t = 0; t <= (k == XS_PATTERN ? EXT_TRACKS : 0); t++) {
+        d = t ? ext_track(x, h, t - 1) : ext_rec(x, k, h);
+        for (i = 0; d && i < x->g.rec[t ? XS_TRACK : k]; i++)
+            if (d[i])
+                return 0;
+    }
+    return 1;
+}
+
+/* release what no item names: at a save (keep) the released records are
+ * free for the next build of values; after a load they stay held until the
+ * next save, as the card may still hold their bytes */
+static void release(struct ext *x, int keep)
+{
+    unsigned k, h, b, n;
+    for (k = XS_SOUND; k <= XS_PATTERN; k++)
+        for (h = 1, n = handles(&x->g, k); h <= n; h++) {
+            b = hbase[k] + h;
+            if (bit(x->used, b)) {
+                set(x->held, b);
+                continue;
+            }
+            if (!blank_item(x, k, h)) {
+                item(x, k, h, 0, 0);
+                if (keep)
+                    set(x->held, b);
+                else
+                    clr(x->held, b);
+            } else if (!keep)
+                clr(x->held, b);
+        }
+}
+
+/* after a load and a scan of the loaded items */
+void ext_settle(struct ext *x)
+{
+    release(x, 1);
+}
+
+/* at a save, after a scan: records no item names are zeroed (the save
+ * writes them so) and free again */
+void ext_cleanup(struct ext *x)
+{
+    release(x, 0);
+}
+
+/* the header: the stamp, then the layout the records are in */
+static void header(const struct ext *x, unsigned char *p, unsigned id, unsigned count)
+{
+    unsigned k;
+    zero(p, EXT_SECTOR);
+    put32(p, MAGIC);
+    put16(p + 4, FORMAT);
+    put16(p + 6, x->g.sectors);
+    put32(p + 8, id);
+    put32(p + 12, count);
+    for (k = 0; k < XG_N; k++)
+        p[16 + k] = x->g.gen[k];
+    for (k = 0; k < XS_N; k++) {
+        put16(p + 24 + 8 * k, x->g.rec[k]);
+        put16(p + 26 + 8 * k, x->g.count[k]);
+        put32(p + 28 + 8 * k, x->g.at[k]);
+    }
+    put32(p + 508, ext_crc32(p, 508));
+}
+
+static int header_read(const unsigned char *p, struct ext_geo *g, unsigned id, unsigned count)
+{
+    unsigned k, end = 0;
+    if (get32(p) != MAGIC || get16(p + 4) != FORMAT || get32(p + 508) != ext_crc32(p, 508) ||
+        get32(p + 8) != id || get32(p + 12) != count)
+        return 0;
+    g->sectors = get16(p + 6);
+    for (k = 0; k < XG_N; k++)
+        g->gen[k] = p[16 + k];
+    for (k = 0; k < XS_N; k++) {
+        g->rec[k] = get16(p + 24 + 8 * k);
+        g->count[k] = get16(p + 26 + 8 * k);
+        g->at[k] = get32(p + 28 + 8 * k);
+        shape(g, k);
+        if (g->count[k] > EXT_MAXREC || g->at[k] < end || g->at[k] % EXT_PAY ||
+            g->rec[k] > EXT_MAXSEC * EXT_PAY)
+            return 0;
+        end = g->at[k] + scope_bytes(g, k);
+    }
+    if (g->sectors < 1 || g->sectors > EXT_MAXSEC || end > (g->sectors - 1) * EXT_PAY)
+        return 0;
+    return 1;
+}
+
+static int same(const struct ext_geo *a, const struct ext_geo *b)
+{
+    unsigned k;
+    for (k = 0; k < XS_N; k++)
+        if (a->rec[k] != b->rec[k] || a->count[k] != b->count[k] || a->at[k] != b->at[k])
+            return 0;
+    for (k = 0; k < XG_N; k++)
+        if (a->gen[k] != b->gen[k])
+            return 0;
+    return a->sectors == b->sectors;
+}
+
+
+/* one sector of a record layout the build's differs from: each record's
+ * bytes to its place in the build's, where its scope's generation is the
+ * same and the build's record still has room for them */
+static void remap(struct ext *x, const struct ext_geo *o, unsigned lo, const unsigned char *src)
+{
+    const struct ext_geo *g = &x->g;
+    unsigned k, rel, r, b, n, i;
+    for (k = 0; k < XS_N; k++)
+        if (o->rec[k] && lo >= o->at[k] && lo < o->at[k] + scope_bytes(o, k))
+            break;
+    if (k == XS_N || o->gen[gen_of[k]] != g->gen[gen_of[k]] || !g->rec[k])
+        return;
+    rel = lo - o->at[k];
+    for (i = 0; i < EXT_PAY; i += n) {
+        if (o->per[k]) {
+            r = rel / EXT_PAY * o->per[k] + i / o->rec[k];
+            b = i % o->rec[k];
+            if (i / o->rec[k] >= o->per[k])
+                return;
+        } else {
+            r = rel / (o->span[k] * EXT_PAY);
+            b = rel % (o->span[k] * EXT_PAY) + i;
+        }
+        n = o->per[k] ? o->rec[k] - b : EXT_PAY - i;
+        if (r >= o->count[k] || r >= g->count[k] || b >= o->rec[k])
+            return;
+        if (b + n > o->rec[k])
+            n = o->rec[k] - b;
+        if (b < g->rec[k])
+            copy(x->pay + rec_at(g, k, r) + b, src + i, b + n > g->rec[k] ? g->rec[k] - b : n);
+        if (!o->per[k])
+            return;
+    }
+}
+
+static int footer_ok(const unsigned char *p, unsigned s)
+{
+    return get16(p + 504) == FOOT && get16(p + 506) == (s & 0xffff) && get32(p + 508) == ext_crc32(p, 508);
+}
+
+/* Read the extension at sector base into RAM if its header carries the
+ * project's stamp (id, count); otherwise every record is at defaults. A bad
+ * sector leaves its records at defaults and counts in x->bad. Nothing is
+ * dirty after it: the caller writes the RAM where it belongs. */
+int ext_load(struct ext *x, const struct ext_io *io, unsigned base, unsigned id, unsigned count)
+{
+    struct ext_geo o;
+    unsigned s, lo, n, p = payload(&x->g), eq;
+    ext_clear(x);
+    x->bad = 0;
+    x->cursor = 1;
+    if (!x->g.sectors || !id)
+        return EXT_DEFAULTS;
+    if (io->read(io->ctx, base, x->stage))
+        return EXT_FAILED;
+    if (!header_read(x->stage, &o, id, count))
+        return EXT_DEFAULTS;
+    eq = same(&o, &x->g);
+    for (s = 1; s < o.sectors; s++) {
+        if (io->read(io->ctx, base + s, x->stage) || !footer_ok(x->stage, s)) {
+            x->bad++;
+            continue;
+        }
+        lo = (s - 1) * EXT_PAY;
+        if (eq) {
+            n = p - lo < EXT_PAY ? p - lo : EXT_PAY;
+            copy(x->pay + lo, x->stage, n);
+        } else
+            remap(x, &o, lo, x->stage);
+    }
+    return EXT_LOADED;
+}
+
+/* One payload sector, copied out with the interrupt kept out, then written.
+ * With clean the sector's dirty bit is cleared before the copy, so a write
+ * during the card's write marks it again; a failed write marks it again. */
+static int put_sector(struct ext *x, const struct ext_io *io, unsigned base, unsigned s, int clean)
+{
+    unsigned lo = (s - 1) * EXT_PAY, p = payload(&x->g), n = lo < p ? (p - lo < EXT_PAY ? p - lo : EXT_PAY) : 0, was;
+    was = io->mask(io->ctx);
+    if (clean)
+        clr(x->dirty, s);
+    copy(x->stage, x->pay + lo, n);
+    io->unmask(io->ctx, was);
+    zero(x->stage + n, EXT_PAY - n);
+    put16(x->stage + 504, FOOT);
+    put16(x->stage + 506, s);
+    put32(x->stage + 508, ext_crc32(x->stage, 508));
+    if (io->write(io->ctx, base + s, x->stage)) {
+        if (clean) {
+            was = io->mask(io->ctx);
+            set(x->dirty, s);
+            io->unmask(io->ctx, was);
+        }
+        return -1;
+    }
+    return 0;
+}
+
+int ext_write_header(struct ext *x, const struct ext_io *io, unsigned base, unsigned id, unsigned count)
+{
+    if (!x->g.sectors)
+        return 0;
+    header(x, x->stage, id, count);
+    return io->write(io->ctx, base, x->stage) ? -1 : 0;
+}
+
+/* The whole extension to sector base under the stamp (id, count): the
+ * header invalidated first and written last, so a cut in between leaves
+ * no extension there rather than half of one. The working mirror's dirty
+ * sectors stay dirty. */
+int ext_write_all(struct ext *x, const struct ext_io *io, unsigned base, unsigned id, unsigned count)
+{
+    unsigned s;
+    if (!x->g.sectors)
+        return 0;
+    zero(x->stage, EXT_SECTOR);
+    if (io->write(io->ctx, base, x->stage))
+        return -1;
+    for (s = 1; s < x->g.sectors; s++)
+        if (put_sector(x, io, base, s, 0))
+            return -1;
+    return ext_write_header(x, io, base, id, count);
+}
+
+/* every dirty sector to the working mirror at base, now (a save, a load) */
+int ext_flush(struct ext *x, const struct ext_io *io, unsigned base)
+{
+    unsigned s;
+    for (s = 1; s < x->g.sectors; s++)
+        if (bit(x->dirty, s) && put_sector(x, io, base, s, 1))
+            return -1;
+    return 0;
+}
+
+/* one dirty sector to the working mirror at base (a UI tick): 1 written,
+ * 0 none dirty, -1 the write failed (the sector stays dirty) */
+int ext_tick(struct ext *x, const struct ext_io *io, unsigned base)
+{
+    unsigned i, s;
+    if (x->g.sectors < 2)
+        return 0;
+    if (x->cursor < 1 || x->cursor >= x->g.sectors)
+        x->cursor = 1;
+    for (i = 0, s = x->cursor; i < x->g.sectors - 1; i++, s = s + 1 < x->g.sectors ? s + 1 : 1) {
+        if (!bit(x->dirty, s))
+            continue;
+        x->cursor = s + 1 < x->g.sectors ? s + 1 : 1;
+        return put_sector(x, io, base, s, 1) ? -1 : 1;
+    }
+    return 0;
+}

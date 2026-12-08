@@ -1,0 +1,574 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* core-ar2's extension (mods/core-ar2/ext.c) on a computer, against a fake
+ * card that starts full of factory bytes and can lose power after any write
+ * or tear the write it dies in. tests/test_core_ar2_ext.py builds and runs
+ * it: with no argument every scenario, "ok NAME" or "FAIL NAME: why" each;
+ * with "geo XSZ1 XSZ2 XSZ3 XGEN1 XGEN2" the layout ext_geo_from gives. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../mods/core-ar2/ext.h"
+
+#define CARD 24000                      /* sectors */
+#define WORK 100                        /* the working-state mirror */
+#define SLOT 12000                      /* a project slot's mirror */
+
+static unsigned char card[CARD][EXT_SECTOR];
+static long limit = -1;                 /* writes left before the power goes; -1: no cut */
+static int tear;                        /* the write the power goes in lands half */
+static long writes;
+static void (*on_write)(unsigned sector);
+
+static int rd(void *ctx, unsigned s, unsigned char *buf)
+{
+    (void)ctx;
+    if (s >= CARD)
+        return -1;
+    memcpy(buf, card[s], EXT_SECTOR);
+    return 0;
+}
+
+static int wr(void *ctx, unsigned s, const unsigned char *buf)
+{
+    (void)ctx;
+    if (s >= CARD)
+        return -1;
+    if (on_write)
+        on_write(s);
+    if (limit == 0)
+        return 0;                       /* the power is gone: nothing lands, nobody hears back */
+    if (limit > 0 && --limit == 0 && tear) {
+        memcpy(card[s], buf, EXT_SECTOR / 2);
+        writes++;
+        return 0;
+    }
+    memcpy(card[s], buf, EXT_SECTOR);
+    writes++;
+    return 0;
+}
+
+static unsigned mask(void *ctx) { (void)ctx; return 0; }
+static void unmask(void *ctx, unsigned was) { (void)ctx; (void)was; }
+static const struct ext_io io = {rd, wr, mask, unmask, 0};
+
+static void factory(void)
+{
+    unsigned s, i, v = 12345;
+    for (s = 0; s < CARD; s++)
+        for (i = 0; i < EXT_SECTOR; i++) {
+            v = v * 1103515245u + 12345u;
+            card[s][i] = v >> 16;
+        }
+    limit = -1;
+    tear = 0;
+    on_write = 0;
+}
+
+static int fails;
+#define CHECK(c, ...) do { if (!(c)) { printf("FAIL %s: ", name); printf(__VA_ARGS__); printf("\n"); fails++; return; } } while (0)
+
+/* sounds 6 bytes, kits 3, globals 2, project 5, tracks 1, patterns' own 2 */
+static void geo(struct ext_geo *g, unsigned snd, unsigned kit, unsigned gsound, unsigned gkit)
+{
+    unsigned pay, sectors;
+    struct ext_geo t;
+    ext_geo_from(&t, snd << 16 | kit, 2 << 16 | 5, 1 << 16 | 2, gsound << 24 | gkit << 16 | 1 << 8 | 1,
+                 1 << 24 | 1 << 16 | EXT_MAXSEC);
+    pay = t.at[XS_TRACK] + EXT_PAY * ((t.count[XS_TRACK] + t.per[XS_TRACK] - 1) / t.per[XS_TRACK]);
+    sectors = 1 + pay / EXT_PAY;
+    ext_geo_from(g, snd << 16 | kit, 2 << 16 | 5, 1 << 16 | 2, gsound << 24 | gkit << 16 | 1 << 8 | 1,
+                 1 << 24 | 1 << 16 | sectors);
+}
+
+static struct ext *fresh(const struct ext_geo *g)
+{
+    struct ext *x = calloc(1, sizeof *x);
+    ext_setup(x, calloc(g->sectors ? g->sectors : 1, EXT_SECTOR), g);
+    return x;
+}
+
+static void gone(struct ext *x)
+{
+    free(x->pay);
+    free(x);
+}
+
+static unsigned sget(struct ext *x, unsigned scope, unsigned h, unsigned o, unsigned w)
+{
+    unsigned char *r = ext_rec(x, scope, h);
+    return r ? ext_get(r, o, w) : 0;
+}
+
+static void sput(struct ext *x, unsigned scope, unsigned h, unsigned o, unsigned w, unsigned v)
+{
+    unsigned char *r = ext_rec(x, scope, h);
+    ext_put(r, o, w, v);
+    ext_touch(x, r + (o >> 3), ((o & 7) + w + 7) >> 3);
+}
+
+static void drain(struct ext *x)
+{
+    while (ext_tick(x, &io, WORK) == 1)
+        ;
+}
+
+/* the glue's save: clean up, the slot's mirror, the working mirror, then the
+ * new stamp (which stock writes with the project) */
+static int save(struct ext *x, unsigned id, unsigned count)
+{
+    ext_cleanup(x);
+    if (ext_write_all(x, &io, SLOT, id, count) || ext_flush(x, &io, WORK) || ext_write_header(x, &io, WORK, id, count))
+        return -1;
+    return 0;
+}
+
+/* the values a few sounds hold, in sound records 1..n (h) */
+static void fill(struct ext *x, unsigned n, unsigned seed)
+{
+    unsigned h;
+    for (h = 1; h <= n; h++) {
+        unsigned got = ext_alloc(x, XS_SOUND);
+        (void)got;
+        sput(x, XS_SOUND, h, 0, 32, seed * 1000 + h);
+        sput(x, XS_SOUND, h, 32, 16, h);
+    }
+}
+
+static int holds(struct ext *x, unsigned n, unsigned seed)
+{
+    unsigned h;
+    for (h = 1; h <= n; h++)
+        if (sget(x, XS_SOUND, h, 0, 32) != seed * 1000 + h || sget(x, XS_SOUND, h, 32, 16) != h)
+            return 0;
+    return 1;
+}
+
+static int either(struct ext *x, unsigned n, unsigned a, unsigned b)
+{
+    unsigned h, v;
+    for (h = 1; h <= n; h++) {
+        v = sget(x, XS_SOUND, h, 0, 32);
+        if (!((v == a * 1000 + h || v == b * 1000 + h) && sget(x, XS_SOUND, h, 32, 16) == h) &&
+            !(x->bad && !v && !sget(x, XS_SOUND, h, 32, 16)))
+            return 0;
+    }
+    return 1;
+}
+
+static int blank(struct ext *x, unsigned n)
+{
+    unsigned h;
+    for (h = 1; h <= n; h++)
+        if (sget(x, XS_SOUND, h, 0, 32) || sget(x, XS_SOUND, h, 32, 16))
+            return 0;
+    return 1;
+}
+
+static void mark(struct ext *x, unsigned n)
+{
+    unsigned h;
+    ext_scan_begin(x);
+    for (h = 1; h <= n; h++)
+        ext_scan_mark(x, XS_SOUND, h);
+}
+
+static void t_tick_survives(void)
+{
+    const char *name = "an edit drained by ticks comes back after a power cycle";
+    struct ext_geo g;
+    struct ext *x, *y;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    x = fresh(&g);
+    CHECK(ext_write_all(x, &io, WORK, 77, 0) == 0, "write_all");
+    fill(x, 200, 1);
+    drain(x);
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, WORK, 77, 0) == EXT_LOADED, "load");
+    CHECK(holds(y, 200, 1), "values");
+    CHECK(y->bad == 0, "bad %u", y->bad);
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
+static void t_save_then_reboot(void)
+{
+    const char *name = "a save with no edit after it: both mirrors read back under the new stamp";
+    struct ext_geo g;
+    struct ext *x, *y;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    x = fresh(&g);
+    ext_write_all(x, &io, WORK, 77, 0);
+    fill(x, 200, 2);
+    drain(x);
+    mark(x, 200);
+    CHECK(save(x, 77, 1) == 0, "save");
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, WORK, 77, 1) == EXT_LOADED && holds(y, 200, 2), "working mirror");
+    CHECK(ext_load(y, &io, SLOT, 77, 1) == EXT_LOADED && holds(y, 200, 2), "slot mirror");
+    CHECK(ext_load(y, &io, SLOT, 77, 0) == EXT_DEFAULTS && blank(y, 200), "the old stamp reads defaults");
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
+/* a power cut after any write of a save: the slot reads the new values
+ * under the new stamp, the old ones under the old, or defaults; never a mix */
+static void t_cut_during_save(void)
+{
+    const char *name = "a power cut at any write of a save, torn or not";
+    struct ext_geo g;
+    struct ext *x, *y;
+    long total, k;
+    int t, r;
+    geo(&g, 6, 3, 1, 1);
+    factory();
+    x = fresh(&g);
+    ext_write_all(x, &io, WORK, 9, 0);
+    fill(x, 100, 3);
+    mark(x, 100);
+    save(x, 9, 1);
+    writes = 0;
+    for (k = 1; k <= 100; k++)
+        sput(x, XS_SOUND, k, 0, 32, 4000 + k);
+    mark(x, 100);
+    save(x, 9, 2);
+    total = writes;
+    gone(x);
+    for (t = 0; t < 2; t++)
+        for (k = 0; k <= total; k++) {
+            factory();
+            x = fresh(&g);
+            ext_write_all(x, &io, WORK, 9, 0);
+            fill(x, 100, 3);
+            mark(x, 100);
+            save(x, 9, 1);
+            for (r = 1; r <= 100; r++)
+                sput(x, XS_SOUND, r, 0, 32, 4000 + r);
+            mark(x, 100);
+            limit = k;
+            tear = t;
+            r = save(x, 9, 2);
+            limit = -1;
+            y = fresh(&g);
+            /* stock writes the project after the save returns: the slot's stamp is new only if it did */
+            r = ext_load(y, &io, SLOT, 9, k == total ? 2 : 1);
+            CHECK(r == EXT_DEFAULTS || (r == EXT_LOADED && y->bad == 0 && (k == total ? holds(y, 100, 4) : holds(y, 100, 3))),
+                  "cut after %ld of %ld writes (torn %d): load %d, bad %u", k, total, t, r, y->bad);
+            r = ext_load(y, &io, WORK, 9, k == total ? 2 : 1);
+            /* the working mirror is the live state: each record new or not yet written through */
+            CHECK(r == EXT_DEFAULTS || (r == EXT_LOADED && either(y, 100, 3, 4)),
+                  "working mirror after %ld (torn %d)", k, t);
+            gone(x);
+            gone(y);
+        }
+    printf("ok %s\n", name);
+}
+
+static void t_torn_tick(void)
+{
+    const char *name = "a torn tick write costs its own sector's records only";
+    struct ext_geo g;
+    struct ext *x, *y;
+    unsigned per = EXT_PAY / 6, h;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    x = fresh(&g);
+    ext_write_all(x, &io, WORK, 5, 0);
+    fill(x, 400, 6);
+    drain(x);
+    for (h = 1; h <= 400; h++)
+        sput(x, XS_SOUND, h, 32, 16, 0xbeef);
+    limit = 2;                          /* the second tick's write tears */
+    tear = 1;
+    drain(x);
+    limit = -1;
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, WORK, 5, 0) == EXT_LOADED, "load");
+    CHECK(y->bad == 1, "bad %u", y->bad);
+    CHECK(sget(y, XS_SOUND, 1, 32, 16) == 0xbeef, "the sector before the torn one");
+    CHECK(sget(y, XS_SOUND, 1 + per, 0, 32) == 0, "the torn sector");
+    for (h = 1; h <= 400; h++) {
+        unsigned v = sget(y, XS_SOUND, h, 32, 16), w = sget(y, XS_SOUND, h, 0, 32);
+        CHECK((v == 0xbeef && w == 6000 + h) || (v == h && w == 6000 + h) || (v == 0 && w == 0),
+              "sound %u: %x %u", h, v, w);
+    }
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
+static struct ext *victim;
+static unsigned victim_sector;
+
+static void interrupt(unsigned s)
+{
+    if (victim && s == victim_sector) {
+        sput(victim, XS_SOUND, 1, 0, 32, 0x1234567);
+        victim = 0;
+    }
+}
+
+static void t_write_during_write(void)
+{
+    const char *name = "a field set while its sector is being written goes out at the next tick";
+    struct ext_geo g;
+    struct ext *x, *y;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    x = fresh(&g);
+    ext_write_all(x, &io, WORK, 5, 0);
+    fill(x, 3, 7);
+    victim = x;
+    victim_sector = WORK + 1 + g.at[XS_SOUND] / EXT_PAY;   /* sound 1's sector */
+    on_write = interrupt;
+    CHECK(ext_tick(x, &io, WORK) == 1, "tick");
+    on_write = 0;
+    CHECK(ext_tick(x, &io, WORK) == 1, "the sector is dirty again");
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, WORK, 5, 0) == EXT_LOADED && sget(y, XS_SOUND, 1, 0, 32) == 0x1234567, "the new value");
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
+static void t_layout_grows(void)
+{
+    const char *name = "a build whose records grew reads the old records into their places";
+    struct ext_geo g1, g2;
+    struct ext *x, *y;
+    unsigned h;
+    factory();
+    geo(&g1, 6, 0, 1, 1);
+    geo(&g2, 10, 3, 1, 1);
+    x = fresh(&g1);
+    ext_write_all(x, &io, WORK, 5, 0);
+    fill(x, 4095, 8);
+    for (h = 1; h <= 4; h++)
+        sput(x, XS_GLOBAL, h, 0, 16, 0x100 + h);
+    sput(x, XS_PROJECT, 1, 0, 40, 0x55);
+    for (h = 1; h <= 255; h++)
+        sput(x, XS_PATTERN, h, 0, 16, 0x7000 + h), ext_put(ext_track(x, h, 12), 0, 8, h);
+    ext_write_all(x, &io, SLOT, 5, 3);
+    y = fresh(&g2);
+    CHECK(ext_load(y, &io, SLOT, 5, 3) == EXT_LOADED, "load");
+    CHECK(holds(y, 4095, 8), "sounds");
+    for (h = 1; h <= 4095; h++)
+        CHECK(sget(y, XS_SOUND, h, 48, 32) == 0, "the grown part");
+    for (h = 1; h <= 511; h++)
+        CHECK(sget(y, XS_KIT, h, 0, 24) == 0, "the new scope");
+    for (h = 1; h <= 4; h++)
+        CHECK(sget(y, XS_GLOBAL, h, 0, 16) == 0x100 + h, "globals");
+    CHECK(sget(y, XS_PROJECT, 1, 0, 40) == 0x55, "project");
+    for (h = 1; h <= 255; h++)
+        CHECK(ext_get(ext_track(y, h, 12), 0, 8) == h && sget(y, XS_PATTERN, h, 0, 16) == 0x7000 + h, "patterns");
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
+static void t_generation(void)
+{
+    const char *name = "a scope whose generation went up reads defaults, the others keep theirs";
+    struct ext_geo g1, g2;
+    struct ext *x, *y;
+    factory();
+    geo(&g1, 6, 3, 1, 1);
+    geo(&g2, 6, 3, 2, 1);
+    x = fresh(&g1);
+    fill(x, 10, 9);
+    sput(x, XS_KIT, 3, 0, 24, 0xabcdef);
+    ext_write_all(x, &io, SLOT, 5, 3);
+    y = fresh(&g2);
+    CHECK(ext_load(y, &io, SLOT, 5, 3) == EXT_LOADED, "load");
+    CHECK(blank(y, 10), "sounds at defaults");
+    CHECK(sget(y, XS_KIT, 3, 0, 24) == 0xabcdef, "kits kept");
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
+static void t_stamps(void)
+{
+    const char *name = "no extension, factory bytes, another stamp or none: defaults";
+    struct ext_geo g;
+    struct ext *x, *y;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, SLOT, 5, 3) == EXT_DEFAULTS && blank(y, 10), "factory bytes");
+    x = fresh(&g);
+    fill(x, 10, 1);
+    ext_write_all(x, &io, SLOT, 5, 3);
+    CHECK(ext_load(y, &io, SLOT, 6, 3) == EXT_DEFAULTS && blank(y, 10), "another ID");
+    CHECK(ext_load(y, &io, SLOT, 5, 4) == EXT_DEFAULTS && blank(y, 10), "another count");
+    CHECK(ext_load(y, &io, SLOT, 0, 0) == EXT_DEFAULTS && blank(y, 10), "no stamp");
+    CHECK(ext_load(y, &io, SLOT, 5, 3) == EXT_LOADED && holds(y, 10, 1), "the stamp");
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
+static void t_handles(void)
+{
+    const char *name = "handles: shared ones cloned, held ones never given before a save, foreign ones kept apart";
+    struct ext_geo g;
+    struct ext *x, *y;
+    unsigned h, n;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    x = fresh(&g);
+    fill(x, 10, 1);
+    ext_write_all(x, &io, SLOT, 5, 3);
+    y = fresh(&g);
+    ext_load(y, &io, SLOT, 5, 3);
+    /* the loaded items name 1..5 (5 twice) and 7 (a sound from another project's dump);
+     * 6, 8, 9 and 10 hold bytes nobody names */
+    ext_scan_begin(y);
+    for (h = 1; h <= 5; h++)
+        ext_scan_mark(y, XS_SOUND, h);
+    ext_scan_mark(y, XS_SOUND, 5);
+    ext_scan_mark(y, XS_SOUND, 7);
+    ext_settle(y);
+    CHECK(ext_shared(y, XS_SOUND, 5) && !ext_shared(y, XS_SOUND, 4), "shared");
+    CHECK(blank(y, 0) && sget(y, XS_SOUND, 6, 0, 32) == 0 && sget(y, XS_SOUND, 7, 0, 32) == 1007, "settle zeroes what nobody names");
+    n = ext_clone(y, XS_SOUND, 5);
+    CHECK(n > 10 && sget(y, XS_SOUND, n, 0, 32) == 1005 && sget(y, XS_SOUND, n, 32, 16) == 5, "clone %u", n);
+    while ((h = ext_alloc(y, XS_SOUND)) != 0) {
+        CHECK(h > 10, "gave held or named record %u before a save", h);
+    }
+    CHECK(y->dropped == 1, "dropped %u", y->dropped);
+    /* at a save only what the items name stays */
+    ext_scan_begin(y);
+    for (h = 1; h <= 5; h++)
+        ext_scan_mark(y, XS_SOUND, h);
+    ext_cleanup(y);
+    h = ext_alloc(y, XS_SOUND);
+    CHECK(h == 6, "after the save the first free record is 6, got %u", h);
+    CHECK(sget(y, XS_SOUND, 6, 0, 32) == 0, "at defaults");
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
+static void t_bits(void)
+{
+    const char *name = "fields across byte boundaries, 1 to 32 bits";
+    unsigned char r[16];
+    unsigned o, w, v;
+    for (o = 0; o < 64; o += 3)
+        for (w = 1; w <= 32; w++) {
+            memset(r, 0xa5, sizeof r);
+            v = 0x9e3779b9u * (o + 1) * w;
+            if (w < 32)
+                v &= (1u << w) - 1;
+            ext_put(r, o, w, v);
+            CHECK(ext_get(r, o, w) == v, "o %u w %u", o, w);
+            CHECK(o < 8 || r[0] == 0xa5, "o %u w %u touched byte 0", o, w);
+        }
+    printf("ok %s\n", name);
+}
+
+static void t_patterns(void)
+{
+    const char *name = "a pattern's handle carries its 13 tracks' records: given, cloned and released together";
+    struct ext_geo g;
+    struct ext *x;
+    unsigned t, n, m;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    x = fresh(&g);
+    n = ext_alloc(x, XS_PATTERN);
+    CHECK(n == 1, "first pattern %u", n);
+    sput(x, XS_PATTERN, n, 0, 16, 0x4242);
+    for (t = 0; t < EXT_TRACKS; t++)
+        ext_put(ext_track(x, n, t), 0, 8, 0x80 + t);
+    CHECK(ext_track(x, n, 13) == 0 && ext_track(x, 0, 0) == 0, "track 13 or handle 0");
+    CHECK(ext_track(x, 255, 12) != 0 && ext_track(x, 256, 0) == 0, "the last pattern's tracks");
+    ext_scan_begin(x);
+    ext_scan_mark(x, XS_PATTERN, n);
+    ext_scan_mark(x, XS_PATTERN, n);
+    CHECK(ext_shared(x, XS_PATTERN, n), "shared");
+    m = ext_clone(x, XS_PATTERN, n);
+    CHECK(m == 2 && sget(x, XS_PATTERN, m, 0, 16) == 0x4242, "clone %u", m);
+    for (t = 0; t < EXT_TRACKS; t++)
+        CHECK(ext_get(ext_track(x, m, t), 0, 8) == 0x80 + t, "cloned track %u", t);
+    /* a save where only the clone is named: the first pattern and its tracks go back to defaults */
+    ext_scan_begin(x);
+    ext_scan_mark(x, XS_PATTERN, m);
+    ext_cleanup(x);
+    CHECK(sget(x, XS_PATTERN, n, 0, 16) == 0, "own record released");
+    for (t = 0; t < EXT_TRACKS; t++)
+        CHECK(ext_get(ext_track(x, n, t), 0, 8) == 0 && ext_get(ext_track(x, m, t), 0, 8) == 0x80 + t, "track %u", t);
+    CHECK(ext_alloc(x, XS_PATTERN) == n, "released handle given again");
+    gone(x);
+    printf("ok %s\n", name);
+}
+
+static void t_big_records(void)
+{
+    const char *name = "records over a sector start one each and come back after a reload";
+    struct ext_geo g;
+    struct ext *x, *y;
+    unsigned h, sec, pay;
+    factory();
+    /* kits 1000 bytes: two sectors each */
+    ext_geo_from(&g, 6 << 16 | 1000, 2 << 16 | 5, 1 << 16 | 2, 1 << 24 | 1 << 16 | 1 << 8 | 1, 1 << 24 | 1 << 16 | EXT_MAXSEC);
+    pay = g.at[XS_TRACK] + EXT_PAY * ((g.count[XS_TRACK] + g.per[XS_TRACK] - 1) / g.per[XS_TRACK]);
+    sec = 1 + pay / EXT_PAY;
+    ext_geo_from(&g, 6 << 16 | 1000, 2 << 16 | 5, 1 << 16 | 2, 1 << 24 | 1 << 16 | 1 << 8 | 1, 1 << 24 | 1 << 16 | sec);
+    CHECK(g.sectors == sec && g.span[XS_KIT] == 2 && g.per[XS_KIT] == 0, "geometry");
+    x = fresh(&g);
+    for (h = 1; h <= 511; h++) {
+        unsigned char *r = ext_rec(x, XS_KIT, h);
+        CHECK((unsigned)(r - x->pay) % EXT_PAY == 0, "kit %u starts a sector", h);
+        ext_put(r, 0, 32, 0x10000 + h);
+        ext_put(r, 8 * 996, 32, 0x20000 + h);
+    }
+    ext_write_all(x, &io, SLOT, 9, 1);
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, SLOT, 9, 1) == EXT_LOADED, "load");
+    for (h = 1; h <= 511; h++)
+        CHECK(sget(y, XS_KIT, h, 0, 32) == 0x10000 + h && sget(y, XS_KIT, h, 8 * 996, 32) == 0x20000 + h, "kit %u", h);
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
+static void t_crc(void)
+{
+    const char *name = "CRC-32 is the usual one";
+    const char *name2 = "123456789";
+    CHECK(ext_crc32((const unsigned char *)name2, 9) == 0xcbf43926u, "%08x", ext_crc32((const unsigned char *)name2, 9));
+    printf("ok %s\n", name);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 7 && !strcmp(argv[1], "geo")) {
+        struct ext_geo g;
+        unsigned k;
+        ext_geo_from(&g, strtoul(argv[2], 0, 0), strtoul(argv[3], 0, 0), strtoul(argv[4], 0, 0),
+                     strtoul(argv[5], 0, 0), strtoul(argv[6], 0, 0));
+        for (k = 0; k < XS_N; k++)
+            printf("%u %u %u\n", g.rec[k], g.count[k], g.at[k]);
+        printf("%u\n", g.sectors);
+        return 0;
+    }
+    t_crc();
+    t_bits();
+    t_tick_survives();
+    t_save_then_reboot();
+    t_cut_during_save();
+    t_torn_tick();
+    t_write_during_write();
+    t_layout_grows();
+    t_generation();
+    t_stamps();
+    t_handles();
+    t_patterns();
+    t_big_records();
+    return fails != 0;
+}

@@ -317,8 +317,8 @@ DEVICES = {
         # record holds at most per item (a pattern's record holds its 13 tracks' and its own), and the
         # handle's width per scope that has one: 2**bits - 1 records
         'ext': {'from': '0.27', 'tracks': 13,
-                'room': {'xsound': 128 * 8, 'xkit': 1024 * 8, 'xglobal': 64 * 8, 'xtrack': 96 * 8,
-                         'xpattern': 768 * 8, 'xproject': 8184 * 8},
+                'room': {'xsound': 126 * 8, 'xkit': 1008 * 8, 'xglobal': 64 * 8, 'xtrack': 100 * 8,
+                         'xpattern': 1008 * 8, 'xproject': 8064 * 8},
                 'handle_bits': {'sound': 12, 'kit': 9, 'pattern': 8}},
     },
     'analog-four-mk2': {                            # core-a4mk2 (mods/core-a4mk2/store.c)
@@ -1035,9 +1035,19 @@ def _spans(fs):
     return sorted((f['offset'], f['offset'] + f['bits']) for f in fs)
 
 
-def _first_fit(taken, bits, cap):
-    """The lowest bit where `bits` bits lie clear of the spans taken and inside cap, or None."""
+def _first_fit(taken, bits, cap, page=None):
+    """The lowest bit where `bits` bits lie clear of the spans taken and inside cap, or None; with a page, inside
+    one page of that many bits (an extension field never crosses a sector)."""
     at = 0
+    if page:
+        while True:
+            if at // page != (at + bits - 1) // page:
+                at = (at // page + 1) * page
+            hit = [b for a, b in taken if at < b and a < at + bits]
+            if not hit:
+                break
+            at = max(hit)
+        return at if at + bits <= cap else None
     for a, b in sorted(taken):
         if at + bits <= a:
             break
@@ -1045,7 +1055,12 @@ def _first_fit(taken, bits, cap):
     return at if at + bits <= cap else None
 
 
-def _pack(fs, pins, cap):
+def _page(scope):
+    """The bits an extension scope's field stays inside: a sector's payload (core-ar2 0.27)."""
+    return 8 * EXT_PAYLOAD if scope in XSCOPES else None
+
+
+def _pack(fs, pins, cap, page=None):
     """Place fields from bit 0: the pinned ones at their offsets, then the others in (mod id, symbol) order,
     each at the lowest bits clear of those placed; where that leaves one out, the others widest first.
     -> {(mod id, sym): offset}, or None where they don't fit in cap bits. With no pins, this is the order
@@ -1059,7 +1074,7 @@ def _pack(fs, pins, cap):
                 out[k] = pins[k]
                 taken.append((pins[k], pins[k] + f['bits']))
         for f in sorted(free, key=order):
-            at = _first_fit(taken, f['bits'], cap)
+            at = _first_fit(taken, f['bits'], cap, page)
             if at is None:
                 break
             out[(f['mod'], f['sym'])] = at
@@ -1150,7 +1165,10 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
         lock['generation'][scope] = _bump(lock['generation'][scope])
         lock['freed'] = [f for f in lock['freed'] if f['scope'] != scope]
         fs = [f for f in fields if f['scope'] == scope]
-        at = _pack(fs, pins, cap[scope])     # without pins, need() checked it fits
+        at = _pack(fs, pins, cap[scope], _page(scope))     # without pins or pages, need() checked it fits
+        if at is None and _page(scope):
+            raise ModError('the mods\' %s fields do not fit in the %d bits of %s storage the %s has, each inside '
+                           'one sector\'s %d bits' % (scope, cap[scope], scope, dev_key, 8 * EXT_PAYLOAD))
         if at is None:
             raise ModError('the mods\' %s fields do not fit in the %d bits of %s storage the %s has, their pinned '
                            'fields at their offsets' % (scope, cap[scope], scope, dev_key))
@@ -1235,7 +1253,7 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
                     ok = False          # a field's bits, or a freed one's values: the scope is packed again
                     break
             else:
-                at = _first_fit(taken, f['bits'], cap[s])
+                at = _first_fit(taken, f['bits'], cap[s], _page(s))
                 if at is None:
                     ok = False
                     break
@@ -1512,15 +1530,28 @@ def symbols(lock, dev_key):
 
 
 EXT_SECTORS = 4096                      # 2 MiB a project's extension
+EXT_ORDER = ('project', 'global', 'sound', 'kit', 'pattern', 'track')
+
+
+def _ext_sectors(rec, count):
+    """The sectors count records of rec bytes take: as many as fit in a sector's payload each, or a record
+    over several."""
+    if not rec or not count:
+        return 0
+    if rec <= EXT_PAYLOAD:
+        return -(-count // (EXT_PAYLOAD // rec))
+    return count * -(-rec // EXT_PAYLOAD)
 
 
 def ext_geometry(lock, dev_key):
     """The extension a lockfile's fields need (core-ar2 0.27), or None where it has none: {'size': {xscope:
     bytes of an item's record part}, 'count': {scope: records}, 'at': {scope: first payload byte}, 'record':
     {scope: bytes a record}, 'sectors': the header sector and the payload's, 'ram': bytes}. The payload runs
-    over each sector's first EXT_PAYLOAD bytes from sector 1: the project's record, the 4 global slots', then
-    the sounds', the kits' and the patterns' (each the 13 tracks' parts, then its own). Only what the fields
-    need is kept: a scope with no field has no records. Raises ModError when it passes 2 MiB."""
+    over each sector's first EXT_PAYLOAD bytes from sector 1: the project's record, the 4 global slots', the
+    sounds', the kits', the patterns' and their tracks' (13 a pattern, under the pattern's handle), each scope
+    from a sector of its own. No record smaller than a sector's payload crosses one, and a larger one starts a
+    sector, so no field crosses a sector (_page). Only what the fields need is kept: a scope with no field has
+    no records. Raises ModError when it passes 2 MiB."""
     if 'xsound' not in lock.get('generation', {}):
         return None
     x = _spec(dev_key)['ext']
@@ -1528,17 +1559,18 @@ def ext_geometry(lock, dev_key):
     if not any(size.values()):
         return None
     rec = {'project': size['xproject'], 'global': size['xglobal'], 'sound': size['xsound'], 'kit': size['xkit'],
-           'pattern': x['tracks'] * size['xtrack'] + size['xpattern']}
+           'pattern': size['xpattern'], 'track': size['xtrack']}
     count = {'project': 1, 'global': 4}
     for s in ('sound', 'kit', 'pattern'):
         count[s] = (1 << x['handle_bits'][s]) - 1
+    count['track'] = count['pattern'] * x['tracks']
     at, p = {}, 0
-    for s in ('project', 'global', 'sound', 'kit', 'pattern'):
+    for s in EXT_ORDER:
         if not rec[s]:
             count[s] = 0
         at[s] = p
-        p += count[s] * rec[s]
-    sectors = 1 + -(-p // EXT_PAYLOAD)
+        p += EXT_PAYLOAD * _ext_sectors(rec[s], count[s])
+    sectors = 1 + p // EXT_PAYLOAD
     if sectors > EXT_SECTORS:
         raise ModError('the mods\' extension fields need %d sectors of a project\'s extension; it has %d'
                        % (sectors, EXT_SECTORS))
