@@ -90,22 +90,25 @@ void sc_tick(void *ctrl)
     }
 }
 
-/* a marker for item n of a field, cut to the field's width, never 0 */
-static unsigned mark(unsigned field, unsigned n)
+/* a marker for item n of a field, cut to the field's width, never 0. From
+ * 1.3 it depends on the field's width and its own salt, not on its
+ * descriptor, so a build that moves the field (core-ar2 0.27's extension)
+ * expects the same markers an older build wrote */
+static unsigned mark(unsigned field, unsigned salt, unsigned n)
 {
-    unsigned w = STORE_BITS(field), v = (n + 1) * 2654435761u ^ field;
+    unsigned w = STORE_BITS(field), v = (n + 1) * 2654435761u ^ salt * 0x9e3779b9u ^ w << 24;
     v = w < 32 ? v & ((1u << w) - 1) : v;
     return v ? v : 1;
 }
 
 /* mode 0 writes the markers, mode 1 counts the ones that read back wrong */
-static int one(unsigned field, void *item, int index, unsigned n, int mode)
+static int one(unsigned field, unsigned salt, void *item, int index, unsigned n, int mode)
 {
     if (mode == 0) {
-        core_store_set(field, item, index, mark(field, n));
+        core_store_set(field, item, index, mark(field, salt, n));
         return 0;
     }
-    return core_store_get(field, item, index) != mark(field, n);
+    return core_store_get(field, item, index) != mark(field, salt, n);
 }
 
 static int walk(int col, int mode)
@@ -115,40 +118,40 @@ static int walk(int col, int mode)
     case 0:
         for (a = 1; a < 129; a++)
             for (b = 0; b < 13; b++)
-                bad += one(STORE(sc_track), LIVE_PAT(a), b, 13 * a + b, mode);
+                bad += one(STORE(sc_track), 1, LIVE_PAT(a), b, 13 * a + b, mode);
         break;
     case 1:
         for (a = 1; a < 129; a++)
-            bad += one(STORE(sc_pattern), LIVE_PAT(a), 0, a, mode);
+            bad += one(STORE(sc_pattern), 2, LIVE_PAT(a), 0, a, mode);
         break;
     case 2:
         for (a = -1; a < 128; a++)
             for (b = 0; b < 12; b++) {
-                bad += one(STORE(sc_sound), LIVE_KIT_SOUND(a, b), 0, 12 * (a + 1) + b, mode);
-                bad += one(STORE(sc_sound_b), LIVE_KIT_SOUND(a, b), 0, 12 * (a + 1) + b, mode);
+                bad += one(STORE(sc_sound), 3, LIVE_KIT_SOUND(a, b), 0, 12 * (a + 1) + b, mode);
+                bad += one(STORE(sc_sound_b), 4, LIVE_KIT_SOUND(a, b), 0, 12 * (a + 1) + b, mode);
             }
         break;
     case 3:
         for (a = 0; a < 128; a++) {
-            bad += one(STORE(sc_sound), LIVE_POOL(a), 0, 2000 + a, mode);
-            bad += one(STORE(sc_sound_b), LIVE_POOL(a), 0, 2000 + a, mode);
+            bad += one(STORE(sc_sound), 3, LIVE_POOL(a), 0, 2000 + a, mode);
+            bad += one(STORE(sc_sound_b), 4, LIVE_POOL(a), 0, 2000 + a, mode);
         }
         break;
     case 4:
         for (a = -1; a < 128; a++) {
-            bad += one(STORE(sc_kit_a), LIVE_KIT(a), 0, a + 1, mode);
-            bad += one(STORE(sc_kit_b), LIVE_KIT(a), 0, a + 1, mode);
+            bad += one(STORE(sc_kit_a), 5, LIVE_KIT(a), 0, a + 1, mode);
+            bad += one(STORE(sc_kit_b), 6, LIVE_KIT(a), 0, a + 1, mode);
         }
         break;
     case 5:
         for (a = 0; a < 4; a++) {
-            bad += one(STORE(sc_global_a), 0, a, a, mode);
-            bad += one(STORE(sc_global_b), 0, a, a, mode);
+            bad += one(STORE(sc_global_a), 7, 0, a, a, mode);
+            bad += one(STORE(sc_global_b), 8, 0, a, a, mode);
         }
         break;
     default:
-        bad += one(STORE(sc_project_a), 0, 0, 0, mode);
-        bad += one(STORE(sc_project_b), 0, 0, 0, mode);
+        bad += one(STORE(sc_project_a), 9, 0, 0, 0, mode);
+        bad += one(STORE(sc_project_b), 10, 0, 0, 0, mode);
         break;
     }
     return bad;

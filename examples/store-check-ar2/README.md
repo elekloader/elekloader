@@ -21,6 +21,12 @@ current one), the sounds of every kit and of the pool, every kit, the four
 global slots and the project. Each marker depends on the item and the
 field, and is never 0.
 
+From 1.3 a marker depends on the item, the field's width and a constant of
+its own, not on the field's descriptor: a build that moves a field
+(core-ar2 0.27 moves fields into the extension and converts old items)
+expects the markers an older build wrote, so empty columns after such a
+flash mean the conversion kept every one.
+
 Seven columns at the bottom left then count the markers `core_store_get` no
 longer reads back, left to right: pattern tracks, patterns, kit sounds, pool
 sounds, kits, globals, project. Each grows a pixel per bad marker, up to 16;
@@ -61,7 +67,7 @@ core-ar2's README. 1.1 adds `sc_sound_b` and needs core 0.3.
 python -m elekloader.sdk.build mods/core-ar2 --stock Analog-Rytm_MKII_OS1.74.syx
 python -m elekloader.sdk.build examples/store-check-ar2 --stock Analog-Rytm_MKII_OS1.74.syx
 python -m elekloader.patch --stock Analog-Rytm_MKII_OS1.74.syx \
-    --mod mods/core-ar2/out/core-0.3.elemod --mod examples/store-check-ar2/out/store-check-1.2.1.elemod \
+    --mod mods/core-ar2/out/core-0.3.elemod --mod examples/store-check-ar2/out/store-check-1.3.0.elemod \
     --out rytm-store.syx --version SC01 --lockfile rytm-store.lock.json
 ```
 
