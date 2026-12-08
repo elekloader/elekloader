@@ -262,7 +262,10 @@ the one a mod that uses it names in `resources.core`.
   layer's start and stop masks each block (`ev_sample_intake`), and a
   per-slot sample mute a mod stores every block (0.23; ADAPTING.md, "The
   sample intake and the sample-layer mute (core-ar2 0.23, Analog Rytm
-  MKII)"). Its companions with Modwerk's Rytm base's names, so Modwerk's
+  MKII)"). The delay's and the reverb's send buses each block, before
+  either effect reads them, for audio a mod adds (`ev_fx_sends`, 0.27;
+  `analog-rytm-mk2/fx.h`): Modwerk's Rytm base's event, under its name.
+  Its companions with Modwerk's Rytm base's names, so Modwerk's
   Rytm mods link on it (ADAPTING.md, "Modwerk's Rytm names"):
   - [sendbus-ar2](../mods/sendbus-ar2): the send bus and its effects
     (`mw_fx`), A-H as lockable FX-track parameters;

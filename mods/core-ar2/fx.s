@@ -1,5 +1,5 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
-| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Copyright (C) 2026 irpina, Iced-Cream, npp1993 and the elekloader contributors.
 | Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-ar2 0.16: the FX skip's sites and switches (fx.c has the delay's and
 | the reverb's rules).
@@ -129,9 +129,84 @@ core_fx_send_site:
 | its wrapper makes after core's routine (fx.c): `move.w 0x8000fbb6,%d3`
 | (the delay's send into the reverb) and `move.l #0x1000,%d4`. %d3 (0x80
 | at the reverb) passes through the C routine, which keeps %d2-%d7/%a2-%a6.
+|
+| 0.27: ev_fx_sends, Modwerk's Rytm base's event (its base/fxsends.s, by
+| npp1993: the name, the place, the prototype and the loop that calls the
+| entries are that base's, so its modules link here; NOTICE). It runs at the
+| delay's site before core's routine: both buses are
+| built (the send loop, or the trim above), stock's wait for the eDMA at
+| 0x4010e7b6 is over, and neither the delay nor the reverb has read them. Each
+| entry is a C function f(delay_bus, reverb_bus) (analog-rytm-mk2/fx.h), lowest
+| order first; what it adds, the delay and the reverb read, and so do core's
+| skip rules (fx.c), which look at the buses after it. Stock calls a C routine
+| here and loads %d0-%d3 and %a0-%a1 again after it, so the entries' calls cost
+| it nothing but %a2, kept here. The MAC unit is the FX block's (MACSR 0xa0
+| from 0x4010e6c4; the delay and the reverb add into accumulators they do not
+| clear first), so the site keeps all of it, the way the CPU manual saves it
+| (MACSR 0 first, so each accumulator reads and loads as it is; the extension
+| words after the accumulators): an entry may use the MAC unit as it likes. It
+| starts with the block's MACSR and MASK and the accumulators clear. With no
+| entry the site is one test more than before.
+        .equ    DELAY_BUS, 0x80007a44
+        .equ    REVERB_BUS, 0x80007b44
         .globl  core_fx_delay_site, core_fx_reverb_site
 core_fx_delay_site:
-        jsr     core_fx_delay
+        tst.l   ev_fx_sends
+        beq     9f
+        lea     (-36,%sp),%sp
+        move.l  %a2,(32,%sp)
+        move.l  %macsr,%d0
+        move.l  %d0,(%sp)
+        clr.l   %d1
+        move.l  %d1,%macsr
+        move.l  %acc0,%d1
+        move.l  %d1,(4,%sp)
+        move.l  %acc1,%d1
+        move.l  %d1,(8,%sp)
+        move.l  %acc2,%d1
+        move.l  %d1,(12,%sp)
+        move.l  %acc3,%d1
+        move.l  %d1,(16,%sp)
+        move.l  %accext01,%d1
+        move.l  %d1,(20,%sp)
+        move.l  %accext23,%d1
+        move.l  %d1,(24,%sp)
+        move.l  %mask,%d1
+        move.l  %d1,(28,%sp)
+        movclr.l %acc0,%d1
+        movclr.l %acc1,%d1
+        movclr.l %acc2,%d1
+        movclr.l %acc3,%d1
+        move.l  %d0,%macsr
+        lea     ev_fx_sends,%a2
+1:      movea.l (%a2)+,%a0
+        pea     REVERB_BUS
+        pea     DELAY_BUS
+        jsr     (%a0)
+        addq.l  #8,%sp
+        tst.l   (%a2)
+        bne.s   1b
+        clr.l   %d1
+        move.l  %d1,%macsr
+        move.l  (4,%sp),%d1
+        move.l  %d1,%acc0
+        move.l  (8,%sp),%d1
+        move.l  %d1,%acc1
+        move.l  (12,%sp),%d1
+        move.l  %d1,%acc2
+        move.l  (16,%sp),%d1
+        move.l  %d1,%acc3
+        move.l  (20,%sp),%d1
+        move.l  %d1,%accext01
+        move.l  (24,%sp),%d1
+        move.l  %d1,%accext23
+        move.l  (28,%sp),%d1
+        move.l  %d1,%mask
+        move.l  (%sp),%d1
+        move.l  %d1,%macsr
+        movea.l (32,%sp),%a2
+        lea     (36,%sp),%sp
+9:      jsr     core_fx_delay
         move.w  0x8000fbb6,%d3
         rts
 core_fx_reverb_site:

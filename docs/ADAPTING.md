@@ -2955,6 +2955,23 @@ Both run in the audio interrupt (`analog-rytm-mk2/voice.h`; ask for
   slot is unmuted in the first block nobody stores 1. A hard cut, whatever
   the skip settings (mods/core-ar2/SKIPS.md, "The sample-layer mute (0.23)").
 
+### The FX send buses (core-ar2 0.27, Analog Rytm MKII)
+
+**`ev_fx_sends`**, `void f(int32_t *delay_bus, int32_t *reverb_bus)`
+(`core_fx_sends_fn`, `analog-rytm-mk2/fx.h`; ask for `"core": "0.27"`),
+once a block in the audio interrupt, after the send mixer has built the
+delay's and the reverb's send buses from the eight voices and before
+either effect reads them. Add your own audio to either bus, and it comes
+out through the DELAY and the REVERB as a track's send does. Each bus is
+`CORE_FX_BUS_FRAMES` (32) stereo frames, L then R, signed 32-bit words.
+Handlers run in `order`, each seeing what the earlier ones added. Keep a
+handler short, with little stack. It may use the MAC unit: it starts with
+the block's MACSR and MASK and the accumulators clear, and core puts all
+of it back. The FX skip judges the buses after the handlers
+(mods/core-ar2/SKIPS.md, "The FX skip (0.16)"). Modwerk's Rytm base has
+the same event under the same name (`modwerk/fx-sends.h`), so its mods
+need no companion for it.
+
 ### USB input gain (core-ar2 0.15, Analog Rytm MKII)
 
 Stock cuts the USB input before it mixes it in, by the step AUDIO

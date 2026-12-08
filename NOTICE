@@ -94,7 +94,9 @@ Rytm MKII base (https://github.com/repeat98/modwerk, revision
 sdk/machines/analog-rytm-mkii/elekloader/base and .../include/modwerk),
 under the GNU GPL version 2 or (at your option) any later version. Each
 file names its origin and authors in its header; mods/sendbus-ar2/sendbus.c
-also says what was changed.
+also says what was changed. core-ar2's ev_fx_sends (0.27) and its header
+come from the same base at revision
+861fb7e99b0eeb88ceaa40f0f1638e0b9b5c6969.
 
   mods/sendbus-ar2/sendbus.c     base/sendbus.c, by npp1993, repeat98 and
                                  stigmagit; its locks, storage, work area
@@ -105,9 +107,13 @@ also says what was changed.
   mods/voices-ar2/voice.c, .s    base/voice.c, voice.s, by npp1993 and repeat98
   mods/voices-ar2/sections.c     base/sections.c, by npp1993 and repeat98
   mods/amp-ar2/amp.s             base/amp.s, by npp1993 and repeat98
+  mods/core-ar2/fx.s             ev_fx_sends: base/fxsends.s, by npp1993 (the
+                                 event, its site and the loop that calls its
+                                 entries); the MAC unit kept whole around
+                                 them and the FX skip after them by irpina
   .../analog-rytm-mk2/modwerk/   include/modwerk/fx.h (npp1993, repeat98,
                                  stigmagit), voice.h, dsp.h, amp.h (npp1993,
-                                 repeat98)
+                                 repeat98), fx-sends.h (npp1993)
 
 DigiSplash
 ----------
