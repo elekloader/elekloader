@@ -890,6 +890,18 @@ int core_ext_track_ready(void)
     return ready && live && !loading && X.g.rec[XS_TRACK] && !core_store_guarded();
 }
 
+/* per-step fields: the live pattern object item has no records of its own
+ * or shared (no handle, or one past this build's), so its steps' entries are
+ * all 0; 1 too when the track records are not in */
+int core_ext_pattern_none(unsigned char *item)
+{
+    unsigned h;
+    if (!core_ext_track_ready() || !(unsigned)core_xh_pattern)
+        return 1;
+    h = core_store_get((unsigned)core_xh_pattern, item, 0);
+    return !h || h > ext_handles(&X, XS_PATTERN);
+}
+
 /* a live pattern object copied whole: its handle is named twice now, so
  * the next write makes a record of its own (before a scan would see it) */
 void core_ext_pattern_named(unsigned char *item)

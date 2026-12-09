@@ -62,6 +62,7 @@ extern const unsigned core_ext_fields[];        /* extio.c's table (12 bytes an 
 unsigned char *core_ext_track_rec(unsigned char *item, int t, int make);   /* extio.c */
 void core_ext_track_touch(const unsigned char *rec, unsigned len);
 int core_ext_track_ready(void);
+int core_ext_pattern_none(unsigned char *item);
 void core_ext_pattern_named(unsigned char *item);
 int core_steps_live(unsigned addr);             /* steps.c */
 int core_steps_span(unsigned a, unsigned b, int *g0, int *g1);
@@ -122,6 +123,10 @@ static int on(void)
     return state;
 }
 
+/* step g's object has no records: asked once an object in each copy or
+ * clear (none_obj is reset at each), and a give that makes one clears it */
+static int none_obj = -1, none_was;
+
 static unsigned char *item_of(int g)
 {
     return (unsigned char *)(LIVE_PATTERNS + PATTERN_SIZE * (unsigned)(g / STEPS));
@@ -155,6 +160,8 @@ static int give(int g, const unsigned char *snap)
     rec = core_ext_track_rec(item_of(g), g % STEPS / 64, 1);
     if (!rec)
         return 0;
+    if (g / STEPS == none_obj)
+        none_was = 0;
     stepx_give(&X, rec, g % 64, snap);
     stepx_touch(&X, rec, g % 64, core_ext_track_touch);
     return 1;
@@ -165,8 +172,18 @@ static void named(int g)
     core_ext_pattern_named(item_of(g));
 }
 
+static int none(int g)
+{
+    int o = g / STEPS;
+    if (o != none_obj) {
+        none_obj = o;
+        none_was = core_ext_pattern_none(item_of(g));
+    }
+    return none_was;
+}
+
 static const struct stepx_env ENV = {
-    core_steps_span, core_steps_live, core_steps_addr, carries, take, give, named, mask, unmask,
+    core_steps_span, core_steps_live, core_steps_addr, carries, take, give, named, none, mask, unmask,
     STEP_LOCKS, STEPS, LIVE_PATTERNS, LIVE_END,
 };
 
@@ -175,6 +192,7 @@ void core_stepx_copy(unsigned dst, unsigned src, unsigned n)
 {
     if (!on())
         return;
+    none_obj = -1;
     stepx_copy(&X, &ENV, dst, src, n);
     core_stepx_dropped = X.dropped;
 }
@@ -196,6 +214,7 @@ void core_stepx_drop(unsigned a, unsigned n)
         unmask(was);
         return;
     }
+    none_obj = -1;
     stepx_drop(&X, &ENV, a, n);
     core_stepx_dropped = X.dropped;
 }

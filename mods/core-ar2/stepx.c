@@ -181,6 +181,16 @@ void stepx_side_put(struct stepx *x, unsigned key, const unsigned char *snap)
     copy(e + 4, snap, x->bytes);
 }
 
+/* does the side store hold an entry under key? */
+static int side_has(const struct stepx *x, unsigned key)
+{
+    unsigned i;
+    if (!x->n)
+        return 0;
+    i = lower(x, key);
+    return i < x->n && key_of(x, i) == key;
+}
+
 void stepx_side_drop(struct stepx *x, unsigned a, unsigned b)
 {
     unsigned i, j;
@@ -263,6 +273,10 @@ void stepx_copy(struct stepx *x, const struct stepx_env *e, unsigned dst, unsign
             at = e->addr(g);
             if (at + e->rec > src + n)
                 break;
+            if (e->none(g)) {                   /* an empty object: nothing to keep from it */
+                g = (g / e->object + 1) * e->object - 1;
+                continue;
+            }
             if (e->live(at + delta) >= 0)
                 continue;
             was = e->mask();
@@ -284,6 +298,11 @@ void stepx_copy(struct stepx *x, const struct stepx_env *e, unsigned dst, unsign
             if (at + e->rec > dst + n)
                 continue;
             from = at - delta;
+            if (e->none(g)) {                   /* an empty target takes nothing from an empty source */
+                gs = e->live(from);
+                if (gs >= 0 ? e->none(gs) : !side_has(x, from))
+                    continue;
+            }
             was = e->mask();
             if ((gs = e->live(from)) >= 0)
                 e->take(gs, snap);
@@ -316,6 +335,10 @@ void stepx_drop(struct stepx *x, const struct stepx_env *e, unsigned a, unsigned
             }
             if (e->addr(g) + e->rec > a + n)
                 break;
+            if (e->none(g)) {                   /* an empty object: its entries are 0 already */
+                g = (g / e->object + 1) * e->object - 1;
+                continue;
+            }
             was = e->mask();
             if (!e->give(g, zero))
                 x->dropped++;

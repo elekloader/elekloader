@@ -313,11 +313,17 @@ static void m_named(int g)
     mshared[rd32(home_of(g))] = 1;
 }
 
+/* stepxio.c's none: no handle, so every entry is 0 */
+static int m_none(int g)
+{
+    return !rd32(home_of(g));
+}
+
 static unsigned m_mask(void) { return 0; }
 static void m_unmask(unsigned was) { (void)was; }
 
 static const struct stepx_env MENV = {
-    m_span, m_live, m_addr, m_carries, m_take, m_give, m_named, m_mask, m_unmask, 88, OBJ_STEPS, LIVE, LIVE + OBJ_SIZE * NOBJ,
+    m_span, m_live, m_addr, m_carries, m_take, m_give, m_named, m_none, m_mask, m_unmask, 88, OBJ_STEPS, LIVE, LIVE + OBJ_SIZE * NOBJ,
 };
 
 static unsigned rnd_state = 12345;

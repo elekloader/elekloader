@@ -67,6 +67,8 @@ struct stepx_env {
     int (*take)(int g, unsigned char *snap);
     int (*give)(int g, const unsigned char *snap);
     void (*named)(int g);               /* step g's object was copied whole: its records are shared now */
+    int (*none)(int g);                 /* step g's object has no records (all its entries 0): cheap,
+                                         * so that clears and copies of empty patterns skip their steps */
     unsigned (*mask)(void);
     void (*unmask)(unsigned was);
     unsigned rec, object, lo, hi;       /* a step record's bytes, steps an object, the live range */
