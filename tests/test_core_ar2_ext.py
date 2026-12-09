@@ -3,7 +3,8 @@
 fields back after ticks, a save and a power cycle; a power cut at any write of a save, torn or not, reading
 the new values, the old ones or defaults and never a mix; a torn tick write costing its own sector; a field
 set while its sector is written; records grown or a scope added between builds; a generation's repack; stamps;
-handles shared, held and foreign; and ext_geo_from's layout against store.ext_geometry.
+handles shared, held and foreign; loads and pastes read in runs, with and without the run calls; and
+ext_geo_from's layout against store.ext_geometry.
 
     python tests/test_core_ar2_ext.py
 

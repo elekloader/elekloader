@@ -163,6 +163,15 @@ static int io_write_n(void *c, unsigned s, unsigned n, const unsigned char *b)
     return DRV_WRITE(s, EXT_SECTOR * n, b) ? -1 : 0;
 }
 
+/* n sectors in one call: stock's read takes up to 64 KiB as one CMD18 (auto
+ * CMD12) through its bounce buffer, so any buffer at any alignment, and
+ * splits a larger count itself (Ghidra, 2026-12-09; KB emmc-map) */
+static int io_read_n(void *c, unsigned s, unsigned n, unsigned char *b)
+{
+    (void)c;
+    return n && DRV_READ(s, EXT_SECTOR * n, b) ? -1 : 0;
+}
+
 static unsigned io_mask(void *c)
 {
     (void)c;
@@ -181,7 +190,7 @@ static unsigned io_slot(void *c, unsigned n)
     return n < 128 ? SLOT_SECTOR(n) : 0;
 }
 
-static const struct ext_io io = {io_read, io_write, io_mask, io_unmask, 0, io_slot, io_write_n};
+static const struct ext_io io = {io_read, io_write, io_mask, io_unmask, 0, io_slot, io_write_n, io_read_n};
 
 /* where the working extension goes this power-on: beside the state slot
  * stock writes, the one its boot did not load (A when it loaded none) */

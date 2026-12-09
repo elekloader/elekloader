@@ -689,6 +689,109 @@ static void setall(unsigned char *m, unsigned n)
         *m++ = 0xff;
 }
 
+/* ---- reads in runs: the sectors a load or a copy asks for, in rising
+ * order, gathered into runs of up to EXT_RUN sectors (EXT_RGAP unasked ones
+ * between two asked are read too, being cheaper than another command), each
+ * run in one read_n into x->run. Where the device has no read_n, or a run's
+ * read fails, each asked sector is read alone into x->stage, so a bad
+ * sector still costs only itself. ---- */
+static int put_n(const struct ext_io *io, unsigned at, unsigned n, const unsigned char *buf);
+
+struct gather {
+    struct ext *x;
+    const struct ext_io *io;
+    const struct ext_geo *o;            /* a load's: the layout read, and whether it is the build's */
+    int eq;
+    unsigned char *mark;                /* a load's: where a bad sector is marked, or 0 */
+    int copy;                           /* a copy's: sector s goes to sector to + s - from */
+    unsigned from, to;
+    unsigned at, n, k;                  /* the run: its first sector, its length, the sectors asked */
+    unsigned short off[EXT_RUN], tag[EXT_RUN];   /* each asked sector's place in the run, its payload sector */
+};
+
+/* a load's: payload sector s read (b) or not (0) */
+static void got(struct gather *r, unsigned s, const unsigned char *b)
+{
+    struct ext *x = r->x;
+    if (!b || !footer_ok(b, s)) {
+        x->bad++;
+        if (r->mark)
+            set(r->mark, s);
+        return;
+    }
+    take(x, r->o, r->eq, s, b);
+}
+
+/* the run: read, then each asked sector taken (a load) or written (a copy:
+ * consecutive asked sectors in one call) */
+static int gather_out(struct gather *r)
+{
+    struct ext *x = r->x;
+    const struct ext_io *io = r->io;
+    unsigned i, j, k = r->k;
+    unsigned char *b = x->run;
+    r->k = 0;
+    if (!k)
+        return 0;
+    if (k > 1 && io->read_n && b && !x->run_n && !io->read_n(io->ctx, r->at, r->n, b)) {
+        for (i = 0; i < k; i = j) {
+            for (j = i + 1; j < k && r->off[j] == r->off[j - 1] + 1; j++)
+                ;
+            if (r->copy) {
+                if (put_n(io, r->to + r->at + r->off[i] - r->from, j - i, b + EXT_SECTOR * r->off[i]))
+                    return -1;
+            } else
+                while (i < j) {
+                    got(r, r->tag[i], b + EXT_SECTOR * r->off[i]);
+                    i++;
+                }
+        }
+        return 0;
+    }
+    for (i = 0; i < k; i++) {
+        unsigned s = r->at + r->off[i];
+        int bad = io->read(io->ctx, s, x->stage);
+        if (r->copy) {
+            if (bad || io->write(io->ctx, r->to + s - r->from, x->stage))
+                return -1;
+        } else
+            got(r, r->tag[i], bad ? 0 : x->stage);
+    }
+    return 0;
+}
+
+/* one gather at a time (the extension's users hold core's mutex), kept off
+ * the stack of the task that loads */
+static struct gather gat;
+static unsigned short who[EXT_RUN];     /* slot_load's: the payload sector each pool sector of a window holds */
+
+static struct gather *gather_init(struct ext *x, const struct ext_io *io)
+{
+    struct gather *r = &gat;
+    r->x = x;
+    r->io = io;
+    r->o = &x->g;
+    r->eq = 1;
+    r->mark = 0;
+    r->copy = 0;
+    r->from = r->to = 0;
+    r->k = 0;
+    return r;
+}
+
+/* ask for sector s (a load: payload sector tag), after any asked before it */
+static int gather_add(struct gather *r, unsigned s, unsigned tag)
+{
+    if (r->k && (s < r->at + r->n || s - (r->at + r->n) > EXT_RGAP || s - r->at >= EXT_RUN) && gather_out(r))
+        return -1;
+    if (!r->k)
+        r->at = s, r->n = 0;
+    r->off[r->k] = s - r->at;
+    r->tag[r->k++] = tag;
+    r->n = s - r->at + 1;
+    return 0;
+}
+
 /* ---- a slot's copy (format 4): two header copies, the map, the pool ---- */
 
 static unsigned nmaps(unsigned sectors)
@@ -749,39 +852,64 @@ static int slot_pick(struct ext *x, const struct ext_io *io, unsigned base, unsi
 /* the records of the slot copy k at base into the RAM, through its map; in
  * the build's layout the map is kept as smap, and the copy as the one smap
  * is of when every map sector read back. A bad sector leaves its records at
- * defaults and counts in x->bad (a payload sector also stays in sdirty) */
+ * defaults and counts in x->bad (a payload sector also stays in sdirty).
+ * The pool is read in rising order, in runs, whatever order changed-only
+ * saves left it in: in the build's layout from smap, EXT_RUN pool sectors at
+ * a time (each window a pass over smap naming the payload sector each
+ * holds); in another, as each map sector names them */
 static void slot_load(struct ext *x, const struct ext_io *io, unsigned base, const struct pick *k, unsigned id,
                       unsigned count)
 {
-    unsigned j, i, s, e, n, ok = 1, eq = same(&k->o, &x->g);
+    struct gather *r = gather_init(x, io);
+    unsigned j, i, s, e, n, w, ok = 1, eq = same(&k->o, &x->g);
+    r->o = &k->o;
+    r->eq = eq;
+    r->mark = eq ? x->sdirty : 0;
     if (eq)
         zero(x->sdirty, sizeof x->sdirty);
     for (j = 0; j < nmaps(k->o.sectors); j++) {
+        n = 2 * k->o.sectors - EXT_PAY * j;
+        if (n > EXT_PAY)
+            n = EXT_PAY;
         if (io->read(io->ctx, base + map_home(j, k->homes >> j & 1), x->stage2) ||
             get16(x->stage2 + 504) != FOOTM || get16(x->stage2 + 506) != j ||
             get32(x->stage2 + 508) != ext_crc32(x->stage2, 508)) {
             x->bad++;
             ok = 0;
+            if (eq)
+                zero(x->smap + EXT_PAY * j, n);   /* its sectors stay at defaults */
             continue;
         }
-        n = 2 * k->o.sectors - EXT_PAY * j;
         if (eq)
-            copy(x->smap + EXT_PAY * j, x->stage2, n < EXT_PAY ? n : EXT_PAY);
+            copy(x->smap + EXT_PAY * j, x->stage2, n);
         for (i = 0; i < EXT_MAPE; i++) {
             s = j * EXT_MAPE + i;
             if (s >= k->o.sectors)
                 break;
             if (!s || !(e = get16(x->stage2 + 2 * i)))
                 continue;
-            if (e < EXT_POOL || e >= EXT_MAXSEC || io->read(io->ctx, base + e, x->stage) || !footer_ok(x->stage, s)) {
+            if (e < EXT_POOL || e >= EXT_MAXSEC) {
                 x->bad++;
                 if (eq)
                     set(x->sdirty, s);
                 continue;
             }
-            take(x, &k->o, eq, s, x->stage);
+            if (!eq)
+                gather_add(r, base + e, s);     /* a load's never fails: a bad read is counted */
         }
     }
+    if (eq)
+        for (w = EXT_POOL; w < EXT_MAXSEC; w += EXT_RUN) {
+            for (i = 0; i < EXT_RUN; i++)
+                who[i] = 0;
+            for (s = 1; s < k->o.sectors; s++)
+                if ((e = get16(x->smap + 2 * s)) >= w && e < w + EXT_RUN && e < EXT_MAXSEC)
+                    who[e - w] = s;
+            for (i = 0; i < EXT_RUN; i++)
+                if (who[i])
+                    gather_add(r, base + w + i, who[i]);
+        }
+    gather_out(r);
     if (eq && ok) {
         x->mbase = base;
         x->mid = id;
@@ -805,6 +933,7 @@ static void slot_load(struct ext *x, const struct ext_io *io, unsigned base, con
 int ext_load(struct ext *x, const struct ext_io *io, unsigned base, unsigned id, unsigned count)
 {
     struct pick k, h;
+    struct gather *g;
     unsigned s, sb;
     int r, eq;
     ext_clear(x);
@@ -839,17 +968,17 @@ int ext_load(struct ext *x, const struct ext_io *io, unsigned base, unsigned id,
             slot_load(x, io, sb, &h, id, count);
     }
     eq = same(&k.o, &x->g);
+    g = gather_init(x, io);
+    g->o = &k.o;
+    g->eq = eq;
     for (s = 1; s < k.o.sectors; s++) {
         if (!mapped(x->lmap, s))         /* format 3: zeros, the records' defaults; format 5: the slot's */
             continue;
         if (x->mbase)
             set(x->sdirty, s);
-        if (io->read(io->ctx, base + s, x->stage) || !footer_ok(x->stage, s)) {
-            x->bad++;
-            continue;
-        }
-        take(x, &k.o, eq, s, x->stage);
+        gather_add(g, base + s, s);
     }
+    gather_out(g);
     if (!x->mbase || !eq) {
         x->mbase = 0;
         setall(x->sdirty, sizeof x->sdirty);
@@ -1249,10 +1378,12 @@ int ext_detach(struct ext *x, const struct ext_io *io, unsigned wbase, unsigned 
  * header there carries the stamp (id, count): to's header copies
  * invalidated first and the header written last. Otherwise to's headers are
  * invalidated, so to has none (a project paste whose source's extension is
- * not the copied project's). */
+ * not the copied project's). The map sectors first, then the pool sectors
+ * they name in rising order, in runs (x->sfree the scratch for which). */
 int ext_copy(struct ext *x, const struct ext_io *io, unsigned from, unsigned to, unsigned id, unsigned count)
 {
     struct pick k;
+    struct gather *g;
     unsigned s, j, i, e;
     int r = slot_pick(x, io, from, id, count, &k);
     if (r < 0)
@@ -1268,12 +1399,19 @@ int ext_copy(struct ext *x, const struct ext_io *io, unsigned from, unsigned to,
         return -1;
     if (!r)
         return 0;
+    g = gather_init(x, io);
+    g->copy = 1;
+    g->from = from;
+    g->to = to;
     if (r != F_SLOT) {
         for (s = 1; s < k.o.sectors; s++)
-            if (mapped(x->lmap, s) && (io->read(io->ctx, from + s, x->stage) || io->write(io->ctx, to + s, x->stage)))
+            if (mapped(x->lmap, s) && gather_add(g, from + s, s))
                 return -1;
+        if (gather_out(g))
+            return -1;
         return io->read(io->ctx, from, x->stage) || io->write(io->ctx, to, x->stage) ? -1 : 0;
     }
+    zero(x->sfree, sizeof x->sfree);
     for (j = 0; j < nmaps(k.o.sectors); j++) {
         unsigned at = map_home(j, k.homes >> j & 1);
         if (io->read(io->ctx, from + at, x->stage2) || io->write(io->ctx, to + at, x->stage2))
@@ -1283,11 +1421,15 @@ int ext_copy(struct ext *x, const struct ext_io *io, unsigned from, unsigned to,
             if (s >= k.o.sectors)
                 break;
             e = get16(x->stage2 + 2 * i);
-            if (s && e >= EXT_POOL && e < EXT_MAXSEC &&
-                (io->read(io->ctx, from + e, x->stage) || io->write(io->ctx, to + e, x->stage)))
-                return -1;
+            if (s && e >= EXT_POOL && e < EXT_MAXSEC)
+                set(x->sfree, e);
         }
     }
+    for (e = EXT_POOL; e < EXT_MAXSEC; e++)
+        if (bit(x->sfree, e) && gather_add(g, from + e, 0))
+            return -1;
+    if (gather_out(g))
+        return -1;
     return io->read(io->ctx, from + k.pos, x->stage) || io->write(io->ctx, to + k.pos, x->stage) ? -1 : 0;
 }
 

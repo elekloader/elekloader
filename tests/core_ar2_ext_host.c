@@ -20,11 +20,15 @@ static int tear;                        /* the write the power goes in lands hal
 static long writes;
 static void (*on_write)(unsigned sector);
 
+static long rcalls, rsectors;           /* read calls (a run is one), sectors read */
+static unsigned badread = ~0u;          /* a sector the card fails to read */
+
 static int rd(void *ctx, unsigned s, unsigned char *buf)
 {
     (void)ctx;
-    if (s >= CARD)
+    if (s >= CARD || s == badread)
         return -1;
+    rsectors++;
     memcpy(buf, card[s], EXT_SECTOR);
     return 0;
 }
@@ -70,7 +74,25 @@ static int wr1(void *ctx, unsigned s, const unsigned char *buf)
     return wr(ctx, s, buf);
 }
 
-static const struct ext_io io = {rd, wr1, mask, unmask, 0, slotfn, wrn};
+static int rd1(void *ctx, unsigned s, unsigned char *buf)
+{
+    rcalls++;
+    return rd(ctx, s, buf);
+}
+
+/* n sectors in one call: one the card fails fails the call */
+static int rdn(void *ctx, unsigned s, unsigned n, unsigned char *buf)
+{
+    unsigned i;
+    rcalls++;
+    for (i = 0; i < n; i++)
+        if (rd(ctx, s + i, buf + EXT_SECTOR * i))
+            return -1;
+    return 0;
+}
+
+/* the second pass runs every scenario without the run calls (read_n and write_n 0) */
+static struct ext_io io = {rd1, wr1, mask, unmask, 0, slotfn, wrn, rdn};
 
 static void factory(void)
 {
@@ -83,6 +105,7 @@ static void factory(void)
     limit = -1;
     tear = 0;
     on_write = 0;
+    badread = ~0u;
 }
 
 static int fails;
@@ -1136,7 +1159,7 @@ static void t_too_big(void)
         r[i] = 1, ext_touch(x, r + i, 1);
     calls = 0;
     CHECK(ext_write_all(x, &io, SLOT, 5, 1) == 0, "first save");
-    CHECK(calls == (long)(x->wrote + EXT_RUN - 1) / EXT_RUN + 3, "a whole save of %u sectors in %ld calls", x->wrote, calls);
+    CHECK(!io.write_n || calls == (long)(x->wrote + EXT_RUN - 1) / EXT_RUN + 3, "a whole save of %u sectors in %ld calls", x->wrote, calls);
     for (i = 0; i < 1400000; i += 400)
         r[i] = 2, ext_touch(x, r + i, 1);
     CHECK(ext_save(x, &io, SLOT, 5, 1, 5, 2) == 0 && x->wrote > EXT_MAXSEC / 2, "whole (%u)", x->wrote);
@@ -1167,9 +1190,9 @@ static void t_runs(void)
     w = writes;
     CHECK(ext_write_all(x, &io, SLOT, 5, 1) == 0, "saved");
     CHECK(writes - w == (long)d + 4, "sectors %ld: two header copies zeroed, the data, a map sector, a header", writes - w);
-    CHECK(calls - c == (long)(d + EXT_RUN - 1) / EXT_RUN + 3, "calls %ld for %u data sectors: the header copies, the data runs, the map, the header", calls - c, d);
+    CHECK(!io.write_n || calls - c == (long)(d + EXT_RUN - 1) / EXT_RUN + 3, "calls %ld for %u data sectors: the header copies, the data runs, the map, the header", calls - c, d);
     c = calls;
-    CHECK(ext_flush(x, &io, WORK) == 0 && calls - c == (long)(d + EXT_RUN - 1) / EXT_RUN, "a flush's calls %ld",
+    CHECK(ext_flush(x, &io, WORK) == 0 && (!io.write_n || calls - c == (long)(d + EXT_RUN - 1) / EXT_RUN), "a flush's calls %ld",
           calls - c);
     y = fresh(&g);
     CHECK(ext_load(y, &io, SLOT, 5, 1) == EXT_LOADED && y->bad == 0 && holds(y, NSOUND, 4), "loads");
@@ -1227,7 +1250,7 @@ static void t_drain_runs(void)
     while ((r = ext_drain(x, &io, WORK)) == 1)
         n++;
     CHECK(r == 0 && !ext_due(x) && runs > 1, "drained (%u runs)", runs);
-    CHECK(calls - c == (long)n && n == runs + (runs - 1) / EXT_DRUNS + 1,
+    CHECK(!io.write_n || (calls - c == (long)n && n == runs + (runs - 1) / EXT_DRUNS + 1),
           "%u data sectors in %ld calls: %u runs, a header after each EXT_DRUNS and at the end", d, calls - c, runs);
     y = fresh(&g);
     CHECK(ext_load(y, &io, WORK, 3, 0) == EXT_LOADED && holds(y, NSOUND, 4), "the working copy loads");
@@ -1321,6 +1344,107 @@ static void t_packed(void)
     printf("ok %s\n", name);
 }
 
+/* reads in runs: a load reads a slot's pool and a working copy's sectors a
+ * run at a time, a paste copies them a run at a time, and a sector the card
+ * fails costs that sector alone */
+static void t_read_runs(void)
+{
+    const char *name = "loads and pastes read in runs of EXT_RUN; a failed sector costs itself";
+    struct ext_geo g;
+    struct ext *x, *y;
+    long c, rc, w;
+    unsigned d, runs, maps, e;
+    factory();
+    geo(&g, 200, 3, 1, 1);
+    x = fresh(&g);
+    fill(x, NSOUND, 4);
+    d = (NSOUND + g.per[XS_SOUND] - 1) / g.per[XS_SOUND];
+    runs = (d + EXT_RUN - 1) / EXT_RUN;
+    maps = (g.sectors + EXT_MAPE - 1) / EXT_MAPE;
+    CHECK(runs > 1, "several runs (%u sectors)", d);
+    CHECK(ext_write_all(x, &io, SLOT, 5, 1) == 0, "saved");
+    y = fresh(&g);
+    rc = rcalls;
+    CHECK(ext_load(y, &io, SLOT, 5, 1) == EXT_LOADED && y->bad == 0 && holds(y, NSOUND, 4), "loads");
+    /* two header copies, the map sectors, the data */
+    CHECK(rcalls - rc == (long)(io.read_n ? EXT_HDRS + maps + runs : EXT_HDRS + maps + d),
+          "a slot load's reads %ld: %u data sectors, %u map sectors", rcalls - rc, d, maps);
+    /* the working copy */
+    CHECK(ext_restage(x, &io, WORK, 5, 1) == 0, "restaged");
+    while (ext_tick(x, &io, WORK) == 1)
+        ;
+    gone(y);
+    y = fresh(&g);
+    rc = rcalls;
+    CHECK(ext_load(y, &io, WORK, 5, 1) == EXT_LOADED && y->bad == 0 && holds(y, NSOUND, 4), "the working copy loads");
+    CHECK(!io.read_n || rcalls - rc <= (long)(EXT_HDRS + 1 + EXT_HDRS + maps + 2 * runs),
+          "a working copy's load in %ld reads", rcalls - rc);
+    /* a paste: the map, then the data a run at a time */
+    rc = rcalls;
+    c = calls;
+    w = writes;
+    CHECK(ext_copy(y, &io, SLOT, SLOT2, 5, 1) == 0, "pasted");
+    CHECK(writes - w == (long)d + maps + 3, "a paste's writes %ld: two header copies, the maps, the data, a header",
+          writes - w);
+    CHECK(!io.read_n || calls - c == (long)(2 + maps + runs + 1), "a paste's write calls %ld", calls - c);
+    CHECK(!io.read_n || rcalls - rc == (long)(EXT_HDRS + maps + runs + 1), "a paste's read calls %ld", rcalls - rc);
+    gone(y);
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, SLOT2, 5, 1) == EXT_LOADED && y->bad == 0 && holds(y, NSOUND, 4), "the paste loads");
+    /* a sector the card fails in the middle of a run: the rest of the run still loads */
+    e = SLOT + EXT_POOL + d / 2;
+    badread = e;
+    gone(y);
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, SLOT, 5, 1) == EXT_LOADED && y->bad == 1, "one bad sector (%u)", y->bad);
+    {
+        unsigned h, lost = 0, per = g.per[XS_SOUND];
+        for (h = 1; h <= NSOUND; h++)
+            if (sget(y, XS_SOUND, h, 0, 32) != 4 * 1000 + h)
+                lost++;
+        CHECK(lost == per, "only the failed sector's %u records at defaults (%u)", per, lost);
+    }
+    CHECK(ext_copy(y, &io, SLOT, SLOT2, 5, 1) == -1, "a paste the card can't read fails");
+    badread = ~0u;
+    gone(y);
+    gone(x);
+    printf("ok %s\n", name);
+}
+
+/* a load after many changed-only saves (the pool no longer in order) reads the same as the slot holds */
+static void t_read_fragmented(void)
+{
+    const char *name = "a load and a paste after many changed-only saves read every record back";
+    struct ext_geo g;
+    struct ext *x, *y;
+    unsigned h, i;
+    static unsigned v[NSOUND + 1];
+    factory();
+    geo(&g, 200, 3, 1, 1);
+    x = fresh(&g);
+    for (h = 1; h <= NSOUND; h++)
+        sput(x, XS_SOUND, h, 0, 32, v[h] = 7000 + h);
+    CHECK(ext_write_all(x, &io, SLOT, 3, 1) == 0, "first save");
+    for (i = 2; i < 40; i++) {
+        for (h = 1 + i * 53 % NSOUND; h <= NSOUND && h < 1 + i * 53 % NSOUND + 300; h += 7)
+            sput(x, XS_SOUND, h, 0, 32, v[h] = i * 100000 + h);
+        CHECK(ext_save(x, &io, SLOT, 3, i - 1, 3, i) == 0, "save %u", i);
+    }
+    CHECK(ext_copy(x, &io, SLOT, SLOT2, 3, 39) == 0, "pasted");
+    for (i = 0; i < 2; i++) {
+        long rc = rcalls;
+        y = fresh(&g);
+        CHECK(ext_load(y, &io, i ? SLOT2 : SLOT, 3, 39) == EXT_LOADED && y->bad == 0, "load %u", i);
+        /* the pool in rising order whatever the map's: about a call a window of EXT_RUN, not one a sector */
+        CHECK(!io.read_n || rcalls - rc <= 64, "load %u: %ld reads for %u sectors", i, rcalls - rc, g.sectors);
+        for (h = 1; h <= NSOUND; h++)
+            CHECK(sget(y, XS_SOUND, h, 0, 32) == v[h], "%s: sound %u", i ? "the paste" : "the slot", h);
+        gone(y);
+    }
+    gone(x);
+    printf("ok %s\n", name);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 8 && !strcmp(argv[1], "geo")) {
@@ -1365,5 +1489,13 @@ int main(int argc, char **argv)
     t_runs();
     t_due();
     t_drain_runs();
+    t_read_runs();
+    t_read_fragmented();
+    if (argc == 1) {                    /* again, with sector-at-a-time calls */
+        printf("-- without read_n and write_n\n");
+        io.read_n = 0;
+        io.write_n = 0;
+        return main(2, argv) || fails != 0;
+    }
     return fails != 0;
 }

@@ -2072,7 +2072,11 @@ slot's extension wholly at the old save or wholly at the new one, the one
 that matches the project stock has. A save to another slot, or a change
 larger than the slot's free sectors, writes every sector holding data.
 Consecutive sectors go out 128 to a call (64 KiB, the block write's one transfer, staged after the
-clipboard's stash), since each call is a blocking eMMC write. The working copy
+clipboard's stash), since each call is a blocking eMMC write. A load and a
+PASTE PROJECT read the same way: a slot's sectors in the order they sit on
+the card, whatever order its saves left them in, up to 128 to a call (a
+few unneeded ones between two needed are read along), and a paste writes
+them to the target slot in runs too. The working copy
 beside stock's state slot holds only the sectors changed since the last
 load or save, and reads the rest from that slot; so
 a load writes its header alone, and the boot reads the slot under its
