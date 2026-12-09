@@ -189,6 +189,267 @@ static void too_wide(void)
     free(y);
 }
 
+
+/* ---- the walk, on a model of the Rytm's pattern objects ----
+ * Memory M holds 3 live pattern objects (2 tracks x 64 step records of 88
+ * bytes, then the handle), a heap area of step records (a clipboard, an
+ * undo buffer) and one object-shaped slot (a pattern copied whole). Each
+ * step record's first 4 bytes are an id; the truth is the snapshot each id
+ * was given. Records live in a pool under handles, shared until written,
+ * as extio.c's are. After each memmove or memset of M (and stepx_copy or
+ * stepx_drop), every live step must read its id's snapshot, and every heap
+ * record the side store's. */
+#define OBJ_STEPS 128
+#define OBJ_SIZE (OBJ_STEPS * 88 + 8)
+#define HOME (OBJ_STEPS * 88)
+#define LIVE 0x10000u
+#define NOBJ 3
+#define HEAP 0x40000u                           /* step records */
+#define HEAP_RECS 200
+#define SLOT 0x60000u                           /* one object */
+#define MSIZE 0x70000u
+#define HANDLES 6000
+#define RECB 1200
+
+static unsigned char M[MSIZE];
+static unsigned char pool[HANDLES][2][RECB];
+static unsigned char truth[4000][STEPX_MAX];
+static unsigned ids = 1, handles = 1;
+
+static unsigned rd32(unsigned a)
+{
+    return (unsigned)M[a] << 24 | (unsigned)M[a + 1] << 16 | (unsigned)M[a + 2] << 8 | M[a + 3];
+}
+
+static void wr32(unsigned a, unsigned v)
+{
+    M[a] = v >> 24, M[a + 1] = v >> 16, M[a + 2] = v >> 8, M[a + 3] = v;
+}
+
+static unsigned m_addr(int g)
+{
+    return LIVE + OBJ_SIZE * (unsigned)(g / OBJ_STEPS) + 88 * (unsigned)(g % OBJ_STEPS);
+}
+
+static int m_live(unsigned a)
+{
+    unsigned o;
+    if (a < LIVE || a >= LIVE + OBJ_SIZE * NOBJ)
+        return -1;
+    o = (a - LIVE) % OBJ_SIZE;
+    if (o >= HOME || o % 88)
+        return -1;
+    return (int)((a - LIVE) / OBJ_SIZE * OBJ_STEPS + o / 88);
+}
+
+static int m_span(unsigned a, unsigned b, int *g0, int *g1)
+{
+    int g;
+    *g0 = *g1 = -1;
+    for (g = 0; g < NOBJ * OBJ_STEPS; g++)
+        if (m_addr(g) >= a && m_addr(g) < b) {
+            if (*g0 < 0)
+                *g0 = g;
+            *g1 = g + 1;
+        }
+    return *g0 >= 0;
+}
+
+static unsigned home_of(int g)
+{
+    return LIVE + OBJ_SIZE * (unsigned)(g / OBJ_STEPS) + HOME;
+}
+
+static int m_carries(int g, unsigned a, unsigned n)
+{
+    return home_of(g) >= a && home_of(g) < a + n;
+}
+
+static int named(unsigned h)
+{
+    int k, c = 0;
+    for (k = 0; k < NOBJ; k++)
+        c += rd32(LIVE + OBJ_SIZE * k + HOME) == h;
+    return c + (rd32(SLOT + HOME) == h);
+}
+
+static int m_take(int g, unsigned char *snap)
+{
+    unsigned h = rd32(home_of(g));
+    return stepx_take(&X, h ? pool[h][g % OBJ_STEPS / 64] : 0, g % 64, snap);
+}
+
+static int m_give(int g, const unsigned char *snap)
+{
+    unsigned char cur[STEPX_MAX];
+    unsigned h = rd32(home_of(g)), n;
+    m_take(g, cur);
+    if (stepx_same(&X, cur, snap))
+        return 1;
+    if (!h || named(h) > 1) {                   /* copy on write */
+        if (handles >= HANDLES)
+            return 0;
+        n = handles++;
+        if (h)
+            memcpy(pool[n], pool[h], sizeof pool[n]);
+        wr32(home_of(g), n);
+        h = n;
+    }
+    stepx_give(&X, pool[h][g % OBJ_STEPS / 64], g % 64, snap);
+    return 1;
+}
+
+static unsigned m_mask(void) { return 0; }
+static void m_unmask(unsigned was) { (void)was; }
+
+static const struct stepx_env MENV = {
+    m_span, m_live, m_addr, m_carries, m_take, m_give, m_mask, m_unmask, 88, OBJ_STEPS, LIVE, LIVE + OBJ_SIZE * NOBJ,
+};
+
+static unsigned rnd_state = 12345;
+static unsigned rnd(unsigned n)
+{
+    rnd_state = rnd_state * 1103515245u + 12345u;
+    return (rnd_state >> 8) % n;
+}
+
+/* a mod sets live step g to a fresh value */
+static void m_set(int g)
+{
+    unsigned id = ids++, i;
+    for (i = 0; i < X.bytes; i++)
+        truth[id][i] = (unsigned char)rnd(256);
+    truth[id][X.bytes - 1] &= (unsigned char)(0xff << (8 * X.bytes - X.bits));
+    if (rnd(5) == 0)
+        memset(truth[id], 0, X.bytes);
+    wr32(m_addr(g), id);
+    if (!m_give(g, truth[id]))
+        printf("FAIL walk: the model ran out of handles\n");
+}
+
+static int m_check(const char *what, int op)
+{
+    unsigned char snap[STEPX_MAX], z[STEPX_MAX];
+    unsigned a;
+    int g;
+    memset(z, 0, sizeof z);
+    for (g = 0; g < NOBJ * OBJ_STEPS; g++) {
+        unsigned id = rd32(m_addr(g));
+        m_take(g, snap);
+        if (!stepx_same(&X, snap, id ? truth[id] : z)) {
+            printf("FAIL walk: op %d (%s): live step %d (id %u) reads another value\n", op, what, g, id);
+            return 0;
+        }
+    }
+    for (a = HEAP; a < HEAP + 88 * HEAP_RECS; a += 88) {
+        unsigned id = rd32(a);
+        stepx_side_get(&X, a, snap);
+        if (!stepx_same(&X, snap, id ? truth[id] : z)) {
+            printf("FAIL walk: op %d (%s): heap record %u (id %u) has another value in the side store\n", op, what,
+                   (a - HEAP) / 88, id);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void m_copy(unsigned dst, unsigned src, unsigned n)
+{
+    memmove(M + dst, M + src, n);
+    stepx_copy(&X, &MENV, dst, src, n);
+}
+
+static void m_drop(unsigned a, unsigned n)
+{
+    memset(M + a, 0, n);
+    stepx_drop(&X, &MENV, a, n);
+}
+
+static unsigned track_at(int k, int t, int s)
+{
+    return LIVE + OBJ_SIZE * k + 88 * (64 * t + s);
+}
+
+static void walk(void)
+{
+    int g, op, ok = 1;
+    const char *what = "";
+    stepx_side_drop(&X, 0, 0xffffffffu);
+    X.dropped = 0;
+    memset(M, 0, sizeof M);
+    for (g = 0; g < NOBJ * OBJ_STEPS; g++)
+        if (rnd(3))
+            m_set(g);
+    for (op = 0; op < 3000 && ok; op++) {
+        int k = rnd(NOBJ), k2 = rnd(NOBJ), t = rnd(2), t2 = rnd(2), s = rnd(64), s2 = rnd(64);
+        int len = 1 + rnd(64 - (s > s2 ? s : s2));
+        unsigned h = rnd(HEAP_RECS - 64), h2 = rnd(HEAP_RECS - 64);
+        switch (rnd(12)) {
+        case 0:
+            what = "steps live to live";
+            m_copy(track_at(k2, t2, s2), track_at(k, t, s), 88 * len);
+            break;
+        case 1:
+            what = "steps to the heap";
+            m_copy(HEAP + 88 * h, track_at(k, t, s), 88 * len);
+            break;
+        case 2:
+            what = "steps from the heap";
+            m_copy(track_at(k, t, s), HEAP + 88 * h, 88 * len);
+            break;
+        case 3:
+            what = "heap to heap, maybe overlapping";
+            m_copy(HEAP + 88 * h2, HEAP + 88 * h, 88 * (1 + rnd(64)));
+            break;
+        case 4: {                               /* a trig shift: step 0 out, the rest down one, step 0 back at 63 */
+            unsigned tmp = HEAP + 88 * (HEAP_RECS - 1);
+            what = "trig shift";
+            m_copy(tmp, track_at(k, t, 0), 88);
+            m_copy(track_at(k, t, 0), track_at(k, t, 1), 88 * 63);
+            m_copy(track_at(k, t, 63), tmp, 88);
+            break;
+        }
+        case 5:
+            what = "steps shifted in a track (overlap)";
+            m_copy(track_at(k, t, s2 > s ? s : s2), track_at(k, t, s2 > s ? s2 : s), 88 * len);
+            break;
+        case 6:
+            what = "pattern copied whole";
+            if (k != k2)
+                m_copy(LIVE + OBJ_SIZE * k2, LIVE + OBJ_SIZE * k, OBJ_SIZE);
+            break;
+        case 7:
+            what = "pattern to the slot";
+            m_copy(SLOT, LIVE + OBJ_SIZE * k, OBJ_SIZE);
+            break;
+        case 8:
+            what = "pattern back from the slot";
+            if (rd32(SLOT + HOME) || rnd(4) == 0)
+                m_copy(LIVE + OBJ_SIZE * k, SLOT, OBJ_SIZE);
+            break;
+        case 9:
+            what = "steps cleared";
+            m_drop(track_at(k, t, s), 88 * len);
+            break;
+        case 10:
+            what = "heap cleared";
+            m_drop(HEAP + 88 * h, 88 * (1 + rnd(64)));
+            break;
+        default:
+            what = "a mod sets steps";
+            for (g = 0; g < 4; g++)
+                m_set(rnd(NOBJ * OBJ_STEPS));
+            break;
+        }
+        ok = m_check(what, op);
+    }
+    if (ok)
+        printf("ok walk: 3000 random moves, copies, clears and sets\n");
+    else
+        fails++;
+    check(X.dropped == 0, "walk-dropped", "nothing dropped while there was room");
+}
+
 int main(void)
 {
     stepx_setup(&X, table);
@@ -196,5 +457,7 @@ int main(void)
     side();
     full();
     too_wide();
+    stepx_setup(&X, table);
+    walk();
     return fails != 0;
 }

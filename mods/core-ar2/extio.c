@@ -883,6 +883,13 @@ unsigned char *core_ext_track_rec(unsigned char *item, int t, int make)
     return record(SC_XTRACK, item, t, make);
 }
 
+/* the live project's records are in RAM, with track parts: none during a
+ * project load (its records are not in yet) or without an extension */
+int core_ext_track_ready(void)
+{
+    return ready && live && !loading && X.g.rec[XS_TRACK];
+}
+
 void core_ext_track_touch(const unsigned char *rec, unsigned len)
 {
     if (ready && live && rec)

@@ -949,6 +949,38 @@ value):
 Nothing runs in an interrupt: the trig's locks site (`core_rows_trig`, the
 audio interrupt) skips the tag codes.
 
+## Per-step fields
+
+`stepx.c` (no firmware address, tested on a computer by
+`tests/test_core_ar2_stepx.py`) and `stepxio.c`: an xtrack field with 64
+entries, one a step, whose entries follow their steps wherever stock moves
+them, as mod p-locks and step tags do. Core reads the per-step fields from
+`core_ext_steps` (`{bits, offset}` each: step s's entry at bit offset +
+s x bits of the track record; ended by 0). A step's entries of every such
+field travel together as a snapshot of at most 20 bytes (2 MiB / (1,703
+track records x 64 steps) is 19.2); a wider set turns every per-step field
+off. Until the linker places array fields the table is empty and nothing
+moves.
+
+No site of its own: rows.c's sites call it first.
+
+| stock's move | rows.c's site | the entries |
+|---|---|---|
+| memcpy of 88 bytes or more | `core_rows_memcpy` | a live step a whole step record landed on takes that record's entries: from its track record when it came from a live pattern, from the side store when from elsewhere; a record copied out of the live patterns (clipboard, undo buffers, a trig shift's temporaries) keeps its entries in the side store (16 KB, sorted by the record's address), and one copied between such places moves there, overlap included. Trig shift, page copy and paste, and their undo |
+| memset, operator new, track clear, step clear, pattern init | `core_rows_drop` | the live steps' entries go to zero; the side store's in the range go |
+| trig copy, Euclid convert | `core_rows_list` | a step with any entry set lists its snapshot, 2 bytes an item, codes 136..145 (after the step tags' 128..135) |
+| the paste's lock set | `core_rows_paste` | each item's 2 bytes into the target step |
+
+A copy that covers a pattern object's spare bytes (+85696, its handle)
+carries its records with the handle, so that object's steps are left to
+it. On 1.74 a pattern switch, RELOAD PATTERN and a pattern's copy, paste
+and undo each copy the whole object (0x14f00 bytes) in one memcpy (12
+calls, listed in `stepxio.c`). A target record another item shares is
+made the item's own first, as a field's set does. Nothing moves during a
+project load or without track parts. Each step's move runs with the audio
+interrupt masked; `core_stepx_dropped` counts entries a full side store or
+scope lost.
+
 ## Moments (0.11)
 
 `moments.c` and `moments.s`, and `core_handle_fields` in `store.c`: stock

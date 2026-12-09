@@ -51,4 +51,29 @@ void stepx_side_drop(struct stepx *x, unsigned a, unsigned b);       /* keys in 
  * record copied whole) as keys k + dst - src, replacing [dst, dst + n)'s */
 void stepx_side_copy(struct stepx *x, unsigned dst, unsigned src, unsigned n, unsigned rec);
 
+/* the walk over stock's moves (stepxio.c gives the Rytm's side; the host
+ * test a model's): steps are numbered g, a live step's record at addr(g)
+ * and rec bytes long; span gives the live steps whose records start in
+ * [a, b); carries says a copy or clear of [a, a + n) takes step g's whole
+ * pattern object, handle and all (its records go by the handle); take and
+ * give read and set a live step's entries (give 0: dropped, no record
+ * left); mask and unmask keep the audio interrupt out of each piece. The
+ * live steps' records lie in [lo, hi), where the side store keeps none. */
+struct stepx_env {
+    int (*span)(unsigned a, unsigned b, int *g0, int *g1);
+    int (*live)(unsigned addr);
+    unsigned (*addr)(int g);
+    int (*carries)(int g, unsigned a, unsigned n);
+    int (*take)(int g, unsigned char *snap);
+    int (*give)(int g, const unsigned char *snap);
+    unsigned (*mask)(void);
+    void (*unmask)(unsigned was);
+    unsigned rec, object, lo, hi;       /* a step record's bytes, steps an object, the live range */
+};
+
+/* memcpy (dst, src, n), after the copy (memmove's meaning) */
+void stepx_copy(struct stepx *x, const struct stepx_env *e, unsigned dst, unsigned src, unsigned n);
+/* memset, a block given out, a track's or a step's clear: [a, a + n)'s entries go */
+void stepx_drop(struct stepx *x, const struct stepx_env *e, unsigned a, unsigned n);
+
 #endif

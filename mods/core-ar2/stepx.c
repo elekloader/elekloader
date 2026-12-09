@@ -222,3 +222,99 @@ void stepx_side_copy(struct stepx *x, unsigned dst, unsigned src, unsigned n, un
         stepx_side_put(x, (unsigned)e[0] << 24 | (unsigned)e[1] << 16 | (unsigned)e[2] << 8 | e[3], e + 4);
     }
 }
+
+/* ---- the walk over stock's moves ---- */
+
+/* the side store's keys in [a, b) of the live range go */
+static void side_unlive(struct stepx *x, const struct stepx_env *e, unsigned a, unsigned b)
+{
+    unsigned was;
+    if (a < e->lo)
+        a = e->lo;
+    if (b > e->hi)
+        b = e->hi;
+    if (a < b) {
+        was = e->mask();
+        stepx_side_drop(x, a, b);
+        e->unmask(was);
+    }
+}
+
+void stepx_copy(struct stepx *x, const struct stepx_env *e, unsigned dst, unsigned src, unsigned n)
+{
+    unsigned char snap[STEPX_MAX];
+    unsigned at, from, delta = dst - src, was;
+    int g, gs, g0, g1, step;
+    if (!x->bits || dst == src || n < e->rec)
+        return;
+    /* places outside the live range: the side store's own entries move */
+    was = e->mask();
+    stepx_side_copy(x, dst, src, n, e->rec);
+    e->unmask(was);
+    side_unlive(x, e, dst, dst + n);
+    /* live steps copied whole to places outside: their snapshots there */
+    if (e->span(src, src + n, &g0, &g1))
+        for (g = g0; g < g1; g++) {
+            if (e->carries(g, src, n)) {        /* the whole object: its handle takes its records */
+                g = (g / e->object + 1) * e->object - 1;
+                continue;
+            }
+            at = e->addr(g);
+            if (at + e->rec > src + n)
+                break;
+            if (e->live(at + delta) >= 0)
+                continue;
+            was = e->mask();
+            if (e->take(g, snap))
+                stepx_side_put(x, at + delta, snap);
+            e->unmask(was);
+        }
+    /* live steps a whole record landed on, in the copy's direction, so an
+     * overlapping copy reads each step before it is written */
+    if (e->span(dst, dst + n, &g0, &g1)) {
+        step = dst > src ? -1 : 1;
+        for (g = step > 0 ? g0 : g1 - 1; step > 0 ? g < g1 : g >= g0; g += step) {
+            if (e->carries(g, dst, n))
+                continue;
+            at = e->addr(g);
+            if (at + e->rec > dst + n)
+                continue;
+            from = at - delta;
+            was = e->mask();
+            if ((gs = e->live(from)) >= 0)
+                e->take(gs, snap);
+            else
+                stepx_side_get(x, from, snap);
+            if (!e->give(g, snap))
+                x->dropped++;
+            e->unmask(was);
+        }
+    }
+}
+
+void stepx_drop(struct stepx *x, const struct stepx_env *e, unsigned a, unsigned n)
+{
+    unsigned char zero[STEPX_MAX];
+    unsigned was;
+    int g, g0, g1, i;
+    if (!x->bits || !n)
+        return;
+    for (i = 0; i < STEPX_MAX; i++)
+        zero[i] = 0;
+    was = e->mask();
+    stepx_side_drop(x, a, a + n);
+    e->unmask(was);
+    if (e->span(a, a + n, &g0, &g1))
+        for (g = g0; g < g1; g++) {
+            if (e->carries(g, a, n)) {
+                g = (g / e->object + 1) * e->object - 1;
+                continue;
+            }
+            if (e->addr(g) + e->rec > a + n)
+                break;
+            was = e->mask();
+            if (!e->give(g, zero))
+                x->dropped++;
+            e->unmask(was);
+        }
+}
