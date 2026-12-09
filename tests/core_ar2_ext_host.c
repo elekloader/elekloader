@@ -1200,6 +1200,37 @@ static void t_due(void)
     printf("ok %s\n", name);
 }
 
+/* the drain task's ext_drain: consecutive dirty sectors in one call a run */
+static void t_drain_runs(void)
+{
+    const char *name = "ext_drain writes the working copy a run of EXT_RUN at a time";
+    struct ext_geo g;
+    struct ext *x, *y;
+    long c;
+    unsigned d, runs, n = 0;
+    int r;
+    factory();
+    geo(&g, 200, 3, 1, 1);   /* about 1,300 sound sectors: several runs */
+    x = fresh(&g);
+    CHECK(ext_restage(x, &io, WORK, 3, 0) == 0, "restaged");
+    while (ext_drain(x, &io, WORK) == 1)
+        ;
+    fill(x, NSOUND, 4);
+    d = (NSOUND + g.per[XS_SOUND] - 1) / g.per[XS_SOUND];
+    runs = (d + EXT_RUN - 1) / EXT_RUN;
+    c = calls;
+    while ((r = ext_drain(x, &io, WORK)) == 1)
+        n++;
+    CHECK(r == 0 && !ext_due(x) && runs > 1, "drained (%u runs)", runs);
+    CHECK(calls - c == (long)n && n == runs + (runs - 1) / EXT_DRUNS + 1,
+          "%u data sectors in %ld calls: %u runs, a header after each EXT_DRUNS and at the end", d, calls - c, runs);
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, WORK, 3, 0) == EXT_LOADED && holds(y, NSOUND, 4), "the working copy loads");
+    gone(y);
+    gone(x);
+    printf("ok %s\n", name);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 8 && !strcmp(argv[1], "geo")) {
@@ -1241,5 +1272,6 @@ int main(int argc, char **argv)
     t_too_big();
     t_runs();
     t_due();
+    t_drain_runs();
     return fails != 0;
 }

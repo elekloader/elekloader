@@ -253,6 +253,7 @@ void ext_clear(struct ext *x)
     x->pending = 0;
     x->wvalid = 0;
     x->wstale = 0;
+    x->druns = 0;
 }
 
 /* A scan of the live items: begin, mark each item's handle, end; then the
@@ -886,6 +887,7 @@ int ext_write_header(struct ext *x, const struct ext_io *io, unsigned base, unsi
     x->wcount = count;
     x->wvalid = 1;
     x->wstale = 0;
+    x->druns = 0;
     return 0;
 }
 
@@ -1237,6 +1239,49 @@ int ext_flush(struct ext *x, const struct ext_io *io, unsigned base)
         if (bit(x->dirty, s) && put_sector(x, io, base, s))
             return -1;
     return run_out(x, io);
+}
+
+/* As ext_tick, a run at a time (core's drain task): the consecutive dirty
+ * sectors from the cursor, up to EXT_RUN, in one write_n; 1 written, 0
+ * nothing due, -1 the write failed (its sectors stay dirty). Sectors new to
+ * the map get one header once no sector is dirty, or after EXT_DRUNS runs
+ * while edits keep coming, not one after each run: until then a power cut
+ * boots them as the home slot's copy or defaults, as it would have before
+ * their run. */
+int ext_drain(struct ext *x, const struct ext_io *io, unsigned base)
+{
+    unsigned i, s;
+    if (!x->run)
+        return ext_tick(x, io, base);
+    if (x->g.sectors < 2)
+        return x->pending ? pend_header(x, io, base) : 0;
+    if (x->wstale && x->wvalid && !x->pending && x->druns >= EXT_DRUNS)
+        goto head;                      /* a stream of edits: the map catches up every EXT_DRUNS runs */
+    if (x->cursor < 1 || x->cursor >= x->g.sectors)
+        x->cursor = 1;
+    for (i = 0, s = x->cursor; i < x->g.sectors - 1; i++, s = s + 1 < x->g.sectors ? s + 1 : 1) {
+        if (!bit(x->dirty, s))
+            continue;
+        if (run_out(x, io))             /* a run another path left (none expected): out first */
+            return -1;
+        while (s < x->g.sectors && bit(x->dirty, s) && x->run_n < EXT_RUN)
+            if (put_sector(x, io, base, s++))
+                return -1;
+        x->cursor = s < x->g.sectors ? s : 1;
+        if (run_out(x, io))
+            return -1;
+        if (x->wstale)
+            x->druns++;
+        return 1;
+    }
+    if (x->wstale && x->wvalid && !x->pending) {   /* the runs named sectors new to the map: one header after them */
+head:
+        x->druns = 0;
+        return ext_write_header(x, io, base, x->wid, x->wcount) ? -1 : 1;
+    }
+    if (x->pending)
+        return pend_header(x, io, base);
+    return 0;
 }
 
 /* whether ext_tick has work: a dirty sector, a header the map needs, or

@@ -522,7 +522,7 @@ void core_ext_new(int boot_wait)
         follow();
         scan_all();
         clip_rehome();
-        ext_restage(&X, &io, work_sector(), cur_id, cur_count);   /* drained by the UI ticks */
+        ext_restage(&X, &io, work_sector(), cur_id, cur_count);   /* drained by the drain task (the tick without it) */
     }
     unlock();
 }
@@ -600,7 +600,7 @@ void core_ext_finish(int boot, int slot)
     follow();
     log_replay(1);                       /* fields the load wrote (ev_store_adopt) */
     if (r != EXT_FAILED)
-        ext_restage(&X, &io, work_sector(), id, count);   /* drained by the UI ticks, header last */
+        ext_restage(&X, &io, work_sector(), id, count);   /* drained by the drain task, header last */
     unlock();
 }
 
@@ -649,7 +649,7 @@ static void drain_task(void)
         EVENT_WAIT(drain_ev);
         do {
             lock();
-            r = ready && live ? ext_tick(&X, &io, work_sector()) : 0;
+            r = ready && live ? ext_drain(&X, &io, work_sector()) : 0;
             unlock();
             if (r == 1)
                 core_ext_drained++;

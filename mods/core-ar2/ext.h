@@ -19,6 +19,7 @@ enum { XG_SOUND, XG_KIT, XG_GLOBAL, XG_TRACK, XG_PATTERN, XG_PROJECT, XG_N };   
 #define EXT_MAPS 17                     /* map sectors: 17 x 252 entries cover EXT_MAXSEC */
 #define EXT_POOL (EXT_HDRS + 2 * EXT_MAPS)   /* a slot's first data sector (each map sector has two homes) */
 #define EXT_SLOTSEC (1 + EXT_MAXSEC - EXT_POOL)  /* the most sectors (header and payload) a slot holds: 4061 */
+#define EXT_DRUNS 8                     /* ext_drain: a header after at most this many runs naming new sectors */
 #define EXT_RUN 128                     /* sectors one write_n call takes: 64 KiB, the block write's one transfer (store.py's EXT_RUN; the RAM after the clip) */
 #define EXT_TRACKS 13
 #define EXT_HSOUND 0                    /* bit of handle h in the handle maps: base + h */
@@ -72,6 +73,7 @@ struct ext {
     unsigned pend_id, pend_count;       /* the stamp it will carry */
     unsigned char wvalid;               /* the working header on the device is ours, under (wid, wcount) */
     unsigned char wstale;               /* a sector its map leaves out was written: the header again */
+    unsigned char druns;                /* ext_drain's runs since a sector new to the map: its header at EXT_DRUNS */
     unsigned wid, wcount;
     unsigned char wmap[EXT_MAPN / 8];   /* sectors written to the working copy since the last clear or restage */
     unsigned char lmap[EXT_MAPN / 8];   /* a header's map being read or built */
@@ -135,6 +137,7 @@ int ext_detach(struct ext *x, const struct ext_io *io, unsigned wbase, unsigned 
 int ext_copy(struct ext *x, const struct ext_io *io, unsigned from, unsigned to, unsigned id, unsigned count);
 int ext_tick(struct ext *x, const struct ext_io *io, unsigned base);
 int ext_due(const struct ext *x);
+int ext_drain(struct ext *x, const struct ext_io *io, unsigned base);
 int ext_restage(struct ext *x, const struct ext_io *io, unsigned base, unsigned id, unsigned count);
 unsigned ext_crc32(const unsigned char *p, unsigned n);
 
