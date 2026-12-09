@@ -480,7 +480,7 @@ void core_ext_new(int boot_wait)
         follow();
         scan_all();
         clip_rehome();
-        ext_write_all(&X, &io, work_sector(), cur_id, cur_count);
+        ext_restage(&X, &io, work_sector(), cur_id, cur_count);   /* drained by the UI ticks */
     }
     unlock();
 }
@@ -558,7 +558,7 @@ void core_ext_finish(int boot, int slot)
     follow();
     log_replay(1);                       /* fields the load wrote (ev_store_adopt) */
     if (r != EXT_FAILED)
-        ext_write_all(&X, &io, work_sector(), id, count);
+        ext_restage(&X, &io, work_sector(), id, count);   /* drained by the UI ticks, header last */
     unlock();
 }
 

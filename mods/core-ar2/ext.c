@@ -220,6 +220,7 @@ void ext_clear(struct ext *x)
     zero(x->shared, sizeof x->shared);
     zero(x->held, sizeof x->held);
     x->scanning = 0;
+    x->pending = 0;
 }
 
 /* A scan of the live items: begin, mark each item's handle, end; then the
@@ -596,7 +597,34 @@ int ext_write_header(struct ext *x, const struct ext_io *io, unsigned base, unsi
     if (!x->g.sectors)
         return 0;
     header(x, x->stage, id, count);
-    return io->write(io->ctx, base, x->stage) ? -1 : 0;
+    if (io->write(io->ctx, base, x->stage))
+        return -1;
+    x->pending = 0;                     /* a header written whole: nothing waits */
+    return 0;
+}
+
+/* The whole extension to the working mirror at base, a sector a UI tick
+ * (ext_tick) instead of at once: its header invalidated now, every sector
+ * dirty, and the header under (id, count) written by the tick that finds
+ * none dirty left. A load ends with it, so its cost does not grow with the
+ * layout's sectors (a blocking write of each took minutes on the unit). */
+int ext_restage(struct ext *x, const struct ext_io *io, unsigned base, unsigned id, unsigned count)
+{
+    unsigned s, was;
+    if (!x->g.sectors)
+        return 0;
+    zero(x->stage, EXT_SECTOR);
+    if (io->write(io->ctx, base, x->stage))
+        return -1;
+    was = io->mask(io->ctx);
+    for (s = 1; s < x->g.sectors; s++)
+        set(x->dirty, s);
+    x->pend_id = id;
+    x->pend_count = count;
+    x->pending = 1;
+    x->cursor = 1;
+    io->unmask(io->ctx, was);
+    return 0;
 }
 
 /* The whole extension to sector base under the stamp (id, count): the
@@ -657,7 +685,7 @@ int ext_tick(struct ext *x, const struct ext_io *io, unsigned base)
 {
     unsigned i, s;
     if (x->g.sectors < 2)
-        return 0;
+        return x->pending ? (ext_write_header(x, io, base, x->pend_id, x->pend_count) ? -1 : 1) : 0;
     if (x->cursor < 1 || x->cursor >= x->g.sectors)
         x->cursor = 1;
     for (i = 0, s = x->cursor; i < x->g.sectors - 1; i++, s = s + 1 < x->g.sectors ? s + 1 : 1) {
@@ -666,5 +694,7 @@ int ext_tick(struct ext *x, const struct ext_io *io, unsigned base)
         x->cursor = s + 1 < x->g.sectors ? s + 1 : 1;
         return put_sector(x, io, base, s, 1) ? -1 : 1;
     }
+    if (x->pending)                     /* ext_restage's sectors are all out: its header */
+        return ext_write_header(x, io, base, x->pend_id, x->pend_count) ? -1 : 1;
     return 0;
 }

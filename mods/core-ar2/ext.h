@@ -58,6 +58,8 @@ struct ext {
     unsigned char sshared[EXT_HMAX / 8];
     unsigned char keep[EXT_HMAX / 8];   /* named by a stored copy the scan does not see (named) */
     unsigned char scanning;             /* a scan is between its begin and its end */
+    unsigned char pending;              /* ext_restage: the header waits until every sector is written */
+    unsigned pend_id, pend_count;       /* the stamp it will carry */
     unsigned char stage[EXT_SECTOR];
     /* a full scope's retry: marks with ext_keep each record a copy outside the
      * scan names (the stored project a recall restores), or 0 */
@@ -97,6 +99,7 @@ int ext_write_header(struct ext *x, const struct ext_io *io, unsigned base, unsi
 int ext_flush(struct ext *x, const struct ext_io *io, unsigned base);
 int ext_copy(struct ext *x, const struct ext_io *io, unsigned from, unsigned to, unsigned id, unsigned count);
 int ext_tick(struct ext *x, const struct ext_io *io, unsigned base);
+int ext_restage(struct ext *x, const struct ext_io *io, unsigned base, unsigned id, unsigned count);
 unsigned ext_crc32(const unsigned char *p, unsigned n);
 
 #endif

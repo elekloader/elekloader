@@ -624,6 +624,32 @@ static void t_junk(void)
     printf("ok %s\n", name);
 }
 
+/* a load's copy to the working mirror goes out a sector a tick, header last */
+static void t_restage(void)
+{
+    const char *name = "ext_restage drains by tick and writes the header last";
+    struct ext_geo g;
+    struct ext *x, *y;
+    unsigned n = 0;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    x = fresh(&g);
+    sput(x, XS_SOUND, 3, 0, 32, 4242);
+    CHECK(ext_write_all(x, &io, WORK, 5, 1) == 0, "an older mirror");
+    memset(x->dirty, 0, sizeof x->dirty);
+    CHECK(ext_restage(x, &io, WORK, 6, 2) == 0, "restaged");
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, WORK, 5, 1) == EXT_DEFAULTS && ext_load(y, &io, WORK, 6, 2) == EXT_DEFAULTS,
+          "no header while it drains");
+    while (ext_tick(x, &io, WORK) == 1)
+        n++;
+    CHECK(n == g.sectors, "a tick a sector and one for the header (%u of %u)", n, g.sectors);
+    CHECK(ext_load(y, &io, WORK, 6, 2) == EXT_LOADED && sget(y, XS_SOUND, 3, 0, 32) == 4242, "then it loads");
+    gone(y);
+    gone(x);
+    printf("ok %s\n", name);
+}
+
 static void t_wide(void)
 {
     const char *name = "a project record past 64 KiB, and a header of format 1 still loads";
@@ -796,5 +822,6 @@ int main(int argc, char **argv)
     t_wide();
     t_blob();
     t_junk();
+    t_restage();
     return fails != 0;
 }
