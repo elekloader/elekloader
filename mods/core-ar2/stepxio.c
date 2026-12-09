@@ -103,6 +103,11 @@ static int setup(void)
     return stepx_setup(&X, steps);
 }
 
+/* nonzero while this build may have per-step fields: rows.s's memcpy,
+ * memset and operator new then call rows.c even with no mod locks to
+ * follow; cleared once setup finds none */
+unsigned core_stepx_follow = 1;
+
 /* per-step fields in this build; the side store runs whenever there are,
  * the track records only while the live project's are in (ready) */
 static int on(void)
@@ -111,6 +116,8 @@ static int on(void)
         if (!core_ext_track_ready())
             return 0;
         state = setup();
+        if (!state)
+            core_stepx_follow = 0;
     }
     return state;
 }

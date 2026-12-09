@@ -19,6 +19,8 @@ core_memcpy:
         bhi.w   0f
         tst.l   core_step_owners          | (0.17) step owners: always followed
         bne.w   1f
+        tst.l   core_stepx_follow         | (0.28) and per-step fields
+        bne.w   1f
         tst.l   core_rows_ents            | no lock entries: nothing to follow,
         beq.w   3f                        | stock's copy alone (or the extension's)
         move.l  8(%sp),%d0                | (0.17) src and dst both outside
@@ -96,8 +98,10 @@ core_memset:
         cmp.l   12(%sp),%d0
         bhi.s   1f
         tst.l   core_step_owners          | (0.17) nothing to drop: no step
-        bne.s   0f                        | owners and the block outside the
-        tst.l   core_rows_ents            | entries' span (or none)
+        bne.s   0f                        | owners, no per-step fields (0.28)
+        tst.l   core_stepx_follow         | and the block outside the
+        bne.s   0f                        | entries' span (or none)
+        tst.l   core_rows_ents
         beq.s   1f
         move.l  4(%sp),%d0
         cmp.l   core_rows_hi,%d0
@@ -123,8 +127,10 @@ core_new_array:
         tst.l   %d0
         beq.s   1f
         tst.l   core_step_owners          | (0.17) nothing to drop: no step
-        bne.s   0f                        | owners and the block outside the
-        tst.l   core_rows_ents            | entries' span (or none)
+        bne.s   0f                        | owners, no per-step fields (0.28)
+        tst.l   core_stepx_follow         | and the block outside the
+        bne.s   0f                        | entries' span (or none)
+        tst.l   core_rows_ents
         beq.s   1f
         cmp.l   core_rows_hi,%d0
         bcc.s   1f

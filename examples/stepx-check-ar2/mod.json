@@ -1,0 +1,26 @@
+{
+ "id": "stepx-check",
+ "version": "1.0.0",
+ "title": "Step data check",
+ "category": "Examples",
+ "license": "GPL-2.0-or-later",
+ "author": "Iced-Cream",
+ "description": "A test for core-ar2's per-step fields: two \"steps\" fields on track 1, which STEPX CHECK in SETTINGS fills, and columns at the bottom of the screen that show steps 1 to 16, so a trig shift, a copy, a paste, a clear or an undo shows where the values went.",
+ "device": "analog-rytm-mk2",
+ "os": "1.74",
+ "sources": ["check.c", "label.s"],
+ "cflags": ["-DFILLRECT_AT=0x40070726"],
+ "defsym": {"STRING_CTOR": "0x401bcff0"},
+ "storage": [
+  {"sym": "xc_a", "scope": "track", "bits": 8, "steps": true},
+  {"sym": "xc_b", "scope": "track", "bits": 5, "steps": true}
+ ],
+ "subscribe": [
+  {"event": "ev_tick", "fn": "xc_tick", "order": 60},
+  {"event": "ev_draw", "fn": "xc_draw", "order": 60},
+  {"event": "ev_settings", "fn": "xc_settings", "order": 60}
+ ],
+ "resources": {"names": ["settings:STEPX CHECK"], "core": "0.28"},
+ "weak": ["core_stepx_dropped"],
+ "requires": ["core"]
+}
