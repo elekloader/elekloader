@@ -2060,9 +2060,13 @@ projects. An item whose handle stock copies with its memcpy (a pattern to
 the copy or undo) shares its record until the next write to either copy,
 which gives that one a record of its own. The extension's sectors (as many as the build's fields need, at
 most 2 MiB) are held in RAM after the mods' `.bss`, and a changed sector is
-written back on a UI tick. After a load the whole extension goes to the
-working copy the same way, a sector a tick, with its header last; a save
-writes the slot's copy at once. No field crosses a sector, so a power cut
+written back on a UI tick. Only sectors holding something other than
+defaults are written: the extension's header maps them, and a sector it
+leaves out loads as defaults, so CREATE NEW writes the header alone and a
+save writes as many sectors as the project's records fill (each is a
+blocking eMMC write of tens of milliseconds). After a load those sectors go
+to the working copy a sector a tick, with its header last; a save writes
+the slot's at once. No field crosses a sector, so a power cut
 leaves each field with its new value, its old one or its default.
 
 The lockfile keeps these scopes as `xsound`, `xkit`, `xglobal`, `xtrack`,

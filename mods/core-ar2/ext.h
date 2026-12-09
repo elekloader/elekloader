@@ -13,6 +13,7 @@ enum { XG_SOUND, XG_KIT, XG_GLOBAL, XG_TRACK, XG_PATTERN, XG_PROJECT, XG_N };   
 #define EXT_SECTOR 512
 #define EXT_PAY 504                     /* each payload sector's bytes before its footer */
 #define EXT_MAXSEC 4096                 /* 2 MiB */
+#define EXT_MAPN 3296                   /* sectors the header's map covers (412 bytes); past it every one is written */
 #define EXT_TRACKS 13
 #define EXT_HSOUND 0                    /* bit of handle h in the handle maps: base + h */
 #define EXT_HKIT 4096
@@ -60,6 +61,11 @@ struct ext {
     unsigned char scanning;             /* a scan is between its begin and its end */
     unsigned char pending;              /* ext_restage: the header waits until every sector is written */
     unsigned pend_id, pend_count;       /* the stamp it will carry */
+    unsigned char wvalid;               /* the working header on the device is ours, under (wid, wcount) */
+    unsigned char wstale;               /* a sector its map leaves out was written: the header again */
+    unsigned wid, wcount;
+    unsigned char wmap[EXT_MAPN / 8];   /* sectors written to the working copy since the last clear or restage */
+    unsigned char lmap[EXT_MAPN / 8];   /* a header's map being read or built */
     unsigned char stage[EXT_SECTOR];
     /* a full scope's retry: marks with ext_keep each record a copy outside the
      * scan names (the stored project a recall restores), or 0 */

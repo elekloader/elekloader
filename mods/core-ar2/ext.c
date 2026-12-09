@@ -36,7 +36,8 @@
 
 #define MAGIC 0x58543237u               /* "XT27" */
 #define FOOT 0x5853u                    /* "XS" */
-#define FORMAT 2                        /* 2: a record's bytes in 32 bits (1: 16, still read) */
+#define FORMAT 3                        /* 3: a map of the sectors written; 2: a record's bytes in 32 bits; 1: 16 (2 and 1 still read, every sector written) */
+#define MAPAT 96                        /* the map's first byte in the header */
 
 static const unsigned bits_of[XS_N] = {0, 0, 12, 9, 8, 0};   /* store.py's handle_bits; none for the fixed scopes */
 /* store.py's records: as many as the live items name at once (extio.c's scan): the 2 kit sets' 3072
@@ -219,8 +220,11 @@ void ext_clear(struct ext *x)
     zero(x->used, sizeof x->used);
     zero(x->shared, sizeof x->shared);
     zero(x->held, sizeof x->held);
+    zero(x->wmap, sizeof x->wmap);
     x->scanning = 0;
     x->pending = 0;
+    x->wvalid = 0;
+    x->wstale = 0;
 }
 
 /* A scan of the live items: begin, mark each item's handle, end; then the
@@ -427,8 +431,9 @@ void ext_cleanup(struct ext *x)
     release(x, 0);
 }
 
-/* the header: the stamp, then the layout the records are in */
-static void header(const struct ext *x, unsigned char *p, unsigned id, unsigned count)
+/* the header: the stamp, the layout the records are in, and map, the
+ * sectors written (the others are all zero: every record in them at defaults) */
+static void header(const struct ext *x, unsigned char *p, unsigned id, unsigned count, const unsigned char *map)
 {
     unsigned k;
     zero(p, EXT_SECTOR);
@@ -445,13 +450,45 @@ static void header(const struct ext *x, unsigned char *p, unsigned id, unsigned 
         put16(p + 28 + 12 * k, x->g.count[k]);
         put32(p + 32 + 12 * k, x->g.at[k]);
     }
+    copy(p + MAPAT, map, EXT_MAPN / 8);
     put32(p + 508, ext_crc32(p, 508));
+}
+
+/* whether sector s of a copy whose header is p holds data (format 3's map;
+ * every sector of formats 1 and 2, and past the map) */
+static int mapped(const unsigned char *map, unsigned s)
+{
+    return s >= EXT_MAPN || bit(map, s);
+}
+
+/* whether payload sector s holds anything but zeros */
+static int holds(const struct ext *x, unsigned s)
+{
+    unsigned lo = (s - 1) * EXT_PAY, p = payload(&x->g), n, i;
+    if (lo >= p)
+        return 0;
+    n = p - lo < EXT_PAY ? p - lo : EXT_PAY;
+    for (i = 0; i < n; i++)
+        if (x->pay[lo + i])
+            return 1;
+    return 0;
+}
+
+/* a read header's map into x->lmap (all set for formats 1 and 2) */
+static void map_read(struct ext *x, const unsigned char *p)
+{
+    unsigned k;
+    if (get16(p + 4) >= 3)
+        copy(x->lmap, p + MAPAT, sizeof x->lmap);
+    else
+        for (k = 0; k < sizeof x->lmap; k++)
+            x->lmap[k] = 0xff;
 }
 
 static int header_read(const unsigned char *p, struct ext_geo *g, unsigned id, unsigned count)
 {
     unsigned k, end = 0, f = get16(p + 4);
-    if (get32(p) != MAGIC || (f != FORMAT && f != 1) || get32(p + 508) != ext_crc32(p, 508) ||
+    if (get32(p) != MAGIC || f < 1 || f > FORMAT || get32(p + 508) != ext_crc32(p, 508) ||
         get32(p + 8) != id || get32(p + 12) != count)
         return 0;
     g->sectors = get16(p + 6);
@@ -550,8 +587,11 @@ int ext_load(struct ext *x, const struct ext_io *io, unsigned base, unsigned id,
     if (!header_read(x->stage, &o, id, count))
         return EXT_DEFAULTS;
     x->home = get16(x->stage + 22);
+    map_read(x, x->stage);
     eq = same(&o, &x->g);
     for (s = 1; s < o.sectors; s++) {
+        if (!mapped(x->lmap, s))         /* all zero: the records' defaults, already there */
+            continue;
         if (io->read(io->ctx, base + s, x->stage) || !footer_ok(x->stage, s)) {
             x->bad++;
             continue;
@@ -582,8 +622,11 @@ static int put_sector(struct ext *x, const struct ext_io *io, unsigned base, uns
 {
     unsigned lo = (s - 1) * EXT_PAY, p = payload(&x->g), n = lo < p ? (p - lo < EXT_PAY ? p - lo : EXT_PAY) : 0, was;
     was = io->mask(io->ctx);
-    if (clean)
+    if (clean) {
         clr(x->dirty, s);
+        if (s < EXT_MAPN && !bit(x->wmap, s))
+            set(x->wmap, s), x->wstale = 1;
+    }
     copy(x->stage, x->pay + lo, n);
     io->unmask(io->ctx, was);
     zero(x->stage + n, EXT_PAY - n);
@@ -601,30 +644,52 @@ static int put_sector(struct ext *x, const struct ext_io *io, unsigned base, uns
     return 0;
 }
 
+/* the working copy's header at base, with the sectors written to it */
 int ext_write_header(struct ext *x, const struct ext_io *io, unsigned base, unsigned id, unsigned count)
 {
+    unsigned was;
     if (!x->g.sectors)
         return 0;
-    header(x, x->stage, id, count);
-    return io->write(io->ctx, base, x->stage) ? -1 : 0;
+    was = io->mask(io->ctx);
+    header(x, x->stage, id, count, x->wmap);
+    io->unmask(io->ctx, was);
+    if (io->write(io->ctx, base, x->stage)) {
+        x->wvalid = 0;
+        return -1;
+    }
+    x->wid = id;
+    x->wcount = count;
+    x->wvalid = 1;
+    x->wstale = 0;
+    return 0;
 }
 
-/* The whole extension to the working mirror at base, a sector a UI tick
- * (ext_tick) instead of at once: its header invalidated now, every sector
- * dirty, and the header under (id, count) written by the tick that finds
- * none dirty left. A load ends with it, so its cost does not grow with the
- * layout's sectors (a blocking write of each took minutes on the unit). */
+/* The whole extension to the working copy at base, a sector a UI tick
+ * (ext_tick): only the sectors holding data, each marked dirty, its header
+ * invalidated now and written under (id, count) by the tick that finds none
+ * dirty left; with none to write, the header at once. A load ends with it,
+ * so its cost follows the records the project holds, not the layout (each
+ * sector is a blocking write of tens of ms). */
 int ext_restage(struct ext *x, const struct ext_io *io, unsigned base, unsigned id, unsigned count)
 {
-    unsigned s, was;
+    unsigned s, was, any = 0;
     if (!x->g.sectors)
         return 0;
+    was = io->mask(io->ctx);
+    zero(x->wmap, sizeof x->wmap);
+    for (s = 1; s < x->g.sectors; s++)
+        if (s >= EXT_MAPN || holds(x, s))
+            set(x->dirty, s), any = 1;
+    io->unmask(io->ctx, was);
+    if (!any) {
+        x->pending = 0;
+        return ext_write_header(x, io, base, id, count);
+    }
+    x->wvalid = 0;
     zero(x->stage, EXT_SECTOR);
     if (io->write(io->ctx, base, x->stage))
         return -1;
     was = io->mask(io->ctx);
-    for (s = 1; s < x->g.sectors; s++)
-        set(x->dirty, s);
     x->pend_id = id;
     x->pend_count = count;
     x->pending = 1;
@@ -639,16 +704,27 @@ int ext_restage(struct ext *x, const struct ext_io *io, unsigned base, unsigned 
  * sectors stay dirty. */
 int ext_write_all(struct ext *x, const struct ext_io *io, unsigned base, unsigned id, unsigned count)
 {
-    unsigned s;
+    unsigned s, was;
     if (!x->g.sectors)
         return 0;
     zero(x->stage, EXT_SECTOR);
     if (io->write(io->ctx, base, x->stage))
         return -1;
-    for (s = 1; s < x->g.sectors; s++)
+    zero(x->lmap, sizeof x->lmap);
+    for (s = 1; s < x->g.sectors; s++) {
+        was = io->mask(io->ctx);
+        if (s < EXT_MAPN && !holds(x, s)) {   /* all zero: left out, the map says so */
+            io->unmask(io->ctx, was);
+            continue;
+        }
+        io->unmask(io->ctx, was);
         if (put_sector(x, io, base, s, 0))
             return -1;
-    return ext_write_header(x, io, base, id, count);
+        if (s < EXT_MAPN)
+            set(x->lmap, s);
+    }
+    header(x, x->stage, id, count, x->lmap);
+    return io->write(io->ctx, base, x->stage) ? -1 : 0;
 }
 
 /* The extension at sector from to sector to, sector for sector, when its
@@ -662,13 +738,15 @@ int ext_copy(struct ext *x, const struct ext_io *io, unsigned from, unsigned to,
     if (io->read(io->ctx, from, x->stage))
         return -1;
     s = id && header_read(x->stage, &o, id, count);
+    if (s)
+        map_read(x, x->stage);           /* only the sectors it wrote are copied */
     zero(x->stage, EXT_SECTOR);
     if (io->write(io->ctx, to, x->stage))
         return -1;
     if (!s)
         return 0;
     for (s = 1; s < o.sectors; s++)
-        if (io->read(io->ctx, from + s, x->stage) || io->write(io->ctx, to + s, x->stage))
+        if (mapped(x->lmap, s) && (io->read(io->ctx, from + s, x->stage) || io->write(io->ctx, to + s, x->stage)))
             return -1;
     if (io->read(io->ctx, from, x->stage))
         return -1;
@@ -692,6 +770,8 @@ int ext_tick(struct ext *x, const struct ext_io *io, unsigned base)
     unsigned i, s;
     if (x->g.sectors < 2)
         return x->pending ? pend_header(x, io, base) : 0;
+    if (x->wstale && x->wvalid && !x->pending)   /* the last tick's sector was new to the map */
+        return ext_write_header(x, io, base, x->wid, x->wcount) ? -1 : 1;
     if (x->cursor < 1 || x->cursor >= x->g.sectors)
         x->cursor = 1;
     for (i = 0, s = x->cursor; i < x->g.sectors - 1; i++, s = s + 1 < x->g.sectors ? s + 1 : 1) {

@@ -112,6 +112,15 @@ static void drain(struct ext *x)
         ;
 }
 
+/* the glue's load end: the working copy restaged and drained */
+static int working(struct ext *x, unsigned id, unsigned count)
+{
+    if (ext_restage(x, &io, WORK, id, count))
+        return -1;
+    drain(x);
+    return 0;
+}
+
 /* the glue's save: clean up, the slot's mirror, the working mirror, then the
  * new stamp (which stock writes with the project) */
 static int save(struct ext *x, unsigned id, unsigned count)
@@ -181,7 +190,7 @@ static void t_tick_survives(void)
     factory();
     geo(&g, 6, 3, 1, 1);
     x = fresh(&g);
-    CHECK(ext_write_all(x, &io, WORK, 77, 0) == 0, "write_all");
+    CHECK(working(x, 77, 0) == 0, "write_all");
     fill(x, 200, 1);
     drain(x);
     y = fresh(&g);
@@ -201,7 +210,7 @@ static void t_save_then_reboot(void)
     factory();
     geo(&g, 6, 3, 1, 1);
     x = fresh(&g);
-    ext_write_all(x, &io, WORK, 77, 0);
+    working(x, 77, 0);
     fill(x, 200, 2);
     drain(x);
     mark(x, 200);
@@ -227,7 +236,7 @@ static void t_cut_during_save(void)
     geo(&g, 6, 3, 1, 1);
     factory();
     x = fresh(&g);
-    ext_write_all(x, &io, WORK, 9, 0);
+    working(x, 9, 0);
     fill(x, 100, 3);
     mark(x, 100);
     save(x, 9, 1);
@@ -242,7 +251,7 @@ static void t_cut_during_save(void)
         for (k = 0; k <= total; k++) {
             factory();
             x = fresh(&g);
-            ext_write_all(x, &io, WORK, 9, 0);
+            working(x, 9, 0);
             fill(x, 100, 3);
             mark(x, 100);
             save(x, 9, 1);
@@ -277,7 +286,7 @@ static void t_torn_tick(void)
     factory();
     geo(&g, 6, 3, 1, 1);
     x = fresh(&g);
-    ext_write_all(x, &io, WORK, 5, 0);
+    working(x, 5, 0);
     fill(x, 400, 6);
     drain(x);
     for (h = 1; h <= 400; h++)
@@ -320,14 +329,14 @@ static void t_write_during_write(void)
     factory();
     geo(&g, 6, 3, 1, 1);
     x = fresh(&g);
-    ext_write_all(x, &io, WORK, 5, 0);
+    working(x, 5, 0);
     fill(x, 3, 7);
     victim = x;
     victim_sector = WORK + 1 + g.at[XS_SOUND] / EXT_PAY;   /* sound 1's sector */
     on_write = interrupt;
     CHECK(ext_tick(x, &io, WORK) == 1, "tick");
     on_write = 0;
-    CHECK(ext_tick(x, &io, WORK) == 1, "the sector is dirty again");
+    CHECK(ext_tick(x, &io, WORK) == 1 && ext_tick(x, &io, WORK) == 1, "the header with the new sector, then the sector again");
     y = fresh(&g);
     CHECK(ext_load(y, &io, WORK, 5, 0) == EXT_LOADED && sget(y, XS_SOUND, 1, 0, 32) == 0x1234567, "the new value");
     gone(x);
@@ -350,7 +359,7 @@ static void t_layout_grows(void)
     geo(&g1, 6, 0, 1, 1);
     geo(&g2, 10, 3, 1, 1);
     x = fresh(&g1);
-    ext_write_all(x, &io, WORK, 5, 0);
+    working(x, 5, 0);
     fill(x, NSOUND, 8);
     for (h = 1; h <= 4; h++)
         sput(x, XS_GLOBAL, h, 0, 16, 0x100 + h);
@@ -643,8 +652,43 @@ static void t_restage(void)
           "no header while it drains");
     while (ext_tick(x, &io, WORK) == 1)
         n++;
-    CHECK(n == g.sectors, "a tick a sector and one for the header (%u of %u)", n, g.sectors);
+    CHECK(n == 2, "a tick for the one sector holding data and one for the header (%u)", n);
     CHECK(ext_load(y, &io, WORK, 6, 2) == EXT_LOADED && sget(y, XS_SOUND, 3, 0, 32) == 4242, "then it loads");
+    gone(y);
+    gone(x);
+    printf("ok %s\n", name);
+}
+
+/* format 3: only the sectors holding data are written, and a sector the map
+ * leaves out loads as defaults whatever an older copy left in it */
+static void t_map(void)
+{
+    const char *name = "only sectors holding data are written; one left out loads as defaults";
+    struct ext_geo g;
+    struct ext *x, *y;
+    long w;
+    unsigned per;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    per = g.per[XS_SOUND];
+    x = fresh(&g);
+    w = writes;
+    CHECK(ext_restage(x, &io, WORK, 3, 0) == 0 && writes - w == 1, "a new project: the header alone (%ld)", writes - w);
+    CHECK(ext_tick(x, &io, WORK) == 0, "nothing left to drain");
+    sput(x, XS_SOUND, 1, 0, 32, 111);
+    sput(x, XS_SOUND, 1 + per, 0, 32, 222);   /* the next sector */
+    w = writes;
+    CHECK(ext_write_all(x, &io, SLOT, 4, 1) == 0 && writes - w == 4, "a save: two sectors and the header twice (%ld)", writes - w);
+    sput(x, XS_SOUND, 1 + per, 0, 32, 0);     /* the second sector back to zeros */
+    CHECK(ext_write_all(x, &io, SLOT, 4, 2) == 0, "saved again");
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, SLOT, 4, 2) == EXT_LOADED && sget(y, XS_SOUND, 1, 0, 32) == 111 &&
+          sget(y, XS_SOUND, 1 + per, 0, 32) == 0, "the left-out sector's old 222 is not read");
+    w = writes;
+    CHECK(ext_copy(y, &io, SLOT, SLOT + g.sectors, 4, 2) == 0 && writes - w == 3, "a copy: the one sector and the header twice (%ld)", writes - w);
+    gone(y);
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, SLOT + g.sectors, 4, 2) == EXT_LOADED && sget(y, XS_SOUND, 1, 0, 32) == 111, "the copy loads");
     gone(y);
     gone(x);
     printf("ok %s\n", name);
@@ -681,7 +725,7 @@ static void t_wide(void)
     sput(x, XS_SOUND, 3, 0, 32, 333);
     CHECK(ext_write_all(x, &io, SLOT, 9, 1) == 0, "written");
     memcpy(old, card[SLOT], EXT_SECTOR);
-    CHECK(be(old + 4, 2) == 2, "format 2 written");
+    CHECK(be(old + 4, 2) == 3, "format 3 written");
     tobe(old + 4, 1, 2);
     memset(old + 24, 0, 480);
     for (k = 0; k < XS_N; k++) {
@@ -823,5 +867,6 @@ int main(int argc, char **argv)
     t_blob();
     t_junk();
     t_restage();
+    t_map();
     return fails != 0;
 }
