@@ -875,6 +875,20 @@ static unsigned char *record(unsigned scope, unsigned char *item, int index, int
     return scope == SC_XTRACK ? ext_track(&X, h, index) : ext_rec(&X, xs, h);
 }
 
+/* per-step fields (stepxio.c): track t's record of the live pattern object
+ * item, made the item's own with make (as a field's set does); and its
+ * bytes changed. Interrupts masked. */
+unsigned char *core_ext_track_rec(unsigned char *item, int t, int make)
+{
+    return record(SC_XTRACK, item, t, make);
+}
+
+void core_ext_track_touch(const unsigned char *rec, unsigned len)
+{
+    if (ready && live && rec)
+        ext_touch(&X, rec, len);
+}
+
 /* field: its descriptor (store.py's: scope 28..31, width 22..27, offset 0..15) */
 /* ---- during a project load (S5) ----
  * From st_proj_load's start to core_ext_finish the records in RAM are the
