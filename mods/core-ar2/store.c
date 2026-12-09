@@ -1913,6 +1913,23 @@ void core_store_stored_handles(unsigned fs, unsigned fk, unsigned fp, void (*f)(
         }
 }
 
+/* (0.28, extio.c's copies) does [a, a + n) hold every byte of an inline
+ * field (a handle) of the live item? */
+int core_store_field_in(unsigned field, void *item, unsigned a, unsigned n)
+{
+    unsigned scope = field >> 28, w = field >> 22 & 63, o = field & 0xffff, k;
+    volatile unsigned char *base = field_base(scope, item, 0);
+    unsigned p;
+    if (!field || scope >= SC_XSOUND || !base)
+        return 0;
+    for (k = o >> 3; k <= (o + w - 1) >> 3; k++) {
+        p = (unsigned)field_byte(scope, base, k);
+        if (p < a || p >= a + n)
+            return 0;
+    }
+    return 1;
+}
+
 unsigned core_store_get(unsigned field, void *item, int index)
 {
     unsigned scope = field >> 28, w = field >> 22 & 63, o = field & 0xffff, v = 0, i, k, n;

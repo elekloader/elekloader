@@ -35,6 +35,7 @@ extern char core_xh_sound[], core_xh_kit[], core_xh_pattern[], core_x_id[], core
 unsigned core_store_get(unsigned field, void *item, int index);
 void core_store_set(unsigned field, void *item, int index, unsigned value);
 int core_store_guarded(void);
+int core_store_field_in(unsigned field, void *item, unsigned a, unsigned n);
 
 #define DRV_READ ((int (*)(unsigned, int, void *))0x40092436)
 #define DRV_WRITE ((int (*)(unsigned, int, const void *))0x40092606)
@@ -280,8 +281,9 @@ static void scan_rest(void)
  * The handle is then named twice, but the scan learns that only when it
  * next passes; a write before then would land in the record the other copy
  * names too (UNDO bringing back the new value). So core_rows_memcpy calls
- * this after each copy of 88 bytes or more: each live item the source or
- * destination overlaps has its handle marked shared at once. Copies longer
+ * this after each copy of 88 bytes or more: each live item whose handle's
+ * bytes the source or destination covers has its handle marked shared at
+ * once (a step record's move, which leaves the handle, marks nothing). Copies longer
  * than a pattern (a project's image at save, which the stored image's keep
  * covers) are left out. */
 static void copied_in(unsigned a, unsigned n, unsigned char *base, unsigned size, unsigned count,
@@ -296,11 +298,13 @@ static void copied_in(unsigned a, unsigned n, unsigned char *base, unsigned size
     if (last >= count)
         last = count - 1;
     for (i = first; i <= last; i++) {
-        ext_mark_shared(&X, xs, core_store_get(field, base + size * i, 0));
+        unsigned char *it = base + size * i, *s;
+        if (core_store_field_in(field, it, a, n))
+            ext_mark_shared(&X, xs, core_store_get(field, it, 0));
         if (kit && ext_handles(&X, XS_SOUND))
             for (t = 0; t < 12; t++)
-                ext_mark_shared(&X, XS_SOUND,
-                                core_store_get((unsigned)core_xh_sound, base + size * i + LIVE_KIT_SOUNDS + LIVE_SOUND_SIZE * t, 0));
+                if (core_store_field_in((unsigned)core_xh_sound, s = it + LIVE_KIT_SOUNDS + LIVE_SOUND_SIZE * t, a, n))
+                    ext_mark_shared(&X, XS_SOUND, core_store_get((unsigned)core_xh_sound, s, 0));
     }
 }
 
