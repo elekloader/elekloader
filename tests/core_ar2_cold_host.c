@@ -1,0 +1,537 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* core-ar2's cold blobs (mods/core-ar2/cold.c, 0.29) on a computer, against a
+ * sparse fake card of the region's 130 areas that starts full of factory bytes
+ * and can lose power after any write or tear the write it dies in.
+ * tests/test_core_ar2_ext.py builds and runs it: "ok NAME" or "FAIL NAME: why"
+ * for each scenario. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../mods/core-ar2/cold.h"
+
+#define CARD (COLD_AREAS * COLD_AREA)
+#define WA COLD_SLOTS                   /* the working area beside state slot A */
+#define WB (COLD_SLOTS + 1)
+#define PB 3000                         /* the layout: project bytes, a global slot's */
+#define GB 1200
+
+static unsigned char *card[CARD];
+static long limit = -1;                 /* writes left before the power goes; -1: no cut */
+static int tear;
+static long writes, area_writes[COLD_AREAS];
+
+static void factory_bytes(unsigned s, unsigned char *b)
+{
+    unsigned i, v = s * 2654435761u + 7;
+    for (i = 0; i < COLD_SECTOR; i++) {
+        v = v * 1103515245u + 12345u;
+        b[i] = v >> 16;
+    }
+}
+
+static int rd(void *ctx, unsigned s, unsigned char *buf)
+{
+    (void)ctx;
+    if (s >= CARD)
+        return -1;
+    if (card[s])
+        memcpy(buf, card[s], COLD_SECTOR);
+    else
+        factory_bytes(s, buf);
+    return 0;
+}
+
+static int wr(void *ctx, unsigned s, const unsigned char *buf)
+{
+    (void)ctx;
+    if (s >= CARD)
+        return -1;
+    if (limit == 0)
+        return 0;                       /* the power is gone: nothing lands, nobody hears back */
+    if (!card[s]) {
+        card[s] = malloc(COLD_SECTOR);
+        factory_bytes(s, card[s]);
+    }
+    writes++;
+    area_writes[s / COLD_AREA]++;
+    if (limit > 0 && --limit == 0 && tear) {
+        memcpy(card[s], buf, COLD_SECTOR / 2);
+        return 0;
+    }
+    memcpy(card[s], buf, COLD_SECTOR);
+    return 0;
+}
+
+static unsigned mask(void *ctx) { (void)ctx; return 0; }
+static void unmask(void *ctx, unsigned was) { (void)ctx; (void)was; }
+static const struct ext_io io = {rd, wr, mask, unmask, 0};
+
+static void factory(void)
+{
+    unsigned s;
+    for (s = 0; s < CARD; s++) {
+        free(card[s]);
+        card[s] = 0;
+    }
+    limit = -1;
+    tear = 0;
+    writes = 0;
+    memset(area_writes, 0, sizeof area_writes);
+}
+
+/* a snapshot of the card, to run one scenario again from the same start */
+static unsigned char **snap(void)
+{
+    unsigned s;
+    unsigned char **c = calloc(CARD, sizeof *c);
+    for (s = 0; s < CARD; s++)
+        if (card[s]) {
+            c[s] = malloc(COLD_SECTOR);
+            memcpy(c[s], card[s], COLD_SECTOR);
+        }
+    return c;
+}
+
+static void restore(unsigned char **c)
+{
+    unsigned s;
+    for (s = 0; s < CARD; s++) {
+        free(card[s]);
+        card[s] = 0;
+        if (c[s]) {
+            card[s] = malloc(COLD_SECTOR);
+            memcpy(card[s], c[s], COLD_SECTOR);
+        }
+    }
+    limit = -1;
+    tear = 0;
+}
+
+static void unsnap(unsigned char **c)
+{
+    unsigned s;
+    for (s = 0; s < CARD; s++)
+        free(c[s]);
+    free(c);
+}
+
+static int fails;
+#define CHECK(c, ...) do { if (!(c)) { printf("FAIL %s: ", name); printf(__VA_ARGS__); printf("\n"); fails++; return; } } while (0)
+
+static struct cold_layout L;
+
+static struct cold *fresh(unsigned gp, unsigned gg)
+{
+    struct cold *c = calloc(1, sizeof *c);
+    cold_layout_from(&L, PB, gp << 24 | gg << 16 | GB);
+    cold_setup(c, &L, 0);
+    return c;
+}
+
+/* the project's bytes as value v wrote them, from at for n */
+static void pattern(unsigned char *b, unsigned at, unsigned n, unsigned v)
+{
+    unsigned i;
+    for (i = 0; i < n; i++)
+        b[i] = (unsigned char)((at + i) * 31 + v * 7 + 1);
+}
+
+static int put(struct cold *c, unsigned at, unsigned n, unsigned v)
+{
+    unsigned char b[PB];
+    pattern(b, at, n, v);
+    return cold_write(c, &io, cold_where(c, CS_PROJECT, 0, at, n), b, n) == (int)n;
+}
+
+/* the project's bytes [at, at + n) read v's (0: all zero) */
+static int is(struct cold *c, unsigned at, unsigned n, unsigned v)
+{
+    unsigned char b[PB], w[PB];
+    if (cold_read(c, &io, cold_where(c, CS_PROJECT, 0, at, n), b, n) != (int)n)
+        return 0;
+    if (!v) {
+        memset(w, 0, n);
+    } else
+        pattern(w, at, n, v);
+    return !memcmp(b, w, n);
+}
+
+/* each data sector's part of [0, PB) reads one of v's in vs (0 for zeros) */
+static int each_of(struct cold *c, const unsigned *vs, unsigned nv)
+{
+    unsigned at, n, k;
+    for (at = 0; at < PB; at += n) {
+        n = COLD_PAY - at % COLD_PAY < PB - at ? COLD_PAY - at % COLD_PAY : PB - at;
+        for (k = 0; k < nv && !is(c, at, n, vs[k]); k++)
+            ;
+        if (k == nv)
+            return 0;
+    }
+    return 1;
+}
+
+static void t_roundtrip(void)
+{
+    const char *name = "a cold blob reads zeros first, then what was written, across sectors";
+    struct cold *c;
+    unsigned char b[GB];
+    factory();
+    c = fresh(1, 1);
+    CHECK(cold_new(c, &io, WA, 5, 0, 77) == 0, "new");
+    CHECK(is(c, 0, PB, 0), "zeros over the factory bytes");
+    CHECK(put(c, 400, 1200, 3), "written");
+    CHECK(is(c, 400, 1200, 3) && is(c, 0, 400, 0) && is(c, 1600, PB - 1600, 0), "read back, the rest zeros");
+    memset(b, 0xa5, GB);
+    CHECK(cold_write(c, &io, cold_where(c, CS_GLOBAL, 3, 0, GB), b, GB) == GB, "global slot 3 written");
+    memset(b, 0, GB);
+    CHECK(cold_read(c, &io, cold_where(c, CS_GLOBAL, 3, 0, GB), b, GB) == GB && b[0] == 0xa5 && b[GB - 1] == 0xa5,
+          "global slot 3 read");
+    CHECK(cold_read(c, &io, cold_where(c, CS_GLOBAL, 2, 0, GB), b, GB) == GB && !b[0] && !b[GB - 1],
+          "global slot 2 zeros");
+    CHECK(cold_where(c, CS_PROJECT, 0, PB - 10, 11) == ~0u && cold_where(c, CS_GLOBAL, 4, 0, 1) == ~0u,
+          "past the layout: refused");
+    free(c);
+    printf("ok %s\n", name);
+}
+
+/* a project saved to slot 5 with v=1 everywhere, stamp (9, 1) */
+static struct cold *saved5(void)
+{
+    struct cold *c = fresh(1, 1);
+    cold_new(c, &io, WA, 9, 0, 70);
+    put(c, 0, PB, 1);
+    cold_save(c, &io, 5, 9, 1, 71);
+    return c;
+}
+
+static void t_overlay(void)
+{
+    const char *name = "a load copies nothing; a save into the loaded slot copies only the changed sectors";
+    struct cold *c;
+    long w5;
+    factory();
+    free(saved5());
+    c = fresh(1, 1);
+    memset(area_writes, 0, sizeof area_writes);
+    CHECK(cold_load(c, &io, WB, 5, 9, 1, 80) == EXT_LOADED, "loaded");
+    CHECK(area_writes[5] == 0 && area_writes[WB] <= 2, "a load writes only the working header (%ld, %ld)",
+          area_writes[5], area_writes[WB]);
+    CHECK(is(c, 0, PB, 1), "the slot's bytes, through the overlay");
+    CHECK(put(c, 1000, 10, 2), "a change in one sector");
+    CHECK(area_writes[5] == 0, "the slot untouched by a write");
+    CHECK(is(c, 1000, 10, 2) && is(c, 0, 1000, 1) && is(c, 1010, PB - 1010, 1), "the change over the slot");
+    w5 = area_writes[5];
+    CHECK(cold_save(c, &io, 5, 9, 2, 81) == 0, "saved");
+    CHECK(area_writes[5] - w5 == 2, "one sector and the header to the slot (%ld)", area_writes[5] - w5);
+    free(c);
+    c = fresh(1, 1);
+    CHECK(cold_load(c, &io, WA, 5, 9, 1, 82) == EXT_DEFAULTS, "the old stamp no longer loads");
+    CHECK(is(c, 0, PB, 0), "zeros under another stamp");
+    CHECK(cold_load(c, &io, WA, 5, 9, 2, 83) == EXT_LOADED, "the new stamp loads");
+    CHECK(is(c, 1000, 10, 2) && is(c, 0, 1000, 1), "the save's bytes");
+    free(c);
+    printf("ok %s\n", name);
+}
+
+static void t_save_as(void)
+{
+    const char *name = "SAVE AS and a new project's save copy every sector; the copy is the new base";
+    struct cold *c;
+    factory();
+    c = saved5();
+    CHECK(put(c, 10, 5, 4), "changed");
+    CHECK(cold_save(c, &io, 7, 33, 1, 90) == 0, "saved as slot 7");
+    CHECK(c->base == 7, "slot 7 is the base");
+    free(c);
+    c = fresh(1, 1);
+    CHECK(cold_load(c, &io, WB, 7, 33, 1, 91) == EXT_LOADED, "slot 7 loads");
+    CHECK(is(c, 10, 5, 4) && is(c, 0, 10, 1) && is(c, 15, PB - 15, 1), "every byte");
+    CHECK(cold_load(c, &io, WB, 5, 9, 1, 92) == EXT_LOADED && is(c, 0, PB, 1), "slot 5 as it was");
+    free(c);
+    c = fresh(1, 1);
+    cold_new(c, &io, WA, 40, 0, 93);
+    put(c, 2000, 3, 6);
+    CHECK(cold_save(c, &io, 9, 40, 1, 94) == 0, "a new project's first save");
+    CHECK(cold_load(c, &io, WB, 9, 40, 1, 95) == EXT_LOADED && is(c, 2000, 3, 6) && is(c, 0, 2000, 0),
+          "zeros where nothing was written, over the slot's factory bytes");
+    free(c);
+    printf("ok %s\n", name);
+}
+
+static void t_boot(void)
+{
+    const char *name = "the boot carries the unsaved changes and the base to this power-on's working area";
+    struct cold *c;
+    factory();
+    free(saved5());
+    c = fresh(1, 1);
+    cold_load(c, &io, WA, 5, 9, 1, 100);
+    put(c, 600, 700, 3);
+    free(c);
+    c = fresh(1, 1);
+    CHECK(cold_boot(c, &io, WB, WB, 9, 1) == EXT_DEFAULTS, "not beside the other state slot");
+    CHECK(cold_boot(c, &io, WA, WB, 9, 2) == EXT_DEFAULTS, "not under another stamp");
+    CHECK(cold_boot(c, &io, WA, WB, 9, 1) == EXT_LOADED, "beside the state slot loaded");
+    CHECK(is(c, 600, 700, 3) && is(c, 0, 600, 1) && is(c, 1300, PB - 1300, 1), "the changes over the base");
+    put(c, 0, 2, 5);
+    free(c);
+    c = fresh(1, 1);
+    CHECK(cold_boot(c, &io, WB, WA, 9, 1) == EXT_LOADED, "and back");
+    CHECK(is(c, 0, 2, 5) && is(c, 600, 700, 3) && is(c, 2, 598, 1), "both power-ons' changes");
+    free(c);
+    c = fresh(2, 1);
+    CHECK(cold_boot(c, &io, WA, WB, 9, 1) == EXT_LOADED, "a build that repacked the project's cold scope");
+    CHECK(is(c, 0, PB, 0), "that scope at defaults");
+    free(c);
+    printf("ok %s\n", name);
+}
+
+static void t_paste(void)
+{
+    const char *name = "a paste copies a slot under its stamp; over the live base the base moves to the working area";
+    struct cold *c, *d;
+    factory();
+    c = saved5();
+    CHECK(cold_paste(c, &io, 5, 11, 9, 1) == 0, "pasted 5 to 11");
+    d = fresh(1, 1);
+    CHECK(cold_load(d, &io, WB, 11, 9, 1, 110) == EXT_LOADED && is(d, 0, PB, 1), "slot 11 holds it");
+    cold_new(d, &io, WB, 50, 0, 111);
+    put(d, 0, PB, 8);
+    cold_save(d, &io, 3, 50, 1, 112);
+    free(d);
+    CHECK(cold_paste(c, &io, 3, 12, 51, 1) == 0, "a paste whose image is not the slot's saved project");
+    d = fresh(1, 1);
+    CHECK(cold_load(d, &io, WB, 12, 51, 1, 113) == EXT_DEFAULTS, "leaves the slot none");
+    free(d);
+    CHECK(put(c, 20, 4, 2), "the live project changed");
+    CHECK(cold_paste(c, &io, 3, 5, 50, 1) == 0, "slot 3 pasted over the live project's base, slot 5");
+    CHECK(is(c, 20, 4, 2) && is(c, 0, 20, 1) && is(c, 24, PB - 24, 1), "the live project reads its own bytes");
+    d = fresh(1, 1);
+    CHECK(cold_load(d, &io, WB, 5, 50, 1, 114) == EXT_LOADED && is(d, 0, PB, 8), "slot 5 holds slot 3's");
+    free(d);
+    CHECK(cold_save(c, &io, 5, 9, 2, 115) == 0, "the live project saved over it again");
+    d = fresh(1, 1);
+    CHECK(cold_load(d, &io, WB, 5, 9, 2, 116) == EXT_LOADED && is(d, 20, 4, 2) && is(d, 0, 20, 1) &&
+          is(d, 24, PB - 24, 1), "every byte of it");
+    free(d);
+    free(c);
+    printf("ok %s\n", name);
+}
+
+/* a power cut after k writes of a write, then the boot: each sector reads
+ * the old or the new bytes, never another project's */
+static void t_cut_write(void)
+{
+    const char *name = "a cut write leaves each sector old or new";
+    unsigned char **s;
+    struct cold *c;
+    long k, n;
+    int t;
+    factory();
+    c = saved5();
+    cold_load(c, &io, WA, 5, 9, 1, 120);
+    put(c, 0, 30, 2);                   /* sector 0 mapped, the others not */
+    free(c);
+    s = snap();
+    c = fresh(1, 1);
+    cold_boot(c, &io, WA, WA, 9, 1);
+    writes = 0;
+    put(c, 0, PB, 3);
+    n = writes;
+    free(c);
+    for (t = 0; t < 2; t++)
+        for (k = 1; k <= n; k++) {
+            restore(s);
+            c = fresh(1, 1);
+            cold_boot(c, &io, WA, WA, 9, 1);
+            limit = k;
+            tear = t;
+            put(c, 0, PB, 3);
+            limit = -1;
+            free(c);
+            c = fresh(1, 1);
+            CHECK(cold_boot(c, &io, WA, WB, 9, 1) == EXT_LOADED, "boot after cut %ld (tear %d)", k, t);
+            /* sector 0 was mapped: only a torn rewrite of it may read zeros; an unmapped one is old or new */
+            CHECK(is(c, 0, 30, 2) || is(c, 0, 30, 3) || (t && is(c, 0, COLD_PAY, 0)),
+                  "cut %ld (tear %d): sector 0", k, t);
+            CHECK(is(c, 30, COLD_PAY - 30, 1) || is(c, 30, COLD_PAY - 30, 3) || (t && is(c, 0, COLD_PAY, 0)),
+                  "cut %ld (tear %d): the rest of sector 0", k, t);
+            {
+                unsigned at;
+                for (at = COLD_PAY; at < PB; at += COLD_PAY) {
+                    unsigned m = PB - at < COLD_PAY ? PB - at : COLD_PAY;
+                    CHECK(is(c, at, m, 1) || is(c, at, m, 3), "cut %ld (tear %d): sector %u lost", k, t,
+                          at / COLD_PAY);
+                }
+            }
+            free(c);
+        }
+    unsnap(s);
+    printf("ok %s\n", name);
+}
+
+static void t_cut_save(void)
+{
+    const char *name = "a cut save: each sector old, new or zeros, under either stamp; never another project's";
+    unsigned char **s;
+    struct cold *c;
+    long k, n;
+    int t, home;
+    for (home = 0; home < 2; home++) {
+        factory();
+        c = saved5();
+        put(c, 0, PB, 3);               /* every sector changed since */
+        free(c);
+        /* slot 6 holds another project's bytes, for SAVE AS to land on */
+        c = fresh(1, 1);
+        cold_new(c, &io, WB, 60, 0, 130);
+        put(c, 0, PB, 7);
+        cold_save(c, &io, 6, 60, 1, 131);
+        free(c);
+        s = snap();
+        c = fresh(1, 1);
+        cold_boot(c, &io, WA, WA, 9, 1);
+        writes = 0;
+        cold_save(c, &io, home ? 5 : 6, home ? 9 : 61, home ? 2 : 1, 132);
+        n = writes;
+        free(c);
+        for (t = 0; t < 2; t++)
+            for (k = 1; k <= n; k++) {
+                unsigned vs[3] = {1, 3, 0};
+                unsigned id = home ? 9 : 61, cnt;
+                restore(s);
+                c = fresh(1, 1);
+                cold_boot(c, &io, WA, WA, 9, 1);
+                limit = k;
+                tear = t;
+                cold_save(c, &io, home ? 5 : 6, id, home ? 2 : 1, 132);
+                limit = -1;
+                free(c);
+                /* the working project: stock stamps it after the save, so either stamp */
+                for (cnt = 1; cnt <= 2; cnt++) {
+                    c = fresh(1, 1);
+                    if (cold_boot(c, &io, WA, WB, 9, cnt) == EXT_LOADED)
+                        CHECK(each_of(c, vs, 3), "home %d cut %ld (tear %d): the working project, stamp (9, %u)",
+                              home, k, t, cnt);
+                    free(c);
+                    c = fresh(1, 1);           /* the slot: (9, 1) or (9, 2) at home; SAVE AS's (61, 1) */
+                    if ((home || cnt == 1) && cold_load(c, &io, WB, home ? 5 : 6, id, cnt, 1) == EXT_LOADED)
+                        CHECK(each_of(c, vs, 3), "home %d cut %ld (tear %d): the slot, count %u", home, k, t, cnt);
+                    free(c);
+                }
+                c = fresh(1, 1);               /* slot 6 never shows a mix of its own and the new project's */
+                if (!home && cold_load(c, &io, WB, 6, 60, 1, 1) == EXT_LOADED)
+                    CHECK(is(c, 0, PB, 7), "cut %ld (tear %d): slot 6's old project half overwritten", k, t);
+                free(c);
+            }
+        unsnap(s);
+    }
+    printf("ok %s\n", name);
+}
+
+static void t_cut_boot(void)
+{
+    const char *name = "a cut boot copy: the next boot reads the same";
+    unsigned char **s;
+    struct cold *c;
+    long k, n;
+    int t, r;
+    factory();
+    free(saved5());
+    c = fresh(1, 1);
+    cold_load(c, &io, WA, 5, 9, 1, 140);
+    put(c, 500, 1500, 3);
+    free(c);
+    s = snap();
+    c = fresh(1, 1);
+    writes = 0;
+    cold_boot(c, &io, WA, WB, 9, 1);
+    n = writes;
+    free(c);
+    for (t = 0; t < 2; t++)
+        for (k = 1; k <= n; k++) {
+            restore(s);
+            c = fresh(1, 1);
+            limit = k;
+            tear = t;
+            cold_boot(c, &io, WA, WB, 9, 1);
+            limit = -1;
+            free(c);
+            /* stock's state slot write did not happen: the boot loads A again */
+            c = fresh(1, 1);
+            r = cold_boot(c, &io, WA, WB, 9, 1);
+            CHECK(r == EXT_LOADED && is(c, 500, 1500, 3) && is(c, 0, 500, 1) && is(c, 2000, PB - 2000, 1),
+                  "cut %ld (tear %d)", k, t);
+            free(c);
+        }
+    unsnap(s);
+    printf("ok %s\n", name);
+}
+
+static struct cold *fresh_pb(unsigned pb)
+{
+    struct cold *c = calloc(1, sizeof *c);
+    struct cold_layout l;
+    cold_layout_from(&l, pb, 1 << 24 | 1 << 16 | GB);
+    cold_setup(c, &l, 0);
+    return c;
+}
+
+static void t_epoch(void)
+{
+    const char *name = "a grown layout reads zeros, not an earlier project's sectors left in the slot";
+    struct cold *c;
+    unsigned char b[PB];
+    factory();
+    c = fresh_pb(2 * PB);
+    cold_new(c, &io, WB, 60, 0, 150);
+    pattern(b, 0, PB, 7);
+    cold_write(c, &io, PB, b, PB);
+    put(c, 0, PB, 7);
+    cold_save(c, &io, 6, 60, 1, 151);
+    free(c);
+    c = saved5();
+    CHECK(cold_save(c, &io, 6, 61, 1, 152) == 0, "a smaller layout saved as slot 6");
+    free(c);
+    c = fresh_pb(2 * PB);
+    CHECK(cold_load(c, &io, WA, 6, 61, 1, 153) == EXT_LOADED && is(c, 0, PB, 1), "the build that grew the field");
+    CHECK(cold_read(c, &io, PB, b, PB) == PB && !b[0] && !b[PB / 2] && !b[PB - 1], "the slot's leftovers read zeros");
+    free(c);
+    printf("ok %s\n", name);
+}
+
+static void t_restart(void)
+{
+    const char *name = "a working area begun again never takes back an older header copy";
+    struct cold *c;
+    unsigned k;
+    factory();
+    free(saved5());
+    c = fresh(1, 1);
+    cold_load(c, &io, WA, 5, 9, 1, 160);
+    for (k = 0; k < 6; k++)
+        put(c, k * COLD_PAY, 1, 2);     /* six header copies */
+    cold_new(c, &io, WA, 20, 0, 161);   /* one header copy; the other holds the old project's 6th */
+    free(c);
+    c = fresh(1, 1);
+    CHECK(cold_boot(c, &io, WA, WB, 20, 0) == EXT_LOADED, "the new project's header");
+    CHECK(is(c, 0, PB, 0), "its bytes");
+    free(c);
+    printf("ok %s\n", name);
+}
+
+int main(void)
+{
+    t_epoch();
+    t_restart();
+    t_roundtrip();
+    t_overlay();
+    t_save_as();
+    t_boot();
+    t_paste();
+    t_cut_write();
+    t_cut_save();
+    t_cut_boot();
+    factory();
+    return fails != 0;
+}
