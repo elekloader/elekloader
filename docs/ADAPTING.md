@@ -2112,6 +2112,47 @@ pattern's own), `__xgen1` (the xsound, xkit, xglobal and xtrack
 generations), `__xgen2` (xpattern, xproject, then the sectors in the low 16
 bits) and `__ext_ram`; each is 0 without an extension field.
 
+**Cold blobs (core-ar2 0.29).** A byte blob with `"cold": true`, in
+project or global scope, is kept only on the eMMC, outside the 2 MiB
+extension and outside RAM: in an area of its own per project slot, after
+the stock OS's sound-upload buffer (00608000) and below the working states
+(0f400000). There are 130 areas of 3,748 sectors: the 128 slots', then one
+beside each working-state slot. Each area has two header sectors and 3,746
+data sectors of 500 bytes; the project's blobs share the first 3,490 data
+sectors (1,745,000 bytes), and each of the 4 global slots has 64 of the
+rest (32,000 bytes). The build refuses a layout past either.
+`core_store_read` and `core_store_write` copy a cold blob as they do any
+blob, `index` naming the global slot, and return 0 past its end, while a
+project loads, and when the core keeps no cold blobs; a cold blob is never
+inline, and its entry in `core_ext_fields` has kind 3, its x scope's
+number, its first bit in the area's part of that scope, and its bytes.
+The copy goes to the eMMC and waits for it, under the extension's mutex:
+call them only from a task (`ev_tick`, a mod's own), never from an
+interrupt, the audio path or a handler that must stay short.
+
+The live project's blobs are an overlay. A load copies nothing: reads come
+from the loaded slot's area, and each written sector goes to the working
+area, a bit in the working header's map recording it. A save into the slot
+the project was loaded from copies only the mapped sectors; SAVE PROJECT AS
+and the first save of a new project write every sector, and PASTE PROJECT
+copies the source's sectors to the target. At boot the working area of the
+last power-on is copied into this one's (each power-on alternates, with
+the stock working state), so blobs written and not saved come back as the
+rest of the working project does. Each area carries the project's stamp;
+an area whose stamp differs from the project's, or written under another
+layout of that scope (its cold generation), reads as zeros, and so does a
+sector whose footer fails (counted in `core_ext_cold_bad`;
+`core_ext_cold_last` is 1 + the last load's result, as `core_ext_last`).
+A power cut during a write loses at most the sector being written. During
+a save into the same slot the slot keeps each sector's old or new bytes;
+during SAVE PROJECT AS it reads as zeros until a save completes, and a
+failed cold save leaves that slot with no cold blobs. The linker defines
+`__xcold1` (the project part's bytes) and `__xcold2` (the cproject and
+cglobal generations in bits 24..31 and 16..23, a global slot's bytes
+below). A mod with cold blobs is refused with a core older than 0.29. The
++Drive loader does not place cold blobs: a mod with them is for a flashed
+build.
+
 **What is checked.** Sounds and kits carry the layout ID and their
 generation in their own spare bytes and are checked on every load. Pattern
 tracks, patterns, the project and globals are checked against the header of

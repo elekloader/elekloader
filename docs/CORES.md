@@ -268,6 +268,9 @@ the one a mod that uses it names in `resources.core`.
   Fields past the spare bytes, in each item's extension record on the eMMC
   beside its project slot, with older projects' fields moved there at load
   (0.28; ADAPTING.md, "Extension storage").
+  Byte blobs kept only on the eMMC, in an area of their own per project
+  slot, with the project and its global slots (0.29; ADAPTING.md, "Cold
+  blobs").
   Its companions with Modwerk's Rytm base's names, so Modwerk's
   Rytm mods link on it (ADAPTING.md, "Modwerk's Rytm names"):
   - [sendbus-ar2](../mods/sendbus-ar2): the send bus and its effects
