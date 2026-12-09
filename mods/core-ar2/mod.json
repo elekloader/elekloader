@@ -157,6 +157,8 @@
   {"addr": "0x400c4d62", "stock": "286effac202c0008", "op": "jmp", "target": "core_trig_list"},
   {"addr": "0x400c3eb0", "stock": "2f022e3c400c070a", "op": "jmp", "target": "core_euclid_list"},
   {"addr": "0x400c058c", "stock": "4feffff448d7040c", "op": "jmp", "target": "core_lock_paste"},
+  {"addr": "0x4003dd44", "stock": "4eb9400c1d2c", "op": "jsr", "target": "core_lockclr_list"},
+  {"addr": "0x4003e010", "stock": "4eb9400c0624", "op": "jsr", "target": "core_lockclr_step"},
   {"addr": "0x4000eff2", "stock": "4eb94000937c", "op": "jsr", "target": "core_dump_out"},
   {"addr": "0x4000d79c", "stock": "2f4200102f43000c", "op": "jmp", "target": "core_dump_check"},
   {"addr": "0x400385f8", "stock": "4fefffd048d70cfc", "op": "jmp", "target": "core_scene_turn_site"},

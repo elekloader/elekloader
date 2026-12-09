@@ -8,6 +8,7 @@
         .globl  core_memcpy, core_row_load, core_rebuild, core_trig_locks
         .globl  core_memset, core_new, core_new_array, core_track_clear, core_step_clear
         .globl  core_trig_list, core_euclid_list, core_lock_paste, core_dump_check
+        .globl  core_lockclr_list, core_lockclr_step
         .align  2
 
 | 0x40098bc0, memcpy (dst, src, n): `movea.l 4(%sp),%a1; movea.l 8(%sp),%a0`.
@@ -173,6 +174,28 @@ step_clear_body:
         lea     -28(%sp),%sp
         movem.l %d2-%d7/%a2,(%sp)
         jmp     0x400ac876
+
+| 0x4003dd44 and 0x4003e010 in the trig page's handler (0x4003cc94), the
+| two calls that clear held trigs' locks and nothing else: `jsr 0x400c1d2c`
+| (a list of steps) and `jsr 0x400c0624` (one step). The steps' per-step
+| fields stay (stepxio.c), as their NOTE and VELOCITY do; a trig's or a
+| page's clear still clears them.
+core_lockclr_list:
+        addq.l  #1,core_stepx_keep
+        move.l  8(%sp),-(%sp)
+        move.l  8(%sp),-(%sp)
+        jsr     0x400c1d2c
+        addq.l  #8,%sp
+        subq.l  #1,core_stepx_keep
+        rts
+core_lockclr_step:
+        addq.l  #1,core_stepx_keep
+        move.l  8(%sp),-(%sp)
+        move.l  8(%sp),-(%sp)
+        jsr     0x400c0624
+        addq.l  #8,%sp
+        subq.l  #1,core_stepx_keep
+        rts
 
 | 0x400c4d62 in trig copy, after its loop over a held step's 42 codes
 | (the track record %a3, the step at (%a2), the lock list %d2, the entry

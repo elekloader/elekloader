@@ -146,12 +146,23 @@ void core_stepx_copy(unsigned dst, unsigned src, unsigned n)
     core_stepx_dropped = X.dropped;
 }
 
+/* above 0 while the trig page clears held trigs' locks (rows.s): live
+ * steps keep their per-step fields there, as NOTE and VELOCITY do */
+unsigned core_stepx_keep;
+
 /* memset, operator new, track and step clear, pattern init (rows.c's
  * core_rows_drop): the entries of [a, a + n) go */
 void core_stepx_drop(unsigned a, unsigned n)
 {
+    unsigned was;
     if (!on())
         return;
+    if (core_stepx_keep) {              /* a lock clear: only the side store's keys go */
+        was = mask();
+        stepx_side_drop(&X, a, a + n);
+        unmask(was);
+        return;
+    }
     stepx_drop(&X, &ENV, a, n);
     core_stepx_dropped = X.dropped;
 }
