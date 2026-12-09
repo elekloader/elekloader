@@ -287,6 +287,18 @@ def test_a_real_build():
     assert ds.fit(alone, w) == ds.fit(b, w)
 
 
+def test_scene_and_perf_scope_fields_are_refused():
+    """core-ar2 0.28's scene and perf scopes are a flashed build's only (js/test/drivestore.test.ts)."""
+    for scope in ('scene', 'perf'):
+        try:
+            ds.Want([{'id': 'm', 'storage': [{'sym': 's', 'scope': scope, 'bits': 4}]}])
+        except ModError as e:
+            assert str(e) == ("m: storage field 's': +Drive storage keeps no scene- or perf-scope fields "
+                              '("scope": "scene" or "perf")'), e
+        else:
+            raise AssertionError(scope)
+
+
 if __name__ == '__main__':
     n = 0
     for name, fn in sorted(globals().items()):

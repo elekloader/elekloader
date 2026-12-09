@@ -2129,6 +2129,40 @@ pattern's own), `__xgen1` (the xsound, xkit, xglobal and xtrack
 generations), `__xgen2` (xpattern, xproject, then the sectors in the low 16
 bits) and `__ext_ram`; each is 0 without an extension field.
 
+**Scene and perf scopes (core-ar2 0.28).** A field with `"scope": "scene"`
+keeps one value per scene of a kit, and `"scope": "perf"` one per
+performance. The linker lays it out as the kit field it stands for, an
+array of 12 (`"count": 12`) in the kit's extension record: scene or
+performance n's element is n (0..11), read and written with
+`core_store_get_at` and `core_store_set_at` on the kit. This is the layout
+of such a field declared by hand, so a lockfile that has one keeps its
+place, and its data, when it is declared as a scene or perf field. It takes
+`bits` (1 to 32) and `init`, but no `count`, `bytes`, `offset`, lock, handle
+or inline. Its entry in `core_ext_fields` carries bit 22 (scene) or bit 21
+(perf), and its element width in bits 0..5. A build keeps at most 32 of
+each.
+
+Whole-kit moves (kit copy and paste, RELOAD KIT, LOAD KIT, SAVE KIT, project
+loads, SysEx) carry the kit's record, so these fields go with them as every
+kit field does. Core follows stock's own moves of one scene or performance
+(scenekeep.c): COPY copies the element into a shadow of core's own, PASTE
+writes it into the target (from another kit too, as stock's locks go), CLEAR
+and a clear inside a paste or an undo set it to its default, CLEAR ALL sets
+all 12, and UNDO CLEAR and UNDO PASTE give back what was there. A paste or an
+undo writes the element only while the clipboard still holds the record core
+saw: when another copy replaced it outside core's view, the element stays at
+its default. A host that writes a kit's whole scene or performance list
+(Overbridge's items 0x11 and 0x10) sends no mod data: core compares the
+received locks of each scene or performance (track, parameter and the
+value's high byte, which is all the list's transfer keeps; mod parameters'
+locks too) with the kit's, in any order, and sets only those that changed
+to their default. A performance field moves with a performance where stock's
+quick-performance bit does not, and a paste whose 48-lock pool is full
+drops some of stock's locks but moves the whole element. A mod with scene or
+perf fields is refused with a core that does not export `core_scene_moved`
+(the moves made, for stats), and by the +Drive storage (`drive_store.Want`):
+such a mod is for a flashed build.
+
 **What is checked.** Sounds and kits carry the layout ID and their
 generation in their own spare bytes and are checked on every load. Pattern
 tracks, patterns, the project and globals are checked against the header of

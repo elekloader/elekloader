@@ -338,6 +338,7 @@ class Mod2:
                                    'mod\'s "events"' % what)
                 self.contribute[-1]['event'] = str(c['to'])
         try:
+            doc, self.scenes = store.expand_scenes(doc)     # core-ar2 0.28: as the kit arrays they are
             self.storage = store.parse_decls(doc)
             self.locks = store.parse_locks(doc)
             self.ccs = store.parse_ccs(doc)
@@ -1097,6 +1098,18 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
             raise ModError('%s declare%s %s storage fields, which %s does not keep (no extension storage)'
                            % (', '.join(users), 's' if len(users) == 1 else '', what, core.label()))
     decls = [(m.id, sym, scope, bits) for m in order for sym, scope, bits in m.storage]
+    scenes = {(m.id, sym): per for m in order for sym, per in (getattr(m, 'scenes', None) or {}).items()}
+    if scenes:                                  # core-ar2 0.28: the core moves their elements with stock's
+        if store.SCENE_SYM not in core.exports or not ext:
+            users = sorted({k[0] for k in scenes})
+            raise ModError('%s declare%s scene- or perf-scope storage ("scope": "scene" or "perf"), which %s does '
+                           'not keep (core-ar2 0.28 does)' % (', '.join(users), 's' if len(users) == 1 else '',
+                                                              core.label()))
+        for per in ('scene', 'perf'):
+            n = sum(1 for v in scenes.values() if v == per)
+            if n > store.MAX_SCENE_FIELDS:
+                raise ModError('the mods declare %d %s-scope storage fields; %s keeps at most %d'
+                               % (n, per, core.label(), store.MAX_SCENE_FIELDS))
     new_lock, store_notes, store_syms = None, [], {}
     if decls and not keeps:
         users = sorted({d[0] for d in decls})
@@ -1151,7 +1164,7 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
         new_lock, store_notes = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive,
                                                pins, store.MOVES_TABLE in tables, counts, blobs)
         store_notes = place_notes + store_notes
-        wide = store.field_entries(new_lock)
+        wide = store.field_entries(new_lock, scenes)
         if wide and store.FIELDS_TABLE not in tables:
             raise ModError("the mods' extension fields need %d bits of a record, past what %s keeps (no table %s)"
                            % (max(f['offset'] + f['bits'] for f in new_lock['fields']), core.label(),
@@ -1167,7 +1180,8 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
         for table, made in ((store.CODES_TABLE, lambda l: store.code_entries(l, lfos, rough, routes)),
                             (store.CCS_TABLE, store.cc_entries), (store.INITS_TABLE, store.init_entries),
                             (store.HANDLES_TABLE, lambda l: store.handle_entries(l, handles)),
-                            (store.MOVES_TABLE, store.move_entries), (store.FIELDS_TABLE, store.field_entries)):
+                            (store.MOVES_TABLE, store.move_entries),
+                            (store.FIELDS_TABLE, lambda l: store.field_entries(l, scenes))):
             if table in tables:
                 for i, data in enumerate(made(new_lock)):
                     entries[table].append((-1, '', i, core, {'data': data, 'relocs': [], 'linker': True}))

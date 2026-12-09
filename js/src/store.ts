@@ -57,6 +57,12 @@ export const EXT_RUN = 128                     // sectors core-ar2 writes in one
 export const EXT_SECTORS = 4061                // a slot's 2 MiB less its 2 header copies and 34 map sectors (ext.h EXT_SLOTSEC)
 const X_ROOM = (EXT_SECTORS - 1) * EXT_PAYLOAD * 8   // an extension record's room: the shared budget's
 export const EXT_GEO_SYMS = ['__xsz1', '__xszg', '__xszp', '__xsz3', '__xgen1', '__xgen2']
+export const SCENE_ELEMS = 12                  // (0.28) a scene- or perf-scope field's elements: one a scene or performance
+export const SCENE_FLAG = 1 << 22             // (0.28) in a FIELDS_TABLE entry: an array of a kit keyed by scene,
+export const PERF_FLAG = 1 << 21              // or by performance; the element width in bits 0..5
+export const SCENE_SCOPES: Record<string, number> = { scene: SCENE_FLAG, perf: PERF_FLAG }
+export const MAX_SCENE_FIELDS = 32            // (0.28) scene- and perf-scope fields a build keeps, each (scenekeep.c SK_MAX)
+export const SCENE_SYM = 'core_scene_moved'   // (0.28) a core that keeps scene- and perf-scope fields exports it
 export const MAX_ANCESTORS = 15
 const MAX_BITS = 32
 export const MAX_COUNT = 1 << 16                // an array's elements at most (core-ar2 0.28)
@@ -345,6 +351,24 @@ export function parseInline(m: Record<string, any>): Map<string, Where> {
 export function parseBlobs(m: Record<string, any>): Map<string, number> {
   const st = Object.hasOwn(m, 'storage') && Array.isArray(m.storage) ? m.storage : []
   return new Map(st.filter((f: unknown) => isDict(f) && Object.hasOwn(f, 'bytes')).map((f: Record<string, any>) => [f.sym, f.bytes] as [string, number]))
+}
+
+/** A mod document -> [a copy whose "storage" has each scene- or perf-scope field ("scope": "scene" or "perf", core-ar2
+ * 0.28) as the kit array of 12 it is laid out as, scene or performance n's element at n; {sym: 'scene' or 'perf'} of
+ * those fields]. The document itself when it has none. store.expand_scenes. */
+export function expandScenes(m: Record<string, any>): [Record<string, any>, Map<string, string>] {
+  const st = isDict(m) && Object.hasOwn(m, 'storage') ? m.storage : null
+  const per = (f: unknown) => isDict(f) && typeof f.scope === 'string' && Object.hasOwn(SCENE_SCOPES, f.scope)
+  if (!Array.isArray(st) || !st.some(per)) return [m, new Map()]
+  const out: unknown[] = [], syms = new Map<string, string>()
+  for (const f of st) {
+    if (!per(f)) { out.push(f); continue }
+    if (['count', 'bytes', 'lock', 'handle', 'offset'].some(k => Object.hasOwn(f, k)) || f.inline === true)
+      throw new ModError(`storage field ${repr(f.sym ?? null)}: a ${f.scope}-scope field ("scope": "${f.scope}") has one element a ${f.scope === 'scene' ? 'scene' : 'performance'}: no "count", "bytes" or "offset", not lockable, a handle or inline`)
+    out.push({ ...f, scope: 'kit', count: SCENE_ELEMS })
+    syms.set(f.sym, f.scope)
+  }
+  return [{ ...m, storage: out }, syms]
 }
 
 /** A mod document's "storage" -> {sym: elements} of its arrays ("count", core-ar2 0.28). store.parse_counts. */
@@ -1471,13 +1495,17 @@ export function descriptors(lock: Lock): Map<string, number> {
 }
 
 /** -> the table FIELDS_TABLE's entries (core-ar2 0.28), 12 bytes each, by index: the field's scope in bits 28..31 and
- * its kind (0, a field) in 24..27; its first bit; 0. store.field_entries. */
+ * its kind in 24..27, and SCENE_FLAG or PERF_FLAG for a scene- or perf-scope field (scenes: mod + '\0' + sym -> 'scene'
+ * or 'perf') with its element width in bits 0..5; its first bit; an array's elements, a blob's bytes, else 0.
+ * store.field_entries. */
 export const KIND_FIELD = 0, KIND_ARRAY = 1, KIND_BLOB = 2   // FIELDS_TABLE's kinds
 
-export function fieldEntries(lock: Lock): Uint8Array[] {
+export function fieldEntries(lock: Lock, scenes: Map<string, string> = new Map()): Uint8Array[] {
   return wideFields(lock).map(f => {
     const e = new Uint8Array(12), v = new DataView(e.buffer)
-    v.setUint32(0, ((SCOPE_NUM[f.scope] << 28) | ((f.bytes ? KIND_BLOB : f.count ? KIND_ARRAY : KIND_FIELD) << 24)) >>> 0)
+    const sc = scenes.get(f.mod + '\0' + f.sym)
+    const per = sc !== undefined && f.count ? SCENE_SCOPES[sc] | f.bits : 0
+    v.setUint32(0, ((SCOPE_NUM[f.scope] << 28) | ((f.bytes ? KIND_BLOB : f.count ? KIND_ARRAY : KIND_FIELD) << 24) | per) >>> 0)
     v.setUint32(4, f.offset)
     v.setUint32(8, f.bytes || f.count || 0)
     return e

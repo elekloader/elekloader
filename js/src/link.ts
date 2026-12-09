@@ -161,6 +161,7 @@ export class Mod2 implements AnyMod {
   handles: string[]
   inline = new Map<string, store.Where>()
   counts = new Map<string, number>()
+  scenes = new Map<string, string>()
   blobs = new Map<string, number>()
   regions: Region[]
   names: string[]
@@ -324,6 +325,7 @@ export class Mod2 implements AnyMod {
       }
     })
     try {
+      ;[doc, this.scenes] = store.expandScenes(doc)   // core-ar2 0.28: as the kit arrays they are
       this.storage = store.parseDecls(doc)
       this.locks = store.parseLocks(doc)
       this.ccs = store.parseCcs(doc)
@@ -1071,6 +1073,18 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
       throw new ModError(`${users.join(', ')} declare${users.length === 1 ? 's' : ''} ${what} storage fields, which ${core.label()} does not keep (no extension storage)`)
   }
   let decls: store.Decl[] = order.flatMap(m => m.storage.map(([sym, scope, bits]) => [m.id, sym, scope, bits] as store.Decl))
+  const scenes = new Map(order.flatMap(m => [...m.scenes].map(([sym, per]) => [m.id + '\0' + sym, per] as [string, string])))
+  if (scenes.size) {                            // core-ar2 0.28: the core moves their elements with stock's
+    if (!core.exports.includes(store.SCENE_SYM) || !ext) {
+      const users = [...new Set([...scenes.keys()].map(k => k.split('\0')[0]))].sort(cmp)
+      throw new ModError(`${users.join(', ')} declare${users.length === 1 ? 's' : ''} scene- or perf-scope storage ("scope": "scene" or "perf"), which ${core.label()} does not keep (core-ar2 0.28 does)`)
+    }
+    for (const per of ['scene', 'perf']) {
+      const n = [...scenes.values()].filter(v => v === per).length
+      if (n > store.MAX_SCENE_FIELDS)
+        throw new ModError(`the mods declare ${n} ${per}-scope storage fields; ${core.label()} keeps at most ${store.MAX_SCENE_FIELDS}`)
+    }
+  }
   let newLock: store.Lock | null = null, storeNotes: string[] = [], storeSyms = new Map<string, number>()
   if (decls.length && !keeps) {
     const users = [...new Set(decls.map(d => d[0]))].sort(cmp)
@@ -1121,7 +1135,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     ;[newLock, storeNotes] = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive, pins,
       tables.has(store.MOVES_TABLE), counts, blobs)
     storeNotes = [...placeNotes, ...storeNotes]
-    if (store.fieldEntries(newLock).length && !tables.has(store.FIELDS_TABLE))
+    if (store.fieldEntries(newLock, scenes).length && !tables.has(store.FIELDS_TABLE))
       throw new ModError(`the mods' extension fields need ${Math.max(...newLock.fields.map(f => f.offset + f.bits))} bits of a record, past what ${core.label()} keeps (no table ${store.FIELDS_TABLE})`)
     let ids: Uint8Array[]
     ;[storeSyms, ids] = store.symbols(newLock, dev.key)
@@ -1130,7 +1144,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     if (ext)                                 // no extension field: no handle, no stamp, no RAM
       for (const nm of [...Object.values(store.EXT_HANDLES), ...store.EXT_STAMP.map(([n]) => n), ...store.EXT_GEO_SYMS])
         if (!storeSyms.has(nm)) storeSyms.set(nm, 0)
-    for (const [table, made] of [[store.CODES_TABLE, (l: store.Lock) => store.codeEntries(l, lfos, rough, routes)], [store.CCS_TABLE, store.ccEntries], [store.INITS_TABLE, store.initEntries], [store.HANDLES_TABLE, (l: store.Lock) => store.handleEntries(l, handles)], [store.MOVES_TABLE, store.moveEntries], [store.FIELDS_TABLE, store.fieldEntries]] as const)
+    for (const [table, made] of [[store.CODES_TABLE, (l: store.Lock) => store.codeEntries(l, lfos, rough, routes)], [store.CCS_TABLE, store.ccEntries], [store.INITS_TABLE, store.initEntries], [store.HANDLES_TABLE, (l: store.Lock) => store.handleEntries(l, handles)], [store.MOVES_TABLE, store.moveEntries], [store.FIELDS_TABLE, (l: store.Lock) => store.fieldEntries(l, scenes)]] as const)
       if (tables.has(table))
         made(newLock).forEach((data, i) => entries.get(table)!.push([-1, '', i, core, { to: table, order: -1, data, relocs: [], claims: [], i, linker: true }]))
     const taken = new Set(order.flatMap(m => m.exports))

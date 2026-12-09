@@ -82,3 +82,11 @@ test('a .units of the other device\'s format merges as none', () => {
   const lay = fromHex(a4.store)
   assert.equal(toHex(ds.mergeUnits(lay, units)!), toHex(ds.encode(ds.decode(lay)!)))
 })
+
+test('a scene- or perf-scope field (core-ar2 0.28) is refused, as drive_store.Want refuses it', () => {
+  for (const scope of ['scene', 'perf']) {
+    const m = { id: 'm', storage: [{ sym: 's', scope, bits: 4 }] }
+    assert.throws(() => new ds.Want([m]), (e: Error) => e instanceof ModError
+      && e.message === `m: storage field 's': +Drive storage keeps no scene- or perf-scope fields ("scope": "scene" or "perf")`)
+  }
+})

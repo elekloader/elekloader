@@ -128,7 +128,10 @@ void core_store_set(unsigned field, void *item, int index, unsigned value);
 /* core-ar2 0.28: an array field ("count": n in the mod's "storage"; n
  * elements of "bits" each, kept in the item's extension record) is read and
  * written an element at a time, index as for core_store_get. An element
- * past n reads the field's default and takes no write. */
+ * past n reads the field's default and takes no write. A "scope": "scene"
+ * or "perf" field is a kit array of 12 (item the live kit, element the
+ * scene or performance, 0..11) that core moves with stock's scene and
+ * performance copy, paste, clear and undo. */
 unsigned core_store_get_at(unsigned field, void *item, int index, unsigned element);
 void core_store_set_at(unsigned field, void *item, int index, unsigned element, unsigned value);
 
