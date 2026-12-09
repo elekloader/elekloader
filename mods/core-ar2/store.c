@@ -534,6 +534,8 @@ void core_store_set(unsigned field, void *item, int index, unsigned value);
 /* (0.28) extio.c: the extension's fields and its project lifecycle */
 unsigned core_ext_get(unsigned field, void *item, int index);
 void core_ext_set(unsigned field, void *item, int index, unsigned value);
+unsigned core_ext_get_at(unsigned field, void *item, int index, unsigned elem);
+void core_ext_set_at(unsigned field, void *item, int index, unsigned elem, unsigned value);
 void core_ext_boot_init(void);
 void core_ext_new(int boot_wait);
 void core_ext_finish(int boot, int slot);
@@ -1911,6 +1913,35 @@ void core_store_stored_handles(unsigned fs, unsigned fk, unsigned fp, void (*f)(
                 b[j] = B(store_byte(S, PATTERNS_AT + SPLIT_P * k + j));
             f(2, home_bits(fp, b, SPLIT_P));
         }
+}
+
+/* (0.28) element elem of an array field ("count"), in its item's extension
+ * record; any other field reads as with core_store_get at element 0 and as
+ * its default past it, and an element past the array's count reads its
+ * default and takes no write */
+unsigned core_store_get_at(unsigned field, void *item, int index, unsigned elem)
+{
+    unsigned v;
+    unsigned short sr;
+    if (field >> 28 < SC_XSOUND)
+        return elem ? field_init(field) : core_store_get(field, item, index);
+    sr = irq_mask();
+    v = core_ext_get_at(field, item, index, elem);
+    irq_restore(sr);
+    return v ^ field_init(field);
+}
+
+void core_store_set_at(unsigned field, void *item, int index, unsigned elem, unsigned value)
+{
+    unsigned short sr;
+    if (field >> 28 < SC_XSOUND) {
+        if (!elem)
+            core_store_set(field, item, index, value);
+        return;
+    }
+    sr = irq_mask();
+    core_ext_set_at(field, item, index, elem, value ^ field_init(field));
+    irq_restore(sr);
 }
 
 /* (0.28, extio.c's copies) does [a, a + n) hold every byte of an inline

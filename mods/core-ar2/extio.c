@@ -770,26 +770,41 @@ static unsigned char *record(unsigned scope, unsigned char *item, int index, int
 static unsigned log_field[LOG_N], log_value[LOG_N];
 static void *log_item[LOG_N];
 static unsigned char log_index[LOG_N];
+static unsigned short log_elem[LOG_N];   /* an array's element; 0 for a field */
 
-/* a field's extension scope and first bit: from its descriptor, or for a
- * wide one (scope SC_TABLE) from its core_ext_fields entry (bits 0..15 its
- * index; entries are read by index only, the +Drive's after the flashed) */
-static unsigned where(unsigned field, unsigned *o)
+#define PAGE_BITS (8 * EXT_PAY)          /* an array's elements run inside a payload, each from its first bit */
+
+/* a field's extension scope and first bit: from its descriptor, or for one
+ * in core_ext_fields (scope SC_TABLE: bits 0..15 its index; entries read by
+ * index only, the +Drive's after the flashed) from its entry: a wide field,
+ * or element elem of an array (0 for anything else; past its count none) */
+static unsigned where(unsigned field, unsigned elem, unsigned *o)
 {
     const unsigned *e;
+    unsigned w = field >> 22 & 63, per;
     if (field >> 28 != SC_TABLE) {
         *o = field & 0xffff;
-        return field >> 28;
+        return elem ? 0 : field >> 28;
     }
     e = core_ext_fields + 3 * (field & 0xffff);
-    *o = e[1];
-    return e[0] >> 24 & 15 ? 0 : e[0] >> 28;   /* only a field's kind (0) here */
+    switch (e[0] >> 24 & 15) {
+    case 0:                              /* a wide field */
+        *o = e[1];
+        return elem ? 0 : e[0] >> 28;
+    case 1:                              /* an array: element elem */
+        if (elem >= e[2] || !w)
+            return 0;
+        per = PAGE_BITS / w;
+        *o = e[1] + elem / per * PAGE_BITS + elem % per * w;
+        return e[0] >> 28;
+    }
+    return 0;
 }
 
-static void put_field(unsigned field, void *item, int index, unsigned value)
+static void put_field(unsigned field, void *item, int index, unsigned elem, unsigned value)
 {
     unsigned o, w = field >> 22 & 63;
-    unsigned char *r = record(where(field, &o), item, index, !!value);   /* a zero into no record: nothing to keep */
+    unsigned char *r = record(where(field, elem, &o), item, index, !!value);   /* a zero into no record: nothing to keep */
     if (!r)
         return;
     ext_put(r, o, w, value);
@@ -824,7 +839,7 @@ static void log_replay(int keep)
     core_store_stage_replay(keep);       /* the conversions first, so a handler's write wins */
     for (i = 0; keep && i < log_n; i++) {
         sr = irq_mask();
-        put_field(log_field[i], log_item[i], log_index[i], log_value[i]);
+        put_field(log_field[i], log_item[i], log_index[i], log_elem[i], log_value[i]);
         irq_restore(sr);
     }
     log_n = 0;
@@ -833,44 +848,56 @@ static void log_replay(int keep)
 /* the log's entry for a field of an item, or -1 (interrupts masked). Only
  * the run of entries at its end for this item is searched: a load adopts
  * one item at a time, so its fields' entries follow each other */
-static int log_find(unsigned field, void *item, int index)
+static int log_find(unsigned field, void *item, int index, unsigned elem)
 {
     unsigned i;
     for (i = log_n; i-- && log_item[i] == item; )
-        if (log_field[i] == field && log_index[i] == (unsigned)index)
+        if (log_field[i] == field && log_index[i] == (unsigned)index && log_elem[i] == elem)
             return (int)i;
     return -1;
 }
 
-unsigned core_ext_get(unsigned field, void *item, int index)
+/* field (element elem of an array, 0 otherwise) of item, interrupts masked */
+unsigned core_ext_get_at(unsigned field, void *item, int index, unsigned elem)
 {
     unsigned char *r;
     unsigned i, o;
     if (loading) {
-        if ((i = (unsigned)log_find(field, item, index)) != (unsigned)-1)
+        if ((i = (unsigned)log_find(field, item, index, elem)) != (unsigned)-1)
             return log_value[i];
-        return core_store_stage_get(field, item, index, &i) ? i : 0;
+        return !elem && core_store_stage_get(field, item, index, &i) ? i : 0;
     }
-    r = record(where(field, &o), item, index, 0);
+    r = record(where(field, elem, &o), item, index, 0);
     return r ? ext_get(r, o, field >> 22 & 63) : 0;
 }
 
-void core_ext_set(unsigned field, void *item, int index, unsigned value)
+void core_ext_set_at(unsigned field, void *item, int index, unsigned elem, unsigned value)
 {
     int k;
     if (loading) {
-        if ((k = log_find(field, item, index)) >= 0)
+        if ((k = log_find(field, item, index, elem)) >= 0)
             log_value[k] = value;        /* the field's last write */
         else if (!value)
             ;                            /* a default into no entry: nothing to keep */
-        else if (log_n < LOG_N) {
+        else if (log_n < LOG_N && elem <= 0xffff) {
             log_field[log_n] = field;
             log_item[log_n] = item;
             log_index[log_n] = (unsigned char)index;
+            log_elem[log_n] = (unsigned short)elem;
             log_value[log_n++] = value;
         } else
             log_dropped++;
         return;
     }
-    put_field(field, item, index, value);
+    put_field(field, item, index, elem, value);
+}
+
+unsigned core_ext_get(unsigned field, void *item, int index)
+{
+    return core_ext_get_at(field, item, index, 0);
+}
+
+void core_ext_set(unsigned field, void *item, int index, unsigned value)
+{
+    core_ext_set_at(field, item, index, 0, value);
 }

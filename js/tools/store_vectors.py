@@ -373,6 +373,10 @@ DECLS = {
     'inline': {'storage': [{'sym': 'a', 'scope': 'sound', 'bits': 3, 'inline': True},
                            {'sym': 'b', 'scope': 'kit', 'bits': 3, 'inline': False}, {'sym': 'c', 'scope': 'kit', 'bits': 3}]},
     'inline type': {'storage': [{'sym': 'a', 'scope': 'sound', 'bits': 3, 'inline': 1}]},
+    'count': {'storage': [{'sym': 'a', 'scope': 'track', 'bits': 7, 'count': 64}, {'sym': 'b', 'scope': 'sound', 'bits': 3}]},
+    'count range': {'storage': [{'sym': 'a', 'scope': 'track', 'bits': 7, 'count': 0}]},
+    'count lockable': {'storage': [{'sym': 'a', 'scope': 'sound', 'bits': 7, 'count': 4, 'lock': True}]},
+    'count inline': {'storage': [{'sym': 'a', 'scope': 'sound', 'bits': 7, 'count': 4, 'inline': True}]},
 }
 
 # pinned fields ("offset"): each run is steps of [decls, pins ([mod, sym, offset]), core]
@@ -383,6 +387,15 @@ PP = [['sc', 'arp', 30], ['sc', 'tag', 42]]
 XP = [['core', 'core_xh_sound', 0], ['core', 'core_xh_kit', 0]]
 # core-ar2 0.28 "inline": each step [decls with their own scopes, [[mod, sym, true|false|"prefer"]]]: store.place,
 # then allocate with its decls and the core's pins, moves on
+# core-ar2 0.28 arrays: each step [decls, [[mod, sym, elements]]], allocate with counts
+ARRAY_RUNS = {
+    'arrays: one a payload, one past it from a payload start, a field after': [
+        [[F('a', 'arr', 'xtrack', 20), F('a', 'x', 'xtrack', 8), F('a', 'big', 'xproject', 31),
+          F('a', 'j', 'xproject', 5)], [['a', 'arr', 64], ['a', 'big', 300]]],
+        [[F('a', 'arr', 'xtrack', 20), F('a', 'x', 'xtrack', 8), F('a', 'big', 'xproject', 31),
+          F('a', 'j', 'xproject', 5)], [['a', 'arr', 65], ['a', 'big', 300]]]],
+    'an array only in an extension scope': [[[F('a', 'arr', 'sound', 4)], [['a', 'arr', 3]]]],
+}
 PLACE_RUNS = {
     'prefer fills the spare bits, then the extension; true evicts a prefer field': [
         [[F('a', 's1', 'sound', 20), F('a', 's2', 'sound', 20), F('a', 's3', 'sound', 20), F('a', 'k', 'kit', 8),
@@ -512,7 +525,7 @@ POOL_LOCKS = {
 def main():
     out = {'runs': {}, 'lock_runs': {}, 'cc_runs': {}, 'init_runs': {}, 'handle_runs': {}, 'kind_runs': {},
            'locks': {}, 'kind_locks': {}, 'flags': {}, 'decls': {}, 'knob_runs': {}, 'knob_locks': {},
-           'machine_runs': {}, 'machine_locks': {}, 'pool_runs': {}, 'pool_locks': {}, 'pin_runs': {}, 'move_runs': {}, 'place_runs': {}}
+           'machine_runs': {}, 'machine_locks': {}, 'pool_runs': {}, 'pool_locks': {}, 'pin_runs': {}, 'move_runs': {}, 'place_runs': {}, 'array_runs': {}}
     def run(lock, steps, core, dev=DEV):
         res = []
         for decls in steps:
@@ -605,6 +618,19 @@ def main():
             except ModError as e:
                 res.append({'error': str(e)})
         out['move_runs'][name] = {'steps': [list(st) for st in steps], 'results': res}
+    for name, steps in ARRAY_RUNS.items():
+        lock, res = None, []
+        for decls, counts in steps:
+            try:
+                lock, notes = store.allocate(lock, [tuple(d) for d in decls], DEV, '0.28',
+                                             counts={(m, s): n for m, s, n in counts})
+                syms, _tab = store.symbols(lock, DEV)
+                res.append({'lock': lock, 'notes': notes, 'symbols': syms,
+                            'fields_table': [t.hex() for t in store.field_entries(lock)],
+                            'layout_id': store.layout_id(lock)})
+            except ModError as e:
+                res.append({'error': str(e)})
+        out['array_runs'][name] = {'steps': steps, 'results': res}
     for name, steps in PLACE_RUNS.items():
         lock, res = None, []
         for decls, where in steps:
@@ -663,7 +689,7 @@ def main():
                                   'ccs': store.parse_ccs(doc), 'lfos': store.parse_lfos(doc),
                                   'rough': store.parse_rough(doc), 'routes': store.parse_routes(doc),
                                   'cvs': store.parse_cvs(doc), 'inits': store.parse_inits(doc), 'handles': store.parse_handles(doc),
-                                  'inline': store.parse_inline(doc),
+                                  'inline': store.parse_inline(doc), 'counts': store.parse_counts(doc),
                                   'offsets': store.parse_offsets(doc)}
         except ModError as e:
             out['decls'][name] = {'doc': doc, 'error': str(e)}

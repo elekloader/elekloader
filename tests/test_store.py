@@ -569,6 +569,23 @@ def test_extension_fields_get_their_own_scopes_and_a_format_3_lockfile():
                                                                       'inline': 'yes'}]})
 
 
+def test_array_elements_never_cross_a_sector_payload():
+    # core-ar2 0.28: element e of an array at first + e // per * 4032 + e % per * bits (mods/core-ar2/extio.c's
+    # where), per = 4032 // bits; the span the allocator gives it ends at its last element
+    page = 8 * store.EXT_PAYLOAD
+    for bits in (1, 7, 20, 31, 32, 63):
+        for count in (1, 2, page // bits, page // bits + 1, 3 * (page // bits) + 5):
+            per = page // bits
+            at = [e // per * page + e % per * bits for e in range(count)]
+            assert all(a // page == (a + bits - 1) // page for a in at), (bits, count)
+            assert store._span_of(bits, count) == at[-1] + bits, (bits, count)
+    lock, _ = store.allocate(None, [('a', 'x', 'xtrack', 8), ('a', 'arr', 'xtrack', 20)], DEV, '0.28',
+                             counts={('a', 'arr'): 300})
+    f = {g['sym']: g for g in lock['fields']}
+    assert f['arr']['offset'] % page == 0 and f['arr']['count'] == 300     # past a payload: from a payload's start
+    assert 'past its' not in str(lock) and store.field_entries(lock)[0][:1] == bytes([0xa1])
+
+
 def test_prefer_fields_go_inline_while_there_is_room():
     # core-ar2 0.28 (decided 2026-12-09): a field with no "inline" key prefers the item's spare bits (56 a sound
     # here), then its extension record; true needs the spare bits, false takes the extension

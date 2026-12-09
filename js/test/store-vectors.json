@@ -53653,6 +53653,7 @@
    "inline": {
     "a_b1": "prefer"
    },
+   "counts": {},
    "offsets": {}
   },
   "not a list": {
@@ -53773,6 +53774,7 @@
    "inline": {
     "a": "prefer"
    },
+   "counts": {},
    "offsets": {}
   },
   "lock kit": {
@@ -53812,6 +53814,7 @@
    "inline": {
     "a": "prefer"
    },
+   "counts": {},
    "offsets": {}
   },
   "lock global": {
@@ -53861,6 +53864,7 @@
    "inline": {
     "a": "prefer"
    },
+   "counts": {},
    "offsets": {}
   },
   "track cv": {
@@ -53913,6 +53917,7 @@
     "a": "prefer",
     "b": "prefer"
    },
+   "counts": {},
    "offsets": {}
   },
   "track fx": {
@@ -54017,6 +54022,7 @@
     "a": "prefer",
     "b": "prefer"
    },
+   "counts": {},
    "offsets": {}
   },
   "cc without lock": {
@@ -54094,6 +54100,7 @@
     "a": "prefer",
     "b": "prefer"
    },
+   "counts": {},
    "offsets": {}
   },
   "lfo without lock": {
@@ -54184,6 +54191,7 @@
     "b": "prefer",
     "c": "prefer"
    },
+   "counts": {},
    "offsets": {}
   },
   "mod": {
@@ -54252,6 +54260,7 @@
     "b": "prefer",
     "c": "prefer"
    },
+   "counts": {},
    "offsets": {}
   },
   "mod without lock": {
@@ -54377,6 +54386,7 @@
     "b": "prefer",
     "c": "prefer"
    },
+   "counts": {},
    "offsets": {
     "a": 30,
     "b": 0
@@ -54473,6 +54483,7 @@
     "b": false,
     "c": "prefer"
    },
+   "counts": {},
    "offsets": {}
   },
   "inline type": {
@@ -54487,6 +54498,92 @@
     ]
    },
    "error": "storage field 'a': \"inline\" is true or false, or \"prefer\""
+  },
+  "count": {
+   "doc": {
+    "storage": [
+     {
+      "sym": "a",
+      "scope": "track",
+      "bits": 7,
+      "count": 64
+     },
+     {
+      "sym": "b",
+      "scope": "sound",
+      "bits": 3
+     }
+    ]
+   },
+   "ok": [
+    [
+     "a",
+     "track",
+     7
+    ],
+    [
+     "b",
+     "sound",
+     3
+    ]
+   ],
+   "locks": [],
+   "ccs": [],
+   "lfos": [],
+   "rough": [],
+   "routes": [],
+   "cvs": [],
+   "inits": {},
+   "handles": [],
+   "inline": {
+    "a": "prefer",
+    "b": "prefer"
+   },
+   "counts": {
+    "a": 64
+   },
+   "offsets": {}
+  },
+  "count range": {
+   "doc": {
+    "storage": [
+     {
+      "sym": "a",
+      "scope": "track",
+      "bits": 7,
+      "count": 0
+     }
+    ]
+   },
+   "error": "storage field a: count 0 (the elements of an array, 1 to 65536)"
+  },
+  "count lockable": {
+   "doc": {
+    "storage": [
+     {
+      "sym": "a",
+      "scope": "sound",
+      "bits": 7,
+      "count": 4,
+      "lock": true
+     }
+    ]
+   },
+   "error": "storage field a: an array (\"count\") is kept in the extension record of its item, and is not lockable or a handle"
+  },
+  "count inline": {
+   "doc": {
+    "storage": [
+     {
+      "sym": "a",
+      "scope": "sound",
+      "bits": 7,
+      "count": 4,
+      "inline": true
+     }
+    ]
+   },
+   "error": "storage field a: an array (\"count\") is kept in the extension record of its item, and is not lockable or a handle"
   }
  },
  "knob_runs": {
@@ -62452,6 +62549,327 @@
       "core core_xh_pattern: 8 bits of pattern storage at bit 0",
       "core core_xh_sound: 12 bits of sound storage at bit 0"
      ]
+    }
+   ]
+  }
+ },
+ "array_runs": {
+  "arrays: one a payload, one past it from a payload start, a field after": {
+   "steps": [
+    [
+     [
+      [
+       "a",
+       "arr",
+       "xtrack",
+       20
+      ],
+      [
+       "a",
+       "x",
+       "xtrack",
+       8
+      ],
+      [
+       "a",
+       "big",
+       "xproject",
+       31
+      ],
+      [
+       "a",
+       "j",
+       "xproject",
+       5
+      ]
+     ],
+     [
+      [
+       "a",
+       "arr",
+       64
+      ],
+      [
+       "a",
+       "big",
+       300
+      ]
+     ]
+    ],
+    [
+     [
+      [
+       "a",
+       "arr",
+       "xtrack",
+       20
+      ],
+      [
+       "a",
+       "x",
+       "xtrack",
+       8
+      ],
+      [
+       "a",
+       "big",
+       "xproject",
+       31
+      ],
+      [
+       "a",
+       "j",
+       "xproject",
+       5
+      ]
+     ],
+     [
+      [
+       "a",
+       "arr",
+       65
+      ],
+      [
+       "a",
+       "big",
+       300
+      ]
+     ]
+    ]
+   ],
+   "results": [
+    {
+     "lock": {
+      "elekloader_store": 3,
+      "device": "analog-rytm-mk2",
+      "id": "0x77de481b",
+      "ancestors": [],
+      "split": {
+       "track": 2,
+       "pattern": 4
+      },
+      "generation": {
+       "sound": 1,
+       "kit": 1,
+       "global": 1,
+       "track": 1,
+       "pattern": 1,
+       "project": 1,
+       "xsound": 1,
+       "xkit": 1,
+       "xglobal": 1,
+       "xtrack": 1,
+       "xpattern": 1,
+       "xproject": 1
+      },
+      "next": {
+       "sound": 0,
+       "kit": 0,
+       "global": 0,
+       "track": 0,
+       "pattern": 0,
+       "project": 0,
+       "xsound": 0,
+       "xkit": 0,
+       "xglobal": 0,
+       "xtrack": 1288,
+       "xpattern": 0,
+       "xproject": 9309
+      },
+      "fields": [
+       {
+        "mod": "a",
+        "sym": "arr",
+        "scope": "xtrack",
+        "offset": 0,
+        "bits": 20,
+        "count": 64
+       },
+       {
+        "mod": "a",
+        "sym": "x",
+        "scope": "xtrack",
+        "offset": 1280,
+        "bits": 8
+       },
+       {
+        "mod": "a",
+        "sym": "big",
+        "scope": "xproject",
+        "offset": 0,
+        "bits": 31,
+        "count": 300
+       },
+       {
+        "mod": "a",
+        "sym": "j",
+        "scope": "xproject",
+        "offset": 9304,
+        "bits": 5
+       }
+      ],
+      "freed": []
+     },
+     "notes": [
+      "a new lockfile, layout ID 0x77de481b: projects and sounds saved by builds with other layouts load their mod data at defaults",
+      "a arr: 64 elements of 20 bits (1280 bits) of xtrack storage at bit 0",
+      "a big: 300 elements of 31 bits (9304 bits) of xproject storage at bit 0",
+      "a j: 5 bits of xproject storage at bit 9304",
+      "a x: 8 bits of xtrack storage at bit 1280"
+     ],
+     "symbols": {
+      "__store_gen": 16843009,
+      "__store_gen2": 16843268,
+      "arr": 3573547008,
+      "x": 2717910272,
+      "big": 3619684353,
+      "j": 3242206296,
+      "__xsz1": 0,
+      "__xszg": 0,
+      "__xszp": 1164,
+      "__xsz3": 10551296,
+      "__xgen1": 16843009,
+      "__xgen2": 16843324
+     },
+     "fields_table": [
+      "a10000000000000000000040",
+      "c1000000000000000000012c"
+     ],
+     "layout_id": 2011056155
+    },
+    {
+     "lock": {
+      "elekloader_store": 3,
+      "device": "analog-rytm-mk2",
+      "id": "0x7d3bca9a",
+      "ancestors": [
+       "0x77de481b"
+      ],
+      "split": {
+       "track": 2,
+       "pattern": 4
+      },
+      "generation": {
+       "sound": 1,
+       "kit": 1,
+       "global": 1,
+       "track": 1,
+       "pattern": 1,
+       "project": 1,
+       "xsound": 1,
+       "xkit": 1,
+       "xglobal": 1,
+       "xtrack": 1,
+       "xpattern": 1,
+       "xproject": 1
+      },
+      "next": {
+       "sound": 0,
+       "kit": 0,
+       "global": 0,
+       "track": 0,
+       "pattern": 0,
+       "project": 0,
+       "xsound": 0,
+       "xkit": 0,
+       "xglobal": 0,
+       "xtrack": 2588,
+       "xpattern": 0,
+       "xproject": 9309
+      },
+      "fields": [
+       {
+        "mod": "a",
+        "sym": "x",
+        "scope": "xtrack",
+        "offset": 1280,
+        "bits": 8
+       },
+       {
+        "mod": "a",
+        "sym": "arr",
+        "scope": "xtrack",
+        "offset": 1288,
+        "bits": 20,
+        "count": 65
+       },
+       {
+        "mod": "a",
+        "sym": "big",
+        "scope": "xproject",
+        "offset": 0,
+        "bits": 31,
+        "count": 300
+       },
+       {
+        "mod": "a",
+        "sym": "j",
+        "scope": "xproject",
+        "offset": 9304,
+        "bits": 5
+       }
+      ],
+      "freed": [
+       {
+        "mod": "a",
+        "sym": "arr",
+        "scope": "xtrack",
+        "offset": 0,
+        "bits": 20,
+        "count": 64
+       }
+      ]
+     },
+     "notes": [
+      "a arr (xtrack): changed size, its data is dropped",
+      "a arr: 65 elements of 20 bits (1300 bits) of xtrack storage at bit 1288",
+      "layout ID 0x7d3bca9a (from 0x77de481b, whose projects it still reads)"
+     ],
+     "symbols": {
+      "__store_gen": 16843009,
+      "__store_gen2": 16843268,
+      "x": 2717910272,
+      "arr": 3573547008,
+      "big": 3619684353,
+      "j": 3242206296,
+      "__xsz1": 0,
+      "__xszg": 0,
+      "__xszp": 1164,
+      "__xsz3": 21233664,
+      "__xgen1": 16843009,
+      "__xgen2": 16844459
+     },
+     "fields_table": [
+      "a10000000000050800000041",
+      "c1000000000000000000012c"
+     ],
+     "layout_id": 2101070490
+    }
+   ]
+  },
+  "an array only in an extension scope": {
+   "steps": [
+    [
+     [
+      [
+       "a",
+       "arr",
+       "sound",
+       4
+      ]
+     ],
+     [
+      [
+       "a",
+       "arr",
+       3
+      ]
+     ]
+    ]
+   ],
+   "results": [
+    {
+     "error": "the storage field arr is an array, which only an extension scope keeps"
     }
    ]
   }

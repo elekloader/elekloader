@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { allocate, ccEntries, checkFlags, checkLock, fresh, knobs, machines, poolIds, codeEntries, dumps, fromImage, handleEntries, initEntries, layoutId, moveEntries, parseCcs, parseCvs, parseDecls, parseHandles, parseInline, parseInits, parseLfos, parseOffsets, parseLocks, parseRough, parseRoutes, symbols, trailer, place, fieldEntries, extPins, type Decl, type Lock, type Where } from '../src/store.ts'
+import { allocate, ccEntries, checkFlags, checkLock, fresh, knobs, machines, poolIds, codeEntries, dumps, fromImage, handleEntries, initEntries, layoutId, moveEntries, parseCcs, parseCvs, parseDecls, parseHandles, parseInline, parseInits, parseLfos, parseOffsets, parseLocks, parseRough, parseRoutes, symbols, trailer, place, fieldEntries, parseCounts, extPins, type Decl, type Lock, type Where } from '../src/store.ts'
 
 const V = JSON.parse(readFileSync(new URL('./store-vectors.json', import.meta.url), 'utf8'))
 const DEV = 'analog-rytm-mk2'
@@ -160,6 +160,27 @@ test('pinned fields ("offset"): the same lockfiles, notes, symbols and IDs, and 
   }
 })
 
+test('arrays (core-ar2 0.28): the same lockfiles, notes, symbols and core_ext_fields', () => {
+  for (const [name, run] of Object.entries<any>(V.array_runs)) {
+    let lock: Lock | null = null
+    run.steps.forEach(([decls, counts]: [Decl[], [string, string, number][]], i: number) => {
+      const want = run.results[i]
+      const go = () => allocate(lock, decls, DEV, '0.28', [], [], [], [], null, [], false, counts)
+      if (want.error) {
+        assert.throws(go, (e: Error) => e.message === want.error, `${name} step ${i}`)
+        return
+      }
+      const [l, notes] = go()
+      lock = l
+      assert.deepEqual(l, want.lock, `${name} step ${i}: lockfile`)
+      assert.deepEqual(notes, want.notes, `${name} step ${i}: notes`)
+      assert.deepEqual(Object.fromEntries(symbols(l, DEV)[0]), want.symbols, `${name} step ${i}: symbols`)
+      assert.deepEqual(fieldEntries(l).map(hex), want.fields_table, `${name} step ${i}: core_ext_fields`)
+      assert.equal(layoutId(l), want.layout_id, `${name} step ${i}: layout ID`)
+    })
+  }
+})
+
 test('"inline" (core-ar2 0.28): store.place gives the same scopes and notes, and the same lockfiles after', () => {
   for (const [name, run] of Object.entries<any>(V.place_runs)) {
     let lock: Lock | null = null
@@ -238,6 +259,7 @@ test('a mod\'s "storage": what it reads, and what it refuses', () => {
       assert.deepEqual(Object.fromEntries(parseInits(c.doc)), c.inits, name)
       assert.deepEqual(parseHandles(c.doc), c.handles, name)
       assert.deepEqual(Object.fromEntries(parseInline(c.doc)), c.inline, name)
+      assert.deepEqual(Object.fromEntries(parseCounts(c.doc)), c.counts, name)
       assert.deepEqual(Object.fromEntries(parseOffsets(c.doc)), c.offsets, name)
     }
   }

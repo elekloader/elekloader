@@ -125,6 +125,13 @@ extern void core_store_guard_auto(int on);
 unsigned core_store_get(unsigned field, void *item, int index);
 void core_store_set(unsigned field, void *item, int index, unsigned value);
 
+/* core-ar2 0.28: an array field ("count": n in the mod's "storage"; n
+ * elements of "bits" each, kept in the item's extension record) is read and
+ * written an element at a time, index as for core_store_get. An element
+ * past n reads the field's default and takes no write. */
+unsigned core_store_get_at(unsigned field, void *item, int index, unsigned element);
+void core_store_set_at(unsigned field, void *item, int index, unsigned element, unsigned value);
+
 /* core-ar2 0.8: after a mod's own keys, encoders or settings change a field
  * of the live project, so that a project load asks first (ANY CHANGES WILL
  * BE LOST), as after a stock edit. Any context; the mark is made on the next

@@ -160,6 +160,7 @@ export class Mod2 implements AnyMod {
   offsets: Map<string, number>
   handles: string[]
   inline = new Map<string, store.Where>()
+  counts = new Map<string, number>()
   regions: Region[]
   names: string[]
   needsCore: string | null
@@ -333,6 +334,7 @@ export class Mod2 implements AnyMod {
       this.offsets = store.parseOffsets(doc)
       this.handles = store.parseHandles(doc)
       this.inline = store.parseInline(doc)
+      this.counts = store.parseCounts(doc)
     } catch (e) {
       if (e instanceof ModError) throw new ModError(`${name}: ${e.message}`)
       throw e
@@ -1058,6 +1060,8 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
   // "inline" true, false, or "prefer" (the default; store.place)
   const ext = keeps && core.imports.includes(store.EXT_SYM) && store.extSpec(dev.key, core.version) !== null
   const where = new Map(order.flatMap(m => [...m.inline].map(([sym, w]) => [m.id + '\0' + sym, w] as [string, store.Where])))
+  const counts = order.flatMap(m => [...m.counts].map(([sym, n]) => [m.id, sym, n] as [string, string, number]))
+  for (const [mid, sym] of counts) where.set(mid + '\0' + sym, false)   // an array lives in its item's extension record
   for (const [w, what] of [[true, 'inline'], [false, 'extension']] as const) {
     const users = [...new Set([...where].filter(([, v]) => v === w).map(([k]) => k.split('\0')[0]))].sort(cmp)
     if (users.length && !ext)
@@ -1108,11 +1112,11 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     let placeNotes: string[] = []
     if (ext) {                                   // each field inline or in its extension record (store.place)
       ;[decls, placeNotes] = store.place(lock, decls, where, dev.key, core.id, core.version,
-        { locks, ccs, inits, cvs, drive, pins, moves: tables.has(store.MOVES_TABLE) })
+        { locks, ccs, inits, cvs, drive, pins, moves: tables.has(store.MOVES_TABLE), counts })
       pins = store.extPins(decls, pins, core.id)
     }
     ;[newLock, storeNotes] = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive, pins,
-      tables.has(store.MOVES_TABLE))
+      tables.has(store.MOVES_TABLE), counts)
     storeNotes = [...placeNotes, ...storeNotes]
     if (store.fieldEntries(newLock).length && !tables.has(store.FIELDS_TABLE))
       throw new ModError(`the mods' extension fields need ${Math.max(...newLock.fields.map(f => f.offset + f.bits))} bits of a record, past what ${core.label()} keeps (no table ${store.FIELDS_TABLE})`)

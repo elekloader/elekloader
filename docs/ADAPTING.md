@@ -2080,7 +2080,17 @@ bit 65536 of its record, past a descriptor's 16-bit offset, is wide: its
 descriptor's scope is 13 and its low 16 bits index the core's table
 `core_ext_fields`, whose 12-byte entries give the field's scope and kind
 (bits 28..31, 24..27), its first bit and 0; a core without the table
-refuses it. The linker defines `__xsz1` (a
+refuses it.
+
+An array is a field with `"count": n`: n elements of its `bits` each, in
+its item's extension record (never inline, not lockable, not a handle).
+Its entry in `core_ext_fields` has kind 1 and n. Element e sits at
+`first + e / per * 4032 + e % per * bits`, `per` being `4032 / bits`, so
+no element crosses a sector's payload; an array longer than one payload
+starts at a payload's first bit. A mod reads and writes an element with
+`core_store_get_at(field, item, index, element)` and
+`core_store_set_at(field, item, index, element, value)`; an element past n
+reads the field's default and takes no write. The linker defines `__xsz1` (a
 sound's and a kit's record bytes, 16 bits each, high to low), `__xszg` and
 `__xszp` (a global slot's and the project's, 32 bits), `__xsz3` (a pattern track's part, the
 pattern's own), `__xgen1` (the xsound, xkit, xglobal and xtrack
