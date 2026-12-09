@@ -106,7 +106,7 @@ export type Code = { mod: string; sym: string; code: number; kind?: string }
 export type Cc = { mod: string; sym: string; cc: number }
 export type Decl = [string, string, string, number]          // mod id, sym, scope, bits
 
-type Ext = { from: string; tracks: number; room: Record<string, number>; handleBits: Record<string, number> }
+type Ext = { from: string; tracks: number; room: Record<string, number>; handleBits: Record<string, number>; records: Record<string, number> }
 type Spec = { fixed: Record<string, number>; coreFixed: [string, Record<string, number>][]; live: Record<string, number>; store: number; items: Record<string, number>; split: { track: number; pattern: number }; ccs?: number[]; lockDst?: number; fxLockDst?: number; fxCcsTaken?: number[]; codes?: [number, number]; kinds?: string[]; noLfo?: boolean; ext?: Ext }
 const range = (a: number, b: number) => Array.from({ length: b - a }, (_, i) => a + i)
 const DEVICES: Record<string, Spec> = {
@@ -132,6 +132,8 @@ const DEVICES: Record<string, Spec> = {
       from: '0.28', tracks: 13,
       room: { xsound: 8064 * 8, xkit: 8064 * 8, xglobal: 8064 * 8, xtrack: 8064 * 8, xpattern: 8064 * 8, xproject: 8064 * 8 },
       handleBits: { sound: 12, kit: 9, pattern: 8 },
+      // the records each keeps: as many as a project's items can name at once (store.py's 'records')
+      records: { sound: 2 * 128 * 12 + 128 + 2 * 12, kit: 2 * 128 + 2, pattern: 1 + 128 + 2 },
     },
   },
   'analog-four-mk2': {                          // core-a4mk2 (mods/core-a4mk2/store.c)
@@ -1343,7 +1345,7 @@ export function extGeometry(lock: { generation?: Record<string, number>; next: R
   const rec: Record<string, number> = { project: size.xproject, global: size.xglobal, sound: size.xsound, kit: size.xkit,
     pattern: size.xpattern, track: size.xtrack }
   const count: Record<string, number> = { project: 1, global: 4 }
-  for (const s of ['sound', 'kit', 'pattern']) count[s] = (1 << x.handleBits[s]) - 1
+  for (const s of ['sound', 'kit', 'pattern']) count[s] = x.records[s]
   count.track = count.pattern * x.tracks
   const at: Record<string, number> = {}
   let p = 0

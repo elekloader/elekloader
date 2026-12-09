@@ -46,6 +46,7 @@ struct ext {
     unsigned char *pay;                 /* the payload, records back to back */
     unsigned cursor;                    /* the next sector ext_tick looks at */
     unsigned dropped;                   /* writes a full scope dropped */
+    unsigned reused;                    /* held records a full scope gave again before a save */
     unsigned bad;                       /* sectors the last load found bad */
     unsigned home;                      /* the slot the records were saved to (the header's), EXT_NOHOME none */
     unsigned char dirty[EXT_MAXSEC / 8];

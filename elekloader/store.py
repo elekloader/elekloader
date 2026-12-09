@@ -320,11 +320,15 @@ DEVICES = {
         # core-ar2 0.28: the extension, in raw eMMC beside each project slot (mods/core-ar2/ext.c). The
         # scopes share its 2 MiB (ext_geometry refuses a layout past it); a record's own limit is the most a
         # field descriptor's 16-bit offset reaches in whole sector payloads: 16 sectors, 8064 bytes. The
-        # handle's width per scope that has one: 2**bits - 1 records
+        # handle's width per scope that has one, and the records it keeps (decided 2026-12-09): as many as a
+        # project's items can name at once (mods/core-ar2/extio.c's scan): a sound in each of the 2 kit sets'
+        # 128 kits' 12 tracks, the 128 pool sounds and a kit's 12 in each of the copy and the undo; the 2 kit
+        # sets' kits and the copy's and undo's; the working pattern, the 128 and the copy's and undo's
         'ext': {'from': '0.28', 'tracks': 13,
                 'room': {s: 16 * EXT_PAYLOAD * 8 for s in ('xsound', 'xkit', 'xglobal', 'xtrack', 'xpattern',
                                                            'xproject')},
-                'handle_bits': {'sound': 12, 'kit': 9, 'pattern': 8}},
+                'handle_bits': {'sound': 12, 'kit': 9, 'pattern': 8},
+                'records': {'sound': 2 * 128 * 12 + 128 + 2 * 12, 'kit': 2 * 128 + 2, 'pattern': 1 + 128 + 2}},
     },
     'analog-four-mk2': {                            # core-a4mk2 (mods/core-a4mk2/store.c)
         'fixed': {'sound': 32, 'kit': 128, 'global': 64},
@@ -1639,7 +1643,7 @@ def ext_geometry(lock, dev_key):
            'pattern': size['xpattern'], 'track': size['xtrack']}
     count = {'project': 1, 'global': 4}
     for s in ('sound', 'kit', 'pattern'):
-        count[s] = (1 << x['handle_bits'][s]) - 1
+        count[s] = x['records'][s]
     count['track'] = count['pattern'] * x['tracks']
     at, p = {}, 0
     for s in EXT_ORDER:

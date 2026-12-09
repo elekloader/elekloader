@@ -335,6 +335,11 @@ static void t_write_during_write(void)
     printf("ok %s\n", name);
 }
 
+/* the records each scope keeps (ext.c's real_of, store.py's 'records') */
+#define NSOUND (2 * 128 * 12 + 128 + 2 * 12)
+#define NKIT (2 * 128 + 2)
+#define NPATTERN (1 + 128 + 2)
+
 static void t_layout_grows(void)
 {
     const char *name = "a build whose records grew reads the old records into their places";
@@ -346,24 +351,24 @@ static void t_layout_grows(void)
     geo(&g2, 10, 3, 1, 1);
     x = fresh(&g1);
     ext_write_all(x, &io, WORK, 5, 0);
-    fill(x, 4095, 8);
+    fill(x, NSOUND, 8);
     for (h = 1; h <= 4; h++)
         sput(x, XS_GLOBAL, h, 0, 16, 0x100 + h);
     sput(x, XS_PROJECT, 1, 0, 40, 0x55);
-    for (h = 1; h <= 255; h++)
+    for (h = 1; h <= NPATTERN; h++)
         sput(x, XS_PATTERN, h, 0, 16, 0x7000 + h), ext_put(ext_track(x, h, 12), 0, 8, h);
     ext_write_all(x, &io, SLOT, 5, 3);
     y = fresh(&g2);
     CHECK(ext_load(y, &io, SLOT, 5, 3) == EXT_LOADED, "load");
-    CHECK(holds(y, 4095, 8), "sounds");
-    for (h = 1; h <= 4095; h++)
+    CHECK(holds(y, NSOUND, 8), "sounds");
+    for (h = 1; h <= NSOUND; h++)
         CHECK(sget(y, XS_SOUND, h, 48, 32) == 0, "the grown part");
-    for (h = 1; h <= 511; h++)
+    for (h = 1; h <= NKIT; h++)
         CHECK(sget(y, XS_KIT, h, 0, 24) == 0, "the new scope");
     for (h = 1; h <= 4; h++)
         CHECK(sget(y, XS_GLOBAL, h, 0, 16) == 0x100 + h, "globals");
     CHECK(sget(y, XS_PROJECT, 1, 0, 40) == 0x55, "project");
-    for (h = 1; h <= 255; h++)
+    for (h = 1; h <= NPATTERN; h++)
         CHECK(ext_get(ext_track(y, h, 12), 0, 8) == h && sget(y, XS_PATTERN, h, 0, 16) == 0x7000 + h, "patterns");
     gone(x);
     gone(y);
@@ -440,7 +445,8 @@ static void t_copy(void)
 
 static void t_handles(void)
 {
-    const char *name = "handles: shared ones cloned, held ones never given before a save, foreign ones kept apart";
+    const char *name = "handles: shared ones cloned, held ones given before a save only when none is free, "
+                       "named and foreign ones never";
     struct ext_geo g;
     struct ext *x, *y;
     unsigned h, n;
@@ -464,10 +470,15 @@ static void t_handles(void)
     CHECK(blank(y, 0) && sget(y, XS_SOUND, 6, 0, 32) == 0 && sget(y, XS_SOUND, 7, 0, 32) == 1007, "settle zeroes what nobody names");
     n = ext_clone(y, XS_SOUND, 5);
     CHECK(n > 10 && sget(y, XS_SOUND, n, 0, 32) == 1005 && sget(y, XS_SOUND, n, 32, 16) == 5, "clone %u", n);
-    while ((h = ext_alloc(y, XS_SOUND)) != 0) {
-        CHECK(h > 10, "gave held or named record %u before a save", h);
-    }
-    CHECK(y->dropped == 1, "dropped %u", y->dropped);
+    CHECK(ext_handles(y, XS_SOUND) == 2 * 128 * 12 + 128 + 2 * 12, "sound records %u", ext_handles(y, XS_SOUND));
+    while ((h = ext_alloc(y, XS_SOUND)) > 10)
+        ;
+    /* the scope is full: the held records nobody names (6, 8, 9, 10) are given again, at defaults */
+    CHECK(h == 6 && y->reused == 4 && sget(y, XS_SOUND, 6, 0, 32) == 0, "first held one given: %u, reused %u", h,
+          y->reused);
+    CHECK(ext_alloc(y, XS_SOUND) == 8 && ext_alloc(y, XS_SOUND) == 9 && ext_alloc(y, XS_SOUND) == 10, "the others");
+    CHECK(ext_alloc(y, XS_SOUND) == 0 && y->dropped == 1, "then none: dropped %u", y->dropped);
+    CHECK(sget(y, XS_SOUND, 7, 0, 32) == 1007 && sget(y, XS_SOUND, 5, 0, 32) == 1005, "named ones untouched");
     /* at a save only what the items name stays */
     ext_scan_begin(y);
     for (h = 1; h <= 5; h++)
@@ -477,6 +488,42 @@ static void t_handles(void)
     h = ext_alloc(y, XS_SOUND);
     CHECK(h == 6, "after the save the first free record is 6, got %u", h);
     CHECK(sget(y, XS_SOUND, 6, 0, 32) == 0, "at defaults");
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
+/* a header written with more records than the build keeps (0.28 before 2026-12-09: every handle value) */
+static void t_fewer_records(void)
+{
+    const char *name = "an extension written with every handle's record loads into the real counts";
+    struct ext_geo g, o;
+    struct ext *x, *y;
+    unsigned k, p = 0;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    o = g;
+    o.count[XS_SOUND] = 4095;
+    o.count[XS_KIT] = 511;
+    o.count[XS_PATTERN] = 255;
+    o.count[XS_TRACK] = 255 * EXT_TRACKS;
+    for (k = 0; k < XS_N; k++) {
+        o.at[k] = p;
+        if (o.rec[k] && o.count[k])
+            p += EXT_PAY * (o.per[k] ? (o.count[k] + o.per[k] - 1) / o.per[k] : o.count[k] * o.span[k]);
+    }
+    o.sectors = 1 + p / EXT_PAY;
+    x = fresh(&o);
+    sput(x, XS_SOUND, 3, 0, 32, 333);
+    sput(x, XS_SOUND, 3224, 0, 32, 3224);
+    sput(x, XS_SOUND, 4000, 0, 32, 4000);
+    sput(x, XS_KIT, 258, 0, 16, 258);
+    CHECK(ext_write_all(x, &io, SLOT, 9, 1) == 0, "written");
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, SLOT, 9, 1) == EXT_LOADED, "loaded");
+    CHECK(sget(y, XS_SOUND, 3, 0, 32) == 333 && sget(y, XS_SOUND, 3224, 0, 32) == 3224 &&
+          sget(y, XS_KIT, 258, 0, 16) == 258, "the records the build keeps came along");
+    CHECK(ext_rec(y, XS_SOUND, 4000) == 0, "one past them has none");
     gone(x);
     gone(y);
     printf("ok %s\n", name);
@@ -515,7 +562,7 @@ static void t_patterns(void)
     for (t = 0; t < EXT_TRACKS; t++)
         ext_put(ext_track(x, n, t), 0, 8, 0x80 + t);
     CHECK(ext_track(x, n, 13) == 0 && ext_track(x, 0, 0) == 0, "track 13 or handle 0");
-    CHECK(ext_track(x, 255, 12) != 0 && ext_track(x, 256, 0) == 0, "the last pattern's tracks");
+    CHECK(ext_track(x, NPATTERN, 12) != 0 && ext_track(x, NPATTERN + 1, 0) == 0, "the last pattern's tracks");
     ext_scan_begin(x);
     ext_scan_mark(x, XS_PATTERN, n);
     ext_scan_mark(x, XS_PATTERN, n);
@@ -552,7 +599,7 @@ static void t_big_records(void)
     ext_geo_from(&g, 6 << 16 | 1000, 2 << 16 | 5, 1 << 16 | 2, 1 << 24 | 1 << 16 | 1 << 8 | 1, 1 << 24 | 1 << 16 | sec);
     CHECK(g.sectors == sec && g.span[XS_KIT] == 2 && g.per[XS_KIT] == 0, "geometry");
     x = fresh(&g);
-    for (h = 1; h <= 511; h++) {
+    for (h = 1; h <= NKIT; h++) {
         unsigned char *r = ext_rec(x, XS_KIT, h);
         CHECK((unsigned)(r - x->pay) % EXT_PAY == 0, "kit %u starts a sector", h);
         ext_put(r, 0, 32, 0x10000 + h);
@@ -561,7 +608,7 @@ static void t_big_records(void)
     ext_write_all(x, &io, SLOT, 9, 1);
     y = fresh(&g);
     CHECK(ext_load(y, &io, SLOT, 9, 1) == EXT_LOADED, "load");
-    for (h = 1; h <= 511; h++)
+    for (h = 1; h <= NKIT; h++)
         CHECK(sget(y, XS_KIT, h, 0, 32) == 0x10000 + h && sget(y, XS_KIT, h, 8 * 996, 32) == 0x20000 + h, "kit %u", h);
     gone(x);
     gone(y);
@@ -599,6 +646,7 @@ int main(int argc, char **argv)
     t_generation();
     t_stamps();
     t_handles();
+    t_fewer_records();
     t_copy();
     t_patterns();
     t_big_records();

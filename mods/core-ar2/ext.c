@@ -25,11 +25,13 @@
  * behind. A bulk write invalidates the header first and writes it last.
  *
  * Handles: an item (a sound, a kit, a pattern) names its record by a
- * handle, 1..count, kept inline in its own bytes; 0 is none. Copies of an
+ * handle, 1..count, kept inline in its own bytes; 0 is none. A scope keeps
+ * as many records as the live items can name at once (real_of). Copies of an
  * item share the handle until one of them is written (ext_shared, from the
  * last scan of the live items), when the writer gets a record of its own
  * (ext_clone). A record no item names any more is not given again before
- * the next save: the stored project the card holds may still name it. */
+ * the next save while another is free: the working state slot may still
+ * name it after a power cut (ext_alloc). */
 #include "ext.h"
 
 #define MAGIC 0x58543237u               /* "XT27" */
@@ -37,6 +39,10 @@
 #define FORMAT 1
 
 static const unsigned bits_of[XS_N] = {0, 0, 12, 9, 8, 0};   /* store.py's handle_bits; none for the fixed scopes */
+/* store.py's records: as many as the live items name at once (extio.c's scan): the 2 kit sets' 3072
+ * sounds, the pool's 128 and 12 in each of the copy and undo; 256 kits and 2; the working pattern, the
+ * 128 and 2 */
+static const unsigned real_of[XS_N] = {0, 0, 2 * 128 * 12 + 128 + 2 * 12, 2 * 128 + 2, 1 + 128 + 2, 0};
 static const unsigned hbase[XS_N] = {0, 0, EXT_HSOUND, EXT_HKIT, EXT_HPATTERN, 0};
 static const unsigned gen_of[XS_N] = {XG_PROJECT, XG_GLOBAL, XG_SOUND, XG_KIT, XG_PATTERN, XG_TRACK};
 
@@ -97,7 +103,7 @@ static unsigned handles_of(const struct ext_geo *g, unsigned k)
     if (!bits_of[k] || !g->sectors)
         return 0;
     if (k == XS_PATTERN)
-        return g->count[XS_PATTERN] || g->count[XS_TRACK] ? (1u << bits_of[k]) - 1 : 0;
+        return g->count[XS_PATTERN] || g->count[XS_TRACK] ? real_of[k] : 0;
     return g->count[k];
 }
 
@@ -120,7 +126,7 @@ void ext_geo_from(struct ext_geo *g, unsigned xsz1, unsigned xsz2, unsigned xsz3
     g->count[XS_PROJECT] = 1;
     g->count[XS_GLOBAL] = 4;
     for (k = XS_SOUND; k <= XS_PATTERN; k++)
-        g->count[k] = (1u << bits_of[k]) - 1;
+        g->count[k] = real_of[k];
     g->count[XS_TRACK] = g->count[XS_PATTERN] * EXT_TRACKS;
     for (k = 0; k < XS_N; k++) {
         if (!g->rec[k])
@@ -144,6 +150,7 @@ void ext_setup(struct ext *x, unsigned char *ram, const struct ext_geo *g)
     x->pay = ram;
     x->cursor = 1;
     x->dropped = 0;
+    x->reused = 0;
     x->bad = 0;
     x->home = EXT_NOHOME;
     ext_clear(x);
@@ -279,6 +286,18 @@ static int item(struct ext *x, unsigned k, unsigned h, int op, unsigned f)
     return any != 0;
 }
 
+/* the first record of scope no item names and none is held for, or 0 */
+static unsigned free_one(struct ext *x, unsigned scope, unsigned n)
+{
+    unsigned h, b;
+    for (h = 1; h <= n; h++) {
+        b = hbase[scope] + h;
+        if (!bit(x->used, b) && !bit(x->held, b) && !(x->scanning && bit(x->sused, b)))
+            return h;
+    }
+    return 0;
+}
+
 /* a record of its own for an item, at defaults; 0 when the scope has none
  * left (the write is dropped and counted) */
 unsigned ext_alloc(struct ext *x, unsigned scope)
@@ -286,19 +305,33 @@ unsigned ext_alloc(struct ext *x, unsigned scope)
     unsigned h, b, n;
     if (scope >= XS_N || !(n = handles_of(&x->g, scope)))
         return 0;
-    for (h = 1; h <= n; h++) {
-        b = hbase[scope] + h;
-        if (bit(x->used, b) || bit(x->held, b))
-            continue;
-        set(x->used, b);
-        set(x->held, b);
-        if (x->scanning)
-            set(x->sused, b);
-        item(x, scope, h, 0, 0);
-        return h;
+    h = free_one(x, scope, n);
+    if (!h) {
+        /* none free (decided 2026-12-09): the records held since the last save
+         * that no item named at the last scan, nor since, are given again
+         * (x->reused counts them). Only a project the working state slot holds
+         * from before the edits (a power cut stock's own power-fail write
+         * missed) can still name one, and reads its new values */
+        for (h = 1; h <= n; h++) {
+            b = hbase[scope] + h;
+            if (bit(x->held, b) && !bit(x->used, b) && !(x->scanning && bit(x->sused, b))) {
+                clr(x->held, b);
+                x->reused++;
+            }
+        }
+        h = free_one(x, scope, n);
     }
-    x->dropped++;
-    return 0;
+    if (!h) {
+        x->dropped++;
+        return 0;
+    }
+    b = hbase[scope] + h;
+    set(x->used, b);
+    set(x->held, b);
+    if (x->scanning)
+        set(x->sused, b);
+    item(x, scope, h, 0, 0);
+    return h;
 }
 
 /* a copy of record h for the item about to write it (copy-on-write) */

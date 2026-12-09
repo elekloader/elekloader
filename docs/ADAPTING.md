@@ -2002,17 +2002,17 @@ item's record in the project's extension, raw eMMC beside the project's
 slot that the stock OS never touches. The scopes share its 2 MiB: each
 scope's record is as long as its fields (up to 8064 bytes, the 16 sector
 payloads a field's offset reaches), a scope with no extension fields takes
-nothing, and the build refuses a layout past 2 MiB. Each record a scope
-may need is kept in it, so a field costs its bytes times the scope's
-records:
+nothing, and the build refuses a layout past 2 MiB. A scope keeps as many
+records as a project's items can name at once, so a field costs its bytes
+times the scope's records:
 
 | scope | records |
 |---|---|
-| `sound` | 4095 |
-| `kit` | 511 |
+| `sound` | 3224: 12 in each kit of the two kit sets (edited and saved), the 128 pool sounds, and a kit's 12 in each of the copy and undo |
+| `kit` | 258: the two kit sets', the copy's and undo's |
 | `global` | the 4 slots |
 | `track` | 13 under each pattern's handle |
-| `pattern` | 255 |
+| `pattern` | 131: the working pattern, the 128, the copy's and undo's |
 | `project` | 1 |
 
 No field crosses a sector's 504-byte payload.
@@ -2042,7 +2042,11 @@ are in: a conversion waits as one entry for its item (room for every item
 of a project, whatever its fields), an `ev_store_adopt` handler's write as
 one entry for the field (4096 a load), and the handlers' writes go in last.
 A read meanwhile gives the handler's value, else the conversion's, else the
-default. A write with no room is dropped and counted in `core_ext_dropped`. Records follow their items through copy and paste of tracks and
+default. A record that no item names is given to another item after the
+next save; before it only when its scope has no other free record (after a
+power cut that stock's power-fail write missed, the working state it
+boots may still name it). A write with no room is dropped and counted in
+`core_ext_dropped`. Records follow their items through copy and paste of tracks and
 projects. The extension's sectors (as many as the build's fields need, at
 most 2 MiB) are held in RAM after the mods' `.bss`, and a changed sector is
 written back on a UI tick. No field crosses a sector, so a power cut leaves
