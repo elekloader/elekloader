@@ -545,7 +545,7 @@ def test_extension_fields_get_their_own_scopes_and_a_format_3_lockfile():
                          'track': 26 * 504}
     assert geo['sectors'] == 1 + 26 + 7
     # the clipboard's stash after the sectors: its largest item, here a kit's 12 sounds
-    assert geo['clip'] == 12 * 4 and geo['ram'] == 512 * geo['sectors'] + 48
+    assert geo['clip'] == 12 * 4 and geo['ram'] == 512 * geo['sectors'] + 48 + 512 * store.EXT_RUN
     # the scopes share the 2 MiB: a record may take up to 16 sectors in any scope, the total refuses
     wide, _ = store.allocate(None, [('a', 'k%03d' % i, 'xkit', 32) for i in range(300)], DEV)
     assert store.ext_geometry(wide, DEV)['record']['kit'] == 1200
