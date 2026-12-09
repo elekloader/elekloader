@@ -14,8 +14,8 @@
  * full write) then goes to the other slot, which the next boot loads. So the
  * boot reads the working extension beside the slot stock loaded (with the
  * home slot's copy under what it leaves out), writes the sectors it holds
- * beside the other one, and from then on the UI tick writes a changed sector
- * there, one a tick.
+ * beside the other one, and from then on core's drain task writes the changed
+ * sectors there (0.28: the UI tick only scans and wakes it).
  *
  * The stamp: the project's core_x_id (random, never 0) and core_x_count (its
  * saves), inline in the project's own bytes, so stock saves and loads it with
@@ -24,9 +24,22 @@
  *
  * The block driver (0x40092436 read, 0x40092606 write: sector, bytes, buffer;
  * 0 done) takes the card's mutex itself and waits on the card's interrupt,
- * so it runs from a task. Core's own mutex keeps the UI tick and the jobs
- * (load, save, CREATE NEW) from working on the extension at once; the audio
- * interrupt only sets fields, with interrupts masked. */
+ * so it runs from a task, and blocks only that task. Core's own mutex keeps
+ * the UI tick, the drain task and the jobs (load, save, CREATE NEW) from
+ * working on the extension at once; the audio interrupt only sets fields,
+ * with interrupts masked.
+ *
+ * The drain task (KB rtos-tasks-and-powerfail; decided 2026-12-09): stock
+ * never writes the card from the UI task, and keeps its own working copy
+ * (the RAM image) current from its job worker (prio 2). Core's task runs at
+ * prio 1, below the worker, the UI (6) and every other task but main's idle
+ * spin it shares round robin with; it waits on an event the UI tick sets
+ * while ext_due says there is work, then writes every changed sector, a run
+ * (EXT_RUN sectors) at a time, taking the mutex for each run only, so the
+ * tick's scan and the jobs get in between. The mutex has no priority
+ * inheritance: a save that arrives during a run waits for that one run. A
+ * boot that never reaches ev_boot_done (flag 0x80) has no task, and the tick
+ * writes a run itself as before. */
 #include "ext.h"
 
 extern unsigned char __ext_ram[];
@@ -46,6 +59,12 @@ int core_store_field_in(unsigned field, void *item, unsigned a, unsigned n);
 #define BOOT_STATE (*(volatile int *)0x40291144)    /* the state slot the boot loaded: 0 A, 1 B, < 0 none */
 #define CURRENT_TASK (*(volatile unsigned *)0x42f67924)  /* the running task, the mutex's owner word */
 #define DTCN0 (*(volatile unsigned *)0xfc07000c)    /* DMA timer 0's count */
+#define TASK_CREATE ((void (*)(void *, void (*)(void), int, void *, unsigned))0x40000de4) /* tcb, entry, prio, stack base, size */
+#define TASK_START ((void (*)(void *))0x40000e30)   /* ready; no switch until the next tick */
+#define EVENT_WAIT ((void (*)(void *))0x40000f36)   /* {flag, waiter}: one waiter, blocks forever, clears the flag */
+#define EVENT_SET ((void (*)(void *))0x40001078)    /* any task or interrupt; a set with no waiter is kept once */
+#define DRAIN_PRIO 1
+#define DRAIN_STACK 0x4000                      /* the job worker's, which calls the same driver */
 
 #define SLOT_SECTOR(n) (0x100000u + 0x1000u * (n))  /* 20000000 + n x 2 MiB */
 #define STATE_SECTOR(i) (0x7b000u + 0x2000u * (i))  /* 0f600000, 0fa00000 */
@@ -87,6 +106,11 @@ static unsigned char live;                      /* the RAM holds the live projec
 unsigned char core_ext_follow;                  /* ready, live and no load: rows.s calls core_ext_copied */
 static unsigned cur_id, cur_count;              /* the stamp those records are under */
 static unsigned phase;                          /* the UI tick's scan: the step it is at */
+static unsigned drain_tcb[0x54 / 4] __attribute__((aligned(4)));           /* the drain task's TCB (0x54 bytes, zeroed: the switch loads its registers) */
+static unsigned drain_stack[DRAIN_STACK / 4] __attribute__((aligned(4)));
+static unsigned drain_ev[2] __attribute__((aligned(4)));                    /* the event the UI tick sets */
+static unsigned char drain_on;                  /* the task runs: the tick no longer writes */
+unsigned core_ext_drained;                      /* card writes the drain task made (stats) */
 unsigned core_ext_dropped;                      /* writes a full scope dropped (stats) */
 unsigned core_ext_junk;                         /* items the last scan saw naming no record (stats) */
 unsigned core_ext_bad;                          /* sectors the last load found bad (stats) */
@@ -614,8 +638,36 @@ void core_ext_save(int slot)
     unlock();
 }
 
-/* ev_tick (UI task): a step of the scan of the live items, and a changed
- * sector to the working extension */
+/* The drain task: on each wake, every changed sector to the working
+ * extension, a run under the mutex at a time; a failed write ends the pass
+ * (its sectors stay dirty, and the next tick wakes it again). */
+static void drain_task(void)
+{
+    int r;
+    for (;;) {
+        EVENT_WAIT(drain_ev);
+        do {
+            lock();
+            r = ready && live ? ext_tick(&X, &io, work_sector()) : 0;
+            unlock();
+            if (r == 1)
+                core_ext_drained++;
+        } while (r == 1);
+    }
+}
+
+/* ev_boot_done (ui.c, main's task, the scheduler running): the drain task */
+void core_ext_start(void)
+{
+    if (!ready || drain_on)
+        return;
+    TASK_CREATE(drain_tcb, drain_task, DRAIN_PRIO, drain_stack, sizeof drain_stack);
+    TASK_START(drain_tcb);
+    drain_on = 1;
+}
+
+/* ev_tick (UI task): a step of the scan of the live items; the drain task
+ * woken while a changed sector waits (without it, one written here) */
 #define KITS_A_TICK 16
 
 void core_ext_tick(void *ctrl)
@@ -640,7 +692,10 @@ void core_ext_tick(void *ctrl)
         scan_end();
     }
     phase = phase < 128 / KITS_A_TICK ? phase + 1 : 0;
-    ext_tick(&X, &io, work_sector());
+    if (!drain_on)
+        ext_tick(&X, &io, work_sector());
+    else if (ext_due(&X))
+        EVENT_SET(drain_ev);
     core_ext_dropped = X.dropped + log_dropped + core_store_stage_dropped;
     core_ext_junk = X.junk;
     unlock();

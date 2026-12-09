@@ -1173,6 +1173,33 @@ static void t_runs(void)
     printf("ok %s\n", name);
 }
 
+/* ext_due says yes exactly while ext_tick has work: the drain task's wake */
+static void t_due(void)
+{
+    const char *name = "ext_due follows ext_tick's work: sectors, the map's header, restage's header";
+    struct ext_geo g;
+    struct ext *x;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    x = fresh(&g);
+    CHECK(!ext_due(x), "a fresh extension: nothing");
+    CHECK(ext_restage(x, &io, WORK, 3, 0) == 0, "restaged");
+    while (ext_due(x))
+        CHECK(ext_tick(x, &io, WORK) == 1, "due: a tick writes");
+    CHECK(ext_tick(x, &io, WORK) == 0, "not due: a tick writes nothing");
+    sput(x, XS_SOUND, 1, 0, 32, 7);
+    CHECK(ext_due(x), "a field set: due");
+    CHECK(ext_tick(x, &io, WORK) == 1, "its sector");
+    CHECK(ext_due(x), "the sector was new to the map: the header still due");
+    CHECK(ext_tick(x, &io, WORK) == 1 && !ext_due(x), "the header, then nothing");
+    sput(x, XS_SOUND, g.count[XS_SOUND], 0, 32, 9);   /* the last record: a high sector */
+    CHECK(ext_due(x), "a high sector: due");
+    drain(x);
+    CHECK(!ext_due(x) && ext_tick(x, &io, WORK) == 0, "drained");
+    gone(x);
+    printf("ok %s\n", name);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 8 && !strcmp(argv[1], "geo")) {
@@ -1213,5 +1240,6 @@ int main(int argc, char **argv)
     t_many_saves();
     t_too_big();
     t_runs();
+    t_due();
     return fails != 0;
 }

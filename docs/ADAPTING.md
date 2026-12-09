@@ -2074,9 +2074,12 @@ larger than the slot's free sectors, writes every sector holding data.
 Consecutive sectors go out 128 to a call (64 KiB, the block write's one transfer, staged after the
 clipboard's stash), since each call is a blocking eMMC write. The working copy
 beside stock's state slot holds only the sectors changed since the last
-load or save, written on a UI tick, and reads the rest from that slot; so
+load or save, and reads the rest from that slot; so
 a load writes its header alone, and the boot reads the slot under its
-changes. No field crosses a sector, so a power cut leaves each field of the
+changes. Those writes run in a task of core's own at priority 1, below
+every stock task but the idle loop, which the UI tick wakes while a sector
+waits, so the UI never waits on the card (`core_ext_drained` counts them).
+No field crosses a sector, so a power cut leaves each field of the
 working copy with its new value or its old one.
 
 The lockfile keeps these scopes as `xsound`, `xkit`, `xglobal`, `xtrack`,

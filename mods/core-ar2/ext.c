@@ -1239,6 +1239,25 @@ int ext_flush(struct ext *x, const struct ext_io *io, unsigned base)
     return run_out(x, io);
 }
 
+/* whether ext_tick has work: a dirty sector, a header the map needs, or
+ * ext_restage's header (core's drain task is woken on it) */
+int ext_due(const struct ext *x)
+{
+    unsigned i, n;
+    if (x->pending || (x->wstale && x->wvalid))
+        return 1;
+    if (x->g.sectors < 2)
+        return 0;
+    n = x->g.sectors / 8;                /* whole bytes, sector 0 (the header) left out */
+    for (i = 0; i < n; i++)
+        if (x->dirty[i] & (i ? 0xff : 0xfe))
+            return 1;
+    for (i = n * 8 > 1 ? n * 8 : 1; i < x->g.sectors; i++)
+        if (bit(x->dirty, i))
+            return 1;
+    return 0;
+}
+
 /* one dirty sector to the working copy at base (a UI tick): 1 written,
  * 0 none dirty, -1 the write failed (the sector stays dirty) */
 int ext_tick(struct ext *x, const struct ext_io *io, unsigned base)

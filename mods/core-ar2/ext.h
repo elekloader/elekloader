@@ -134,6 +134,7 @@ int ext_rebase(struct ext *x, const struct ext_io *io, unsigned wbase, unsigned 
 int ext_detach(struct ext *x, const struct ext_io *io, unsigned wbase, unsigned id, unsigned count);
 int ext_copy(struct ext *x, const struct ext_io *io, unsigned from, unsigned to, unsigned id, unsigned count);
 int ext_tick(struct ext *x, const struct ext_io *io, unsigned base);
+int ext_due(const struct ext *x);
 int ext_restage(struct ext *x, const struct ext_io *io, unsigned base, unsigned id, unsigned count);
 unsigned ext_crc32(const unsigned char *p, unsigned n);
 
