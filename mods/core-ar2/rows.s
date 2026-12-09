@@ -20,21 +20,17 @@ core_memcpy:
         tst.l   core_step_owners          | (0.17) step owners: always followed
         bne.w   1f
         tst.l   core_stepx_follow         | (0.28) per-step fields: a copy
-        beq.w   4f                        | that meets the live patterns, or
-        tst.l   core_stepx_side           | any while the side store holds
-        bne.w   1f                        | entries
-        move.l  8(%sp),%d0
-        cmp.l   core_stepx_hi,%d0
-        bcc.s   5f
-        add.l   12(%sp),%d0
-        cmp.l   core_stepx_lo,%d0
-        bhi.w   1f
-5:      move.l  4(%sp),%d0
-        cmp.l   core_stepx_hi,%d0
-        bcc.s   4f
-        add.l   12(%sp),%d0
-        cmp.l   core_stepx_lo,%d0
-        bhi.w   1f
+        beq.w   4f                        | whose source or destination meets
+        move.l  8(%sp),%d0                | the live patterns or the side
+        move.l  %d0,%d1                   | store's span
+        add.l   12(%sp),%d1
+        bsr.w   stepx_meets
+        bne.w   1f
+        move.l  4(%sp),%d0
+        move.l  %d0,%d1
+        add.l   12(%sp),%d1
+        bsr.w   stepx_meets
+        bne.w   1f
 4:      tst.l   core_rows_ents            | no lock entries: nothing to follow,
         beq.w   3f                        | stock's copy alone (or the extension's)
         move.l  8(%sp),%d0                | (0.17) src and dst both outside
@@ -114,15 +110,12 @@ core_memset:
         tst.l   core_step_owners          | (0.17) nothing to drop: no step
         bne.s   0f                        | owners, no per-step fields (0.28)
         tst.l   core_stepx_follow         | in the live patterns or the side
-        beq.s   4f                        | store, and the block outside the
-        tst.l   core_stepx_side           | entries' span (or none)
+        beq.s   4f                        | store's span, and the block outside
+        move.l  4(%sp),%d0                | the entries' span (or none)
+        move.l  %d0,%d1
+        add.l   12(%sp),%d1
+        bsr.w   stepx_meets
         bne.s   0f
-        move.l  4(%sp),%d0
-        cmp.l   core_stepx_hi,%d0
-        bcc.s   4f
-        add.l   12(%sp),%d0
-        cmp.l   core_stepx_lo,%d0
-        bhi.s   0f
 4:      tst.l   core_rows_ents
         beq.s   1f
         move.l  4(%sp),%d0
@@ -150,10 +143,15 @@ core_new_array:
         beq.s   1f
         tst.l   core_step_owners          | (0.17) nothing to drop: no step
         bne.s   0f                        | owners, no per-step fields (0.28)
-        tst.l   core_stepx_follow         | with side store entries (a block
+        tst.l   core_stepx_follow         | in the side store's span (a block
         beq.s   4f                        | given out is never in the live
-        tst.l   core_stepx_side           | patterns), and the block outside
-        bne.s   0f                        | the entries' span (or none)
+        move.l  %d0,-(%sp)                | patterns), and the block outside
+        move.l  %d0,%d1                   | the entries' span (or none)
+        add.l   8(%sp),%d1
+        bsr.w   stepx_meets
+        move.l  (%sp)+,%d0
+        tst.l   %d1
+        bne.s   0f
 4:      tst.l   core_rows_ents
         beq.s   1f
         cmp.l   core_rows_hi,%d0
@@ -169,6 +167,23 @@ core_new_array:
         addq.l  #8,%sp
         move.l  (%sp)+,%d0
 1:      move.l  %d0,%a0
+        rts
+
+| (0.28) %d1 non-zero (and the flags so) when the block [%d0, %d1) meets
+| the live patterns [core_stepx_lo, core_stepx_hi) or the side store's
+| span [core_stepx_slo, core_stepx_shi) (empty: both 0); %d0 kept.
+stepx_meets:
+        cmp.l   core_stepx_hi,%d0
+        bcc.s   1f
+        cmp.l   core_stepx_lo,%d1
+        bhi.s   9f
+1:      cmp.l   core_stepx_shi,%d0
+        bcc.s   8f
+        cmp.l   core_stepx_slo,%d1
+        bhi.s   9f
+8:      moveq   #0,%d1
+        rts
+9:      moveq   #1,%d1
         rts
 
 | 0x4001197c, a track's clear (data, locks): `lea -16(%sp),%sp; movem.l

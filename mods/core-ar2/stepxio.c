@@ -110,9 +110,23 @@ static int setup(void)
 unsigned core_stepx_follow = 1;
 
 /* rows.s's test before it calls rows.c for per-step fields alone: the
- * live patterns' range, and the side store's entries (kept after each change) */
+ * live patterns' range, and the span of the side store's keys (empty: 0, 0),
+ * kept after each change by side_span() */
 const unsigned core_stepx_lo = LIVE_PATTERNS, core_stepx_hi = LIVE_END;
-unsigned core_stepx_side;
+unsigned core_stepx_side, core_stepx_slo, core_stepx_shi;
+
+static unsigned side_key(unsigned i)
+{
+    const unsigned char *e = X.pool + i * X.size;
+    return (unsigned)e[0] << 24 | (unsigned)e[1] << 16 | (unsigned)e[2] << 8 | e[3];
+}
+
+static void side_span(void)
+{
+    core_stepx_side = X.n;
+    core_stepx_slo = X.n ? side_key(0) : 0;
+    core_stepx_shi = X.n ? side_key(X.n - 1) + 1 : 0;
+}
 
 /* per-step fields in this build; the side store runs whenever there are,
  * the track records only while the live project's are in (ready) */
@@ -200,7 +214,7 @@ void core_stepx_copy(unsigned dst, unsigned src, unsigned n)
     none_obj = -1;
     stepx_copy(&X, &ENV, dst, src, n);
     core_stepx_dropped = X.dropped;
-    core_stepx_side = X.n;
+    side_span();
 }
 
 /* above 0 while the trig page clears held trigs' locks (rows.s): live
@@ -217,14 +231,14 @@ void core_stepx_drop(unsigned a, unsigned n)
     if (core_stepx_keep) {              /* a lock clear: only the side store's keys go */
         was = mask();
         stepx_side_drop(&X, a, a + n);
-        core_stepx_side = X.n;
+        side_span();
         unmask(was);
         return;
     }
     none_obj = -1;
     stepx_drop(&X, &ENV, a, n);
     core_stepx_dropped = X.dropped;
-    core_stepx_side = X.n;
+    side_span();
 }
 
 /* trig copy and Euclid's convert (rows.c's core_rows_list): a live step's
