@@ -2057,7 +2057,9 @@ never while the stored project (which a recall restores) names it. After
 a power cut that stock's power-fail write missed, the working state it
 boots may still name one given again. A write with no room is dropped and counted in
 `core_ext_dropped`. Records follow their items through copy and paste of tracks and
-projects. The extension's sectors (as many as the build's fields need, at
+projects. A sound, kit or pattern copied whole (to the copy or undo, at a
+paste, or onto another item) shares its record until the next write to
+either, which gives that one a record of its own. The extension's sectors (as many as the build's fields need, at
 most 2 MiB) are held in RAM after the mods' `.bss`, and a changed sector is
 written back on a UI tick. No field crosses a sector, so a power cut leaves
 each field with its new value, its old one or its default.

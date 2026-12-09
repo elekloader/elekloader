@@ -261,6 +261,20 @@ void ext_keep(struct ext *x, unsigned scope, unsigned h)
         set(x->keep, hbase[scope] + h);
 }
 
+/* handle h of scope was just copied (stock's memcpy of an item): named
+ * twice until a scan says otherwise, so the next write to either copy
+ * makes a record of its own; a scan under way counts it too */
+void ext_mark_shared(struct ext *x, unsigned scope, unsigned h)
+{
+    unsigned b;
+    if (scope >= XS_N || !h || h > handles_of(&x->g, scope))
+        return;
+    b = hbase[scope] + h;
+    set(x->shared, b);
+    if (x->scanning)
+        set(x->sshared, b);
+}
+
 int ext_shared(const struct ext *x, unsigned scope, unsigned h)
 {
     if (scope >= XS_N || !h || h > handles_of(&x->g, scope))

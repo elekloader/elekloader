@@ -82,6 +82,7 @@ void ext_scan_begin(struct ext *x);
 void ext_scan_mark(struct ext *x, unsigned scope, unsigned h);
 void ext_scan_end(struct ext *x);
 int ext_shared(const struct ext *x, unsigned scope, unsigned h);
+void ext_mark_shared(struct ext *x, unsigned scope, unsigned h);
 void ext_keep(struct ext *x, unsigned scope, unsigned h);
 unsigned ext_alloc(struct ext *x, unsigned scope);
 unsigned ext_clone(struct ext *x, unsigned scope, unsigned h);

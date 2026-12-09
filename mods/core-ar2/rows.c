@@ -599,13 +599,17 @@ static int moved(unsigned dst, unsigned src, unsigned n, struct ent *out)
     return k | (runs > 1 ? 0x40000000 : 0);
 }
 
+void core_ext_copied(unsigned dst, unsigned src, unsigned n);    /* extio.c: an item's handle copied */
+
 /* memcpy (dst, src, n), after the copy (rows.s): n >= 88 */
 void core_rows_memcpy(unsigned dst, unsigned src, unsigned n)
 {
     struct ent *add;
     int k, d, runs;
-    int dense = core_steps_any(dst, dst + n) || core_steps_any(src, src + n);
-    int from = any_in(src, src + n), to = any_in(dst, dst + n);
+    int dense, from, to;
+    core_ext_copied(dst, src, n);
+    dense = core_steps_any(dst, dst + n) || core_steps_any(src, src + n);
+    from = any_in(src, src + n), to = any_in(dst, dst + n);
     if (dst == src || (!dense && !from && !to))
         return;
     if (dense || from)                  /* (0.11) a sparse tag may land in a live step */

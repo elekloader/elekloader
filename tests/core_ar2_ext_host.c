@@ -474,6 +474,25 @@ static void t_handles(void)
     ext_settle(y);
     y->named = stored_8;
     CHECK(ext_shared(y, XS_SOUND, 5) && !ext_shared(y, XS_SOUND, 4), "shared");
+    /* a copy marks its handle shared at once, and a scan under way keeps the mark; the next scan that sees
+     * it named once clears it */
+    ext_mark_shared(y, XS_SOUND, 4);
+    CHECK(ext_shared(y, XS_SOUND, 4), "marked at the copy");
+    ext_scan_begin(y);
+    ext_mark_shared(y, XS_SOUND, 3);
+    for (h = 1; h <= 5; h++)
+        ext_scan_mark(y, XS_SOUND, h);
+    ext_scan_mark(y, XS_SOUND, 5);
+    ext_scan_mark(y, XS_SOUND, 7);
+    ext_scan_end(y);
+    CHECK(ext_shared(y, XS_SOUND, 3) && !ext_shared(y, XS_SOUND, 4), "a scan keeps a mark made during it");
+    ext_scan_begin(y);
+    for (h = 1; h <= 5; h++)
+        ext_scan_mark(y, XS_SOUND, h);
+    ext_scan_mark(y, XS_SOUND, 5);
+    ext_scan_mark(y, XS_SOUND, 7);
+    ext_scan_end(y);
+    CHECK(!ext_shared(y, XS_SOUND, 3) && ext_shared(y, XS_SOUND, 5), "the next scan clears it");
     CHECK(blank(y, 0) && sget(y, XS_SOUND, 6, 0, 32) == 0 && sget(y, XS_SOUND, 7, 0, 32) == 1007, "settle zeroes what nobody names");
     n = ext_clone(y, XS_SOUND, 5);
     CHECK(n > 10 && sget(y, XS_SOUND, n, 0, 32) == 1005 && sget(y, XS_SOUND, n, 32, 16) == 5, "clone %u", n);

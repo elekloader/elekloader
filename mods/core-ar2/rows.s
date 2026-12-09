@@ -19,7 +19,7 @@ core_memcpy:
         tst.l   core_step_owners          | (0.17) step owners: always followed
         bne.s   1f
         tst.l   core_rows_ents            | no lock entries: nothing to follow,
-        beq.s   0f                        | stock's copy alone
+        beq.s   3f                        | stock's copy alone (or the extension's)
         move.l  8(%sp),%d0                | (0.17) src and dst both outside
         cmp.l   core_rows_hi,%d0          | [core_rows_lo, core_rows_hi), the
         bcc.s   2f                        | span every entry's address is in:
@@ -28,10 +28,25 @@ core_memcpy:
         bhi.s   1f
 2:      move.l  4(%sp),%d0
         cmp.l   core_rows_hi,%d0
-        bcc.s   0f
+        bcc.s   3f
         add.l   12(%sp),%d0
         cmp.l   core_rows_lo,%d0
         bhi.s   1f
+3:      tst.b   core_ext_follow           | (0.28) an item's copy carries its
+        beq.s   0f                        | extension handle: core_ext_copied
+        move.l  12(%sp),-(%sp)
+        move.l  12(%sp),-(%sp)
+        move.l  12(%sp),-(%sp)
+        jsr     memcpy_body
+        lea     12(%sp),%sp
+        move.l  %d0,-(%sp)
+        move.l  16(%sp),-(%sp)            | n
+        move.l  16(%sp),-(%sp)            | src
+        move.l  16(%sp),-(%sp)            | dst
+        jsr     core_ext_copied
+        lea     12(%sp),%sp
+        move.l  (%sp)+,%d0
+        rts
 0:      movea.l 4(%sp),%a1
         movea.l 8(%sp),%a0
         jmp     0x40098bc8

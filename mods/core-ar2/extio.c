@@ -80,6 +80,7 @@ static struct ext X;
 static unsigned mutex[3];
 static unsigned char ready;                     /* set up, with an extension */
 static unsigned char live;                      /* the RAM holds the live project's records */
+unsigned char core_ext_follow;                  /* ready, live and no load: rows.s calls core_ext_copied */
 static unsigned cur_id, cur_count;              /* the stamp those records are under */
 static unsigned phase;                          /* the UI tick's scan: the step it is at */
 unsigned core_ext_dropped;                      /* writes a full scope dropped (stats) */
@@ -88,6 +89,12 @@ static void log_replay(int keep);
 void core_store_stage_replay(int keep);                       /* store.c: a load's staged conversions */
 int core_store_stage_get(unsigned field, void *item, int index, unsigned *raw);
 extern unsigned core_store_stage_dropped;
+
+/* core_ext_follow from ready, live and loading, after each changes */
+static void follow(void)
+{
+    core_ext_follow = ready && live && !loading;
+}
 
 static unsigned short irq_mask(void)
 {
@@ -267,6 +274,57 @@ static void scan_rest(void)
                 mark(it[k].xs, it[k].field, it[k].item);
 }
 
+/* ---- copies: an item's bytes copied carry its handle ----
+ * Stock copies a sound, kit or pattern whole with memcpy: to the clipboard's
+ * copy or undo record, back at a paste, or from one live item to another.
+ * The handle is then named twice, but the scan learns that only when it
+ * next passes; a write before then would land in the record the other copy
+ * names too (UNDO bringing back the new value). So core_rows_memcpy calls
+ * this after each copy of 88 bytes or more: each live item the source or
+ * destination overlaps has its handle marked shared at once. Copies longer
+ * than a pattern (a project's image at save, which the stored image's keep
+ * covers) are left out. */
+static void copied_in(unsigned a, unsigned n, unsigned char *base, unsigned size, unsigned count,
+                      unsigned field, unsigned xs, int kit)
+{
+    unsigned b = (unsigned)base, first, last, i;
+    int t;
+    if (!field || !ext_handles(&X, xs) || a + n <= b || a >= b + size * count)
+        return;
+    first = a > b ? (a - b) / size : 0;
+    last = (a + n - 1 - b) / size;
+    if (last >= count)
+        last = count - 1;
+    for (i = first; i <= last; i++) {
+        ext_mark_shared(&X, xs, core_store_get(field, base + size * i, 0));
+        if (kit && ext_handles(&X, XS_SOUND))
+            for (t = 0; t < 12; t++)
+                ext_mark_shared(&X, XS_SOUND,
+                                core_store_get((unsigned)core_xh_sound, base + size * i + LIVE_KIT_SOUNDS + LIVE_SOUND_SIZE * t, 0));
+    }
+}
+
+static void copied_at(unsigned a, unsigned n)
+{
+    unsigned fk = (unsigned)core_xh_kit, fs = (unsigned)core_xh_sound, fp = (unsigned)core_xh_pattern;
+    copied_in(a, n, LIVE_KITS, LIVE_KIT_SIZE, 256, fk, XS_KIT, 1);   /* the kits, then their saved copies */
+    copied_in(a, n, LIVE_POOL, LIVE_SOUND_SIZE, 128, fs, XS_SOUND, 0);
+    copied_in(a, n, LIVE_PATTERN0, LIVE_PATTERN_SIZE, 1, fp, XS_PATTERN, 0);
+    copied_in(a, n, LIVE_PATTERNS, LIVE_PATTERN_SIZE, 128, fp, XS_PATTERN, 0);
+}
+
+/* (rows.c's memcpy hook, after the copy) */
+void core_ext_copied(unsigned dst, unsigned src, unsigned n)
+{
+    unsigned short sr;
+    if (!core_ext_follow || dst == src || n > LIVE_PATTERN_SIZE)
+        return;
+    sr = irq_mask();
+    copied_at(src, n);
+    copied_at(dst, n);
+    irq_restore(sr);
+}
+
 /* ---- the clipboard across projects: its copy's records come along ----
  * Stock keeps the copy through LOAD PROJECT and CREATE NEW (undo it empties
  * at each). Before the records are replaced, the copy's items' records are
@@ -406,6 +464,7 @@ void core_ext_new(int boot_wait)
     phase = 0;
     if (!boot_wait) {
         live = 1;
+        follow();
         scan_all();
         clip_rehome();
         ext_write_all(&X, &io, work_sector(), cur_id, cur_count);
@@ -433,6 +492,7 @@ void core_ext_finish(int boot, int slot)
         ext_clear(&X);
         cur_id = cur_count = 0;
         live = 0;
+        follow();
         log_replay(0);
         unlock();
         return;
@@ -476,6 +536,7 @@ void core_ext_finish(int boot, int slot)
     ext_settle(&X);
     clip_rehome();
     live = 1;
+    follow();
     log_replay(1);                       /* fields the load wrote (ev_store_adopt) */
     if (r != EXT_FAILED)
         ext_write_all(&X, &io, work_sector(), id, count);
@@ -727,6 +788,7 @@ void core_ext_load_begin(void)
     sr = irq_mask();
     log_n = 0;
     loading = 1;
+    follow();
     irq_restore(sr);
 }
 
@@ -736,6 +798,7 @@ static void log_replay(int keep)
     unsigned i;
     unsigned short sr;
     loading = 0;                         /* the load job is done: nothing logs now */
+    follow();
     core_store_stage_replay(keep);       /* the conversions first, so a handler's write wins */
     for (i = 0; keep && i < log_n; i++) {
         sr = irq_mask();
