@@ -19,15 +19,15 @@
  * dot when the last one was a load (none for CREATE NEW) and one dot for each
  * scope it dropped: global, track, pattern, project.
  *
- * From 1.4 (core-ar2 0.28; weak imports, so an older core shows nothing) a
- * row above them: a bar two pixels for each item the core's last scan saw
- * naming no extension record (junk: garbage, or a paste from another
- * project), up to 32; the last load's result as two dots (left: records
- * loaded; right: none, a project with no extension or another's stamp; both:
- * failed) and a dot when it found a bad sector; and above that the record
- * handles the working kit and the working pattern name, 12 bits each
- * (most significant first, a 3-pixel block a set bit), each followed by a
- * dot when that handle is junk.
+ * From 1.4 (core-ar2 0.28; weak imports, so an older core shows nothing),
+ * above the project events and right of them (x 64..124, y 6..16): a bar
+ * two pixels for each item the core's last scan saw naming no extension
+ * record (junk: garbage, or a paste from another project), up to 30; the
+ * record handles the working kit and the working pattern name, 12 bits each
+ * (most significant first, a 2-pixel block a set bit), each followed by a
+ * mark when that handle is junk; the last load's result as two blocks
+ * (left: records loaded; right: none, a project with no extension or
+ * another's stamp; both: failed) and a block when it found a bad sector.
  */
 #include "analog-rytm-mk2/store.h"
 
@@ -235,25 +235,30 @@ void sc_draw(void *bmp, void *ctrl)
         if (sc_proj_dropped & STORE_DROPPED(col ? STORE_TRACK + col - 1 : STORE_GLOBAL))
             FILLRECT(bmp, 68 + 4 * col, 4, 69 + 4 * col, 5, 1);
     FILLRECT(bmp, 125, 0, 127, 2, sc_rounds & 1);
-    /* (1.4) junk, the last load, the working kit's and pattern's handles */
-    FILLRECT(bmp, 0, 18, 127, 25, 0);
-    bad = sc_junk > 32 ? 32 : sc_junk;
+    /* (1.4) beside the project events, x 64..124 of the same edge (the
+     * screen above it is stock's): the junk bar (y 7..8), the working
+     * kit's handle (y 14..16) and pattern's (y 10..12), 12 bits each at 3
+     * pixels a bit with a junk mark at x 102, and at x 108..124 the last
+     * load (y 14..16) and a bad sector (y 10..12) */
+    FILLRECT(bmp, 64, 6, 124, 16, 0);
+    FILLRECT(bmp, 101, 0, 124, 5, 0);
+    bad = sc_junk > 30 ? 30 : sc_junk;
     if (bad)
-        FILLRECT(bmp, 0, 18, 2 * bad - 1, 19, 1);
-    if (sc_last == 1 || sc_last == 3)
-        FILLRECT(bmp, 70, 18, 71, 19, 1);
-    if (sc_last == 2 || sc_last == 3)
-        FILLRECT(bmp, 73, 18, 74, 19, 1);
-    if (sc_bad_sectors)
-        FILLRECT(bmp, 77, 18, 78, 19, 1);
+        FILLRECT(bmp, 64, 7, 63 + 2 * bad, 8, 1);
     for (col = 0; col < 12; col++) {
         if (sc_hkit >> (11 - col) & 1)
-            FILLRECT(bmp, 4 * col, 22, 4 * col + 2, 24, 1);
+            FILLRECT(bmp, 64 + 3 * col, 14, 65 + 3 * col, 16, 1);
         if (sc_hpat >> (11 - col) & 1)
-            FILLRECT(bmp, 64 + 4 * col, 22, 66 + 4 * col, 24, 1);
+            FILLRECT(bmp, 64 + 3 * col, 10, 65 + 3 * col, 12, 1);
     }
     if (sc_hkit >> 12)
-        FILLRECT(bmp, 50, 22, 52, 24, 1);
+        FILLRECT(bmp, 102, 14, 103, 16, 1);
     if (sc_hpat >> 12)
-        FILLRECT(bmp, 114, 22, 116, 24, 1);
+        FILLRECT(bmp, 102, 10, 103, 12, 1);
+    if (sc_last == 1 || sc_last == 3)
+        FILLRECT(bmp, 108, 14, 110, 16, 1);
+    if (sc_last == 2 || sc_last == 3)
+        FILLRECT(bmp, 113, 14, 115, 16, 1);
+    if (sc_bad_sectors)
+        FILLRECT(bmp, 108, 10, 110, 12, 1);
 }

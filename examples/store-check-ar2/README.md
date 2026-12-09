@@ -52,16 +52,17 @@ as it should be. A 3x3 square at the right end of the same edge changes each
 time all seven columns have been counted (about every 1.4 s) while the mod
 runs.
 
-A row above them reads the extension (with core-ar2 0.28 or later; with
-an older core it stays empty):
+Right of the project events (x 64..124, y 6..16, beside stock's footer;
+with core-ar2 0.28 or later, and empty with an older core) it reads the
+extension:
 
 | where (x, y) | what |
 |---|---|
-| 0..63, 18..19 | junk: a bar 2 pixels for each item the core's last scan saw naming no extension record (garbage, or a kit, sound or pattern pasted from another project), up to 32 (`core_ext_junk`) |
-| 70, 73 at 18..19 | the last load: left dot, records loaded; right dot, none (no extension, or another project's stamp); both, failed (`core_ext_last`) |
-| 77, 18..19 | the last load found a bad sector (`core_ext_bad`) |
-| 0..47, 22..24 | the working kit's record handle, 12 bits, most significant left, a 3x3 block a set bit; a block at x 50 when it is junk |
-| 64..111, 22..24 | the same for the working pattern; junk block at x 114 |
+| 64..123, 7..8 | junk: a bar 2 pixels for each item the core's last scan saw naming no extension record (garbage, or a kit, sound or pattern pasted from another project), up to 30 (`core_ext_junk`) |
+| 64..99, 14..16 | the working kit's record handle, 12 bits, most significant left, a 2x3 block a set bit; a block at x 102 when it is junk |
+| 64..99, 10..12 | the same for the working pattern; junk block at x 102 |
+| 108, 113 at 14..16 | the last load: left block, records loaded; right block, none (no extension, or another project's stamp); both, failed (`core_ext_last`) |
+| 108, 10..12 | the last load found a bad sector (`core_ext_bad`) |
 
 An item whose handle names no record here (garbage, or a paste that
 brought another project's handle) lengthens the junk bar, and the working
