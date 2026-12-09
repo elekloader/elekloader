@@ -601,6 +601,29 @@ static void t_blob(void)
     printf("ok %s\n", name);
 }
 
+/* store-check 1.4's junk count: a scan's handles past the layout's records */
+static void t_junk(void)
+{
+    const char *name = "a scan counts the handles that name no record as junk";
+    struct ext_geo g;
+    struct ext *x;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    x = fresh(&g);
+    ext_scan_begin(x);
+    ext_scan_mark(x, XS_KIT, 1);
+    ext_scan_mark(x, XS_KIT, ext_handles(x, XS_KIT) + 1);
+    ext_scan_mark(x, XS_SOUND, 0xfff);
+    CHECK(x->junk == 0, "not before the scan ends");
+    ext_scan_end(x);
+    CHECK(x->junk == (ext_handles(x, XS_SOUND) < 0xfff ? 2u : 1u), "junk %u", x->junk);
+    ext_scan_begin(x);
+    ext_scan_end(x);
+    CHECK(x->junk == 0, "the next scan counts again");
+    gone(x);
+    printf("ok %s\n", name);
+}
+
 static void t_wide(void)
 {
     const char *name = "a project record past 64 KiB, and a header of format 1 still loads";
@@ -772,5 +795,6 @@ int main(int argc, char **argv)
     t_big_records();
     t_wide();
     t_blob();
+    t_junk();
     return fails != 0;
 }

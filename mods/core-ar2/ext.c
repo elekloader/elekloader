@@ -231,6 +231,7 @@ void ext_scan_begin(struct ext *x)
 {
     zero(x->sused, sizeof x->sused);
     zero(x->sshared, sizeof x->sshared);
+    x->sjunk = 0;
     x->scanning = 1;
 }
 
@@ -240,14 +241,19 @@ void ext_scan_end(struct ext *x)
         return;
     copy(x->used, x->sused, sizeof x->used);
     copy(x->shared, x->sshared, sizeof x->shared);
+    x->junk = x->sjunk;
     x->scanning = 0;
 }
 
 void ext_scan_mark(struct ext *x, unsigned scope, unsigned h)
 {
     unsigned b;
-    if (scope >= XS_N || !h || h > handles_of(&x->g, scope))
+    if (scope >= XS_N || !h)
         return;
+    if (h > handles_of(&x->g, scope)) {  /* junk: garbage, or a handle from another layout or project */
+        x->sjunk++;
+        return;
+    }
     b = hbase[scope] + h;
     if (bit(x->sused, b))
         set(x->sshared, b);

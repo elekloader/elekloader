@@ -48,6 +48,7 @@ struct ext {
     unsigned dropped;                   /* writes a full scope dropped */
     unsigned reused;                    /* held records a full scope gave again before a save */
     unsigned bad;                       /* sectors the last load found bad */
+    unsigned junk, sjunk;               /* items the last scan saw naming no record of this layout; a scan's count */
     unsigned home;                      /* the slot the records were saved to (the header's), EXT_NOHOME none */
     unsigned char dirty[EXT_MAXSEC / 8];
     unsigned char used[EXT_HMAX / 8];   /* named by an item (the last scan, and records given since) */

@@ -1,11 +1,11 @@
 {
  "id": "store-check",
- "version": "1.3.0",
+ "version": "1.4.0",
  "title": "Store check",
  "category": "Examples",
  "license": "GPL-2.0-or-later",
  "author": "Iced-Cream",
- "description": "The smallest user of core-ar2's mod storage: it declares a field in every scope, and STORE CHECK in SETTINGS writes a marker into each of them, in every pattern track, pattern, sound, kit and global slot and in the project. Columns at the bottom of the screen show how many markers no longer read back.",
+ "description": "The smallest user of core-ar2's mod storage: it declares a field in every scope, and STORE CHECK in SETTINGS writes a marker into each of them, in every pattern track, pattern, sound, kit and global slot and in the project. Columns at the bottom of the screen show how many markers no longer read back; from 1.4 a row above shows the extension's junk count, the last load's result and the record handles of the working kit and pattern.",
  "device": "analog-rytm-mk2",
  "os": "1.74",
  "sources": ["check.c", "label.s"],
@@ -30,6 +30,6 @@
   {"event": "ev_project", "fn": "sc_project", "order": 60}
  ],
  "resources": {"names": ["settings:STORE CHECK"], "core": "0.3"},
- "weak": ["core_ext_dropped"],
+ "weak": ["core_ext_dropped", "core_ext_junk", "core_ext_bad", "core_ext_last", "core_ext_hf", "core_ext_hn"],
  "requires": ["core"]
 }

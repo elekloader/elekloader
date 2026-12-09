@@ -52,6 +52,23 @@ as it should be. A 3x3 square at the right end of the same edge changes each
 time all seven columns have been counted (about every 1.4 s) while the mod
 runs.
 
+A row above them reads the extension (with core-ar2 0.28 or later; with
+an older core it stays empty):
+
+| where (x, y) | what |
+|---|---|
+| 0..63, 18..19 | junk: a bar 2 pixels for each item the core's last scan saw naming no extension record (garbage, or a kit, sound or pattern pasted from another project), up to 32 (`core_ext_junk`) |
+| 70, 73 at 18..19 | the last load: left dot, records loaded; right dot, none (no extension, or another project's stamp); both, failed (`core_ext_last`) |
+| 77, 18..19 | the last load found a bad sector (`core_ext_bad`) |
+| 0..47, 22..24 | the working kit's record handle, 12 bits, most significant left, a 3x3 block a set bit; a block at x 50 when it is junk |
+| 64..111, 22..24 | the same for the working pattern; junk block at x 114 |
+
+An item whose handle names no record here (garbage, or a paste that
+brought another project's handle) lengthens the junk bar, and the working
+kit or pattern shows its junk block, until a write gives it a record of its
+own. A project whose extension area holds garbage or another project's
+stamp loads with the right dot.
+
 It also counts `ev_project`: right of the columns, a bar two pixels longer
 for each project event (it wraps at 16), and beside it a dot when the last
 event was a load (none for CREATE NEW), then one dot for each scope that

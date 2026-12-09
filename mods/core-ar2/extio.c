@@ -87,6 +87,12 @@ unsigned char core_ext_follow;                  /* ready, live and no load: rows
 static unsigned cur_id, cur_count;              /* the stamp those records are under */
 static unsigned phase;                          /* the UI tick's scan: the step it is at */
 unsigned core_ext_dropped;                      /* writes a full scope dropped (stats) */
+unsigned core_ext_junk;                         /* items the last scan saw naming no record (stats) */
+unsigned core_ext_bad;                          /* sectors the last load found bad (stats) */
+unsigned core_ext_hf[3], core_ext_hn[3];       /* (stats) the handle fields of a sound, kit, pattern, and the
+                                                   records each scope has: an item's handle past its n is junk */
+unsigned core_ext_last;                         /* 1 + the last load's ext_load result (EXT_LOADED, EXT_DEFAULTS:
+                                                   no extension or another stamp, EXT_FAILED); 0 none yet */
 static unsigned log_n, loading, log_dropped;   /* a project load's write log (S5, below) */
 static void log_replay(int keep);
 void core_store_stage_replay(int keep);                       /* store.c: a load's staged conversions */
@@ -539,7 +545,13 @@ void core_ext_finish(int boot, int slot)
     }
     cur_id = id;
     cur_count = count;
+    core_ext_last = r + 1;
+    core_ext_bad = X.bad;
+    core_ext_hf[0] = (unsigned)core_xh_sound, core_ext_hn[0] = ext_handles(&X, XS_SOUND);
+    core_ext_hf[1] = (unsigned)core_xh_kit, core_ext_hn[1] = ext_handles(&X, XS_KIT);
+    core_ext_hf[2] = (unsigned)core_xh_pattern, core_ext_hn[2] = ext_handles(&X, XS_PATTERN);
     scan_all();
+    core_ext_junk = X.junk;
     ext_settle(&X);
     clip_rehome();
     live = 1;
@@ -611,6 +623,7 @@ void core_ext_tick(void *ctrl)
     phase = phase < 128 / KITS_A_TICK ? phase + 1 : 0;
     ext_tick(&X, &io, work_sector());
     core_ext_dropped = X.dropped + log_dropped + core_store_stage_dropped;
+    core_ext_junk = X.junk;
     unlock();
 }
 
