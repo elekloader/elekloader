@@ -148,8 +148,11 @@ int core_store_read(unsigned field, void *item, int index, void *buf, unsigned a
  * core_ext_hf[3], the handle fields of a sound, a kit and a pattern
  * (core_store_get(core_ext_hf[k], item, 0) is the record an item names, 0
  * none), and core_ext_hn[3], the records of each: a handle past it is
- * junk. All set from the first project load. */
+ * junk. All set from the first project load. core_ext_busy, set each UI
+ * tick, is 1 while changed sectors still wait for the working copy and 0
+ * once it is up to date. */
 extern volatile unsigned core_ext_junk, core_ext_bad, core_ext_last, core_ext_hf[3], core_ext_hn[3];
+extern volatile unsigned core_ext_busy;
 int core_store_write(unsigned field, void *item, int index, const void *buf, unsigned at, unsigned n);
 
 /* core-ar2 0.8: after a mod's own keys, encoders or settings change a field

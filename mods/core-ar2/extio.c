@@ -111,6 +111,7 @@ static unsigned drain_stack[DRAIN_STACK / 4] __attribute__((aligned(4)));
 static unsigned drain_ev[2] __attribute__((aligned(4)));                    /* the event the UI tick sets */
 static unsigned char drain_on;                  /* the task runs: the tick no longer writes */
 unsigned core_ext_drained;                      /* card writes the drain task made (stats) */
+unsigned core_ext_busy;                         /* 1 while changed sectors wait for the working copy (stats) */
 unsigned core_ext_dropped;                      /* writes a full scope dropped (stats) */
 unsigned core_ext_junk;                         /* items the last scan saw naming no record (stats) */
 unsigned core_ext_bad;                          /* sectors the last load found bad (stats) */
@@ -696,6 +697,7 @@ void core_ext_tick(void *ctrl)
         ext_tick(&X, &io, work_sector());
     else if (ext_due(&X))
         EVENT_SET(drain_ev);
+    core_ext_busy = ext_due(&X);
     core_ext_dropped = X.dropped + log_dropped + core_store_stage_dropped;
     core_ext_junk = X.junk;
     unlock();
