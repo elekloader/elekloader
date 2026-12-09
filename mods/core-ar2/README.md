@@ -906,27 +906,22 @@ record's place there. Tags are RAM only, so they need no lockfile entry.
   the handle + 1, 214,656 bytes an owner, from 0x47938000 (below core's
   area, which RAM canaries found untouched), zeroed at the first `ev_tick`. A tag is
   found from the step record's address. Not on stock's heap: OS 1.74's
-  buddy heap (state 0x40285b90) comes up in the emulator with a bad entry
-  at the head of its 512 KB free list (index 1: a stock decompression at
-  0x40099374 writes into a free block's header during boot), so a 256 KB
-  block taken there leaves stock's next large request (a pattern copy or
-  clear) to split that entry over live data, and the UI hangs on a broken
-  mutex. Whether a unit's heap has it too is not known.
+  buddy heap (0x40285b90) boots in the emulator with a bad head entry on its
+  512 KB free list (0x40099374 writes into a free block's header), which a
+  256 KB block taken there leaves the next large request to split over
+  live data (a hung UI); a unit's heap is unchecked.
 - **Tags outside the live patterns** (the clipboards, the undo buffers, a
   trig shift's temporaries) are entries in the lock ledger with the code
-  128 + owner, which rebuild never writes as rows. The ledger now keeps one
-  array for each live pattern object and one for everything else, so a
-  look at one pattern's steps reads only its own.
+  128 + owner, which rebuild never writes as rows; the ledger has an
+  array per live pattern object and one for the rest.
 - **The moves** are the lock ledger's (Mod p-locks): memcpy, memset,
   operator new, the track and step clears and row load (which clears its
   pattern's tags: RELOAD) carry or clear the tags of the step records they
   copy or clear, and trig copy and paste carry them through the lock list.
   A copy between live objects moves slices of the tables, skipping objects
   with no tags at either end.
-- **Live object 0** is stock's copy of the pattern that plays (a pattern
-  switch copies the pattern there; RELOAD PATTERN copies it back): its tags
-  follow, but no event names it, and `core_step_tags` reports them as
-  copies (pattern -1). Object k + 1 is pattern k.
+- **Live object 0** is the playing copy (steps.c): its tags follow, no
+  event names it, and `core_step_tags` reports them as pattern -1.
 - **`ev_steps`** goes out at `ev_tick` from a queue of 64: MOVED and
   DROPPED with a run of steps (a change that adjoins or overlaps a queued
   one of its kind and owner joins it, unless an event queued after that one
@@ -951,35 +946,11 @@ audio interrupt) skips the tag codes.
 
 ## Per-step fields
 
-`stepx.c` (no firmware address, tested on a computer by
-`tests/test_core_ar2_stepx.py`) and `stepxio.c`: an xtrack field with 64
-entries, one a step, whose entries follow their steps wherever stock moves
-them, as mod p-locks and step tags do. Core reads the per-step fields from
-`core_ext_steps` (`{bits, offset}` each: step s's entry at bit offset +
-s x bits of the track record; ended by 0). A step's entries of every such
-field travel together as a snapshot of at most 20 bytes (2 MiB / (1,703
-track records x 64 steps) is 19.2); a wider set turns every per-step field
-off. Until the linker places array fields the table is empty and nothing
-moves.
-
-No site of its own: rows.c's sites call it first.
-
-| stock's move | rows.c's site | the entries |
-|---|---|---|
-| memcpy of 88 bytes or more | `core_rows_memcpy` | a live step a whole step record landed on takes that record's entries: from its track record when it came from a live pattern, from the side store when from elsewhere; a record copied out of the live patterns (clipboard, undo buffers, a trig shift's temporaries) keeps its entries in the side store (16 KB, sorted by the record's address), and one copied between such places moves there, overlap included. Trig shift, page copy and paste, and their undo |
-| memset, operator new, track clear, step clear, pattern init | `core_rows_drop` | the live steps' entries go to zero; the side store's in the range go |
-| trig copy, Euclid convert | `core_rows_list` | a step with any entry set lists its snapshot, 2 bytes an item, codes 136..145 (after the step tags' 128..135) |
-| the paste's lock set | `core_rows_paste` | each item's 2 bytes into the target step |
-
-A copy that covers a pattern object's spare bytes (+85696, its handle)
-carries its records with the handle, so that object's steps are left to
-it. On 1.74 a pattern switch, RELOAD PATTERN and a pattern's copy, paste
-and undo each copy the whole object (0x14f00 bytes) in one memcpy (12
-calls, listed in `stepxio.c`). A target record another item shares is
-made the item's own first, as a field's set does. Nothing moves during a
-project load or without track parts. Each step's move runs with the audio
-interrupt masked; `core_stepx_dropped` counts entries a full side store or
-scope lost.
+`stepx.c` and `stepxio.c` (details in their headers): an xtrack
+field's 64 entries, one a step, follow their steps through rows.c's sites
+as mod p-locks do; steps outside the live patterns keep theirs in a 16 KB
+side store; a whole pattern object's go with its handle.
+`core_ext_steps` lists them (`{bits, offset}`, ended by 0).
 
 ## Moments (0.11)
 
