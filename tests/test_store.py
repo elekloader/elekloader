@@ -19,9 +19,9 @@ def where(lock):
     return {f['sym']: (f['scope'], f['offset'], f['bits']) for f in lock['fields']}
 
 
-def refused(fn, *args):
+def refused(fn, *args, **kw):
     try:
-        fn(*args)
+        fn(*args, **kw)
     except ModError as e:
         return str(e)
     raise AssertionError('not refused')
@@ -211,9 +211,36 @@ def test_a_mods_storage_declarations():
 
 def test_lockfiles_it_refuses():
     good, _ = store.allocate(None, [], DEV)
-    for k, v in (('elekloader_store', 4), ('device', 'digitakt'), ('id', '0x0'), ('fields', {})):
+    for k, v in (('elekloader_store', store.FORMAT + 1), ('device', 'digitakt'), ('id', '0x0'), ('fields', {})):
         bad = dict(good, **{k: v})
         refused(store.allocate, bad, [], DEV)
+
+
+def test_cold_blobs_take_the_cold_scopes():
+    """core-ar2 0.29: "cold": true on a project or global byte blob; the cold scopes start at the first one, the
+    lockfile turns format 4, an area's room is the limit, and a cold scope in an older lockfile is refused."""
+    R = 'analog-rytm-mk2'
+    assert store.parse_decls({'storage': [{'sym': 'c', 'scope': 'global', 'bytes': 9, 'cold': True}]}) ==         [('c', 'global', 8)]
+    for bad in ({'sym': 'c', 'scope': 'sound', 'bytes': 9, 'cold': True},
+                {'sym': 'c', 'scope': 'project', 'bits': 8, 'cold': True},
+                {'sym': 'c', 'scope': 'project', 'bytes': 9, 'cold': 1}):
+        refused(store.parse_decls, {'storage': [bad]})
+    lock, notes = store.allocate(None, [('m', 'c', 'cproject', 8), ('m', 'g', 'cglobal', 8)], R, '0.29',
+                                 blobs={('m', 'c'): 1000, ('m', 'g'): 3})
+    assert lock['elekloader_store'] == 4 and 'xsound' not in lock['generation']
+    assert store.cold_geometry(lock) == {'cproject': 1000, 'cglobal': 3}
+    store.check_lock(lock, R)
+    refused(store.check_lock, dict(lock, elekloader_store=3), R)
+    refused(store.allocate, None, [('m', 'c', 'cproject', 8)], R, '0.29')            # not a blob
+    refused(store.allocate, None, [('m', 'c', 'cproject', 8)], R, '0.29', blobs={('m', 'c'): 3490 * 500 + 1})
+    store.allocate(None, [('m', 'c', 'cproject', 8)], R, '0.29', blobs={('m', 'c'): 3490 * 500})
+    refused(store.allocate, None, [('m', 'g', 'cglobal', 8)], R, '0.29', blobs={('m', 'g'): 64 * 500 + 1})
+    refused(store.allocate, None, [('m', 'c', 'cproject', 8)], 'analog-four-mk2', blobs={('m', 'c'): 4})
+    # a second cold blob is added after the first, which keeps its place
+    two, _ = store.allocate(lock, [('m', 'c', 'cproject', 8), ('m', 'g', 'cglobal', 8), ('m', 'd', 'cproject', 8)],
+                            R, '0.29', blobs={('m', 'c'): 1000, ('m', 'g'): 3, ('m', 'd'): 5})
+    at = {f['sym']: (f['scope'], f['offset']) for f in two['fields']}
+    assert at['c'] == ('cproject', 0) and at['d'] == ('cproject', 8000) and two['generation']['cproject'] == 1
 
 
 def test_the_build_carries_the_lockfile():

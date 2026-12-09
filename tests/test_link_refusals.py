@@ -967,6 +967,20 @@ def _(B):
              [keeper(B), out])], [ext, inl, out, pre]
 
 
+@row('link', '<> declare<> cold blobs ("cold": true), which <> does not keep (core-ar2 0.29 does)',
+     device='analog-rytm-mk2')
+def _(B):
+    # core-ar2 0.29: a cold blob needs a core that imports the cold layout's symbols
+    cold = B.other('m', storage=[{'sym': 'st_c', 'scope': 'project', 'bytes': 600, 'cold': True}])
+    ext = keeper(B)
+    ext['imports'] = ext['imports'] + ['__ext_ram']
+    ext['collections']['core_ext_fields'] = {'entry': 12}
+    both = copy.deepcopy(ext)
+    both['imports'] = both['imports'] + ['__xcold1', '__xcold2']
+    return [('m declares cold blobs ("cold": true), which core 1 does not keep (core-ar2 0.29 does)',
+             [ext, cold])], [both, cold]
+
+
 @row('link', '<> imports <> but declares no table <>', device='analog-rytm-mk2')
 def _(B):
     # check() refuses a core that imports the generation symbols without the table, unless a mod
@@ -1416,7 +1430,7 @@ def test_digitakt_fixtures():
 
 
 def test_analog_rytm_fixtures():
-    assert run_rows('analog-rytm-mk2') == 25
+    assert run_rows('analog-rytm-mk2') == 26
 
 
 def test_analog_rytm_mk1_fixtures():
@@ -1761,6 +1775,31 @@ def test_extension_fields_go_to_their_items_records_with_the_cores_handle_stamp_
         b0, b1 = out.layout['bss']          # 8 sectors: a 1-byte record for each of 3224 sounds, and the header;
         p0, p1 = plain.layout['bss']        # then the clipboard's stash, a kit's 12 sounds rounded to 16
         assert b0 == p0 and b1 == ((p1 + 15) & ~15) + 8 * 512 + 16
+
+
+def test_cold_blobs_go_to_their_cold_scopes_with_a_kind_3_entry_and_the_cold_layout():
+    """core-ar2 0.29: a "cold" byte blob is placed in cproject or cglobal, its core_ext_fields entry has kind 3 and
+    its x scope's number, the linker gives __xcold1 and __xcold2, and the lockfile is format 4; a cold field takes
+    none of the extension's RAM (js/test/link.test.ts)."""
+    with Bench('analog-rytm-mk2') as B:
+        core = keeper(B)
+        core['imports'] = core['imports'] + ['__ext_ram', '__xcold1', '__xcold2']
+        core['collections']['core_ext_fields'] = {'entry': 12}
+        core['sections']['.bss'] = {'align': 4, 'size': 8}
+        m = B.other('m', storage=[{'sym': 'st_d', 'scope': 'project', 'bytes': 53000, 'cold': True},
+                                  {'sym': 'st_g', 'scope': 'global', 'bytes': 100, 'cold': True}])
+        out = link.link([link.Mod2(d, d['id']) for d in (core, m)], B.img)
+        cold = [(f['sym'], f['scope'], f['offset'], f['bytes']) for f in out.store['fields'] if f['sym'][:3] == 'st_']
+        assert cold == [('st_d', 'cproject', 0, 53000), ('st_g', 'cglobal', 0, 100)], cold
+        assert out.store['elekloader_store'] == 4
+        assert store.field_entries(out.store) == [bytes.fromhex('c3000000' '00000000' '0000cf08'),
+                                                  bytes.fromhex('93000000' '00000000' '00000064')]
+        syms, _ = store.symbols(out.store, 'analog-rytm-mk2')
+        assert syms['__xcold1'] == 53000 and syms['__xcold2'] == 1 << 24 | 1 << 16 | 100
+        m['storage'] = []
+        plain = link.link([link.Mod2(d, d['id']) for d in (core, m)], B.img)
+        (b0, b1), (p0, p1) = out.layout['bss'], plain.layout['bss']   # moved by the table's entry, no larger
+        assert b1 - b0 == p1 - p0
 
 
 def test_knob_ids_on_the_analog_four_mk2_start_at_0x200_and_stay_below_the_drive_range():
