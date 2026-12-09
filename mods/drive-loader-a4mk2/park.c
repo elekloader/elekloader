@@ -49,7 +49,9 @@ struct walk {
  * u32 offset, u32 init, u32 count or bytes, u8 lm, u8 ls, u16 0. Format 8 (core-a4mk2 0.15) is format 7
  * with the 2 cold scopes after those, and cold blob records (scope 14 cproject or 15 cglobal, kind 3, 8
  * bits, offset on a byte). A format 1 file is one the A4's boot drops (dstore.c), so nothing in it is
- * parked. */
+ * parked.
+ * The +Drive mods' pool ids (the header's flags bit 0) follow the knob runs and are kept whole the
+ * same way: a saved sound names its machine by id. */
 static int walk_start(struct walk *w, const u8 *raw, u32 len)
 {
     u32 crc, i;
@@ -263,7 +265,7 @@ s32 dl_park_forget(const u8 *raw, u32 len, const char *const *ids, int n, u8 *ou
         dl_memcpy(out + at, raw + r.at, r.size);
         at += r.size;
     }
-    dl_memcpy(out + at, raw + w.at, len - w.at);   /* format 3's knob runs, as they are */
+    dl_memcpy(out + at, raw + w.at, len - w.at);   /* the knob runs and pool ids, as they are */
     at += len - w.at;
     for (i = 0; i < NCOUNTS; i++)
         dl_wr16(out + 0x1a + 2 * i, count[i]);

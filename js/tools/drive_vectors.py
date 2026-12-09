@@ -470,11 +470,11 @@ def _pools():
         xs = [st1, st2]
         rel = {'version': B.rel.version, 'syxSha256': B.rel.syx_sha256, 'mainSha256': B.rel.main_sha256,
                'mainLen': B.rel.main_len}
-    with Bench('analog-rytm-mk2') as B:      # the Rytm's format 5 (format 4 and the ids)
+    with Bench('analog-rytm-mk2') as B:      # the Rytm's: the knob runs and the ids (flags bit 0)
         full = Built(B).build
         r1 = drive.link(full, T.files(pm(B, 'pa', 2), pm(B, 'pb', 1))).placed.bytes
         r2 = drive.link(full, T.files(pm(B, 'pb', 1), pm(B, 'pc', 1)), r1).placed.bytes
-        assert r1[4:6] == r2[4:6] == ds.FORMAT_ONE_POOLS.to_bytes(2, 'big')
+        assert r1[6:8] == r2[6:8] == ds.FLAG_POOLS.to_bytes(2, 'big')
         xs += [r1, r2]
     keys = ('pool_ids', 'freed_pool_ids')
     stores = [[x.hex(), {k: ds.decode(x)[k] for k in keys}, ds.reserve(ds.decode(x))] for x in xs]

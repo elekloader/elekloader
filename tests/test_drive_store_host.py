@@ -361,6 +361,36 @@ def main(a4=False):
     print('%s a bad .store reads as none' % ('ok  ' if ok else 'FAIL'))
     if not ok:
         fails.append('bad store')
+    # pool ids (the header's flags bit 0) ride on the knob runs' formats, extension and cold ones too: the
+    # loader keeps a previous .store's ids whole (ds_pools_in 0) and writes them after the runs
+    from elekloader import drive_store as ds
+    far = (ds.FORMAT_EXT, ds.FORMAT_COLD, ds.FORMAT_EXT_KINDS, ds.FORMAT_COLD_KINDS)
+    pooled = {'pool_ids': [{'pool': 'smpl_machines', 'mod': 'temposlice', 'index': 0, 'id': 29}],
+              'freed_pool_ids': [{'pool': 'smpl_machines', 'mod': 'a-gone-mod', 'index': 0, 'id': 28}]}
+    seen = set()
+    for run in data['runs']:
+        prev = None
+        if not cap['ext'] and any(bj.get('ext') for bj, _s in run['steps']):
+            continue
+        for (bj, (op, arg)), want in zip(run['steps'], run['results']):
+            fmt = int.from_bytes(prev[4:6], 'big') if prev else None
+            if op == 'place' and 'store' in want and fmt in far + (ds.FORMAT_ONE_KNOBS, ds.FORMAT_KNOBS) \
+                    and fmt not in seen:
+                seen.add(fmt)
+                p_in = ds.encode(dict(ds.decode(prev), **pooled))
+                r = subprocess.run([exe], input=step_input(bj, [M[k] for k in arg], p_in, op, arg, cap),
+                                   capture_output=True, text=True)
+                exp = ds.encode(dict(ds.decode(bytes.fromhex(want['store'])), **pooled))
+                ok = not r.returncode and bytes.fromhex(json.loads(r.stdout)['store']) == exp
+                print('%s pool ids kept over format %d' % ('ok  ' if ok else 'FAIL', fmt))
+                n += 1
+                if not ok:
+                    fails.append('pool ids, format %d' % fmt)
+            if op == 'fit':
+                continue
+            prev = bytes.fromhex(want['store']) if 'store' in want else prev
+    if not seen & set(far) and cap['ext']:
+        fails.append('pool ids: no extension or cold step in the vectors')
     if fails:
         print('%d of %d failed' % (len(fails), n + 1))
         return 1
