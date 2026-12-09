@@ -278,7 +278,7 @@ EXT_STAMP = (('core_x_id', 32), ('core_x_count', 32))
 # where the core's own extension fields sit: each handle at bit 0 of its scope, the stamp at the project's bits 0..63
 EXT_PINS = {'core_xh_sound': 0, 'core_xh_kit': 0, 'core_xh_pattern': 0, 'core_x_id': 0, 'core_x_count': 32}
 EXT_PAYLOAD = 504                                # each 512 B sector's bytes before its 8 B footer
-EXT_SECTORS = 4096                               # 2 MiB a project's extension
+EXT_SECTORS = 4061                               # a slot's 2 MiB less its 2 header copies and 34 map sectors (ext.h EXT_SLOTSEC)
 MAX_ANCESTORS = 15
 MAX_BITS = 32
 MAX_COUNT = 1 << 16                             # an array's elements at most (core-ar2 0.28)

@@ -13,7 +13,12 @@ enum { XG_SOUND, XG_KIT, XG_GLOBAL, XG_TRACK, XG_PATTERN, XG_PROJECT, XG_N };   
 #define EXT_SECTOR 512
 #define EXT_PAY 504                     /* each payload sector's bytes before its footer */
 #define EXT_MAXSEC 4096                 /* 2 MiB */
-#define EXT_MAPN 3296                   /* sectors the header's map covers (412 bytes); past it every one is written */
+#define EXT_MAPN 3296                   /* sectors a working header's map covers (412 bytes); past it every one is written */
+#define EXT_HDRS 2                      /* a slot: header copies at sectors 0 and 1 */
+#define EXT_MAPE 252                    /* a slot's map entries a map sector holds (2 bytes each) */
+#define EXT_MAPS 17                     /* map sectors: 17 x 252 entries cover EXT_MAXSEC */
+#define EXT_POOL (EXT_HDRS + 2 * EXT_MAPS)   /* a slot's first data sector (each map sector has two homes) */
+#define EXT_SLOTSEC (1 + EXT_MAXSEC - EXT_POOL)  /* the most sectors (header and payload) a slot holds: 4061 */
 #define EXT_TRACKS 13
 #define EXT_HSOUND 0                    /* bit of handle h in the handle maps: base + h */
 #define EXT_HKIT 4096
@@ -40,6 +45,7 @@ struct ext_io {
     unsigned (*mask)(void *ctx);
     void (*unmask)(void *ctx, unsigned was);
     void *ctx;
+    unsigned (*slot)(void *ctx, unsigned n);   /* project slot n's first sector, 0 none (a working copy's home) */
 };
 
 struct ext {
@@ -67,6 +73,17 @@ struct ext {
     unsigned char wmap[EXT_MAPN / 8];   /* sectors written to the working copy since the last clear or restage */
     unsigned char lmap[EXT_MAPN / 8];   /* a header's map being read or built */
     unsigned char stage[EXT_SECTOR];
+    unsigned char stage2[EXT_SECTOR];   /* a slot's map sector being read or copied */
+    unsigned char wover;                /* the working header is format 5: what its map leaves out is the home slot's */
+    /* the home slot's copy the records were last loaded from or saved as (mbase its first sector, 0 none): its
+     * stamp, its header copy's position and sequence, which home each map sector is in, and its map (smap: 2
+     * bytes a payload sector, big-endian, in the RAM after the payload); sdirty, the sectors that may differ
+     * from it */
+    unsigned mbase, mid, mcount, mpos, mseq, mhome;
+    unsigned char *smap;
+    unsigned char sdirty[EXT_MAXSEC / 8];
+    unsigned char sfree[EXT_MAXSEC / 8];   /* a save's free data sectors */
+    unsigned wrote;                     /* data sectors the last slot save wrote (stats) */
     /* a full scope's retry: marks with ext_keep each record a copy outside the
      * scan names (the stored project a recall restores), or 0 */
     void (*named)(struct ext *x);
@@ -103,6 +120,10 @@ int ext_load(struct ext *x, const struct ext_io *io, unsigned base, unsigned id,
 int ext_write_all(struct ext *x, const struct ext_io *io, unsigned base, unsigned id, unsigned count);
 int ext_write_header(struct ext *x, const struct ext_io *io, unsigned base, unsigned id, unsigned count);
 int ext_flush(struct ext *x, const struct ext_io *io, unsigned base);
+int ext_save(struct ext *x, const struct ext_io *io, unsigned base, unsigned oid, unsigned ocount, unsigned id,
+             unsigned count);
+int ext_rebase(struct ext *x, const struct ext_io *io, unsigned wbase, unsigned id, unsigned count);
+int ext_detach(struct ext *x, const struct ext_io *io, unsigned wbase, unsigned id, unsigned count);
 int ext_copy(struct ext *x, const struct ext_io *io, unsigned from, unsigned to, unsigned id, unsigned count);
 int ext_tick(struct ext *x, const struct ext_io *io, unsigned base);
 int ext_restage(struct ext *x, const struct ext_io *io, unsigned base, unsigned id, unsigned count);

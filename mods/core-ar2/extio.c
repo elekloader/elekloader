@@ -12,9 +12,10 @@
  * the state slot whose header is valid (A first) and keeps which in
  * 0x40291144; every state write of that power-on (the power-fail save, a
  * full write) then goes to the other slot, which the next boot loads. So the
- * boot reads the working extension beside the slot stock loaded, writes it
- * whole beside the other one, and from then on the UI tick writes a changed
- * sector there, one a tick.
+ * boot reads the working extension beside the slot stock loaded (with the
+ * home slot's copy under what it leaves out), writes the sectors it holds
+ * beside the other one, and from then on the UI tick writes a changed sector
+ * there, one a tick.
  *
  * The stamp: the project's core_x_id (random, never 0) and core_x_count (its
  * saves), inline in the project's own bytes, so stock saves and loads it with
@@ -141,7 +142,13 @@ static void io_unmask(void *c, unsigned was)
     irq_restore(was);
 }
 
-static const struct ext_io io = {io_read, io_write, io_mask, io_unmask, 0};
+static unsigned io_slot(void *c, unsigned n)
+{
+    (void)c;
+    return n < 128 ? SLOT_SECTOR(n) : 0;
+}
+
+static const struct ext_io io = {io_read, io_write, io_mask, io_unmask, 0, io_slot};
 
 /* where the working extension goes this power-on: beside the state slot
  * stock writes, the one its boot did not load (A when it loaded none) */
@@ -564,8 +571,9 @@ void core_ext_finish(int boot, int slot)
 
 /* A whole save of the live project (st_proj_save, after ev_project_save's
  * pre handlers, before stock serializes): records no item names back to
- * defaults, the slot's extension written whole under the next count, the
- * working one's changed sectors and then its header under it, and the
+ * defaults, the slot's extension under the next count (to the home slot only
+ * the sectors changed since its last copy, which stays whole until stock
+ * writes the new stamp: ext_save), the working copy over it, and the
  * project's stamp last, so stock writes it with the project. A save into a
  * slot other than the records' home (SAVE PROJECT AS, the first save of a
  * new, pasted or unmatched project) gives the project a new ID, count 1,
@@ -585,9 +593,9 @@ void core_ext_save(int slot)
     else
         id = mint(), n = 1;
     X.home = (unsigned)slot;
-    if (!ext_write_all(&X, &io, SLOT_SECTOR(slot), id, n) && !ext_flush(&X, &io, work_sector()) &&
-        !ext_write_header(&X, &io, work_sector(), id, n)) {
-        X.pending = 0;                   /* the working header is written: no drain's waits */
+    if (!((unsigned)slot == was ? ext_save(&X, &io, SLOT_SECTOR(slot), cur_id, cur_count, id, n)
+                                : ext_write_all(&X, &io, SLOT_SECTOR(slot), id, n)) &&
+        !ext_rebase(&X, &io, work_sector(), id, n)) {
         cur_id = id;
         cur_count = n;
         stamp(id, n);
@@ -716,6 +724,8 @@ void core_ext_paste(int from, int to, int file)
         count = core_store_image_word(rec + 4, (unsigned)core_x_count);
     }
     lock();
+    if (live && X.mbase == SLOT_SECTOR(to))  /* over the slot the working copy reads: take what it holds first */
+        ext_detach(&X, &io, work_sector(), cur_id, cur_count);
     ext_copy(&X, &io, SLOT_SECTOR((unsigned)from < 128 ? from : 0), SLOT_SECTOR(to), id, count);
     unlock();
 }

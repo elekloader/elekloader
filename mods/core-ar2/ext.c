@@ -13,16 +13,29 @@
  * from a sector of its own, as store.ext_geometry lays them out. A record
  * no larger than a sector's payload never crosses one (as many as fit go
  * to each sector), a larger one starts a sector, and the linker keeps every
- * field inside a sector, so no torn write leaves half a value. On the card
- * an extension is a header sector, then the payload sectors; each ends in a
- * footer (a magic, its number, a CRC-32 of the rest), so one torn write
- * costs the records in one sector. The header names the project (its ID and save
- * counter, which the project's own stamp repeats), the slot the records
- * were last saved to (home; a project paste copies it, so a pasted slot's
- * says the source's) and the layout the records were written in; a load reads them back only under the same
- * stamp, and moves them where the build's layout differs (a record grown,
- * a scope that gained records), dropping what a repack's generation left
- * behind. A bulk write invalidates the header first and writes it last.
+ * field inside a sector, so no torn write leaves half a value. Each sector
+ * on the card ends in a footer (a magic, its number, a CRC-32 of the rest),
+ * so one torn write costs the records in one sector. A header names the
+ * project (its ID and save counter, which the project's own stamp repeats),
+ * the slot the records were last saved to (home; a project paste copies it,
+ * so a pasted slot's says the source's) and the layout the records were
+ * written in; a load reads them back only under the same stamp, and moves
+ * them where the build's layout differs (a record grown, a scope that gained
+ * records), dropping what a repack's generation left behind.
+ *
+ * A slot's copy (format 4): two header copies (sectors 0 and 1), 17 map
+ * sectors with two homes each, and the pool. The map gives each payload
+ * sector the pool sector holding it (0: all zeros). A save to the home slot
+ * (ext_save) writes the sectors changed since its last copy into pool
+ * sectors that copy does not use, the map sectors naming them into their
+ * other homes, then the header copy the old one is not in: the old copy
+ * stays whole until stock writes the new stamp with the project, and a load
+ * takes the header copy carrying the project's stamp. Any other save
+ * (ext_write_all) invalidates both header copies first and writes copy 0
+ * last. The working copy beside the state slot (format 5) is a header with
+ * a map of the sectors it holds, then the sectors in place; what its map
+ * leaves out is its home slot's copy under the same stamp (format 3, an
+ * older one: zeros).
  *
  * Handles: an item (a sound, a kit, a pattern) names its record by a
  * handle, 1..count, kept inline in its own bytes; 0 is none. A scope keeps
@@ -35,8 +48,15 @@
 #include "ext.h"
 
 #define MAGIC 0x58543237u               /* "XT27" */
-#define FOOT 0x5853u                    /* "XS" */
-#define FORMAT 3                        /* 3: a map of the sectors written; 2: a record's bytes in 32 bits; 1: 16 (2 and 1 still read, every sector written) */
+#define FOOT 0x5853u                    /* "XS": a payload sector's footer */
+#define FOOTM 0x584du                   /* "XM": a slot's map sector's */
+/* formats: 5 a working copy over its home slot's copy; 4 a slot's copy (two
+ * header copies, a map, a pool); 3 a working or slot copy with a map of the
+ * sectors written; 2 a record's bytes in 32 bits; 1 in 16 (1 to 3 still
+ * read, every sector of 1 and 2) */
+#define F_OLDWORK 3
+#define F_SLOT 4
+#define F_WORK 5
 #define MAPAT 96                        /* the map's first byte in the header */
 
 static const unsigned bits_of[XS_N] = {0, 0, 12, 9, 8, 0};   /* store.py's handle_bits; none for the fixed scopes */
@@ -150,6 +170,7 @@ void ext_setup(struct ext *x, unsigned char *ram, const struct ext_geo *g)
 {
     copy((unsigned char *)&x->g, (const unsigned char *)g, sizeof *g);   /* no struct copy: no memcpy to link */
     x->pay = ram;
+    x->smap = ram + payload(g);         /* the 8 bytes a sector the payload leaves of the linker's 512 */
     x->cursor = 1;
     x->dropped = 0;
     x->reused = 0;
@@ -180,8 +201,10 @@ void ext_touch(struct ext *x, const unsigned char *at, unsigned len)
     unsigned o = at - x->pay, s, e;
     if (!len || !x->g.sectors)
         return;
-    for (s = o / EXT_PAY, e = (o + len - 1) / EXT_PAY; s <= e; s++)
+    for (s = o / EXT_PAY, e = (o + len - 1) / EXT_PAY; s <= e; s++) {
         set(x->dirty, s + 1);
+        set(x->sdirty, s + 1);
+    }
 }
 
 /* a field of a record: w bits from bit o, the first bit the top bit of the
@@ -215,12 +238,17 @@ void ext_put(unsigned char *rec, unsigned o, unsigned w, unsigned v)
 /* every record at defaults, nothing to write (CREATE NEW, a failed load) */
 void ext_clear(struct ext *x)
 {
+    unsigned i;
     zero(x->pay, x->g.sectors ? payload(&x->g) : 0);
     zero(x->dirty, sizeof x->dirty);
     zero(x->used, sizeof x->used);
     zero(x->shared, sizeof x->shared);
     zero(x->held, sizeof x->held);
     zero(x->wmap, sizeof x->wmap);
+    for (i = 0; i < sizeof x->sdirty; i++)
+        x->sdirty[i] = 0xff;
+    x->mbase = 0;
+    x->wover = 0;
     x->scanning = 0;
     x->pending = 0;
     x->wvalid = 0;
@@ -431,14 +459,18 @@ void ext_cleanup(struct ext *x)
     release(x, 0);
 }
 
-/* the header: the stamp, the layout the records are in, and map, the
- * sectors written (the others are all zero: every record in them at defaults) */
-static void header(const struct ext *x, unsigned char *p, unsigned id, unsigned count, const unsigned char *map)
+/* a header sector: the stamp, the layout the records are in, the home slot;
+ * a working copy's (formats 3 and 5) adds map, the sectors written (the
+ * others all zero under format 3, the home slot's under format 5); a slot's
+ * header copy (format 4) adds its sequence and which home each map sector
+ * is in, and its map sectors say where each payload sector is */
+static void header(const struct ext *x, unsigned char *p, unsigned f, unsigned id, unsigned count,
+                   const unsigned char *map, unsigned seq, unsigned homes)
 {
     unsigned k;
     zero(p, EXT_SECTOR);
     put32(p, MAGIC);
-    put16(p + 4, FORMAT);
+    put16(p + 4, f);
     put16(p + 6, x->g.sectors);
     put32(p + 8, id);
     put32(p + 12, count);
@@ -450,12 +482,16 @@ static void header(const struct ext *x, unsigned char *p, unsigned id, unsigned 
         put16(p + 28 + 12 * k, x->g.count[k]);
         put32(p + 32 + 12 * k, x->g.at[k]);
     }
-    copy(p + MAPAT, map, EXT_MAPN / 8);
+    if (f == F_SLOT) {
+        put32(p + 96, seq);
+        put32(p + 100, homes);
+    } else
+        copy(p + MAPAT, map, EXT_MAPN / 8);
     put32(p + 508, ext_crc32(p, 508));
 }
 
-/* whether sector s of a copy whose header is p holds data (format 3's map;
- * every sector of formats 1 and 2, and past the map) */
+/* whether sector s of a working copy is in its map (format 3 and 5's; every
+ * sector of formats 1 and 2, and past the map) */
 static int mapped(const unsigned char *map, unsigned s)
 {
     return s >= EXT_MAPN || bit(map, s);
@@ -474,7 +510,7 @@ static int holds(const struct ext *x, unsigned s)
     return 0;
 }
 
-/* a read header's map into x->lmap (all set for formats 1 and 2) */
+/* a read working header's map into x->lmap (all set for formats 1 and 2) */
 static void map_read(struct ext *x, const unsigned char *p)
 {
     unsigned k;
@@ -488,7 +524,7 @@ static void map_read(struct ext *x, const unsigned char *p)
 static int header_read(const unsigned char *p, struct ext_geo *g, unsigned id, unsigned count)
 {
     unsigned k, end = 0, f = get16(p + 4);
-    if (get32(p) != MAGIC || f < 1 || f > FORMAT || get32(p + 508) != ext_crc32(p, 508) ||
+    if (get32(p) != MAGIC || f < 1 || f > F_WORK || get32(p + 508) != ext_crc32(p, 508) ||
         get32(p + 8) != id || get32(p + 12) != count)
         return 0;
     g->sectors = get16(p + 6);
@@ -510,7 +546,8 @@ static int header_read(const unsigned char *p, struct ext_geo *g, unsigned id, u
             return 0;
         end = g->at[k] + scope_bytes(g, k);
     }
-    if (g->sectors < 1 || g->sectors > EXT_MAXSEC || end > (g->sectors - 1) * EXT_PAY)
+    if (g->sectors < 1 || g->sectors > EXT_MAXSEC || end > (g->sectors - 1) * EXT_PAY ||
+        (f == F_SLOT && g->sectors > EXT_SLOTSEC))
         return 0;
     return 1;
 }
@@ -568,47 +605,195 @@ static int footer_ok(const unsigned char *p, unsigned s)
     return get16(p + 504) == FOOT && get16(p + 506) == (s & 0xffff) && get32(p + 508) == ext_crc32(p, 508);
 }
 
-/* Read the extension at sector base into RAM if its header carries the
- * project's stamp (id, count); otherwise every record is at defaults. A bad
+static void footer_put(unsigned char *p, unsigned foot, unsigned s)
+{
+    put16(p + 504, foot);
+    put16(p + 506, s);
+    put32(p + 508, ext_crc32(p, 508));
+}
+
+/* payload sector s, read in a layout o, into the RAM */
+static void take(struct ext *x, const struct ext_geo *o, int eq, unsigned s, const unsigned char *src)
+{
+    unsigned lo = (s - 1) * EXT_PAY, p = payload(&x->g);
+    if (eq)
+        copy(x->pay + lo, src, p - lo < EXT_PAY ? p - lo : EXT_PAY);
+    else
+        remap(x, o, lo, src);
+}
+
+static void setall(unsigned char *m, unsigned n)
+{
+    while (n--)
+        *m++ = 0xff;
+}
+
+/* ---- a slot's copy (format 4): two header copies, the map, the pool ---- */
+
+static unsigned nmaps(unsigned sectors)
+{
+    return (sectors + EXT_MAPE - 1) / EXT_MAPE;
+}
+
+static unsigned map_home(unsigned j, unsigned b)
+{
+    return EXT_HDRS + 2 * j + b;
+}
+
+/* the slot copy at base under the stamp (id, count): F_SLOT with the newest
+ * header copy carrying it (its layout, position, sequence, map homes and
+ * home slot), an older format's single header (format 1..3 at sector 0), 0
+ * none, -1 the device failed */
+struct pick {
+    struct ext_geo o;
+    unsigned f, pos, seq, homes, home;
+};
+
+static int slot_pick(struct ext *x, const struct ext_io *io, unsigned base, unsigned id, unsigned count,
+                     struct pick *k)
+{
+    struct ext_geo t;
+    unsigned i, f, best = 2, s;
+    k->f = 0;
+    if (!id)
+        return 0;
+    for (i = 0; i < EXT_HDRS; i++) {
+        if (io->read(io->ctx, base + i, x->stage))
+            return -1;
+        if (!header_read(x->stage, &t, id, count))
+            continue;
+        f = get16(x->stage + 4);
+        s = get32(x->stage + 96);
+        if (f == F_SLOT && (best == 2 || (int)(s - k->seq) > 0)) {
+            best = i;
+            copy((unsigned char *)&k->o, (const unsigned char *)&t, sizeof t);
+            k->f = F_SLOT;
+            k->pos = i;
+            k->seq = s;
+            k->homes = get32(x->stage + 100);
+            k->home = get16(x->stage + 22);
+        } else if (!i && f <= 3) {
+            copy((unsigned char *)&k->o, (const unsigned char *)&t, sizeof t);
+            k->f = f;
+            k->home = get16(x->stage + 22);
+        }
+    }
+    if (best == 2 && k->f && io->read(io->ctx, base, x->stage))   /* an older format: its header in the stage */
+        return -1;
+    return k->f;
+}
+
+/* the records of the slot copy k at base into the RAM, through its map; in
+ * the build's layout the map is kept as smap, and the copy as the one smap
+ * is of when every map sector read back. A bad sector leaves its records at
+ * defaults and counts in x->bad (a payload sector also stays in sdirty) */
+static void slot_load(struct ext *x, const struct ext_io *io, unsigned base, const struct pick *k, unsigned id,
+                      unsigned count)
+{
+    unsigned j, i, s, e, n, ok = 1, eq = same(&k->o, &x->g);
+    if (eq)
+        zero(x->sdirty, sizeof x->sdirty);
+    for (j = 0; j < nmaps(k->o.sectors); j++) {
+        if (io->read(io->ctx, base + map_home(j, k->homes >> j & 1), x->stage2) ||
+            get16(x->stage2 + 504) != FOOTM || get16(x->stage2 + 506) != j ||
+            get32(x->stage2 + 508) != ext_crc32(x->stage2, 508)) {
+            x->bad++;
+            ok = 0;
+            continue;
+        }
+        n = 2 * k->o.sectors - EXT_PAY * j;
+        if (eq)
+            copy(x->smap + EXT_PAY * j, x->stage2, n < EXT_PAY ? n : EXT_PAY);
+        for (i = 0; i < EXT_MAPE; i++) {
+            s = j * EXT_MAPE + i;
+            if (s >= k->o.sectors)
+                break;
+            if (!s || !(e = get16(x->stage2 + 2 * i)))
+                continue;
+            if (e < EXT_POOL || e >= EXT_MAXSEC || io->read(io->ctx, base + e, x->stage) || !footer_ok(x->stage, s)) {
+                x->bad++;
+                if (eq)
+                    set(x->sdirty, s);
+                continue;
+            }
+            take(x, &k->o, eq, s, x->stage);
+        }
+    }
+    if (eq && ok) {
+        x->mbase = base;
+        x->mid = id;
+        x->mcount = count;
+        x->mpos = k->pos;
+        x->mseq = k->seq;
+        x->mhome = k->homes;
+    } else
+        setall(x->sdirty, sizeof x->sdirty);
+}
+
+/* Read the extension at sector base into RAM if a header there carries the
+ * project's stamp (id, count); otherwise every record is at defaults. base
+ * is a slot's copy (format 4, or an older one) or a working copy (formats 3
+ * and 5; under 5 what its map leaves out comes from its home slot's copy
+ * under the same stamp, if there is one, else stays at defaults). A bad
  * sector leaves its records at defaults and counts in x->bad. Nothing is
- * dirty after it: the caller writes the RAM where it belongs. */
+ * dirty after it: the caller writes the RAM where it belongs. sdirty says
+ * which sectors may differ from the home slot's copy (all, when none was
+ * read). */
 int ext_load(struct ext *x, const struct ext_io *io, unsigned base, unsigned id, unsigned count)
 {
-    struct ext_geo o;
-    unsigned s, lo, n, p = payload(&x->g), eq;
+    struct pick k, h;
+    unsigned s, sb;
+    int r, eq;
     ext_clear(x);
     x->bad = 0;
     x->cursor = 1;
     x->home = EXT_NOHOME;
     if (!x->g.sectors || !id)
         return EXT_DEFAULTS;
-    if (io->read(io->ctx, base, x->stage))
+    r = slot_pick(x, io, base, id, count, &k);
+    if (r < 0)
         return EXT_FAILED;
-    if (!header_read(x->stage, &o, id, count))
-        return EXT_DEFAULTS;
-    x->home = get16(x->stage + 22);
+    if (!r) {
+        /* a working copy's header (formats 3 and 5) at sector 0 */
+        if (io->read(io->ctx, base, x->stage))
+            return EXT_FAILED;
+        if (!header_read(x->stage, &k.o, id, count) || get16(x->stage + 4) != F_WORK)
+            return EXT_DEFAULTS;
+        k.f = F_WORK;
+        k.home = get16(x->stage + 22);
+    }
+    x->home = k.home;
+    if (k.f == F_SLOT) {
+        slot_load(x, io, base, &k, id, count);
+        return EXT_LOADED;
+    }
     map_read(x, x->stage);
-    eq = same(&o, &x->g);
-    for (s = 1; s < o.sectors; s++) {
-        if (!mapped(x->lmap, s))         /* all zero: the records' defaults, already there */
+    if (k.f == F_WORK && k.home != EXT_NOHOME && io->slot && (sb = io->slot(io->ctx, k.home)) != 0) {
+        r = slot_pick(x, io, sb, id, count, &h);
+        if (r < 0)
+            return EXT_FAILED;
+        if (r == F_SLOT)
+            slot_load(x, io, sb, &h, id, count);
+    }
+    eq = same(&k.o, &x->g);
+    for (s = 1; s < k.o.sectors; s++) {
+        if (!mapped(x->lmap, s))         /* format 3: zeros, the records' defaults; format 5: the slot's */
             continue;
+        if (x->mbase)
+            set(x->sdirty, s);
         if (io->read(io->ctx, base + s, x->stage) || !footer_ok(x->stage, s)) {
             x->bad++;
             continue;
         }
-        lo = (s - 1) * EXT_PAY;
-        if (eq) {
-            n = p - lo < EXT_PAY ? p - lo : EXT_PAY;
-            copy(x->pay + lo, x->stage, n);
-        } else
-            remap(x, &o, lo, x->stage);
+        take(x, &k.o, eq, s, x->stage);
+    }
+    if (!x->mbase || !eq) {
+        x->mbase = 0;
+        setall(x->sdirty, sizeof x->sdirty);
     }
     return EXT_LOADED;
 }
 
-/* One payload sector, copied out with the interrupt kept out, then written.
- * With clean the sector's dirty bit is cleared before the copy, so a write
- * during the card's write marks it again; a failed write marks it again. */
 /* ext_restage's header, once its sectors are out */
 static int pend_header(struct ext *x, const struct ext_io *io, unsigned base)
 {
@@ -618,30 +803,34 @@ static int pend_header(struct ext *x, const struct ext_io *io, unsigned base)
     return 1;
 }
 
-static int put_sector(struct ext *x, const struct ext_io *io, unsigned base, unsigned s, int clean)
+/* One payload sector s, copied out with the interrupt kept out, then written
+ * to sector at with its footer. A working copy's (work): its dirty bit
+ * cleared before the copy, so a write during the card's write marks it
+ * again, and a failed write marks it again. A slot's: the same with sdirty. */
+static int put_at(struct ext *x, const struct ext_io *io, unsigned at, unsigned s, int work)
 {
     unsigned lo = (s - 1) * EXT_PAY, p = payload(&x->g), n = lo < p ? (p - lo < EXT_PAY ? p - lo : EXT_PAY) : 0, was;
+    unsigned char *m = work ? x->dirty : x->sdirty;
     was = io->mask(io->ctx);
-    if (clean) {
-        clr(x->dirty, s);
-        if (s < EXT_MAPN && !bit(x->wmap, s))
-            set(x->wmap, s), x->wstale = 1;
-    }
+    clr(m, s);
+    if (work && s < EXT_MAPN && !bit(x->wmap, s))
+        set(x->wmap, s), x->wstale = 1;
     copy(x->stage, x->pay + lo, n);
     io->unmask(io->ctx, was);
     zero(x->stage + n, EXT_PAY - n);
-    put16(x->stage + 504, FOOT);
-    put16(x->stage + 506, s);
-    put32(x->stage + 508, ext_crc32(x->stage, 508));
-    if (io->write(io->ctx, base + s, x->stage)) {
-        if (clean) {
-            was = io->mask(io->ctx);
-            set(x->dirty, s);
-            io->unmask(io->ctx, was);
-        }
+    footer_put(x->stage, FOOT, s);
+    if (io->write(io->ctx, at, x->stage)) {
+        was = io->mask(io->ctx);
+        set(m, s);
+        io->unmask(io->ctx, was);
         return -1;
     }
     return 0;
+}
+
+static int put_sector(struct ext *x, const struct ext_io *io, unsigned base, unsigned s)
+{
+    return put_at(x, io, base + s, s, 1);
 }
 
 /* the working copy's header at base, with the sectors written to it */
@@ -651,7 +840,7 @@ int ext_write_header(struct ext *x, const struct ext_io *io, unsigned base, unsi
     if (!x->g.sectors)
         return 0;
     was = io->mask(io->ctx);
-    header(x, x->stage, id, count, x->wmap);
+    header(x, x->stage, x->wover ? F_WORK : F_OLDWORK, id, count, x->wmap, 0, 0);
     io->unmask(io->ctx, was);
     if (io->write(io->ctx, base, x->stage)) {
         x->wvalid = 0;
@@ -664,23 +853,33 @@ int ext_write_header(struct ext *x, const struct ext_io *io, unsigned base, unsi
     return 0;
 }
 
-/* The whole extension to the working copy at base, a sector a UI tick
- * (ext_tick): only the sectors holding data, each marked dirty, its header
- * invalidated now and written under (id, count) by the tick that finds none
- * dirty left; with none to write, the header at once. A load ends with it,
- * so its cost follows the records the project holds, not the layout (each
- * sector is a blocking write of tens of ms). */
+/* whether the working copy can leave out what the home slot's copy holds:
+ * the RAM was loaded from or saved as the home slot's copy under (id, count) */
+static int over(struct ext *x, const struct ext_io *io, unsigned id, unsigned count)
+{
+    return x->home != EXT_NOHOME && x->mbase && io->slot && x->mbase == io->slot(io->ctx, x->home) &&
+           x->mid == id && x->mcount == count;
+}
+
+/* The extension to the working copy at base, a sector a UI tick (ext_tick),
+ * its header invalidated now and written under (id, count) by the tick that
+ * finds none dirty left; with none to write, the header at once. Over the
+ * home slot's copy (format 5) only the sectors that may differ from it (a
+ * load from the slot: none; the boot: its working copy's); otherwise the
+ * sectors holding data (format 3). A load and CREATE NEW end with it. */
 int ext_restage(struct ext *x, const struct ext_io *io, unsigned base, unsigned id, unsigned count)
 {
     unsigned s, was, any = 0;
     if (!x->g.sectors)
         return 0;
-    was = io->mask(io->ctx);
+    x->wover = over(x, io, id, count);
     zero(x->wmap, sizeof x->wmap);
-    for (s = 1; s < x->g.sectors; s++)
-        if (s >= EXT_MAPN || holds(x, s))
+    for (s = 1; s < x->g.sectors; s++) {      /* the interrupt kept out a sector at a time */
+        was = io->mask(io->ctx);
+        if (s >= EXT_MAPN || (x->wover ? bit(x->sdirty, s) : holds(x, s)))
             set(x->dirty, s), any = 1;
-    io->unmask(io->ctx, was);
+        io->unmask(io->ctx, was);
+    }
     if (!any) {
         x->pending = 0;
         return ext_write_header(x, io, base, id, count);
@@ -698,72 +897,274 @@ int ext_restage(struct ext *x, const struct ext_io *io, unsigned base, unsigned 
     return 0;
 }
 
-/* The whole extension to sector base under the stamp (id, count): the
- * header invalidated first and written last, so a cut in between leaves
- * no extension there rather than half of one. The working mirror's dirty
- * sectors stay dirty. */
+/* map sector j of smap to sector at */
+static int put_map(struct ext *x, const struct ext_io *io, unsigned at, unsigned j)
+{
+    unsigned n = 2 * x->g.sectors - EXT_PAY * j;
+    if (n > EXT_PAY)
+        n = EXT_PAY;
+    zero(x->stage2, EXT_SECTOR);
+    copy(x->stage2, x->smap + EXT_PAY * j, n);
+    footer_put(x->stage2, FOOTM, j);
+    return io->write(io->ctx, at, x->stage2);
+}
+
+/* the slot copy's header, at position pos */
+static int put_head(struct ext *x, const struct ext_io *io, unsigned base, unsigned pos, unsigned seq,
+                    unsigned homes, unsigned id, unsigned count)
+{
+    header(x, x->stage, F_SLOT, id, count, 0, seq, homes);
+    return io->write(io->ctx, base + pos, x->stage);
+}
+
+/* The whole extension to the slot at base under the stamp (id, count)
+ * (format 4): both header copies invalidated first, the sectors holding data
+ * into the pool in order, every map sector to its first home, header copy 0
+ * last, so a cut in between leaves no extension there rather than half of
+ * one. The working copy's dirty sectors stay dirty. */
 int ext_write_all(struct ext *x, const struct ext_io *io, unsigned base, unsigned id, unsigned count)
+{
+    unsigned s, j, p = EXT_POOL, was, h;
+    if (!x->g.sectors)
+        return 0;
+    if (x->g.sectors > EXT_SLOTSEC)
+        return -1;
+    x->mbase = 0;
+    x->wrote = 0;
+    setall(x->sdirty, sizeof x->sdirty);
+    zero(x->stage, EXT_SECTOR);
+    if (io->write(io->ctx, base, x->stage) || io->write(io->ctx, base + 1, x->stage))
+        return -1;
+    zero(x->smap, 2 * x->g.sectors);
+    for (s = 1; s < x->g.sectors; s++) {
+        was = io->mask(io->ctx);
+        h = holds(x, s);
+        if (!h)
+            clr(x->sdirty, s);           /* all zero: map entry 0, nothing written */
+        io->unmask(io->ctx, was);
+        if (!h)
+            continue;
+        if (put_at(x, io, base + p, s, 0))
+            return -1;
+        put16(x->smap + 2 * s, p++);
+        x->wrote++;
+    }
+    for (j = 0; j < nmaps(x->g.sectors); j++)
+        if (put_map(x, io, base + map_home(j, 0), j))
+            return -1;
+    if (put_head(x, io, base, 0, 1, 0, id, count))
+        return -1;
+    x->mbase = base;
+    x->mid = id;
+    x->mcount = count;
+    x->mpos = 0;
+    x->mseq = 1;
+    x->mhome = 0;
+    return 0;
+}
+
+/* A save to the slot at base, whose copy under (oid, ocount) the RAM was
+ * loaded from or last saved as, now under (id, count): only the sectors that
+ * may differ from it (sdirty), each into a data sector that copy does not
+ * use, then each map sector naming one into its other home, then the header
+ * copy the old one is not in. Nothing the old copy uses is written, so a cut
+ * anywhere leaves it whole: the slot loads the old records under the old
+ * stamp and the new ones only once stock has written the new stamp with the
+ * project. When the old copy is not there in this layout, or the change
+ * outgrows the free sectors, the whole extension (ext_write_all). */
+int ext_save(struct ext *x, const struct ext_io *io, unsigned base, unsigned oid, unsigned ocount, unsigned id,
+             unsigned count)
+{
+    struct pick k;
+    unsigned s, j, q, e, was, h, need = 0, room = 0, maps = 0, homes;
+    int r;
+    if (!x->g.sectors)
+        return 0;
+    if (x->mbase != base || x->mid != oid || x->mcount != ocount)
+        return ext_write_all(x, io, base, id, count);
+    r = slot_pick(x, io, base, oid, ocount, &k);
+    if (r < 0)
+        return -1;
+    if (r != F_SLOT || k.pos != x->mpos || k.seq != x->mseq || k.homes != x->mhome || !same(&k.o, &x->g))
+        return ext_write_all(x, io, base, id, count);
+    /* the free data sectors: the pool less what the old copy's map names */
+    zero(x->sfree, sizeof x->sfree);
+    for (q = EXT_POOL; q < EXT_MAXSEC; q++)
+        set(x->sfree, q);
+    for (s = 1; s < x->g.sectors; s++)
+        if ((e = get16(x->smap + 2 * s)) >= EXT_POOL && e < EXT_MAXSEC)
+            clr(x->sfree, e);
+    for (q = EXT_POOL; q < EXT_MAXSEC; q++)
+        room += bit(x->sfree, q);
+    for (s = 1; s < x->g.sectors; s++) {
+        was = io->mask(io->ctx);
+        need += bit(x->sdirty, s) && holds(x, s);
+        io->unmask(io->ctx, was);
+    }
+    if (need > room)
+        return ext_write_all(x, io, base, id, count);
+    x->wrote = 0;
+    for (s = 1, q = EXT_POOL; s < x->g.sectors; s++) {
+        if (!bit(x->sdirty, s))
+            continue;
+        was = io->mask(io->ctx);
+        h = holds(x, s);
+        if (!h)
+            clr(x->sdirty, s);
+        io->unmask(io->ctx, was);
+        if (!h) {
+            if (get16(x->smap + 2 * s)) {    /* all zero now: entry 0, nothing written */
+                put16(x->smap + 2 * s, 0);
+                maps |= 1u << s / EXT_MAPE;
+            }
+            continue;
+        }
+        while (q < EXT_MAXSEC && !bit(x->sfree, q))
+            q++;
+        if (q >= EXT_MAXSEC) {               /* a field made a sector hold data since the count */
+            set(x->sdirty, s);
+            return ext_write_all(x, io, base, id, count);
+        }
+        if (put_at(x, io, base + q, s, 0)) {
+            x->mbase = 0;                    /* smap is no copy's now */
+            setall(x->sdirty, sizeof x->sdirty);
+            return -1;
+        }
+        clr(x->sfree, q);
+        put16(x->smap + 2 * s, q);
+        maps |= 1u << s / EXT_MAPE;
+        x->wrote++;
+    }
+    homes = x->mhome;
+    for (j = 0; j < nmaps(x->g.sectors); j++) {
+        if (!(maps >> j & 1))
+            continue;
+        homes ^= 1u << j;
+        if (put_map(x, io, base + map_home(j, homes >> j & 1), j)) {
+            x->mbase = 0;
+            setall(x->sdirty, sizeof x->sdirty);
+            return -1;
+        }
+    }
+    if (put_head(x, io, base, !x->mpos, x->mseq + 1, homes, id, count)) {
+        x->mbase = 0;
+        setall(x->sdirty, sizeof x->sdirty);
+        return -1;
+    }
+    x->mid = id;
+    x->mcount = count;
+    x->mpos = !x->mpos;
+    x->mseq++;
+    x->mhome = homes;
+    return 0;
+}
+
+/* After a slot save (ext_write_all, ext_save) to the home slot under (id,
+ * count): the working copy at wbase over it (format 5). What the save wrote
+ * and no write changed since leaves the working copy's dirty set and map;
+ * the rest goes out now, then the header. */
+int ext_rebase(struct ext *x, const struct ext_io *io, unsigned wbase, unsigned id, unsigned count)
 {
     unsigned s, was;
     if (!x->g.sectors)
         return 0;
-    zero(x->stage, EXT_SECTOR);
-    if (io->write(io->ctx, base, x->stage))
-        return -1;
-    zero(x->lmap, sizeof x->lmap);
+    x->wover = over(x, io, id, count);
     for (s = 1; s < x->g.sectors; s++) {
         was = io->mask(io->ctx);
-        if (s < EXT_MAPN && !holds(x, s)) {   /* all zero: left out, the map says so */
-            io->unmask(io->ctx, was);
-            continue;
-        }
+        if (x->wover && s < EXT_MAPN && !bit(x->sdirty, s))
+            clr(x->dirty, s);
+        else if (!x->wover && (s >= EXT_MAPN || holds(x, s)))
+            set(x->dirty, s);
         io->unmask(io->ctx, was);
-        if (put_sector(x, io, base, s, 0))
-            return -1;
-        if (s < EXT_MAPN)
-            set(x->lmap, s);
     }
-    header(x, x->stage, id, count, x->lmap);
-    return io->write(io->ctx, base, x->stage) ? -1 : 0;
+    if (x->wover)
+        zero(x->wmap, sizeof x->wmap);
+    x->pending = 0;
+    if (ext_flush(x, io, wbase))
+        return -1;
+    return ext_write_header(x, io, wbase, id, count);
 }
 
-/* The extension at sector from to sector to, sector for sector, when its
- * header carries the stamp (id, count): to's header invalidated first and
- * written last. Otherwise to's header is invalidated, so to has none (a
- * project paste whose source's extension is not the copied project's). */
+/* The home slot's copy is about to be replaced (a project paste over it):
+ * the working copy at wbase takes every sector holding data now, and then a
+ * header (format 3) that no longer reads the slot. */
+int ext_detach(struct ext *x, const struct ext_io *io, unsigned wbase, unsigned id, unsigned count)
+{
+    unsigned s, was;
+    if (!x->g.sectors)
+        return 0;
+    x->mbase = 0;
+    x->wover = 0;
+    x->pending = 0;
+    setall(x->sdirty, sizeof x->sdirty);
+    for (s = 1; s < x->g.sectors; s++) {
+        was = io->mask(io->ctx);
+        if (s >= EXT_MAPN || holds(x, s))
+            set(x->dirty, s);
+        io->unmask(io->ctx, was);
+    }
+    if (ext_flush(x, io, wbase))
+        return -1;
+    return ext_write_header(x, io, wbase, id, count);
+}
+
+/* The slot copy at sector from to sector to, sector for sector, when a
+ * header there carries the stamp (id, count): to's header copies
+ * invalidated first and the header written last. Otherwise to's headers are
+ * invalidated, so to has none (a project paste whose source's extension is
+ * not the copied project's). */
 int ext_copy(struct ext *x, const struct ext_io *io, unsigned from, unsigned to, unsigned id, unsigned count)
 {
-    struct ext_geo o;
-    unsigned s;
-    if (io->read(io->ctx, from, x->stage))
+    struct pick k;
+    unsigned s, j, i, e;
+    int r = slot_pick(x, io, from, id, count, &k);
+    if (r < 0)
         return -1;
-    s = id && header_read(x->stage, &o, id, count);
-    if (s)
-        map_read(x, x->stage);           /* only the sectors it wrote are copied */
+    if (r && r != F_SLOT)
+        map_read(x, x->stage);           /* an older copy: only the sectors it wrote are copied */
+    if (to == x->mbase) {
+        x->mbase = 0;
+        setall(x->sdirty, sizeof x->sdirty);
+    }
     zero(x->stage, EXT_SECTOR);
-    if (io->write(io->ctx, to, x->stage))
+    if (io->write(io->ctx, to, x->stage) || io->write(io->ctx, to + 1, x->stage))
         return -1;
-    if (!s)
+    if (!r)
         return 0;
-    for (s = 1; s < o.sectors; s++)
-        if (mapped(x->lmap, s) && (io->read(io->ctx, from + s, x->stage) || io->write(io->ctx, to + s, x->stage)))
+    if (r != F_SLOT) {
+        for (s = 1; s < k.o.sectors; s++)
+            if (mapped(x->lmap, s) && (io->read(io->ctx, from + s, x->stage) || io->write(io->ctx, to + s, x->stage)))
+                return -1;
+        return io->read(io->ctx, from, x->stage) || io->write(io->ctx, to, x->stage) ? -1 : 0;
+    }
+    for (j = 0; j < nmaps(k.o.sectors); j++) {
+        unsigned at = map_home(j, k.homes >> j & 1);
+        if (io->read(io->ctx, from + at, x->stage2) || io->write(io->ctx, to + at, x->stage2))
             return -1;
-    if (io->read(io->ctx, from, x->stage))
-        return -1;
-    return io->write(io->ctx, to, x->stage) ? -1 : 0;
+        for (i = 0; i < EXT_MAPE; i++) {
+            s = j * EXT_MAPE + i;
+            if (s >= k.o.sectors)
+                break;
+            e = get16(x->stage2 + 2 * i);
+            if (s && e >= EXT_POOL && e < EXT_MAXSEC &&
+                (io->read(io->ctx, from + e, x->stage) || io->write(io->ctx, to + e, x->stage)))
+                return -1;
+        }
+    }
+    return io->read(io->ctx, from + k.pos, x->stage) || io->write(io->ctx, to + k.pos, x->stage) ? -1 : 0;
 }
 
-/* every dirty sector to the working mirror at base, now (a save, a load) */
+/* every dirty sector to the working copy at base, now (a save, a load) */
 int ext_flush(struct ext *x, const struct ext_io *io, unsigned base)
 {
     unsigned s;
     for (s = 1; s < x->g.sectors; s++)
-        if (bit(x->dirty, s) && put_sector(x, io, base, s, 1))
+        if (bit(x->dirty, s) && put_sector(x, io, base, s))
             return -1;
     return 0;
 }
 
-/* one dirty sector to the working mirror at base (a UI tick): 1 written,
+/* one dirty sector to the working copy at base (a UI tick): 1 written,
  * 0 none dirty, -1 the write failed (the sector stays dirty) */
 int ext_tick(struct ext *x, const struct ext_io *io, unsigned base)
 {
@@ -778,7 +1179,7 @@ int ext_tick(struct ext *x, const struct ext_io *io, unsigned base)
         if (!bit(x->dirty, s))
             continue;
         x->cursor = s + 1 < x->g.sectors ? s + 1 : 1;
-        return put_sector(x, io, base, s, 1) ? -1 : 1;
+        return put_sector(x, io, base, s) ? -1 : 1;
     }
     if (x->pending)                     /* ext_restage's sectors are all out: its header */
         return pend_header(x, io, base);

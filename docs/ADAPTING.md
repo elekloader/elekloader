@@ -2059,15 +2059,24 @@ boots may still name one given again. A write with no room is dropped and counte
 projects. An item whose handle stock copies with its memcpy (a pattern to
 the copy or undo) shares its record until the next write to either copy,
 which gives that one a record of its own. The extension's sectors (as many as the build's fields need, at
-most 2 MiB) are held in RAM after the mods' `.bss`, and a changed sector is
-written back on a UI tick. Only sectors holding something other than
-defaults are written: the extension's header maps them, and a sector it
-leaves out loads as defaults, so CREATE NEW writes the header alone and a
-save writes as many sectors as the project's records fill (each is a
-blocking eMMC write of tens of milliseconds). After a load those sectors go
-to the working copy a sector a tick, with its header last; a save writes
-the slot's at once. No field crosses a sector, so a power cut
-leaves each field with its new value, its old one or its default.
+most 4,061: a slot's 2 MiB less its header copies and map) are held in RAM
+after the mods' `.bss`. A slot keeps two header copies, a map saying which
+of its sectors holds each extension sector, and the sectors; a sector
+holding only defaults is left out of the map and loads as defaults. A save
+to the slot the project was loaded from or last saved to writes only the
+sectors that changed since, each into a sector the slot's last save does
+not use, then the map sectors naming them and a header copy under the new
+save count; the project's stamp, which stock writes with the project, says
+which header copy a load uses. So a power cut at any point leaves the
+slot's extension wholly at the old save or wholly at the new one, the one
+that matches the project stock has. A save to another slot, or a change
+larger than the slot's free sectors, writes every sector holding data
+(each is a blocking eMMC write of tens of milliseconds). The working copy
+beside stock's state slot holds only the sectors changed since the last
+load or save, written on a UI tick, and reads the rest from that slot; so
+a load writes its header alone, and the boot reads the slot under its
+changes. No field crosses a sector, so a power cut leaves each field of the
+working copy with its new value or its old one.
 
 The lockfile keeps these scopes as `xsound`, `xkit`, `xglobal`, `xtrack`,
 `xpattern` and `xproject` (format 3, all six from the first such field; the
