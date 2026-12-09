@@ -41,7 +41,7 @@ const MAX_KNOBS = 1024                      // a mod's "knobs": at most this man
 export const MACHINES = '__machines'        // + i: a mod's i-th machine slot (its "machine_knobs")
 export const PAGES = '__pages'              // a mod's first page id (its "pages")
 export const POOL = '__pool_'               // + name, + i: a mod's i-th id from that pool (its "pool_ids")
-const MAX_POOL_IDS = 4096                   // an id pool's size, and a mod's "pool_ids" from one
+export const MAX_POOL_IDS = 4096                   // an id pool's size, and a mod's "pool_ids" from one
 const MAX_MACHINES = 64                     // a mod's "machine_knobs": at most this many
 const MAX_MACHINE_KNOBS = 16                // a machine's knobs, in "machine_knobs"
 const MAX_PAGES = 256                       // a mod's "pages": at most this many ids
@@ -94,6 +94,16 @@ export function runHash(ddr: Uint8Array): number {
 }
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 const poolName = (k: string) => k.length > 0 && k.length <= 32 && /^[A-Za-z0-9_]+$/.test(k)
+
+/** Ids -> [[first, last]], each a run of consecutive ids, lowest first. link._runs. */
+function idRuns(ids: number[]): [number, number][] {
+  const out: [number, number][] = []
+  for (const v of [...ids].sort((a, b) => a - b)) {
+    if (out.length && out[out.length - 1][1] + 1 === v) out[out.length - 1][1] = v
+    else out.push([v, v])
+  }
+  return out
+}
 
 /** The id pools m's relocations name (__pool_<name>). link.pool_refs. */
 export function poolRefs(m: Mod2): Set<string> {
@@ -1211,9 +1221,10 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
   for (const m of order) for (const [p, span] of m.idPools) poolSpans.set(p, span)
   if (poolSpans.size) {
     const held: Partial<store.Lock> = newLock ?? {}
+    const dr = (held as Record<string, any>)[store.DRIVE_KEY]?.pool_ids ?? {}   // the unit's +Drive's ids (drivestore.reserve)
     for (const p of [...poolSpans.keys()].sort(cmp)) {
       const want = new Map(order.filter(m => m.poolIds.get(p)).map(m => [m.id, m.poolIds.get(p)!]))
-      const [got, notes] = store.poolIds(held, p, want, poolSpans.get(p)!)
+      const [got, notes] = store.poolIds(held, p, want, poolSpans.get(p)!, [], dr[p] ?? [])
       poolMap.set(p, got)
       poolNotes.push(...notes)
     }
@@ -1343,6 +1354,14 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     // (0.29) a core that keeps cold blobs adds the two cold scopes' rows (link.py's ext_record)
     scopes: [...store.XSCOPES, ...(coldCore ? store.CSCOPES : [])]
       .map(x => [x, newLock?.next[x] ?? 0, newLock?.generation[x] ?? 0] as [string, number, number]) }
+  // the loader gives +Drive mods ids from id pools (F_POOLS): each pool goes into claims of kind 5, the ids
+  // flashed mods hold into claims of kind 6
+  const drivePools = order.some(m => m.exports.includes(desc.POOLS))
+  const poolClaims = (): [number, number, string][] => !drivePools ? [] : [
+    ...order.flatMap(m => [...m.idPools.keys()].sort(cmp).map(p => [desc.CLAIM_POOL, index.get(m.id)!,
+      `${p} 0x${m.idPools.get(p)![0].toString(16)} 0x${m.idPools.get(p)![1].toString(16)}`] as [number, number, string])),
+    ...order.flatMap(m => [...m.poolIds.keys()].sort(cmp).flatMap(p => idRuns(poolMap.get(p)?.get(m.id) ?? [])
+      .map(([a, b]) => [desc.CLAIM_POOL_IDS, index.get(m.id)!, `${p} 0x${a.toString(16)} 0x${b.toString(16)}`] as [number, number, string])))]
   const descFields = (where: Where | null): desc.DescFields => {
     const w: Where = where ?? (() => 0)
     const modules = order.map(m => ({
@@ -1385,7 +1404,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
         ...order.flatMap(m => m.regions.map(g => [desc.CLAIM_REGION, index.get(m.id)!,
           `0x${g.lo.toString(16)} 0x${g.hi.toString(16)} ${g.name}`] as [number, number, string])),
         ...[...core.std.keys()].sort(cmp).filter(() => stdMap).map(ev => [desc.CLAIM_STD, index.get(core.id)!, `${ev} ${core.std.get(ev)}`] as [number, number, string]),
-        ...knobClaims()],
+        ...knobClaims(), ...poolClaims()],
       area: [w('bss_end'), ...area, w('glob', desc.STAGING[0]), w('glob', desc.STAGING[1])],
       storage: { trailer: [w('trailer'), trailerLen], scopes },
       ext: extRecord(w),
@@ -1395,7 +1414,8 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
         | (claimsMap ? desc.F_CLAIMS : 0)
         | (stockShadow ? desc.F_STOCK_SHADOW : 0)
         | (driveKnobs ? desc.F_KNOBS : 0)
-        | (w('glob', desc.OFFSETS) ? desc.F_OFFSETS : 0),
+        | (w('glob', desc.OFFSETS) ? desc.F_OFFSETS : 0)
+        | (drivePools ? desc.F_POOLS : 0),
       sites: siteMap(w), prelink: (rel.prelink ?? []).map(([lo, hi, k]) => [lo, hi, k] as [number, number, number]),
       // the stock bytes of every range the flashed build writes, where the profile asks for them (driveShadow) or the
       // loader does (drive_stock_shadow): a loader on the unit copies a mod's stock parts from the running OS, and lays

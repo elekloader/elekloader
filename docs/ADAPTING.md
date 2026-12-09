@@ -2867,6 +2867,11 @@ Two mods declaring one pool, a mod asking for ids from a pool no given mod
 declares, a reference to a pool the mod asks nothing from, more ids asked
 for than a pool has, and a mod that defines a `__pool_` symbol itself are
 refused.
+On a build with the Drive Loader (drive-loader-ar2 0.20, drive-loader-a4mk2 0.8), +Drive mods declare and ask pools
+too: the loader gives them the ids the flashed build left free, from the
+pool's top down, and keeps them in `/mods/.store` (DRIVE.md, "Id pools on
+the +Drive"). Given that `.store` (`--drive-store`), a build's new ids skip
+the +Drive's.
 
 ### Knob faces (core-ar2 0.15, Analog Rytm MKII)
 

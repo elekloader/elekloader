@@ -308,6 +308,7 @@ def main():
     extra['telos'] = _telos()
     extra['telosAreas'] = _telos_areas()
     extra['knobs'] = _knobs()
+    extra['pools'] = _pools()
     path = os.path.join(ROOT, 'js', 'test', 'drive-vectors.json')
     with open(path, 'w') as fh:
         json.dump({'release': release, **extra, 'cases': rows}, fh, indent=None, separators=(',', ':'))
@@ -423,6 +424,60 @@ def _knobs():
         assert r1[4:6] == r2[4:6] == ds.FORMAT_ONE_KNOBS.to_bytes(2, 'big')
         xs += [r1, r2]
     stores = [[x.hex(), {k: ds.decode(x)[k] for k in ('knobs', 'freed_knobs', 'next_knob')}] for x in xs]
+    return {'release': rel, 'build': blk.hex(), 'claims': [list(c) for c in desc.decode(blk)['claims']], 'cases': rows,
+            'stores': stores}
+
+
+def _pools():
+    """+Drive id pools (tests/test_drive_pools.py) on a made-up Analog Four MKII build whose loader exports
+    drive_id_pools (F_POOLS), as the checker sees it (no .store): a flashed pool mach (0..9) with two ids a
+    flashed module holds; and .stores with ids (format 6, the Rytm's 5), as the twin writes them."""
+    from elekloader import drive_store as ds
+    from test_drive_pools import POOL, Built, pm
+    with Bench('analog-four-mk2') as B:
+        F = Built(B)
+        blk = F.out.image[desc.find(F.out.image)[0]:]
+        blk = blk[:desc.decode(blk)['size']]
+        own = {'own': [100, 103]}
+        gone = pm(B, 'decl', declare=own)
+        gone['requires'] = ['core', 'missing-mod']
+        bad_ask = pm(B, 'r5')
+        bad_ask['pool_ids'] = {POOL: 0}
+        own_sym = pm(B, 'r6', 1)
+        own_sym['symbols']['__pool_' + POOL] = ['abs', 5]
+        sets = [
+            ('pool: refused', T.files(pm(B, 'd1', declare={POOL: [0, 3]}), pm(B, 'd2', declare={'q': [0, 1]}),
+                                      pm(B, 'd3', declare={'q': [5, 6]}), pm(B, 'a1', 1, 'nope'),
+                                      pm(B, 'a2', 3, 'q'), pm(B, 'a3', 8))),
+            ('pool: loads', T.files(pm(B, 'pa', 2), pm(B, 'pb', 1), pm(B, 'u1', 2, 'own'), pm(B, 'decl', declare=own))),
+            ('pool: the pool runs out', T.files(pm(B, 'a3', 8), pm(B, 'a4', 1))),
+            ('pool: its declarer refused', T.files(pm(B, 'u1', 2, 'own'), gone)),
+            ('pool: form', T.files(pm(B, 'r1', 2, refs=[['.run', 12, 'abs32', 'sym:__pool_' + POOL, 2]]),
+                                   pm(B, 'r2', 2, refs=[['.run', 12, 'pc16', 'sym:__pool_' + POOL, 0]]),
+                                   pm(B, 'r3', 1, refs=[['.run', 12, 'abs32', 'sym:__pool_other', 0]]),
+                                   pm(B, 'r4', declare={'x': [5, 4]}), bad_ask, own_sym)),
+        ]
+        rows = []
+        for name, files in sets:
+            r = drive.check(drive.load_build(blk), files)
+            rows.append({'name': name, 'files': [[n, _enc(raw)] for n, raw in files],
+                         'summary': drive.summary(r), 'status': drive.status_text(r), 'lines': _lines(r)})
+        assert [c['reason'] for c in rows[0]['summary']['choices']] == ['pool', 'ok', 'pool', 'pool', 'pool', 'ok'], rows[0]
+        assert all(c['state'] == 'loaded' for c in rows[1]['summary']['choices']), rows[1]
+        full = F.build
+        st1 = drive.link(full, T.files(pm(B, 'pa', 2), pm(B, 'pb', 1))).placed.bytes
+        st2 = drive.link(full, T.files(pm(B, 'pb', 1), pm(B, 'pc', 1)), st1).placed.bytes
+        xs = [st1, st2]
+        rel = {'version': B.rel.version, 'syxSha256': B.rel.syx_sha256, 'mainSha256': B.rel.main_sha256,
+               'mainLen': B.rel.main_len}
+    with Bench('analog-rytm-mk2') as B:      # the Rytm's format 5 (format 4 and the ids)
+        full = Built(B).build
+        r1 = drive.link(full, T.files(pm(B, 'pa', 2), pm(B, 'pb', 1))).placed.bytes
+        r2 = drive.link(full, T.files(pm(B, 'pb', 1), pm(B, 'pc', 1)), r1).placed.bytes
+        assert r1[4:6] == r2[4:6] == ds.FORMAT_ONE_POOLS.to_bytes(2, 'big')
+        xs += [r1, r2]
+    keys = ('pool_ids', 'freed_pool_ids')
+    stores = [[x.hex(), {k: ds.decode(x)[k] for k in keys}, ds.reserve(ds.decode(x))] for x in xs]
     return {'release': rel, 'build': blk.hex(), 'claims': [list(c) for c in desc.decode(blk)['claims']], 'cases': rows,
             'stores': stores}
 

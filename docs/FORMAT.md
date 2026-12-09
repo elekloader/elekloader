@@ -267,11 +267,10 @@ each program on its own.
    address) and `NAME_n` (its count). Each `.fast` section is added to the
    device's copy table (`fa_copies` on the Digitakt mk1, `core_fast` on the
    Digitakt II) automatically.
-   When a mod declares `storage`, the linker places the fields from the
-   build's lockfile ("Mod storage" below) and defines each field's `sym`
-   as an absolute symbol, its descriptor. When a mod declares `knobs`, the
-   linker gives it its run of ids, and likewise for `machine_knobs`, `pages`
-   and `pool_ids` (ADAPTING.md, "Knob ids" and after).
+   With `storage`, the linker places the fields from the build's lockfile
+   ("Mod storage" below), each field's `sym` an absolute symbol: its
+   descriptor. With `knobs`, `machine_knobs`, `pages` or `pool_ids` it
+   gives the mod its ids (ADAPTING.md, "Knob ids" and after).
    When a mod imports `core_desc`, the linker also writes the build
    descriptor and gives tables spare entries (DRIVE.md, "The build descriptor").
 4. **Relocates** the sections, the table entries and the sites.
@@ -386,6 +385,7 @@ nothing loads.
 | 31 | `std` | an event not in the core's `std` map |
 | 32 | `ids` | knob ids taken, none free |
 | 33 | `payloads` | payload table full (argument: 64) |
+| 34 | `pool` | id pool taken, undeclared or full |
 
 When nothing is linked, the loader keeps why:
 

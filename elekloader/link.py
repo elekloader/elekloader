@@ -46,7 +46,10 @@ Id pools: a mod may declare `"id_pools": {"name": [first, last]}`, a run of ids 
 other mods (a framework mod's machines, say, whose id a sound saves), and a mod in the same build
 may ask for n of them with `"pool_ids": {"name": n}`: the linker gives each a stable id
 (store.pool_ids, kept in the lockfile), and a relocation to `__pool_<name>` with addend i (abs32 or
-abs16) is written as the i-th id, not as a sum.
+abs16) is written as the i-th id, not as a sum. With a loader that exports `drive_id_pools`, the
+descriptor names each pool and the ids flashed mods hold (claims of kinds 5 and 6), and the boot
+linker gives +Drive mods the others; a build given the unit's /mods/.store (`drive`) gives new ids
+past the +Drive's.
 """
 import hashlib
 import struct
@@ -605,6 +608,17 @@ def kernel_registrations(m, image):
         for nm in m.implied_names(image, table):
             out[kind, int(nm.rsplit(':', 1)[1])] = (table, needs)
     return out
+
+
+def _runs(ids):
+    """Ids -> [(first, last)], each a run of consecutive ids, lowest first."""
+    out = []
+    for v in sorted(ids):
+        if out and out[-1][1] + 1 == v:
+            out[-1][1] = v
+        else:
+            out.append([v, v])
+    return [tuple(r) for r in out]
 
 
 def pool_refs(m):
@@ -1250,9 +1264,10 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     pools = {p: m.id_pools[p] for m in order for p in m.id_pools}
     if pools:
         held = new_lock if new_lock is not None else {}
+        dr = held.get(store.DRIVE_KEY, {}).get('pool_ids', {})     # the unit's +Drive's ids (drive_store.reserve)
         for p in sorted(pools):
             want = {m.id: m.pool_ids[p] for m in order if m.pool_ids.get(p)}
-            got, notes = store.pool_ids(held, p, want, pools[p])
+            got, notes = store.pool_ids(held, p, want, pools[p], avoid=dr.get(p, ()))
             pool_map[p] = got
             pool_notes += notes
     # page ids: each "pages" mod's run, past the ids mods' entries name themselves
@@ -1350,6 +1365,9 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     stock_shadow = any(desc.STOCK_SHADOW in m.exports for m in order)
     # the loader gives +Drive mods knob ids (F_KNOBS): the flashed ids go into claims of kind 4
     drive_knobs = bool(dev.drive_knobs and dev.param_ids and any(desc.KNOBS in m.exports for m in order))
+    # the loader gives +Drive mods ids from id pools (F_POOLS): each pool and its +Drive range go into
+    # claims of kind 5, the ids flashed mods hold into claims of kind 6
+    drive_id_pools = any(desc.POOLS in m.exports for m in order)
 
     # core-ar2 0.28: the descriptor's extension record (ABI 1.4): where the extension's RAM is, what the flashed
     # layout takes there, and each extension scope's used bits and generation, for the Drive Loader to grow it
@@ -1422,7 +1440,12 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
                     for ab in sorted({(a, b) for _t, a, b in m.id_ranges(image, knob_base.get(m.id))}
                                      | ({(knob_base[m.id], knob_base[m.id] + m.knobs - 1)}
                                         if m.id in knob_base else set()))]
-                   if drive_knobs else []),
+                   if drive_knobs else [])
+                + ([(desc.CLAIM_POOL, index[m.id], '%s %#x %#x' % ((p,) + tuple(m.id_pools[p])))
+                    for m in order for p in sorted(m.id_pools)]
+                   + [(desc.CLAIM_POOL_IDS, index[m.id], '%s %#x %#x' % (p, a, b)) for m in order
+                      for p in sorted(m.pool_ids) for a, b in _runs(pool_map.get(p, {}).get(m.id, []))]
+                   if drive_id_pools else []),
                 'area': (w('bss_end'),) + area
                          + (w('glob', desc.STAGING[0]), w('glob', desc.STAGING[1])),
                 'storage': {'trailer': (w('trailer'), trailer_len), 'scopes': scopes},
@@ -1435,7 +1458,8 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
                          | (desc.F_CLAIMS if claims_map else 0)
                          | (desc.F_STOCK_SHADOW if stock_shadow else 0)
                          | (desc.F_KNOBS if drive_knobs else 0)
-                         | (desc.F_OFFSETS if w('glob', desc.OFFSETS) else 0),
+                         | (desc.F_OFFSETS if w('glob', desc.OFFSETS) else 0)
+                         | (desc.F_POOLS if drive_id_pools else 0),
                 'sites': site_map(w), 'prelink': [(lo, hi, k) for lo, hi, k, _what in rel.prelink],
                 # the stock bytes of every range the flashed build writes, where the profile asks for
                 # them (drive_shadow) or the loader does (drive_stock_shadow): a loader on the unit

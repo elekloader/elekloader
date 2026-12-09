@@ -11,7 +11,7 @@
 import * as container from './container.ts'
 import * as desc from './desc.ts'
 import { ModError, cmpVersions, formatOf, isDict, pyEq } from './elemod.ts'
-import { FORMAT2, KNOBS, Mod2, STD_SETS, ddrFor } from './link.ts'
+import { FORMAT2, KNOBS, MAX_POOL_IDS as LINK_POOL_IDS, Mod2, POOL, STD_SETS, ddrFor, poolRefs } from './link.ts'
 import * as store from './store.ts'
 import * as syx from './syx.ts'
 import { devices } from './devices.ts'
@@ -26,7 +26,8 @@ export const NAME_MAX = 128                // a path below /mods in /mods/active
 export const RECORD = 32
 // the boot linker's own room (dl.h DL_POOL_*, dlink.c pools()): each pool per started MB of the +Drive area (at least
 // 1), the symbols past the flashed build's own names, each capped at POOL_CAP; past one a mod is refused with LIMIT
-export const POOL_PER_MB = { arena: 12288, lists: 1024, syms: 1024, contribs: 256, sites: 256, sdata: 4096, colls: 64 }
+export const POOL_PER_MB = { arena: 12288, lists: 1024, syms: 1024, contribs: 256, sites: 256, sdata: 4096, colls: 64, idpools: 64 }
+export const MAX_POOL_IDS = 512   // the ids every file pass 1 reads asks pools for, in all (dstore.h DS_MAX_POOL_IDS)
 export const NAME_N_MAX = 60               // a table's name is shorter, so NAME_n is a global name too
 export const POOL_CAP = 0xfff0
 export const INIT = 'drive_init'
@@ -72,6 +73,8 @@ export const CODES: Record<number, [string, string]> = {
   32: ['ids', 'knob ids {detail}'],
   // the payload table (F_PAYLOAD_SKIP): more mods with a skipped .payload than it holds
   33: ['payloads', 'the payload table is full ({arg} mods with a payload at most)'],
+  // +Drive id pools (F_POOLS): a pool declared twice, one nothing declares, or no id left
+  34: ['pool', 'id pool {detail}'],
 }
 export const CODE: Record<string, number> = Object.fromEntries(Object.entries(CODES).map(([i, [n]]) => [n, Number(i)]))
 // DL_R_CLASH's kind (its argument's high byte; the low byte is the other mod's line for SITE_MOD)
@@ -284,6 +287,9 @@ export class Build {
   knobs: boolean                            // +Drive mods' "knobs" (F_KNOBS, on a device with driveKnobs)
   knobRange: [number, number] | null; paramIds: NonNullable<ReturnType<typeof devices>[number]['paramIds']> | null
   knobIds: [number, number, string][]       // the ids the flashed modules take (claims of kind 4)
+  idPools: boolean                          // +Drive mods' id pools (F_POOLS)
+  flashedPools: Map<string, [number, number, string]>   // the flashed pools: [first, last, the declaring module] (claims of kind 5)
+  poolHeld: Map<string, [number, number, string][]>      // the ids flashed modules hold: [first, last, module] (claims of kind 6)
   globals: Map<string, Global>
   nsyms: number
   pools: Record<keyof typeof POOL_PER_MB, number>
@@ -339,6 +345,19 @@ export class Build {
       const [a, b] = nm.split(' ')
       return [parseInt(a, 16), parseInt(b, 16), d.modules[mi].name] as [number, number, string]
     })
+    // +Drive id pools (F_POOLS, docs/DRIVE.md "Id pools on the +Drive"): the flashed pools and the ids flashed modules hold
+    this.idPools = !!((d.flags ?? 0) & desc.F_POOLS)
+    this.flashedPools = new Map(); this.poolHeld = new Map()
+    for (const [kind, mi, nm] of this.idPools ? d.claims : []) {
+      const w = nm.split(' ')
+      if (w.length !== 3) continue
+      if (kind === desc.CLAIM_POOL && !this.flashedPools.has(w[0]))
+        this.flashedPools.set(w[0], [parseInt(w[1], 16), parseInt(w[2], 16), d.modules[mi].name])
+      else if (kind === desc.CLAIM_POOL_IDS) {
+        if (!this.poolHeld.has(w[0])) this.poolHeld.set(w[0], [])
+        this.poolHeld.get(w[0])!.push([parseInt(w[1], 16), parseInt(w[2], 16), d.modules[mi].name])
+      }
+    }
     this.globals = new Map()
     const put = (k: string, v: Global) => { if (!this.globals.has(k)) this.globals.set(k, v) }
     for (const m of d.modules) for (const [nm, a] of m.exports) put(nm, ['abs', a])
@@ -352,7 +371,7 @@ export class Build {
     const mb = this.hi > this.lo ? Math.max(1, Math.floor((this.hi - this.lo + 0xfffff) / 0x100000)) : 1
     const pool = (k: keyof typeof POOL_PER_MB) => Math.min(POOL_CAP, POOL_PER_MB[k] * mb + (k === 'syms' ? this.nsyms : 0))
     this.pools = { arena: pool('arena'), lists: pool('lists'), syms: pool('syms'), contribs: pool('contribs'),
-      sites: pool('sites'), sdata: pool('sdata'), colls: pool('colls') }
+      sites: pool('sites'), sdata: pool('sdata'), colls: pool('colls'), idpools: pool('idpools') }
     // the main OS a +Drive site may change: from the device's main_load to the boot copier (the site map's kind 4);
     // 0 on a descriptor without a site map (ABI 1.0 and 1.1)
     this.siteMap = d.abi[1] >= 2 ? (d.sites ?? []) : []
@@ -403,6 +422,8 @@ export class Choice {
   driveClaims: [number, number][] = []            // [lo, hi]: its contributions' claims (F_CLAIMS)
   knobFixed: [string, number, number][] = []   // the knob ids its entries name (+Drive knob ids): [table, a, b]
   payload = false                            // it has a skipped .payload: an entry in the payload table
+  pools: [string, number, number][] = []       // the id pools it declares (F_POOLS): [name, first, last]
+  asks: [string, number][] = []                // the ids it asks pools for: [name, n]
   alive = false
 
   constructor(line: number, name: string, raw: Uint8Array | null) {
@@ -464,7 +485,8 @@ function fromhexLen(v: unknown): number | null {
   return n
 }
 
-type State = { syms: number; contribs: number; arena: number; lists: number; sites: number; sdata: number; colls: number }
+type State = { syms: number; contribs: number; arena: number; lists: number; sites: number; sdata: number; colls: number
+  idpools: number; poolids: number }
 
 /** A number as the boot linker's js_int reads it: a JSON integer or a string int(v, 0) reads, within 32 bits signed.
  * drive._num. */
@@ -609,6 +631,32 @@ function collections(v: unknown, tables: [string, number][], exports: string[], 
     if (state.colls + tables.length >= build.pools.colls || state.syms + exports.length + 2 * tables.length + 2 > build.pools.syms
         || !keep(name) || !keep(name + '_n')) return ['limit', '', 0, 'collections']
     tables.push([name, entry])
+  }
+  return null
+}
+
+const poolName = (x: unknown) => typeof x === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(x)
+
+/** A mod's "id_pools" and "pool_ids", as the boot linker reads them (dlink.c id_pools()): each pool it declares into
+ * pools, each it asks into asks, in the file's order. -> null, or [code, note]. drive._id_pools. */
+function idPools(doc: Record<string, any>, pools: [string, number, number][], asks: [string, number][], state: State,
+  build: Build, keep: (s: string) => boolean): [string, string] | null {
+  for (const key of ['id_pools', 'pool_ids']) {
+    const v = g(doc, key)
+    if (v !== null && v !== undefined && !isDict(v)) return ['format', key]
+  }
+  const room = () => state.idpools + pools.length + asks.length >= build.pools.idpools
+  for (const [name, v] of Object.entries(truthy(g(doc, 'id_pools')) ? doc.id_pools : {})) {
+    if (!poolName(name) || !Array.isArray(v) || v.length !== 2 || v.some(x => !pyInt(x))
+        || !(0 <= num(v[0]) && num(v[0]) <= num(v[1]) && num(v[1]) <= 0xffff) || num(v[1]) - num(v[0]) >= LINK_POOL_IDS)
+      return ['format', 'id_pools']
+    if (room() || !keep(name)) return ['limit', 'id_pools']
+    pools.push([name, num(v[0]), num(v[1])])
+  }
+  for (const [name, n] of Object.entries(truthy(g(doc, 'pool_ids')) ? doc.pool_ids : {})) {
+    if (!poolName(name) || !pyInt(n) || !(num(n) >= 1 && num(n) <= LINK_POOL_IDS)) return ['format', 'pool_ids']
+    if (room() || state.poolids + asks.reduce((t, [, x]) => t + x, 0) + num(n) > MAX_POOL_IDS || !keep(name)) return ['limit', 'pool_ids']
+    asks.push([name, num(n)])
   }
   return null
 }
@@ -765,6 +813,11 @@ export function pass1(build: Build, c: Choice, state: State): boolean {
     const why = collections(g(doc, 'collections'), tables, exports, state, build, keep)
     if (why) return c.refuse(...why)
   }
+  const pools: [string, number, number][] = [], asks: [string, number][] = []
+  if (build.idPools) {
+    const why = idPools(doc, pools, asks, state, build, keep)
+    if (why) return c.refuse(why[0], '', 0, why[1])
+  }
   const sites = scanSites(build, c, doc, state)
   if (sites === null) return false
   const claims = scanClaims(build, c, doc, state, sites.length)
@@ -786,8 +839,16 @@ export function pass1(build: Build, c: Choice, state: State): boolean {
       if (!(t === 'abs32' || t === 'abs16') || !(a >= 0 && a < m.knobs)) return c.refuse('format', '', 0, 'a reference to __knobs')
   }
   c.knobFixed = build.knobs ? m.idRanges(new Uint8Array(0)) : []   // its .run's hex parts only, as dlink.c reads them
+  if (build.idPools) {                      // link.check's rule for __pool_<name>
+    for (const p of [...poolRefs(m)].sort(cmp))
+      for (const [, t, a] of m.knobRefs(POOL + p))
+        if (!(t === 'abs32' || t === 'abs16') || !(a >= 0 && a < (m.poolIds.get(p) ?? 0))) return c.refuse('format', '', 0, `a reference to ${POOL}${p}`)
+  }
   for (const x of m.contribute) if (x.event !== undefined && build.stdMap) x.to = build.std.get(x.event)!   // the table a standard event maps to
   c.mod = m; c.exports = exports; c.driveSites = sites; c.driveClaims = claims; c.tables = tables
+  c.pools = pools; c.asks = asks
+  state.idpools += pools.length + asks.length
+  state.poolids += asks.reduce((t, [, n]) => t + n, 0)
   state.syms += exports.length + 2 * tables.length
   state.colls += tables.length
   state.contribs += contribs
@@ -838,6 +899,48 @@ function knobRuns(build: Build, order: Choice[]): number {
   return 0
 }
 
+/** The living mod that declares the +Drive id pool name: the first in id order. drive._pool_declarer. */
+const poolDeclarer = (order: Choice[], name: string) => order.find(o => o.alive && o.pools.some(([p]) => p === name))
+
+/** A +Drive mod's id pools against the flashed build's and the earlier living mods': a pool it declares that one of
+ * those declares, then a pool it asks that nothing declares. -> a refusal's detail, or null. drive._pool_problem. */
+function poolProblem(build: Build, order: Choice[], c: Choice, earlier: Choice[]): string | null {
+  for (const [name] of c.pools)
+    if (build.flashedPools.has(name) || earlier.some(o => o.pools.some(([p]) => p === name))) return `${name} taken`
+  for (const [name] of c.asks)
+    if (!build.flashedPools.has(name) && poolDeclarer(order, name) === undefined) return `${name} undeclared`
+  return null
+}
+
+/** Each living mod's ids from the pools it asks (store.poolIds, from the pool's top down, past the ids flashed
+ * modules hold); a mod with no id left is refused. -> 1 when it refused one. drive._pool_ids (with no .store). */
+function poolIdsRound(build: Build, order: Choice[]): number {
+  if (!build.idPools) return 0
+  const alive = order.filter(c => c.alive)
+  const held: Partial<store.Lock> = { pool_ids: [], freed_pool_ids: [] }
+  const live = new Map<string, [[number, number], number[]]>()
+  for (const [name, [f, l]] of build.flashedPools) {
+    const taken: number[] = []
+    for (const [a, b] of build.poolHeld.get(name) ?? []) for (let v = a; v <= b; v++) taken.push(v)
+    live.set(name, [[f, l], taken])
+  }
+  for (const c of alive) for (const [name, f, l] of c.pools) if (!live.has(name)) live.set(name, [[f, l], []])
+  for (const name of [...live.keys()].sort(cmp)) {
+    const [span, taken] = live.get(name)!
+    const want = new Map<string, number>()
+    for (const c of alive) for (const [p, n] of c.asks) if (p === name) want.set(c.id!, n)
+    try {
+      store.poolIds(held, name, want, span, taken, [], true)
+    } catch (e) {
+      const mod = (e as ModError & { mod?: string }).mod
+      if (!(e instanceof ModError) || mod === undefined) throw e
+      alive.find(c => c.id === mod)!.refuse('pool', `${name} full`)
+      return 1
+    }
+  }
+  return 0
+}
+
 function round(build: Build, order: Choice[]): number {
   let refused = 0
   const core = build.modules[0].version
@@ -873,6 +976,10 @@ function round(build: Build, order: Choice[]): number {
       const x = knobProblem(build, c, earlier)
       if (x !== null) why = ['ids', x]
     }
+    if (!why && build.idPools) {              // id pools: each declared once, each asked declared
+      const x = poolProblem(build, order, c, earlier)
+      if (x !== null) why = ['pool', x]
+    }
     if (!why && c.regions.length) {         // regions: the flashed build's, then earlier mods'
       let w = c.regions.flatMap(([a, b]) => build.regions.filter(([x, y]) => a < y && x < b).map(r => r[2]))[0]
       if (w === undefined) w = earlier.find(o => c.regions.some(([a, b]) => o.regions.some(([x, y]) => a < y && x < b)))?.id ?? undefined
@@ -880,7 +987,8 @@ function round(build: Build, order: Choice[]): number {
     }
     if (!why) {
       const x = m.imports.find(x => !(build.globals.has(x) || alive.some(o => names(o).includes(x))) && !m.weak.has(x)
-        && !(x === KNOBS && build.knobs && m.knobs))
+        && !(x === KNOBS && build.knobs && m.knobs)
+        && !(build.idPools && x.startsWith(POOL) && c.asks.some(([p]) => p === x.slice(POOL.length))))
       if (x !== undefined) why = ['import', x]
     }
     if (!why && build.collections) {          // +Drive tables: a living mod declares each, of that entry
@@ -994,7 +1102,7 @@ export function check(build: Build, files: [string, Uint8Array | null][]): Resul
     for (const c of choices) c.refuse('count', '', 0, '', NONE)
     return r
   }
-  const state: State = { syms: build.nsyms, contribs: 0, arena: 1, lists: 0, sites: 0, sdata: 0, colls: 0 }
+  const state: State = { syms: build.nsyms, contribs: 0, arena: 1, lists: 0, sites: 0, sdata: 0, colls: 0, idpools: 0, poolids: 0 }
   for (const c of choices) {
     if (c.raw === null) c.refuse('missing', '', 0, '', DROPPED)
     else if (build.stageTop && c.raw.length > build.hi - build.lo) c.refuse('too-big')
@@ -1007,7 +1115,7 @@ export function check(build: Build, files: [string, Uint8Array | null][]): Resul
   for (let k = 0; k < 4 * MAX_MODS; k++) {
     for (;;) {
       while (round(build, order));
-      if (!knobRuns(build, order)) break
+      if (!knobRuns(build, order) && !poolIdsRound(build, order)) break
     }
     lay = layout(build, order)
     if (lay !== null) break

@@ -109,6 +109,10 @@ drive_payload_abi:
 | DL_KNOBS) and checks their entries' ids, so host tools check sets as it does
         .globl  drive_knobs
         .set    drive_knobs, 1
+| the build descriptor's flags bit 9: the boot linker gives +Drive mods ids from id pools ("id_pools",
+| "pool_ids"; dl.h DL_POOLS), and the descriptor lists the flashed pools and ids (claims of kinds 5, 6)
+        .globl  drive_id_pools
+        .set    drive_id_pools, 1
         .globl  drive_staging_size
         .set    drive_staging_size, 0x400                    | fs.h DL_STAGING_SIZE
 | The boot allocator places a storage field's "offset" (F_OFFSETS; dstore.c, DS_W_OFFSET).

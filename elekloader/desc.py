@@ -33,7 +33,9 @@ into its string pool (UTF-8, NUL-terminated):
   drive_stock_shadow; docs/DRIVE.md, "The stock shadow"; bit 7, F_KNOBS: +Drive mods may declare
   "knobs", given from the profile's drive_knobs range, a mod's export drive_knobs; docs/DRIVE.md,
   "Knob ids on the +Drive"; bit 8, F_OFFSETS: its boot allocator places a storage field's "offset",
-  a mod's export drive_offsets; docs/DRIVE.md, "+Drive storage"); ABI 1.4: +0x64 u32 offset of the extension record (below; 0 without:
+  a mod's export drive_offsets; docs/DRIVE.md, "+Drive storage"; bit 9, F_POOLS:
+  +Drive mods may declare id pools and take ids from them, the claims of kinds 5 and 6 naming the flashed
+  pools and ids, a mod's export drive_id_pools; docs/DRIVE-STORE.md, "Id pools on the +Drive"); ABI 1.4: +0x64 u32 offset of the extension record (below; 0 without:
   a core with no extension storage); zero to +0x68.
 
   module (16): name, version, u8 kind (0 core, 1 flashed mod, 2 a mod that imports core_desc),
@@ -51,7 +53,9 @@ into its string pool (UTF-8, NUL-terminated):
   claim (8): u16 kind (1: a resource name; 2: a region of the bulk area a flashed mod claims,
     "<lo> <hi> <name>" in hex; 3, with F_STD_MAP: a standard event the core's "std" map sends to
     one of its tables, "<event> <table>", by the core, in event order; 4, with F_KNOBS: knob ids a
-    flashed module takes, its entries' and its "knobs" run, "<first> <last>" in hex), u16 module
+    flashed module takes, its entries' and its "knobs" run, "<first> <last>" in hex; 5, with
+    F_POOLS: an id pool a flashed module declares, "<name> <first> <last>" in hex; 6, with F_POOLS:
+    a run of ids a flashed module holds in a pool, "<name> <first> <last>" in hex), u16 module
     index, u32 name
   area (20): the flashed build's RAM end, the +Drive mods' area (lo, hi), the staging buffer's
     address and size (a mod's exports drive_staging, drive_staging_size; 0 without)
@@ -100,6 +104,8 @@ CLAIM_NAME = 1
 CLAIM_REGION = 2                 # a region of the bulk area a flashed mod claims: "<lo> <hi> <name>", hex
 CLAIM_STD = 3                    # the core's std map: "<event> <table>", one a standard event (link.std_tables)
 CLAIM_KNOBS = 4                  # knob ids a flashed module takes: "<first> <last>", hex (F_KNOBS)
+CLAIM_POOL = 5                   # an id pool a flashed module declares: "<name> <first> <last>", hex (F_POOLS)
+CLAIM_POOL_IDS = 6               # ids a flashed module holds in a pool: "<name> <first> <last>", hex (F_POOLS)
 STAGING = ('drive_staging', 'drive_staging_size')
 AREA_SYMS = ('drive_area', 'drive_area_size')   # a loader's own area (TELOS on the Octatrack)
 STAGE_TOP = 'drive_stage_top'    # a loader's export: nonzero sets F_STAGE_TOP (ABI 1.3)
@@ -120,6 +126,8 @@ KNOBS = 'drive_knobs'            # a loader's export: nonzero (on a device with 
 F_KNOBS = 128                    # flags bit 7: +Drive mods' "knobs" (claims of kind 4 name the flashed ids)
 OFFSETS = 'drive_offsets'        # a loader's export: nonzero sets F_OFFSETS
 F_OFFSETS = 256                  # flags bit 8: the boot allocator places a storage field's "offset"
+POOLS = 'drive_id_pools'         # a loader's export: sets F_POOLS and writes the claims of kinds 5 and 6
+F_POOLS = 512                    # flags bit 9: +Drive mods' "id_pools" and "pool_ids" (claims of kinds 5, 6)
 MODULE, EXPORT, TABLE, CLAIM, AREA, SCOPE, RANGE, EXT = 16, 8, 24, 8, 20, 16, 12, 16
 # a site map range's kind (ABI 1.2)
 SITE_SITE, SITE_COPIED, SITE_DEVICE, SITE_BOOT, SITE_RUN, SITE_TRAILER, SITE_CLAIM = 1, 2, 3, 4, 5, 6, 7
@@ -337,7 +345,8 @@ def dump(d):
         if t['entries']:
             out.append('  keys ' + ' '.join('%d:%d' % x for x in t['entries']))
     for kind, mi, n in d['claims']:
-        out.append('claim %s by module %d: %s' % ({CLAIM_NAME: 'name', CLAIM_STD: 'std', CLAIM_KNOBS: 'knob ids'}.get(kind, kind), mi, n))
+        out.append('claim %s by module %d: %s' % ({CLAIM_NAME: 'name', CLAIM_STD: 'std', CLAIM_KNOBS: 'knob ids',
+                                                   CLAIM_POOL: 'id pool', CLAIM_POOL_IDS: 'pool ids'}.get(kind, kind), mi, n))
     a = d['area']
     out.append('RAM end 0x%08x, +Drive area 0x%08x-0x%08x, staging 0x%08x (%d bytes)' % a
                + (', files staged at the area\'s top' if d.get('flags', 0) & F_STAGE_TOP else '')
@@ -349,7 +358,8 @@ def dump(d):
                + (', claims taken' if d.get('flags', 0) & F_CLAIMS else '')
                + (', stock parts through the shadow' if d.get('flags', 0) & F_STOCK_SHADOW else '')
                + (', +Drive knob ids' if d.get('flags', 0) & F_KNOBS else '')
-               + (', storage offsets placed' if d.get('flags', 0) & F_OFFSETS else ''))
+               + (', storage offsets placed' if d.get('flags', 0) & F_OFFSETS else '')
+               + (', +Drive id pools' if d.get('flags', 0) & F_POOLS else ''))
     s = d['storage']
     out.append('lockfile trailer at 0x%08x, %d bytes' % s['trailer'])
     out += ['storage %s: %d of %d bits, generation %d' % (n, u, r, g) for n, r, u, g in s['scopes']]

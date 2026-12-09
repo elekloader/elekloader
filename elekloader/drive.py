@@ -36,7 +36,8 @@ RECORD = 32                    # a status record's bytes
 # +Drive area (at least 1), the symbols past the flashed build's own names, each capped at
 # POOL_CAP; past one a mod, or the whole set, is refused with LIMIT
 POOL_PER_MB = {'arena': 12288, 'lists': 1024, 'syms': 1024, 'locals': 1024, 'contribs': 256,
-               'edata': 2048, 'erelocs': 256, 'sites': 256, 'sdata': 4096, 'colls': 64}
+               'edata': 2048, 'erelocs': 256, 'sites': 256, 'sdata': 4096, 'colls': 64, 'idpools': 64}
+MAX_POOL_IDS = 512             # the ids every file pass 1 reads asks pools for, in all (dstore.h DS_MAX_POOL_IDS)
 NAME_N_MAX = 60                # a table's name is shorter, so NAME_n is a global name too
 POOL_CAP = 0xFFF0
 INIT = 'drive_init'            # each mod's own init: void drive_init(void); never a global name
@@ -84,6 +85,8 @@ CODES = {
     32: ('ids', 'knob ids {detail}'),
     # the payload table (F_PAYLOAD_SKIP): more mods with a skipped .payload than it holds
     33: ('payloads', 'the payload table is full ({arg} mods with a payload at most)'),
+    # +Drive id pools (F_POOLS): a pool declared twice, one nothing declares, or no id left
+    34: ('pool', 'id pool {detail}'),
 }
 # DL_R_CLASH's kind (its argument's high byte; the low byte is the other mod's line for SITE_MOD)
 SITE_CORE, SITE_MOD, SITE_PRELINK, SITE_STOCK = 1, 2, 3, 4
@@ -342,6 +345,17 @@ class Build:
             if kind == desc.CLAIM_KNOBS:
                 a, b = nm.split(' ')[:2]
                 self.knob_ids.append((int(a, 16), int(b, 16), d['modules'][mi]['name']))
+        # +Drive id pools (F_POOLS, docs/DRIVE.md "Id pools on the +Drive"): the flashed pools ({name: (first,
+        # last, the declaring module)}, claims of kind 5) and the ids flashed modules hold ({name: [(first,
+        # last, module)]}, claims of kind 6)
+        self.id_pools = bool(d.get('flags', 0) & desc.F_POOLS)
+        self.flashed_pools, self.pool_held = {}, {}
+        for kind, mi, nm in d['claims'] if self.id_pools else ():
+            w = nm.split(' ')
+            if kind == desc.CLAIM_POOL and len(w) == 3:
+                self.flashed_pools.setdefault(w[0], (int(w[1], 16), int(w[2], 16), d['modules'][mi]['name']))
+            elif kind == desc.CLAIM_POOL_IDS and len(w) == 3:
+                self.pool_held.setdefault(w[0], []).append((int(w[1], 16), int(w[2], 16), d['modules'][mi]['name']))
         self.main_load = dev.main_load if dev else None
         # a region must be inside one (TELOS), and outside the core's linker area (the flashed mods'
         # RAM and this +Drive area) and the .fast area, as a flashed mod's (link.check). TELOS's
@@ -468,6 +482,8 @@ class Choice:
         self.drive_claims = []                  # [(lo, hi)]: its contributions' claims (F_CLAIMS)
         self.knob_fixed = []                    # the knob ids its entries name (+Drive knob ids): [(table, a, b)]
         self.payload = False                    # it has a skipped .payload: an entry in the payload table
+        self.pools = []                         # the id pools it declares (F_POOLS): [(name, first, last)]
+        self.asks = []                          # the ids it asks pools for: [(name, n)]
         self.alive = False
 
     def refuse(self, code, detail='', arg=0, note='', state=REFUSED):
@@ -727,6 +743,35 @@ def _collections(v, tables, exports, state, build, keep):
     return None
 
 
+def _pool_name(x):
+    return isinstance(x, str) and 0 < len(x) <= 32 and all(ch.isascii() and (ch.isalnum() or ch == '_') for ch in x)
+
+
+def _id_pools(doc, pools, asks, state, build, keep):
+    """A mod's "id_pools" and "pool_ids", as the boot linker reads them (dlink.c id_pools()): each pool
+    it declares into pools, [(name, first, last)], each it asks into asks, [(name, n)], in the file's
+    order. -> None, or (code, note)."""
+    for key in ('id_pools', 'pool_ids'):
+        v = doc.get(key)
+        if v is not None and not isinstance(v, dict):
+            return 'format', key
+    for name, v in (doc.get('id_pools') or {}).items():
+        if not _pool_name(name) or not isinstance(v, list) or len(v) != 2 or any(type(x) is not int for x in v) \
+                or not 0 <= v[0] <= v[1] <= 0xFFFF or v[1] - v[0] >= linker.MAX_POOL_IDS:
+            return 'format', 'id_pools'
+        if state['idpools'] + len(pools) + len(asks) >= build.pools['idpools'] or not keep(name):
+            return 'limit', 'id_pools'
+        pools.append((name, v[0], v[1]))
+    for name, n in (doc.get('pool_ids') or {}).items():
+        if not _pool_name(name) or type(n) is not int or not 1 <= n <= linker.MAX_POOL_IDS:
+            return 'format', 'pool_ids'
+        if state['idpools'] + len(pools) + len(asks) >= build.pools['idpools'] \
+                or state['poolids'] + sum(x for _p, x in asks) + n > MAX_POOL_IDS or not keep(name):
+            return 'limit', 'pool_ids'
+        asks.append((name, n))
+    return None
+
+
 def _declarer(order, name):
     """The living mod that declares the +Drive table name: the first in id order, or None."""
     return next((o for o in order if o.alive and any(t == name for t, _e in o.tables)), None)
@@ -925,6 +970,11 @@ def pass1(build, c, state):
         if why:
             return c.refuse(*why)
         doc = dict(doc, collections={})         # read here; the host's Mod2 below does not size them
+    pools, asks = [], []
+    if build.id_pools:
+        why = _id_pools(doc, pools, asks, state, build, keep)
+        if why:
+            return c.refuse(why[0], note=why[1])
     sites = _scan_sites(build, c, doc, state)
     if sites is None:
         return False
@@ -943,11 +993,19 @@ def pass1(build, c, state):
             if t not in ('abs32', 'abs16') or not 0 <= a < m.knobs:
                 return c.refuse('format', note='a reference to __knobs')
     c.knob_fixed = _fixed_ids(build, m) if build.knobs else []
+    if build.id_pools:                          # link.check's rule for __pool_<name>
+        for p in sorted(linker.pool_refs(m)):
+            for _where, t, a in m.knob_refs(linker.POOL + p):
+                if t not in ('abs32', 'abs16') or not 0 <= a < m.pool_ids.get(p, 0):
+                    return c.refuse('format', note='a reference to %s%s' % (linker.POOL, p))
     for x in m.contribute:                      # a standard event's subscription: the table it maps to
         if 'event' in x and build.std_map:
             x['to'] = build.std[x['event']]
     c.mod, c.exports, c.fields, c.drive_sites, c.drive_claims = m, exports, fields, sites, claims
     c.tables = tables
+    c.pools, c.asks = pools, asks
+    state['idpools'] += len(pools) + len(asks)
+    state['poolids'] += sum(n for _p, n in asks)
     state['syms'] += len(exports) + 2 * len(tables)
     state['colls'] += len(tables)
     state['fields'] += len(fields)
@@ -1175,6 +1233,57 @@ def _knob_runs(build, order, kn):
     return 0
 
 
+def _pool_declarer(order, name):
+    """The living mod that declares the +Drive id pool name: the first in id order, or None."""
+    return next((o for o in order if o.alive and any(p[0] == name for p in o.pools)), None)
+
+
+def _pool_problem(build, order, c, earlier):
+    """A +Drive mod's id pools against the flashed build's and the earlier living mods': a pool it
+    declares that one of those declares, then a pool it asks that nothing declares. -> a refusal's
+    detail, or None."""
+    for name, _a, _b in c.pools:
+        if name in build.flashed_pools or any(p[0] == name for o in earlier for p in o.pools):
+            return '%s taken' % name
+    for name, _n in c.asks:
+        if name not in build.flashed_pools and _pool_declarer(order, name) is None:
+            return '%s undeclared' % name
+    return None
+
+
+def _pool_ids(build, order, pl):
+    """Each living mod's ids from the pools it asks (store.pool_ids from the .store's ids, new ones
+    from the pool's top down, past the ids flashed modules hold). A pool no longer there frees its
+    ids. pl['ids'] ({pool: {mod id: [id, ...]}}) and pl['state']; a mod with no id left is refused.
+    -> 1 when it refused one."""
+    pl['ids'], pl['state'] = {}, None
+    if not build.id_pools:
+        return 0
+    alive = [c for c in order if c.alive]
+    held = {k: [dict(r) for r in pl['prev'].get(k, [])] for k in ('pool_ids', 'freed_pool_ids')}
+    live = {}
+    for name, (f, l, _m) in build.flashed_pools.items():
+        live[name] = ((f, l), [v for a, b, _o in build.pool_held.get(name, []) for v in range(a, b + 1)])
+    for c in alive:
+        for name, f, l in c.pools:
+            if name not in live:
+                live[name] = ((f, l), [])
+    gone = [r for r in held['pool_ids'] if r['pool'] not in live]   # its pool is not there: its ids freed
+    held['pool_ids'] = [r for r in held['pool_ids'] if r['pool'] in live]
+    held['freed_pool_ids'] += gone
+    for name in sorted(live, key=lambda x: x.encode('utf-8')):
+        span, taken = live[name]
+        want = {c.id: n for c in alive for p, n in c.asks if p == name}
+        try:
+            pl['ids'][name], _notes = mstore.pool_ids(held, name, want, span, taken, down=True)
+        except ModError as e:
+            next(c for c in alive if c.id == e.mod).refuse('pool', '%s full' % name)
+            return 1
+    held['freed_pool_ids'] = held['freed_pool_ids'][-ds.MAX_POOL_IDS:]   # the .store keeps the latest freed
+    pl['state'] = held
+    return 0
+
+
 def _resolvable(build, alive, x):
     """Is an import a global name: the build's, or a living +Drive mod's export (its own too)."""
     return x in build.globals or any(x in _names(o) for o in alive)
@@ -1224,6 +1333,10 @@ def _round(build, order):
             x = _knob_problem(build, c, earlier)
             if x is not None:
                 why = ('ids', x)
+        if why is None and build.id_pools:          # id pools: each declared once, each asked declared
+            x = _pool_problem(build, order, c, earlier)
+            if x is not None:
+                why = ('pool', x)
         if why is None and c.regions:               # regions: the flashed build's, then earlier mods'
             w = next((nm for a, b in c.regions for x, y, nm in build.regions if a < y and x < b), None)
             if w is None:
@@ -1232,7 +1345,9 @@ def _round(build, order):
                 why = ('region', w)
         if why is None:
             x = next((x for x in m.imports if not _resolvable(build, alive, x) and x not in m.weak
-                      and not (x == linker.KNOBS and build.knobs and m.knobs)), None)
+                      and not (x == linker.KNOBS and build.knobs and m.knobs)
+                      and not (build.id_pools and x.startswith(linker.POOL) and x[len(linker.POOL):] in dict(c.asks))),
+                     None)
             if x is not None:
                 why = ('import', x)
         if why is None and build.collections:   # +Drive tables: a living mod declares each, of that entry
@@ -1316,12 +1431,12 @@ def _fit(build, order):
     return 0
 
 
-def _settle(build, order, kn):
-    """Check rounds, the room and the knob runs, until none refuses a mod."""
+def _settle(build, order, kn, pl):
+    """Check rounds, the room, the knob runs and the pools' ids, until none refuses a mod."""
     while True:
         while _round(build, order):
             pass
-        if not _fit(build, order) and not _knob_runs(build, order, kn):
+        if not _fit(build, order) and not _knob_runs(build, order, kn) and not _pool_ids(build, order, pl):
             return
 
 
@@ -1480,7 +1595,7 @@ def _globals(build, order, base, dtab):
     return glob
 
 
-def _pass2(build, c, base, glob, edata, knob=None):
+def _pass2(build, c, base, glob, edata, knob=None, pools=None):
     """One living mod's .run, relocated, and its entries' bytes and relocations. -> ((run bytes,
     [(contribution, bytes, [(off, type, S + A)])]), None), or (None, (code, detail))."""
     m = c.mod
@@ -1503,11 +1618,19 @@ def _pass2(build, c, base, glob, edata, knob=None):
             return own[nm]
         if nm == linker.KNOBS and knob is not None:
             return knob
+        if nm.startswith(linker.POOL) and nm[len(linker.POOL):] in (pools or {}):
+            return 0                            # target() writes the addend-th id, not a sum
         if nm in glob:
             return glob[nm]()
         if nm in m.weak and 'core_zero' in glob:
             return glob['core_zero']()
         return None
+    def target(tgt, add):
+        """S + A of a relocation; for __pool_<name>, the mod's add-th id of that pool."""
+        v = value(tgt)
+        if v is not None and tgt.startswith('sym:' + linker.POOL) and tgt[4 + len(linker.POOL):] in (pools or {}):
+            return pools[tgt[4 + len(linker.POOL):]][add]
+        return None if v is None else v + add
     run = bytearray()
     if m.size('.run'):
         for p in m.sections['.run']['parts']:
@@ -1520,11 +1643,11 @@ def _pass2(build, c, base, glob, edata, knob=None):
                                    'not a .build file' % (m.label(), p[1]))
                 run += b
         for sec, off, typ, tgt, add in m.relocs:
-            v = value(tgt)
+            v = target(tgt, add)
             if v is None:
                 return None, ('import', tgt.split(':', 1)[-1])
             try:
-                put_reloc(run, off, typ, v + add, base[(c.id, '.run')] + off, '%s+0x%x' % (sec, off))
+                put_reloc(run, off, typ, v, base[(c.id, '.run')] + off, '%s+0x%x' % (sec, off))
             except ModError:
                 return None, ('range', '')
     ents = []
@@ -1538,21 +1661,21 @@ def _pass2(build, c, base, glob, edata, knob=None):
                 return None, ('limit', '')
             if typ not in build.rsize:          # dlink.c refuses it here, in pass 2
                 return None, ('format', '')
-            v = value(tgt)
+            v = target(tgt, add)
             if v is None:
                 return None, ('import', tgt.split(':', 1)[-1])
             edata[1] += 1
-            rel.append((off, typ, v + add))
+            rel.append((off, typ, v))
         ents.append((x, bytes(x['data']), rel))
     sites = []                                  # each site's new bytes, relocated at its own address
     for s in m.sites:
         new = bytearray(s['new'])
         for off, typ, tgt, add in s['relocs']:
-            v = value(tgt)
+            v = target(tgt, add)
             if v is None:
                 return None, ('import', tgt.split(':', 1)[-1])
             try:
-                put_reloc(new, off, typ, v + add, s['addr'] + off, 'site 0x%08x' % s['addr'])
+                put_reloc(new, off, typ, v, s['addr'] + off, 'site 0x%08x' % s['addr'])
             except ModError:
                 return None, ('range', '')
         sites.append((s['addr'], bytes(new)))
@@ -1638,6 +1761,12 @@ def _knob_prev(build, raw):
     return {k: st[k] for k in ('knobs', 'freed_knobs', 'next_knob') if k in st} if st else {}
 
 
+def _pool_prev(build, raw):
+    """The ids /mods/.store keeps (the header's flags bit 0): {'pool_ids', 'freed_pool_ids'}, or {}."""
+    st = ds.decode(raw) if build.id_pools and raw is not None else None
+    return {k: st[k] for k in ('pool_ids', 'freed_pool_ids') if k in st} if st else {}
+
+
 def check(build, files, deep=False, store=None):
     """Pass 1, the check rounds and the layout; with `deep`, pass 2 and the merge too (link()).
     `files`: [(file name, bytes, or None for a missing file)] in /mods/active's order. -> Result:
@@ -1652,6 +1781,7 @@ def check(build, files, deep=False, store=None):
     r.placed, r.gens = None, None
     r.ext_layout, r.ext_grown, r.ext_cold = None, None, None
     r.knobs = {}
+    r.pool_ids = {}
     r.drive_tables = {}
     r.sites = []
     if len(choices) > MAX_MODS:                 # the loader reads none of them
@@ -1661,7 +1791,7 @@ def check(build, files, deep=False, store=None):
             c.refuse('count', state=NONE)
         return r
     state = {'syms': build.nsyms, 'contribs': 0, 'arena': 1, 'lists': 0, 'fields': 0, 'colls': 0,   # the arena's 0 is ""
-             'sites': 0, 'sdata': 0}
+             'sites': 0, 'sdata': 0, 'idpools': 0, 'poolids': 0}
     for c in choices:
         if c.raw is None:
             c.refuse('missing', state=DROPPED)
@@ -1674,8 +1804,9 @@ def check(build, files, deep=False, store=None):
     order = by_id(c for c in choices if c.alive)          # stable: of one id, the earlier line first
     lay = placed = glob = None
     kn = {'prev': _knob_prev(build, store), 'base': {}, 'state': None}
+    pl = {'prev': _pool_prev(build, store), 'ids': {}, 'state': None}
     for _ in range(4 * MAX_MODS):
-        _settle(build, order, kn)
+        _settle(build, order, kn, pl)
         # the storage first: its extension RAM (core-ar2 0.28) moves where the code starts
         p = _place(build, order, store, sizing=not deep) if build.store and (deep or build.ext is not None) else None
         lay = _layout(build, order, _floor(build, p))
@@ -1692,7 +1823,8 @@ def check(build, files, deep=False, store=None):
                         glob[f['sym']] = (lambda v=r.placed.descriptors[(c.id, f['sym'])]: v)
         placed, edata, again = {}, [0, 0], False   # entry bytes, entry relocations
         for c in placement(build, order):          # in address order, as the boot reads them
-            got, why = _pass2(build, c, lay[0], glob, edata, kn['base'].get(c.id))
+            got, why = _pass2(build, c, lay[0], glob, edata, kn['base'].get(c.id),
+                              {p: ids[c.id] for p, ids in pl['ids'].items() if c.id in ids})
             if why:
                 c.refuse(why[0], why[1])
                 again = True
@@ -1718,8 +1850,12 @@ def check(build, files, deep=False, store=None):
     base, end, dtab = lay
     r.live, r.base, r.end = live, base, end if live else build.lo
     r.knobs = {c.id: [kn['base'][c.id], c.mod.knobs] for c in live if c.id in kn['base']}
-    if r.placed is not None and kn['state'] is not None:    # the runs go into /mods/.store (format 3)
-        r.placed.state.update(kn['state'])
+    r.pool_ids = {p: {i: v for i, v in ids.items() if any(c.id == i for c in live)}
+                  for p, ids in sorted(pl['ids'].items())}
+    r.pool_ids = {p: ids for p, ids in r.pool_ids.items() if ids}
+    if r.placed is not None and (kn['state'] is not None or pl['state'] is not None):
+        r.placed.state.update(kn['state'] or {})        # the runs and ids go into /mods/.store (formats 3 to 6)
+        r.placed.state.update(pl['state'] or {})
         r.placed.bytes = ds.encode(r.placed.state)
     r.drive_tables = {n: {k: v for k, v in t.items() if k != 'owner'} for n, t in dtab.items()}
     if deep:
@@ -1835,6 +1971,8 @@ def summary(r, linked=False):
                 out['store']['ext_cold'] = r.ext_cold.hex()
         out['sites'] = [{'mod': i, 'line': ln, 'addr': '0x%08x' % a, 'len': len(new), 'sha256': _sha(new)}
                         for i, ln, a, new in r.sites]
+        if r.pool_ids:
+            out['pool_ids'] = r.pool_ids
     return out
 
 
