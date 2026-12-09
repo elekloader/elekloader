@@ -230,12 +230,6 @@ export function scopesOf(lock: { generation?: Record<string, number> }): readonl
   return lock.generation && Object.hasOwn(lock.generation, 'xsound') ? [...SCOPES, ...XSCOPES] : SCOPES
 }
 
-/** Where a field of a build whose core keeps extension storage goes: its scope's extension, unless it is declared
- * inline. store.ext_scope. */
-export function extScope(scope: string, inline: boolean): string {
-  return inline ? scope : 'x' + scope
-}
-
 /** -> {scope: bits} for a split, with a core of that version (null: the newest core's room). store.capacity. */
 export function capacity(devKey: string, split: { track: number; pattern: number }, core: string | null = null): Record<string, number> {
   const sp = spec(devKey)
@@ -327,11 +321,17 @@ export function parseHandles(m: Record<string, any>): string[] {
   return st.filter((f: unknown) => isDict(f) && f.handle === true).map((f: Record<string, any>) => f.sym)
 }
 
-/** A mod document's "storage" -> the syms of its fields declared "inline": true (core-ar2 0.28: kept in the item's own
- * spare bits, not in its extension record). store.parse_inline. */
-export function parseInline(m: Record<string, any>): string[] {
+export const PREFER = 'prefer'
+export type Where = boolean | typeof PREFER
+
+/** A mod document's "storage" -> {sym: where it goes where the core keeps extension storage (core-ar2 0.28)}: true,
+ * the item's own spare bits ("inline": true, refused without room); false, its extension record ("inline": false);
+ * PREFER, the spare bits while they have room, else the extension (the key absent, or "inline": "prefer"; place).
+ * store.parse_inline. */
+export function parseInline(m: Record<string, any>): Map<string, Where> {
   const st = Object.hasOwn(m, 'storage') && Array.isArray(m.storage) ? m.storage : []
-  return st.filter((f: unknown) => isDict(f) && f.inline === true).map((f: Record<string, any>) => f.sym)
+  return new Map(st.filter((f: unknown) => isDict(f)).map((f: Record<string, any>) =>
+    [f.sym, Object.hasOwn(f, 'inline') ? f.inline : PREFER] as [string, Where]))
 }
 
 /** A mod document's "storage" -> [sym, scope, bits][]. */
@@ -344,8 +344,8 @@ export function parseDecls(m: Record<string, any>): [string, string, number][] {
     if (!isDict(f) || Object.keys(f).some(k => !['sym', 'scope', 'bits', 'lock', 'cc', 'lfo', 'smooth', 'mod', 'track', 'init', 'handle', 'offset', 'inline'].includes(k)))
       throw new ModError('a storage field is {"sym", "scope", "bits"}, and "lock" for a lockable one')
     for (const k of ['lock', 'cc', 'lfo', 'smooth', 'mod', 'handle', 'inline'])
-      if (Object.hasOwn(f, k) && typeof f[k] !== 'boolean')
-        throw new ModError(`storage field ${repr(Object.hasOwn(f, 'sym') ? f.sym : null)}: "${k}" is true or false`)
+      if (Object.hasOwn(f, k) && typeof f[k] !== 'boolean' && !(k === 'inline' && f[k] === PREFER))
+        throw new ModError(`storage field ${repr(Object.hasOwn(f, 'sym') ? f.sym : null)}: "${k}" is true or false${k === 'inline' ? ', or "prefer"' : ''}`)
     if (f.cc && !f.lock)
       throw new ModError(`storage field ${repr(Object.hasOwn(f, 'sym') ? f.sym : null)}: only a lockable field ("lock": true) can have a CC`)
     if (f.lfo && !f.lock)
@@ -858,6 +858,108 @@ function pack(fs: { mod: string; sym: string; bits: number }[], pins: Map<string
  * null to keep the lockfile's, false to drop it; pins: [mod id, sym, offset] of the fields declared with an "offset",
  * placed at that bit and nowhere else. -> [the new lockfile, notes]. The lockfile given is not changed.
  * store.allocate. */
+/** decls with the core's own inline fields: a handle in each sound, kit and pattern and the project's stamp, in every
+ * build whose core keeps extension storage (decided 2026-12-09), so a +Drive mod's extension fields find them however
+ * the flashed mods placed theirs. store._ext_decls. */
+function extDecls(decls: Decl[], coreId: string, devKey: string): Decl[] {
+  const out = [...decls]
+  for (const [scope, sym] of Object.entries(EXT_HANDLES).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)))
+    out.push([coreId, sym, scope, spec(devKey).ext!.handleBits[scope]])
+  for (const [sym, bits] of EXT_STAMP) out.push([coreId, sym, 'project', bits])
+  return out
+}
+
+/** pins with the core's own extension fields on their fixed bits: each handle at its scope's bit 0, the stamp at the
+ * project's bits 0..63, so another mod's fields never move them. store.ext_pins. */
+export function extPins(decls: Decl[], pins: [string, string, number][], coreId: string): [string, string, number][] {
+  const out = pins.filter(p => !(p[0] === coreId && Object.hasOwn(EXT_PINS, p[1])))
+  for (const d of decls) if (d[0] === coreId && Object.hasOwn(EXT_PINS, d[1])) out.push([coreId, d[1], EXT_PINS[d[1]]])
+  return out
+}
+
+export type AllocArgs = { locks?: [string, string][]; ccs?: [string, string][]; inits?: [string, string, number][];
+  cvs?: [string, string][]; drive?: Drive | false | null; pins?: [string, string, number][]; moves?: boolean }
+
+/** Where a build whose core keeps extension storage (core-ar2 0.28) puts each field: decls with each field's own scope;
+ * where {mod id + '\0' + sym: parseInline's true, false or PREFER} (absent: PREFER); kw as allocate takes them. A field
+ * kept in the lockfile stays where it is; a new PREFER field goes inline while its scope's spare bits take it without
+ * moving another field, else to the extension; a PREFER field already inline goes to the extension when an
+ * "inline": true field needs its bits (a move, converted at load). -> [decls with each field's scope, "x" + scope
+ * for the extension, and the core's own fields; notes]. store.place. */
+export function place(lock: Lock | null, decls: Decl[], where: Map<string, Where>, devKey: string, coreId: string,
+  core: string | null = null, kw: AllocArgs = {}): [Decl[], string[]] {
+  const key = (m: string, s: string) => m + '\0' + s
+  const old = new Map((lock?.fields ?? []).map(f => [key(f.mod, f.sym), f]))
+  const x = new Map<string, boolean | null>()
+  for (const [mid, sym, scope, bits] of decls) {
+    const k = key(mid, sym), w = where.has(k) ? where.get(k)! : PREFER
+    const o = old.get(k)
+    if (w !== PREFER) x.set(k, !w)
+    else if (o && baseScope(o.scope) === scope && o.bits === bits) x.set(k, o.scope !== scope)
+    else x.set(k, null)
+  }
+  const fresh_ = [...x.keys()].filter(k => x.get(k) === null).sort((a, b) => cmpKey(a, b))
+  for (const k of fresh_) x.set(k, false)
+  const notes: string[] = []
+  const sticky = new Set([...x.keys()].filter(k => (where.has(k) ? where.get(k) : PREFER) === PREFER && !fresh_.includes(k)))
+  const scopeOf = new Map(decls.map(d => [key(d[0], d[1]), d[2]]))
+  const bitsOf = new Map(decls.map(d => [key(d[0], d[1]), d[3]]))
+  let xs = x
+  const build = (m: Map<string, boolean | null>) => extDecls(decls.map(([mid, sym, scope, bits]) =>
+    [mid, sym, m.get(key(mid, sym)) ? 'x' + scope : scope, bits] as Decl), coreId, devKey)
+  const alloc = (d: Decl[]) => allocate(lock, d, devKey, core, kw.locks, kw.ccs, kw.inits, kw.cvs, kw.drive ?? null,
+    extPins(d, kw.pins ?? [], coreId), kw.moves ?? false)
+  const bumped = (res: Lock, s: string) => lock !== null && Object.hasOwn(lock.generation, s) && res.generation[s] !== lock.generation[s]
+  for (let i = 0; i < 4 * decls.length + 4; i++) {
+    const d = build(xs)
+    let res: Lock
+    try {
+      res = alloc(d)[0]
+    } catch (e) {
+      if (!(e instanceof ModError)) throw e
+      const cap = capacity(devKey, (lock ?? fresh(devKey)).split, core)
+      const over = SCOPES.filter(s => d.filter(e2 => e2[2] === s).reduce((a, e2) => a + e2[3], 0) > cap[s])
+      const mv = fresh_.filter(k => !xs.get(k) && over.includes(scopeOf.get(k)!))
+      if (mv.length) {                              // a new field the spare bits can't take
+        xs.set(mv[mv.length - 1], true)
+        continue
+      }
+      const ev = [...sticky].filter(k => !xs.get(k) && over.includes(scopeOf.get(k)!))
+        .sort((a, b) => old.get(b)!.offset! - old.get(a)!.offset! || cmpKey(a, b))
+      if (ev.length) {                              // an "inline": true field needs its bits
+        xs.set(ev[0], true)
+        const [m, s] = ev[0].split('\0')
+        notes.push(`${m} ${s}: to its ${scopeOf.get(ev[0])} extension record, for the bits an "inline": true field needs; older items are converted at load`)
+        continue
+      }
+      throw e
+    }
+    // new fields inline must not repack a scope the lockfile already had: they go to the extension instead
+    const rep = SCOPES.filter(s => bumped(res, s) && fresh_.some(k => !xs.get(k) && scopeOf.get(k) === s))
+    if (!rep.length) break
+    const trial = new Map(xs)
+    for (const k of fresh_) if (rep.includes(scopeOf.get(k)!)) trial.set(k, true)
+    try {
+      const res2 = alloc(build(trial))[0]
+      if (!rep.some(s => bumped(res2, s))) xs = trial
+    } catch (e) {
+      if (!(e instanceof ModError)) throw e
+    }
+    break
+  }
+  for (const k of fresh_)
+    if (xs.get(k)) {
+      const [m, s] = k.split('\0')
+      notes.push(`${m} ${s}: ${bitsOf.get(k)} bits in its ${scopeOf.get(k)} extension record (the item's spare bits have no room)`)
+    }
+  return [build(xs), notes]
+}
+
+function cmpKey(a: string, b: string): number {
+  const [am, as] = a.split('\0'), [bm, bs] = b.split('\0')
+  return am < bm ? -1 : am > bm ? 1 : as < bs ? -1 : as > bs ? 1 : 0
+}
+
 export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core: string | null = null,
   locks: [string, string][] = [], ccs: [string, string][] = [], inits: [string, string, number][] = [],
   cvs: [string, string][] = [], drive: Drive | false | null = null, pins0: [string, string, number][] = [],

@@ -477,13 +477,14 @@ test('extension fields (core-ar2 0.28): each field in its item\'s extension unle
       collections: { ev_x: { entry: 4 }, core_store_ids: { entry: 4 } },
       imports: ['__store_gen', '__store_gen2', ...(ext ? ['__ext_ram'] : [])] })
     const mod = { elemod: 2, id: 'm', version: '1', target, requires: ['core'], sections: {}, imports: ['core_fn'],
-      storage: [{ sym: 'st_x', scope: 'sound', bits: 4 }, { sym: 'st_i', scope: 'sound', bits: 4, inline: true }] }
+      storage: [{ sym: 'st_x', scope: 'sound', bits: 4, inline: false }, { sym: 'st_i', scope: 'sound', bits: 4, inline: true }] }
     const mods = (...docs: Record<string, any>[]) => docs.map(d => new Mod2(structuredClone(d), d.id))
     assert.throws(() => link(mods(core(false), mod), image),
       { message: 'm declares inline storage fields, which core 1 does not keep (no extension storage)' })
     const out = link(mods(core(true), mod), image)
     assert.deepEqual(out.store!.fields.map(f => [f.mod, f.sym, f.scope, f.offset, f.bits]), [
-      ['core', 'core_xh_sound', 'sound', 0, 12], ['m', 'st_i', 'sound', 12, 4], ['core', 'core_x_id', 'project', 0, 32],
+      ['core', 'core_xh_sound', 'sound', 0, 12], ['m', 'st_i', 'sound', 12, 4], ['core', 'core_xh_kit', 'kit', 0, 9],
+      ['core', 'core_xh_pattern', 'pattern', 0, 8], ['core', 'core_x_id', 'project', 0, 32],
       ['core', 'core_x_count', 'project', 32, 32], ['m', 'st_x', 'xsound', 0, 4]])
     assert.equal(out.store!.elekloader_store, 3)
     // the extension's RAM after .bss, 16-aligned: 8 sectors (a 1-byte record for each of 3224 sounds, and the header),
@@ -491,8 +492,10 @@ test('extension fields (core-ar2 0.28): each field in its item\'s extension unle
     const [b0, b1] = out.layout.bss
     assert.equal(b1, ((b0 + 8 + 15) & ~15) + 8 * 512 + 16)
     const plain = link(mods(core(true), { ...mod, storage: [mod.storage[1]] }), image)
-    assert.equal(plain.store!.elekloader_store, 1)       // inline fields alone: no extension, no handle, no stamp
-    assert.deepEqual(plain.store!.fields.map(f => f.sym), ['st_i'])
+    // inline fields alone: no extension, but every handle and the stamp all the same (decided 2026-12-09: a +Drive
+    // mod's extension fields find them)
+    assert.equal(plain.store!.elekloader_store, 1)
+    assert.deepEqual(plain.store!.fields.map(f => f.sym), ['core_xh_sound', 'st_i', 'core_xh_kit', 'core_xh_pattern', 'core_x_id', 'core_x_count'])
     assert.equal(plain.layout.bss[1], plain.layout.bss[0] + 8)
   } finally {
     ar.releases.splice(ar.releases.indexOf(rel), 1)

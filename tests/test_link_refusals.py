@@ -938,14 +938,19 @@ def _(B):
              [keeper(B), handled])], [handles, handled]
 
 
-@row('link', '<> declare<> inline storage fields, which <> does not keep (no extension storage)',
+@row('link', '<> declare<> <> storage fields, which <> does not keep (no extension storage)',
      device='analog-rytm-mk2')
 def _(B):
+    # "inline": true or false needs a core that keeps extension storage; "prefer" (the default) does not
     inl = B.other('m', storage=[{'sym': 'st_i', 'scope': 'sound', 'bits': 4, 'inline': True}])
+    out = B.other('n', storage=[{'sym': 'st_o', 'scope': 'sound', 'bits': 4, 'inline': False}])
+    pre = B.other('p', storage=[{'sym': 'st_p', 'scope': 'sound', 'bits': 4, 'inline': 'prefer'}])
     ext = keeper(B)
     ext['imports'] = ext['imports'] + ['__ext_ram']
     return [('m declares inline storage fields, which core 1 does not keep (no extension storage)',
-             [keeper(B), inl])], [ext, inl]
+             [keeper(B), inl]),
+            ('n declares extension storage fields, which core 1 does not keep (no extension storage)',
+             [keeper(B), out])], [ext, inl, out, pre]
 
 
 @row('link', '<> imports <> but declares no table <>', device='analog-rytm-mk2')
@@ -1723,17 +1728,22 @@ def test_extension_fields_go_to_their_items_records_with_the_cores_handle_stamp_
         core = keeper(B)
         core['imports'] = core['imports'] + ['__ext_ram']
         core['sections']['.bss'] = {'align': 4, 'size': 8}
-        m = B.other('m', storage=[{'sym': 'st_x', 'scope': 'sound', 'bits': 4},
+        m = B.other('m', storage=[{'sym': 'st_x', 'scope': 'sound', 'bits': 4, 'inline': False},
                                   {'sym': 'st_i', 'scope': 'sound', 'bits': 4, 'inline': True}])
         out = link.link([link.Mod2(d, d['id']) for d in (core, m)], B.img)
         assert [(f['mod'], f['sym'], f['scope'], f['offset'], f['bits']) for f in out.store['fields']] == [
             ('core', 'core_xh_sound', 'sound', 0, 12), ('m', 'st_i', 'sound', 12, 4),
+            ('core', 'core_xh_kit', 'kit', 0, 9), ('core', 'core_xh_pattern', 'pattern', 0, 8),
             ('core', 'core_x_id', 'project', 0, 32), ('core', 'core_x_count', 'project', 32, 32),
             ('m', 'st_x', 'xsound', 0, 4)]
         assert out.store['elekloader_store'] == 3
-        m['storage'] = m['storage'][1:]     # inline fields alone: no extension, no handle, no stamp
+        # inline fields alone: no extension, but every handle and the stamp all the same (decided 2026-12-09:
+        # a +Drive mod's extension fields find them)
+        m['storage'] = m['storage'][1:]
         plain = link.link([link.Mod2(d, d['id']) for d in (core, m)], B.img)
-        assert [f['sym'] for f in plain.store['fields']] == ['st_i'] and plain.store['elekloader_store'] == 1
+        assert [f['sym'] for f in plain.store['fields']] == ['core_xh_sound', 'st_i', 'core_xh_kit', 'core_xh_pattern',
+                                                             'core_x_id', 'core_x_count']
+        assert plain.store['elekloader_store'] == 1
         b0, b1 = out.layout['bss']          # 8 sectors: a 1-byte record for each of 3224 sounds, and the header;
         p0, p1 = plain.layout['bss']        # then the clipboard's stash, a kit's 12 sounds rounded to 16
         assert b0 == p0 and b1 == ((p1 + 15) & ~15) + 8 * 512 + 16

@@ -379,6 +379,24 @@ PP = [['sc', 'arp', 30], ['sc', 'tag', 42]]
 # core-ar2 0.28 with core_ext_moves: fields moved into the extension, or off the handle's pinned bits, keep
 # where they were ("moves"); [decls, pins, core] a step, allocate's moves on
 XP = [['core', 'core_xh_sound', 0], ['core', 'core_xh_kit', 0]]
+# core-ar2 0.28 "inline": each step [decls with their own scopes, [[mod, sym, true|false|"prefer"]]]: store.place,
+# then allocate with its decls and the core's pins, moves on
+PLACE_RUNS = {
+    'prefer fills the spare bits, then the extension; true evicts a prefer field': [
+        [[F('a', 's1', 'sound', 20), F('a', 's2', 'sound', 20), F('a', 's3', 'sound', 20), F('a', 'k', 'kit', 8),
+          F('a', 'x', 'kit', 4)], [['a', 'x', False]]],
+        [[F('a', 's2', 'sound', 20), F('a', 's3', 'sound', 20), F('a', 'k', 'kit', 8), F('a', 'x', 'kit', 4)],
+         [['a', 'x', False]]],
+        [[F('a', 's1', 'sound', 20), F('a', 's2', 'sound', 20), F('a', 's3', 'sound', 20), F('a', 'k', 'kit', 8),
+          F('a', 'x', 'kit', 4), F('b', 't', 'sound', 20)], [['a', 'x', False], ['b', 't', True]]],
+        [[F('b', 't', 'sound', 60)], [['b', 't', True]]]],
+    'an "inline": true field moves the last prefer field out': [
+        [[F('a', 's1', 'sound', 20), F('a', 's2', 'sound', 20), F('a', 'x', 'kit', 4)], [['a', 'x', False]]],
+        [[F('a', 's1', 'sound', 20), F('a', 's2', 'sound', 20), F('a', 'x', 'kit', 4), F('b', 't', 'sound', 20)],
+         [['a', 'x', False], ['b', 't', True]]]],
+    'nothing past the spare bits: no extension': [
+        [[F('a', 'p', 'pattern', 8), F('a', 'j', 'project', 32)], [['a', 'j', 'prefer']]]],
+}
 MOVE_RUNS = {
     'every scope a field leaves is repacked': [
         [[F('a', 'g', 'global', 5), F('a', 't', 'track', 3), F('a', 'k', 'kit', 8), F('a', 'p', 'pattern', 4)],
@@ -492,7 +510,7 @@ POOL_LOCKS = {
 def main():
     out = {'runs': {}, 'lock_runs': {}, 'cc_runs': {}, 'init_runs': {}, 'handle_runs': {}, 'kind_runs': {},
            'locks': {}, 'kind_locks': {}, 'flags': {}, 'decls': {}, 'knob_runs': {}, 'knob_locks': {},
-           'machine_runs': {}, 'machine_locks': {}, 'pool_runs': {}, 'pool_locks': {}, 'pin_runs': {}, 'move_runs': {}}
+           'machine_runs': {}, 'machine_locks': {}, 'pool_runs': {}, 'pool_locks': {}, 'pin_runs': {}, 'move_runs': {}, 'place_runs': {}}
     def run(lock, steps, core, dev=DEV):
         res = []
         for decls in steps:
@@ -583,6 +601,17 @@ def main():
             except ModError as e:
                 res.append({'error': str(e)})
         out['move_runs'][name] = {'steps': [list(st) for st in steps], 'results': res}
+    for name, steps in PLACE_RUNS.items():
+        lock, res = None, []
+        for decls, where in steps:
+            try:
+                d, pnotes = store.place(lock, [tuple(x) for x in decls], {(m, s): w for m, s, w in where}, DEV,
+                                        'core', '0.28', moves=True)
+                lock, notes = store.allocate(lock, d, DEV, '0.28', pins=store.ext_pins(d, {}, 'core'), moves=True)
+                res.append({'decls': [list(x) for x in d], 'place_notes': pnotes, 'lock': lock, 'notes': notes})
+            except ModError as e:
+                res.append({'error': str(e)})
+        out['place_runs'][name] = {'steps': [[list(x) for x in st] for st in steps], 'results': res}
     for name, (decls, handles) in HANDLE_RUNS.items():
         lock, notes = store.allocate(None, [tuple(d) for d in decls], DEV)
         out['handle_runs'][name] = {'decls': decls, 'handles': handles, 'lock': lock,

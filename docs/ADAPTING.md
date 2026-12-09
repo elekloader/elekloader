@@ -1998,8 +1998,9 @@ moves there, and its data is dropped. +Drive mods can't pin fields: the
 Drive Loader places them itself, and refuses `offset` as a format error.
 
 **Extension storage (core-ar2 0.28).** With core-ar2 0.28 a field goes in its
-item's record in the project's extension, raw eMMC beside the project's
-slot that the stock OS never touches. The scopes share its 2 MiB: each
+item's spare bits while they have room, else in its item's record in the
+project's extension, raw eMMC beside the project's slot that the stock OS
+never touches. The scopes share its 2 MiB: each
 scope's record is as long as its fields (up to 8064 bytes, the 16 sector
 payloads a field's offset reaches), a scope with no extension fields takes
 nothing, and the build refuses a layout past 2 MiB. A scope keeps as many
@@ -2017,12 +2018,20 @@ times the scope's records:
 
 No field crosses a sector's 504-byte payload.
 
-A field the stock bytes must carry (one an item takes with it into the
-+Drive library, a SysEx dump or another project) says so with
-`"inline": true` and stays in the item's own bytes, with the item's room
-less its handle. The mod reads and writes a field through `core_store_get` and
-`core_store_set` either way. Each sound, kit and pattern with extension
-fields holds a handle to its record (a field of core's own, inline), and
+A field's `"inline"` says where it goes:
+
+| `"inline"` | where |
+|---|---|
+| absent, or `"prefer"` | the item's spare bits while they have room after the handle and the `true` fields, else the extension |
+| `true` | the item's spare bits, which the stock bytes carry (into the +Drive library, a SysEx dump or another project); the build is refused when they have no room |
+| `false` | the extension |
+
+A field stays where the lockfile has it. A `"prefer"` field that is
+inline moves to the extension when a `true` field needs its bits, and the
+build's notes say so; the core converts older items at load. The mod reads
+and writes a field through `core_store_get` and `core_store_set` either
+way. Each sound, kit and pattern holds a handle to its record (a field of
+core's own, inline, in every build whose core keeps extension storage), and
 the project holds a random ID and a save counter that its extension repeats:
 an extension whose stamp differs from the project's (the project was saved
 by stock or by another unit, or the extension by another project) loads at
@@ -2057,8 +2066,8 @@ The lockfile keeps these scopes as `xsound`, `xkit`, `xglobal`, `xtrack`,
 `xpattern` and `xproject` (format 3, all six from the first such field; the
 layout ID counts them only then). Core's own inline fields come with them:
 `core_xh_sound`, `core_xh_kit` and `core_xh_pattern` (12, 9 and 8 bits, at
-bit 0 of their scope) where their scope has extension fields, and
-`core_x_id` and `core_x_count` (the project's bits 0..63) once any does. A
+bit 0 of their scope) and `core_x_id` and `core_x_count` (the project's
+bits 0..63), in every build whose core keeps extension storage. A
 repack of an item scope zeroes its handles with its fields, so its items'
 records load at defaults too. `moves` is not part of the layout: each
 entry gives `mod`, `sym`, the old `scope`, `offset` and `bits`, the

@@ -562,8 +562,40 @@ def test_extension_fields_get_their_own_scopes_and_a_format_3_lockfile():
     assert 'no extension' in refused(store.allocate, None, [('a', 'big', 'xsound', 8)], 'analog-four-mk2')
     assert store.ext_spec(DEV, '0.26') is None and store.ext_spec(DEV, '0.28') is not None
     assert store.parse_inline({'storage': [{'sym': 'a', 'scope': 'sound', 'bits': 3, 'inline': True},
-                                           {'sym': 'b', 'scope': 'sound', 'bits': 3}]}) == ['a']
-    assert store.ext_scope('kit', False) == 'xkit' and store.ext_scope('kit', True) == 'kit'
+                                           {'sym': 'b', 'scope': 'sound', 'bits': 3},
+                                           {'sym': 'c', 'scope': 'sound', 'bits': 3, 'inline': False},
+                                           {'sym': 'd', 'scope': 'sound', 'bits': 3, 'inline': 'prefer'}]})         == {'a': True, 'b': 'prefer', 'c': False, 'd': 'prefer'}
+    assert 'or "prefer"' in refused(store.parse_decls, {'storage': [{'sym': 'a', 'scope': 'sound', 'bits': 3,
+                                                                      'inline': 'yes'}]})
+
+
+def test_prefer_fields_go_inline_while_there_is_room():
+    # core-ar2 0.28 (decided 2026-12-09): a field with no "inline" key prefers the item's spare bits (56 a sound
+    # here), then its extension record; true needs the spare bits, false takes the extension
+    P = store.PREFER
+    decls = [('a', 's1', 'sound', 20), ('a', 's2', 'sound', 20), ('a', 's3', 'sound', 20), ('a', 'k', 'kit', 8),
+             ('a', 'x', 'kit', 4)]
+    where = {('a', 'x'): False}
+    got, notes = store.place(None, decls, where, DEV, 'core', '0.28')
+    sc = {d[1]: d[2] for d in got}
+    assert sc['s1'] == sc['s2'] == 'sound' and sc['s3'] == 'xsound', sc
+    assert sc['k'] == 'kit' and sc['x'] == 'xkit' and sc['core_xh_sound'] == 'sound' and sc['core_xh_kit'] == 'kit'
+    assert sc['core_x_id'] == 'project'
+    assert any('s3' in n and 'extension record' in n for n in notes)
+    # 12 bits of handle + 20 + 20 = 52 of 56
+    lock, _ = store.allocate(None, got, DEV, '0.28', pins=store.ext_pins(got, {}, 'core'))
+    # the next build keeps each where it is, even with room freed: s1 gone, s3 stays in the extension
+    got2, _ = store.place(lock, [d for d in decls if d[1] != 's1'], where, DEV, 'core', '0.28')
+    assert {d[1]: d[2] for d in got2}['s3'] == 'xsound'
+    # an "inline": true field that needs a prefer field's bits moves it to the extension (converted at load)
+    got3, notes3 = store.place(lock, decls + [('b', 't', 'sound', 20)], {**where, ('b', 't'): True}, DEV,
+                               'core', '0.28')
+    sc3 = {d[1]: d[2] for d in got3}
+    assert sc3['t'] == 'sound' and [sc3['s1'], sc3['s2']].count('xsound') == 1 and sc3['s3'] == 'xsound'
+    assert any('"inline": true' in n for n in notes3)
+    # one that can't fit even so is refused
+    assert 'bits of sound storage' in refused(store.place, lock, decls + [('b', 't', 'sound', 60)],
+                                              {**where, ('b', 't'): True}, DEV, 'core', '0.28')
 
 
 def test_moved_fields_keep_where_they_were():

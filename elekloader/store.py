@@ -238,16 +238,17 @@ repacks at its next boot. The key is not stored data: it is not part of the
 layout ID.
 
 Extension storage (core-ar2 0.28). A core that imports `__ext_ram` keeps
-records for each project in raw eMMC beside its slot, so the linker gives a
-field its scope's extension, "x" + scope (xsound, xkit, xglobal, xtrack,
-xpattern, xproject), unless the field is declared `"inline": true`. Those
+records for each project in raw eMMC beside its slot, so the linker (place)
+gives a field its item's spare bits or its scope's extension, "x" + scope
+(xsound, xkit, xglobal, xtrack, xpattern, xproject), by its "inline": true,
+false, or "prefer" (the default: the spare bits while they have room). Those
 scopes are placed here like the others, with their own generation and next
 bit (their room is the device's "ext" "room"), and a lockfile that holds
 them is format 3; their keys appear with the first extension field, so a
 lockfile without one keeps its layout ID. The core's own fields come with
-them, inline: a handle in each sound, kit or pattern whose scope has
-extension fields (EXT_HANDLES, the item's record; a pattern's record holds
-its tracks' parts too) and the project's stamp (EXT_STAMP). ext_geometry
+them, inline, in every such build: a handle in each sound, kit and pattern
+(EXT_HANDLES, the item's record; a pattern's record holds its tracks' parts
+too) and the project's stamp (EXT_STAMP). ext_geometry
 gives the records' sizes, counts and places, which the linker passes as
 `__xsz1..3` and `__xgen1..2`, and the RAM the loaded project's extension
 takes after .bss. A core with the table MOVES_TABLE converts moved fields: the
@@ -525,16 +526,15 @@ def parse_handles(m):
     return [f['sym'] for f in m.get('storage', []) if isinstance(f, dict) and f.get('handle') is True]
 
 
+PREFER = 'prefer'
+
+
 def parse_inline(m):
-    """A mod document's "storage" -> the syms of its fields declared "inline": true (core-ar2 0.28: kept in the
-    item's own spare bits, not in its extension record)."""
-    return [f['sym'] for f in m.get('storage', []) if isinstance(f, dict) and f.get('inline') is True]
-
-
-def ext_scope(scope, inline):
-    """Where a field of a build whose core keeps extension storage goes: its scope's extension, unless it is
-    declared inline."""
-    return scope if inline else 'x' + scope
+    """A mod document's "storage" -> {sym: where it goes where the core keeps extension storage (core-ar2
+    0.28)}: True, the item's own spare bits ("inline": true, refused without room); False, its extension
+    record ("inline": false); PREFER, the spare bits while they have room, else the extension (the key
+    absent, or "inline": "prefer"; place)."""
+    return {f['sym']: f.get('inline', PREFER) for f in m.get('storage', []) if isinstance(f, dict)}
 
 
 def parse_decls(m):
@@ -548,8 +548,9 @@ def parse_decls(m):
                                                 'handle', 'offset', 'inline'}:
             raise ModError('a storage field is {"sym", "scope", "bits"}, and "lock" for a lockable one')
         for k in ('lock', 'cc', 'lfo', 'smooth', 'mod', 'handle', 'inline'):
-            if k in f and not isinstance(f[k], bool):
-                raise ModError('storage field %r: "%s" is true or false' % (f.get('sym'), k))
+            if k in f and not isinstance(f[k], bool) and not (k == 'inline' and f[k] == PREFER):
+                raise ModError('storage field %r: "%s" is true or false%s'
+                               % (f.get('sym'), k, ', or "prefer"' if k == 'inline' else ''))
         if f.get('cc') and not f.get('lock'):
             raise ModError('storage field %r: only a lockable field ("lock": true) can have a CC'
                            % (f.get('sym'),))
@@ -1098,6 +1099,101 @@ def _pack(fs, pins, cap, page=None):
         else:
             return out
     return None
+
+
+def _ext_decls(decls, core_id, dev_key):
+    """decls with the core's own inline fields: a handle in each sound, kit and pattern and the project's
+    stamp, in every build whose core keeps extension storage (decided 2026-12-09), so a +Drive mod's
+    extension fields find them however the flashed mods placed theirs."""
+    out = list(decls)
+    for scope, sym in sorted(EXT_HANDLES.items()):
+        out.append((core_id, sym, scope, _spec(dev_key)['ext']['handle_bits'][scope]))
+    return out + [(core_id, sym, 'project', bits) for sym, bits in EXT_STAMP]
+
+
+def ext_pins(decls, pins, core_id):
+    """pins with the core's own extension fields on their fixed bits: each handle at its scope's bit 0, the
+    stamp at the project's bits 0..63, so another mod's fields never move them."""
+    out = dict(pins or {})
+    out.update({(core_id, d[1]): EXT_PINS[d[1]] for d in decls if d[0] == core_id and d[1] in EXT_PINS})
+    return out
+
+
+def place(lock, decls, where, dev_key, core_id, core=None, **kw):
+    """Where a build whose core keeps extension storage (core-ar2 0.28) puts each field: decls [(mod id, sym,
+    scope, bits)] with each field's own scope; where {(mod id, sym): parse_inline's True, False or PREFER}
+    (absent: PREFER); kw as allocate takes them. A field kept in the lockfile stays where it is; a new PREFER
+    field goes inline while its scope's spare bits take it without moving another field, else to the extension;
+    a PREFER field already inline goes to the extension when an "inline": true field needs its bits (a move,
+    converted at load). -> (decls with each field's scope, "x" + scope for the extension, and the core's own
+    fields; [notes])."""
+    old = {(f['mod'], f['sym']): f for f in (lock or {}).get('fields', [])}
+    x = {}
+    for mid, sym, scope, bits in decls:
+        k, w = (mid, sym), where.get((mid, sym), PREFER)
+        if w is not PREFER and w != PREFER:
+            x[k] = not w
+        elif k in old and base_scope(old[k]['scope']) == scope and old[k]['bits'] == bits:
+            x[k] = old[k]['scope'] != scope         # where the lockfile has it
+        else:
+            x[k] = None                             # new: inline if it fits
+    fresh_ = sorted(k for k in x if x[k] is None)
+    for k in fresh_:
+        x[k] = False
+    notes, sticky = [], {k for k in x if where.get(k, PREFER) == PREFER and k not in fresh_}
+
+    def build():
+        return _ext_decls([(mid, sym, 'x' + scope if x[(mid, sym)] else scope, bits)
+                           for mid, sym, scope, bits in decls], core_id, dev_key)
+
+    def bumped(res, s):
+        return lock is not None and s in lock['generation'] and res['generation'][s] != lock['generation'][s]
+
+    scope_of = {(d[0], d[1]): d[2] for d in decls}
+    bits_of = {(d[0], d[1]): d[3] for d in decls}
+    for _ in range(4 * len(decls) + 4):
+        d = build()
+        try:
+            res, _n = allocate(lock, d, dev_key, core, **dict(kw, pins=ext_pins(d, kw.get('pins'), core_id)))
+        except ModError:
+            cap = capacity(dev_key, (lock or fresh(dev_key))['split'], core)
+            over = [s for s in SCOPES if sum(e[3] for e in d if e[2] == s) > cap[s]]
+            mv = [k for k in fresh_ if not x[k] and scope_of[k] in over]
+            if mv:                                  # a new field the spare bits can't take
+                x[mv[-1]] = True
+                continue
+            ev = sorted((k for k in sticky if not x[k] and scope_of[k] in over),
+                        key=lambda k: (-old[k]['offset'], k))
+            if ev:                                  # an "inline": true field needs its bits
+                x[ev[0]] = True
+                notes.append('%s %s: to its %s extension record, for the bits an "inline": true field needs; '
+                             'older items are converted at load' % (ev[0][0], ev[0][1], scope_of[ev[0]]))
+                continue
+            raise
+        # new fields inline must not repack a scope the lockfile already had: they go to the extension instead
+        rep = [s for s in SCOPES if bumped(res, s) and any(not x[k] and scope_of[k] == s for k in fresh_)]
+        if not rep:
+            break
+        trial = dict(x)
+        for k in fresh_:
+            if scope_of[k] in rep:
+                trial[k] = True
+        keep = x
+        x = trial
+        try:
+            d = build()
+            res2, _n = allocate(lock, d, dev_key, core, **dict(kw, pins=ext_pins(d, kw.get('pins'), core_id)))
+        except ModError:
+            x = keep
+            break
+        if any(bumped(res2, s) for s in rep):
+            x = keep                                # repacked anyway: not for them
+        break
+    for k in fresh_:
+        if x[k]:
+            notes.append('%s %s: %d bits in its %s extension record (the item\'s spare bits have no room)'
+                         % (k[0], k[1], bits_of[k], scope_of[k]))
+    return build(), notes
 
 
 def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=(), drive=None, pins=None,

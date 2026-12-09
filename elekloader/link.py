@@ -1082,16 +1082,16 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
 
     # mod storage: the fields' places from the lockfile, as symbols and the IDs' table
     keeps = store.GEN_SYMS[0] in core.imports
-    # core-ar2 0.28: a core that imports __ext_ram keeps each field in its item's extension record unless the
-    # field is declared "inline"
+    # core-ar2 0.28: a core that imports __ext_ram keeps a field in its item's spare bits or its extension
+    # record: "inline" true, false, or "prefer" (the default; store.place)
     ext = keeps and store.EXT_SYM in core.imports and store.ext_spec(dev.key, core.version) is not None
-    inline = {(m.id, sym) for m in order for sym in getattr(m, 'inline', ())}
-    if inline and not ext:
-        users = sorted({k[0] for k in inline})
-        raise ModError('%s declare%s inline storage fields, which %s does not keep (no extension storage)'
-                       % (', '.join(users), 's' if len(users) == 1 else '', core.label()))
-    decls = [(m.id, sym, store.ext_scope(scope, (m.id, sym) in inline) if ext else scope, bits)
-             for m in order for sym, scope, bits in m.storage]
+    where = {(m.id, sym): w for m in order for sym, w in (getattr(m, 'inline', None) or {}).items()}
+    for w, what in ((True, 'inline'), (False, 'extension')):
+        users = sorted({k[0] for k, v in where.items() if v is w})
+        if users and not ext:
+            raise ModError('%s declare%s %s storage fields, which %s does not keep (no extension storage)'
+                           % (', '.join(users), 's' if len(users) == 1 else '', what, core.label()))
+    decls = [(m.id, sym, scope, bits) for m in order for sym, scope, bits in m.storage]
     new_lock, store_notes, store_syms = None, [], {}
     if decls and not keeps:
         users = sorted({d[0] for d in decls})
@@ -1121,15 +1121,6 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
             if any(scope_of.get(k) == scope for k in lfos) and dst in core.imports and bits:
                 # the core keeps a code as an LFO destination: the sound's LFO, the FX LFO
                 decls.append((core.id, dst, scope, bits))
-        if ext:
-            # the core's own inline fields: a handle in each item whose scope has extension fields, and the
-            # project's stamp once any scope has one
-            xs = {d[2] for d in decls if d[2] in store.XSCOPES}
-            for scope, sym in sorted(store.EXT_HANDLES.items()):
-                if any(store.EXT_HANDLE_OF.get(x) == scope for x in xs):
-                    decls.append((core.id, sym, scope, store.ext_spec(dev.key)['handle_bits'][scope]))
-            if xs:
-                decls += [(core.id, sym, 'project', bits) for sym, bits in store.EXT_STAMP]
         ccs = [(m.id, sym) for m in order for sym in m.ccs]
         if ccs and store.CCS_TABLE not in tables:
             raise ModError('%s give%s lockable parameters CCs, which %s does not keep (no table %s)'
@@ -1146,11 +1137,15 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
             raise ModError('%s mark%s storage fields as handles, which %s does not keep (no table %s)'
                            % (', '.join(users), 's' if len(users) == 1 else '', core.label(), store.HANDLES_TABLE))
         pins = {(m.id, sym): v for m in order for sym, v in m.offsets.items()}
-        # the core's own extension fields sit on fixed bits: each handle at its scope's bit 0, the stamp at the
-        # project's bits 0..63, so another mod's fields never move them
-        pins.update({(core.id, d[1]): store.EXT_PINS[d[1]] for d in decls if d[0] == core.id and d[1] in store.EXT_PINS})
+        place_notes = []
+        if ext:                                     # each field inline or in its extension record (store.place)
+            decls, place_notes = store.place(lock, decls, where, dev.key, core.id, core.version, locks=locks,
+                                             ccs=ccs, inits=inits, cvs=cvs, drive=drive, pins=pins,
+                                             moves=store.MOVES_TABLE in tables)
+            pins = store.ext_pins(decls, pins, core.id)
         new_lock, store_notes = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive,
                                                pins, store.MOVES_TABLE in tables)
+        store_notes = place_notes + store_notes
         store_syms, ids = store.symbols(new_lock, dev.key)
         store_syms.setdefault(store.LOCK_DST, 0)    # not placed: no LFO field
         store_syms.setdefault(store.FX_LOCK_DST, 0)
