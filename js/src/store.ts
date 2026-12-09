@@ -65,6 +65,11 @@ const X_ROOM = (EXT_SECTORS - 1) * EXT_PAYLOAD * 8   // an extension record's ro
 export const EXT_GEO_SYMS = ['__xsz1', '__xszg', '__xszp', '__xsz3', '__xgen1', '__xgen2']
 export const COLD_PAYLOAD = 500                // (0.29) a cold data sector's bytes before its 12 B footer
 export const COLD_GEO_SYMS = ['__xcold1', '__xcold2']   // (0.29) the cold layout (symbols)
+export const SAMPLE_SLOTS = 127                // (0.29) a sample-scope field's elements: one a project sample slot
+export const SAMPLE_FLAG = 1 << 23             // (0.29) in a FIELDS_TABLE entry: the field is keyed by sample slot,
+                                               // an array's element width in bits 0..5
+export const SAMPLE_IDS = 'core_sample_ids'    // (0.29) the core's blob: a header, then each slot's 16-byte identity
+export const SAMPLE_IDS_BYTES = 16 * (SAMPLE_SLOTS + 1)
 export const MAX_ANCESTORS = 15
 const MAX_BITS = 32
 export const MAX_COUNT = 1 << 16                // an array's elements at most (core-ar2 0.28)
@@ -151,8 +156,8 @@ const DEVICES: Record<string, Spec> = {
       // the records each keeps: as many as a project's items can name at once (store.py's 'records')
       records: { sound: 2 * 128 * 12 + 128 + 2 * 12, kit: 2 * 128 + 2, pattern: 1 + 128 + 2 },
     },
-    // core-ar2 0.29: cold blobs, in an eMMC area of 3,746 data sectors per slot and working state
-    // (mods/core-ar2/cold.h): the project's part is the first 3,490, each global slot's 64 of the rest
+    // core-ar2 0.29: cold blobs, in an eMMC area of 1,256 data sectors per slot and working state
+    // (mods/core-ar2/cold.h): the project's part is the first 1,000, each global slot's 64 of the rest
     cold: { from: '0.29', room: { cproject: 1000 * COLD_PAYLOAD * 8, cglobal: 64 * COLD_PAYLOAD * 8 } },
   },
   'analog-four-mk2': {                          // core-a4mk2 (mods/core-a4mk2/store.c)
@@ -382,6 +387,29 @@ export function parseCold(m: Record<string, any>): string[] {
 }
 
 /** A mod document's "storage" -> {sym: elements} of its arrays ("count", core-ar2 0.28). store.parse_counts. */
+/** A mod document -> [a copy whose "storage" has each sample-scope field ("scope": "sample", core-ar2 0.29) as the
+ * project-scope field it is laid out as: "bits" an array of 127 ("count"), "bytes" a blob of 127 times its bytes, slot
+ * n's element or part at n - 1; the syms of those fields]. The document itself when it has none. store.expand_samples. */
+export function expandSamples(m: Record<string, any>): [Record<string, any>, string[]] {
+  const st = isDict(m) && Object.hasOwn(m, 'storage') ? m.storage : null
+  if (!Array.isArray(st) || !st.some((f: unknown) => isDict(f) && f.scope === 'sample')) return [m, []]
+  const out: unknown[] = [], syms: string[] = []
+  for (const f of st) {
+    if (!isDict(f) || f.scope !== 'sample') { out.push(f); continue }
+    if (['count', 'lock', 'handle', 'offset'].some(k => Object.hasOwn(f, k)) || f.inline === true)
+      throw new ModError(`storage field ${repr(f.sym ?? null)}: a sample-scope field ("scope": "sample") has one element a sample slot: no "count" or "offset", not lockable, a handle or inline`)
+    const g: Record<string, any> = { ...f, scope: 'project' }
+    if (Object.hasOwn(f, 'bytes')) {
+      if (!whole(f.bytes) || !(1 <= f.bytes && f.bytes <= Math.floor(MAX_BLOB / SAMPLE_SLOTS)))
+        throw new ModError(`storage field ${repr(f.sym ?? null)}: a sample-scope blob has "bytes" (1 to ${Math.floor(MAX_BLOB / SAMPLE_SLOTS)} a slot)`)
+      g.bytes = f.bytes * SAMPLE_SLOTS
+    } else g.count = SAMPLE_SLOTS
+    out.push(g)
+    syms.push(f.sym)
+  }
+  return [{ ...m, storage: out }, syms]
+}
+
 export function parseCounts(m: Record<string, any>): Map<string, number> {
   const st = Object.hasOwn(m, 'storage') && Array.isArray(m.storage) ? m.storage : []
   return new Map(st.filter((f: unknown) => isDict(f) && Object.hasOwn(f, 'count')).map((f: Record<string, any>) => [f.sym, f.count] as [string, number]))
@@ -1524,12 +1552,14 @@ export function descriptors(lock: Lock): Map<string, number> {
  * store.field_entries. */
 export const KIND_FIELD = 0, KIND_ARRAY = 1, KIND_BLOB = 2, KIND_COLD = 3   // FIELDS_TABLE's kinds (KIND_COLD: core-ar2 0.29)
 
-export function fieldEntries(lock: Lock): Uint8Array[] {
+export function fieldEntries(lock: Lock, samples: [string, string][] = []): Uint8Array[] {
+  const smp = new Set(samples.map(([m, s]) => m + ' ' + s))
   return wideFields(lock).map(f => {
     const e = new Uint8Array(12), v = new DataView(e.buffer)
     const c = CSCOPES.includes(f.scope)
     v.setUint32(0, ((SCOPE_NUM[c ? 'x' + baseScope(f.scope) : f.scope] << 28)
-      | ((c ? KIND_COLD : f.bytes ? KIND_BLOB : f.count ? KIND_ARRAY : KIND_FIELD) << 24)) >>> 0)
+      | ((c ? KIND_COLD : f.bytes ? KIND_BLOB : f.count ? KIND_ARRAY : KIND_FIELD) << 24)
+      | (smp.has(f.mod + ' ' + f.sym) ? SAMPLE_FLAG | (f.count ? f.bits : 0) : 0)) >>> 0)
     v.setUint32(4, f.offset)
     v.setUint32(8, f.bytes || f.count || 0)
     return e

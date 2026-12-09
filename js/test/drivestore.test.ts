@@ -83,6 +83,12 @@ test('a .units of the other device\'s format merges as none', () => {
   assert.equal(toHex(ds.mergeUnits(lay, units)!), toHex(ds.encode(ds.decode(lay)!)))
 })
 
+test('a sample-scope field (core-ar2 0.29) is refused, as drive_store.Want refuses it', () => {
+  const m = { id: 'm', storage: [{ sym: 's', scope: 'sample', bits: 4 }] }
+  assert.throws(() => new ds.Want([m]), (e: Error) => e instanceof ModError
+    && e.message === `m: storage field 's': +Drive storage keeps no sample-scope fields ("scope": "sample")`)
+})
+
 test('a cold blob (core-ar2 0.29) is refused, as drive_store.Want refuses it', () => {
   const m = { id: 'm', storage: [{ sym: 'c', scope: 'project', bytes: 64, cold: true }] }
   assert.throws(() => new ds.Want([m]), (e: Error) => e instanceof ModError
