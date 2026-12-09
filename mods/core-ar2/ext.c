@@ -803,23 +803,59 @@ static int pend_header(struct ext *x, const struct ext_io *io, unsigned base)
     return 1;
 }
 
+/* the run's sectors in one call; a failed write marks each dirty again */
+static int run_out(struct ext *x, const struct ext_io *io)
+{
+    unsigned i, was, n = x->run_n;
+    int r;
+    if (!n)
+        return 0;
+    x->run_n = 0;
+    if (io->write_n)
+        r = io->write_n(io->ctx, x->run_at, n, x->run);
+    else
+        for (r = 0, i = 0; i < n && !r; i++)
+            r = io->write(io->ctx, x->run_at + i, x->run + EXT_SECTOR * i);
+    if (!r)
+        return 0;
+    was = io->mask(io->ctx);
+    for (i = 0; i < n; i++)
+        set(x->run_work ? x->dirty : x->sdirty, x->run_s[i]);
+    io->unmask(io->ctx, was);
+    return -1;
+}
+
 /* One payload sector s, copied out with the interrupt kept out, then written
- * to sector at with its footer. A working copy's (work): its dirty bit
+ * to sector at with its footer: added to the run when there is one (the
+ * run goes out first if at does not follow it, and when full; run_out
+ * sends the rest), else at once. A working copy's (work): its dirty bit
  * cleared before the copy, so a write during the card's write marks it
  * again, and a failed write marks it again. A slot's: the same with sdirty. */
 static int put_at(struct ext *x, const struct ext_io *io, unsigned at, unsigned s, int work)
 {
     unsigned lo = (s - 1) * EXT_PAY, p = payload(&x->g), n = lo < p ? (p - lo < EXT_PAY ? p - lo : EXT_PAY) : 0, was;
-    unsigned char *m = work ? x->dirty : x->sdirty;
+    unsigned char *m = work ? x->dirty : x->sdirty, *b = x->stage;
+    if (x->run) {
+        if (x->run_n && (at != x->run_at + x->run_n || x->run_n == EXT_RUN || x->run_work != (unsigned)work) &&
+            run_out(x, io))
+            return -1;
+        if (!x->run_n)
+            x->run_at = at, x->run_work = work;
+        b = x->run + EXT_SECTOR * x->run_n;
+    }
     was = io->mask(io->ctx);
     clr(m, s);
     if (work && s < EXT_MAPN && !bit(x->wmap, s))
         set(x->wmap, s), x->wstale = 1;
-    copy(x->stage, x->pay + lo, n);
+    copy(b, x->pay + lo, n);
     io->unmask(io->ctx, was);
-    zero(x->stage + n, EXT_PAY - n);
-    footer_put(x->stage, FOOT, s);
-    if (io->write(io->ctx, at, x->stage)) {
+    zero(b + n, EXT_PAY - n);
+    footer_put(b, FOOT, s);
+    if (x->run) {
+        x->run_s[x->run_n++] = s;
+        return 0;
+    }
+    if (io->write(io->ctx, at, b)) {
         was = io->mask(io->ctx);
         set(m, s);
         io->unmask(io->ctx, was);
@@ -949,6 +985,8 @@ int ext_write_all(struct ext *x, const struct ext_io *io, unsigned base, unsigne
         put16(x->smap + 2 * s, p++);
         x->wrote++;
     }
+    if (run_out(x, io))
+        return -1;
     for (j = 0; j < nmaps(x->g.sectors); j++)
         if (put_map(x, io, base + map_home(j, 0), j))
             return -1;
@@ -1023,6 +1061,8 @@ int ext_save(struct ext *x, const struct ext_io *io, unsigned base, unsigned oid
             q++;
         if (q >= EXT_MAXSEC) {               /* a field made a sector hold data since the count */
             set(x->sdirty, s);
+            if (run_out(x, io))
+                return -1;
             return ext_write_all(x, io, base, id, count);
         }
         if (put_at(x, io, base + q, s, 0)) {
@@ -1034,6 +1074,11 @@ int ext_save(struct ext *x, const struct ext_io *io, unsigned base, unsigned oid
         put16(x->smap + 2 * s, q);
         maps |= 1u << s / EXT_MAPE;
         x->wrote++;
+    }
+    if (run_out(x, io)) {
+        x->mbase = 0;
+        setall(x->sdirty, sizeof x->sdirty);
+        return -1;
     }
     homes = x->mhome;
     for (j = 0; j < nmaps(x->g.sectors); j++) {
@@ -1161,7 +1206,7 @@ int ext_flush(struct ext *x, const struct ext_io *io, unsigned base)
     for (s = 1; s < x->g.sectors; s++)
         if (bit(x->dirty, s) && put_sector(x, io, base, s))
             return -1;
-    return 0;
+    return run_out(x, io);
 }
 
 /* one dirty sector to the working copy at base (a UI tick): 1 written,
@@ -1179,7 +1224,7 @@ int ext_tick(struct ext *x, const struct ext_io *io, unsigned base)
         if (!bit(x->dirty, s))
             continue;
         x->cursor = s + 1 < x->g.sectors ? s + 1 : 1;
-        return put_sector(x, io, base, s) ? -1 : 1;
+        return put_sector(x, io, base, s) || run_out(x, io) ? -1 : 1;
     }
     if (x->pending)                     /* ext_restage's sectors are all out: its header */
         return pend_header(x, io, base);

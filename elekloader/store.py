@@ -278,6 +278,7 @@ EXT_STAMP = (('core_x_id', 32), ('core_x_count', 32))
 # where the core's own extension fields sit: each handle at bit 0 of its scope, the stamp at the project's bits 0..63
 EXT_PINS = {'core_xh_sound': 0, 'core_xh_kit': 0, 'core_xh_pattern': 0, 'core_x_id': 0, 'core_x_count': 32}
 EXT_PAYLOAD = 504                                # each 512 B sector's bytes before its 8 B footer
+EXT_RUN = 16                                     # sectors core-ar2 writes in one call (ext.h EXT_RUN): their staging after the clip
 EXT_SECTORS = 4061                               # a slot's 2 MiB less its 2 header copies and 34 map sectors (ext.h EXT_SLOTSEC)
 MAX_ANCESTORS = 15
 MAX_BITS = 32
@@ -1835,7 +1836,7 @@ def ext_geometry(lock, dev_key):
     bytes of an item's record part}, 'count': {scope: records}, 'at': {scope: first payload byte}, 'record':
     {scope: bytes a record}, 'sectors': the header sector and the payload's, 'clip': bytes the core keeps the
     clipboard's records in across a load (its largest item: a sound, a kit and its 12 sounds, or a pattern and its
-    tracks), 'ram': the sectors' bytes and then clip's, rounded to 16}. The payload runs
+    tracks), 'ram': the sectors' bytes, then clip's rounded to 16, then EXT_RUN sectors' (the write runs')}. The payload runs
     over each sector's first EXT_PAYLOAD bytes from sector 1: the project's record, the 4 global slots', the
     sounds', the kits', the patterns' and their tracks' (13 a pattern, under the pattern's handle), each scope
     from a sector of its own. No record smaller than a sector's payload crosses one, and a larger one starts a
@@ -1865,7 +1866,7 @@ def ext_geometry(lock, dev_key):
                        % (sectors, EXT_SECTORS))
     clip = max(rec['sound'], rec['kit'] + 12 * rec['sound'], rec['pattern'] + x['tracks'] * rec['track'])
     return {'size': size, 'count': count, 'at': at, 'record': rec, 'sectors': sectors, 'clip': clip,
-            'ram': 512 * sectors + (clip + 15 & ~15)}
+            'ram': 512 * sectors + (clip + 15 & ~15) + 512 * EXT_RUN}
 
 
 def code_entries(lock, lfos=(), rough=(), routes=()):

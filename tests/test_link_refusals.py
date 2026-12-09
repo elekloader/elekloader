@@ -1759,8 +1759,8 @@ def test_extension_fields_go_to_their_items_records_with_the_cores_handle_stamp_
                                                              'core_x_id', 'core_x_count']
         assert plain.store['elekloader_store'] == 1
         b0, b1 = out.layout['bss']          # 8 sectors: a 1-byte record for each of 3224 sounds, and the header;
-        p0, p1 = plain.layout['bss']        # then the clipboard's stash, a kit's 12 sounds rounded to 16
-        assert b0 == p0 and b1 == ((p1 + 15) & ~15) + 8 * 512 + 16
+        p0, p1 = plain.layout['bss']        # then the clipboard's stash, a kit's 12 sounds rounded to 16; then
+        assert b0 == p0 and b1 == ((p1 + 15) & ~15) + 8 * 512 + 16 + store.EXT_RUN * 512   # the write runs'
 
 
 def test_knob_ids_on_the_analog_four_mk2_start_at_0x200_and_stay_below_the_drive_range():

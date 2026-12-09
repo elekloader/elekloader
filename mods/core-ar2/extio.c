@@ -130,6 +130,14 @@ static int io_write(void *c, unsigned s, const unsigned char *b)
     return DRV_WRITE(s, EXT_SECTOR, b) ? -1 : 0;
 }
 
+/* n sectors in one call: stock's write takes up to 64 KiB as one CMD23 and
+ * CMD25 (Ghidra, 2026-12-09) */
+static int io_write_n(void *c, unsigned s, unsigned n, const unsigned char *b)
+{
+    (void)c;
+    return DRV_WRITE(s, EXT_SECTOR * n, b) ? -1 : 0;
+}
+
 static unsigned io_mask(void *c)
 {
     (void)c;
@@ -148,7 +156,7 @@ static unsigned io_slot(void *c, unsigned n)
     return n < 128 ? SLOT_SECTOR(n) : 0;
 }
 
-static const struct ext_io io = {io_read, io_write, io_mask, io_unmask, 0, io_slot};
+static const struct ext_io io = {io_read, io_write, io_mask, io_unmask, 0, io_slot, io_write_n};
 
 /* where the working extension goes this power-on: beside the state slot
  * stock writes, the one its boot did not load (A when it loaded none) */
@@ -196,6 +204,8 @@ void core_ext_boot_init(void)
             stash_n = g.rec[XS_KIT] + 12 * g.rec[XS_SOUND];
         if (g.rec[XS_PATTERN] + EXT_TRACKS * g.rec[XS_TRACK] > stash_n)
             stash_n = g.rec[XS_PATTERN] + EXT_TRACKS * g.rec[XS_TRACK];
+        /* the write runs' staging after the clip (store.ext_geometry's 'ram') */
+        X.run = stash + ((stash_n + 15) & ~15u);
     }
 }
 

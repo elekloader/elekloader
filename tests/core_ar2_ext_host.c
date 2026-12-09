@@ -51,7 +51,26 @@ static int wr(void *ctx, unsigned s, const unsigned char *buf)
 static unsigned mask(void *ctx) { (void)ctx; return 0; }
 static void unmask(void *ctx, unsigned was) { (void)ctx; (void)was; }
 static unsigned slotfn(void *ctx, unsigned n) { (void)ctx; return n == 0 ? SLOT : n == 1 ? SLOT2 : 0; }
-static const struct ext_io io = {rd, wr, mask, unmask, 0, slotfn};
+static long calls;                      /* write calls (a run is one) */
+
+/* n sectors in one call: the card takes them in order, so a cut lands a part */
+static int wrn(void *ctx, unsigned s, unsigned n, const unsigned char *buf)
+{
+    unsigned i;
+    calls++;
+    for (i = 0; i < n; i++)
+        if (wr(ctx, s + i, buf + EXT_SECTOR * i))
+            return -1;
+    return 0;
+}
+
+static int wr1(void *ctx, unsigned s, const unsigned char *buf)
+{
+    calls++;
+    return wr(ctx, s, buf);
+}
+
+static const struct ext_io io = {rd, wr1, mask, unmask, 0, slotfn, wrn};
 
 static void factory(void)
 {
@@ -86,11 +105,13 @@ static struct ext *fresh(const struct ext_geo *g)
 {
     struct ext *x = calloc(1, sizeof *x);
     ext_setup(x, calloc(g->sectors ? g->sectors : 1, EXT_SECTOR), g);
+    x->run = malloc(EXT_SECTOR * EXT_RUN);
     return x;
 }
 
 static void gone(struct ext *x)
 {
+    free(x->run);
     free(x->pay);
     free(x);
 }
@@ -1123,6 +1144,33 @@ static void t_too_big(void)
     printf("ok %s\n", name);
 }
 
+static void t_runs(void)
+{
+    const char *name = "consecutive sectors go out in runs of EXT_RUN, one call each";
+    struct ext_geo g;
+    struct ext *x, *y;
+    long c, w;
+    unsigned d;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    x = fresh(&g);
+    fill(x, NSOUND, 4);
+    d = (NSOUND + g.per[XS_SOUND] - 1) / g.per[XS_SOUND];
+    c = calls;
+    w = writes;
+    CHECK(ext_write_all(x, &io, SLOT, 5, 1) == 0, "saved");
+    CHECK(writes - w == (long)d + 4, "sectors %ld: two header copies zeroed, the data, a map sector, a header", writes - w);
+    CHECK(calls - c == (long)(d + EXT_RUN - 1) / EXT_RUN + 4, "calls %ld for %u data sectors", calls - c, d);
+    c = calls;
+    CHECK(ext_flush(x, &io, WORK) == 0 && calls - c == (long)(d + EXT_RUN - 1) / EXT_RUN, "a flush's calls %ld",
+          calls - c);
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, SLOT, 5, 1) == EXT_LOADED && y->bad == 0 && holds(y, NSOUND, 4), "loads");
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 8 && !strcmp(argv[1], "geo")) {
@@ -1162,5 +1210,6 @@ int main(int argc, char **argv)
     t_paste_over_home();
     t_many_saves();
     t_too_big();
+    t_runs();
     return fails != 0;
 }

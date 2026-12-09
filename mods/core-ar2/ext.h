@@ -19,6 +19,7 @@ enum { XG_SOUND, XG_KIT, XG_GLOBAL, XG_TRACK, XG_PATTERN, XG_PROJECT, XG_N };   
 #define EXT_MAPS 17                     /* map sectors: 17 x 252 entries cover EXT_MAXSEC */
 #define EXT_POOL (EXT_HDRS + 2 * EXT_MAPS)   /* a slot's first data sector (each map sector has two homes) */
 #define EXT_SLOTSEC (1 + EXT_MAXSEC - EXT_POOL)  /* the most sectors (header and payload) a slot holds: 4061 */
+#define EXT_RUN 16                      /* sectors one write_n call takes (store.py's EXT_RUN; the RAM after the clip) */
 #define EXT_TRACKS 13
 #define EXT_HSOUND 0                    /* bit of handle h in the handle maps: base + h */
 #define EXT_HKIT 4096
@@ -46,6 +47,8 @@ struct ext_io {
     void (*unmask)(void *ctx, unsigned was);
     void *ctx;
     unsigned (*slot)(void *ctx, unsigned n);   /* project slot n's first sector, 0 none (a working copy's home) */
+    /* n consecutive sectors from buf in one call (0: write's, a sector at a time) */
+    int (*write_n)(void *ctx, unsigned sector, unsigned n, const unsigned char *buf);
 };
 
 struct ext {
@@ -84,6 +87,11 @@ struct ext {
     unsigned char sdirty[EXT_MAXSEC / 8];
     unsigned char sfree[EXT_MAXSEC / 8];   /* a save's free data sectors */
     unsigned wrote;                     /* data sectors the last slot save wrote (stats) */
+    /* a run of consecutive sectors waiting for one write_n: their bytes in run (EXT_RUN sectors, 0 none:
+     * each goes out alone), the first's number, how many, each one's payload number and dirty map */
+    unsigned char *run;
+    unsigned run_at, run_n, run_work;
+    unsigned short run_s[EXT_RUN];
     /* a full scope's retry: marks with ext_keep each record a copy outside the
      * scan names (the stored project a recall restores), or 0 */
     void (*named)(struct ext *x);
