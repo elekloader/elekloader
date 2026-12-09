@@ -810,7 +810,7 @@ def check(mods, image):
     if store.IDS_TABLE in tables:
         fields.update({x: None for x in store.GEN_SYMS + (store.LOCK_DST, store.FX_LOCK_DST)})
         # core-ar2 0.28: the extension's RAM, sizes, generations, handles and stamp (0 where none)
-        fields.update({x: None for x in (store.EXT_SYM, '__xsz1', '__xsz2', '__xsz3', '__xgen1', '__xgen2')
+        fields.update({x: None for x in (store.EXT_SYM,) + store.EXT_GEO_SYMS
                        + tuple(store.EXT_HANDLES.values()) + tuple(nm for nm, _b in store.EXT_STAMP)})
     for m in mods:
         for x in m.imports:
@@ -1146,18 +1146,23 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
         new_lock, store_notes = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive,
                                                pins, store.MOVES_TABLE in tables)
         store_notes = place_notes + store_notes
+        wide = store.field_entries(new_lock)
+        if wide and store.FIELDS_TABLE not in tables:
+            raise ModError("the mods' extension fields need %d bits of a record, past what %s keeps (no table %s)"
+                           % (max(f['offset'] + f['bits'] for f in new_lock['fields']), core.label(),
+                              store.FIELDS_TABLE))
         store_syms, ids = store.symbols(new_lock, dev.key)
         store_syms.setdefault(store.LOCK_DST, 0)    # not placed: no LFO field
         store_syms.setdefault(store.FX_LOCK_DST, 0)
         if ext:                                     # no extension field: no handle, no stamp, no RAM
             for nm in list(store.EXT_HANDLES.values()) + [nm for nm, _b in store.EXT_STAMP]:
                 store_syms.setdefault(nm, 0)
-            for nm in ('__xsz1', '__xsz2', '__xsz3', '__xgen1', '__xgen2'):
+            for nm in store.EXT_GEO_SYMS:
                 store_syms.setdefault(nm, 0)
         for table, made in ((store.CODES_TABLE, lambda l: store.code_entries(l, lfos, rough, routes)),
                             (store.CCS_TABLE, store.cc_entries), (store.INITS_TABLE, store.init_entries),
                             (store.HANDLES_TABLE, lambda l: store.handle_entries(l, handles)),
-                            (store.MOVES_TABLE, store.move_entries)):
+                            (store.MOVES_TABLE, store.move_entries), (store.FIELDS_TABLE, store.field_entries)):
             if table in tables:
                 for i, data in enumerate(made(new_lock)):
                     entries[table].append((-1, '', i, core, {'data': data, 'relocs': [], 'linker': True}))

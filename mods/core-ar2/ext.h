@@ -68,7 +68,8 @@ struct ext {
 #define EXT_DEFAULTS 1                  /* no extension, or another project's: every record at defaults */
 #define EXT_FAILED 2                    /* the device failed: every record at defaults */
 
-void ext_geo_from(struct ext_geo *g, unsigned xsz1, unsigned xsz2, unsigned xsz3, unsigned xgen1, unsigned xgen2);
+void ext_geo_from(struct ext_geo *g, unsigned xsz1, unsigned xszg, unsigned xszp, unsigned xsz3, unsigned xgen1,
+                  unsigned xgen2);
 void ext_setup(struct ext *x, unsigned char *ram, const struct ext_geo *g);
 unsigned char *ext_rec(struct ext *x, unsigned scope, unsigned h);
 unsigned char *ext_track(struct ext *x, unsigned h, unsigned t);

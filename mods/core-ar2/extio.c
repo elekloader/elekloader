@@ -29,7 +29,8 @@
 #include "ext.h"
 
 extern unsigned char __ext_ram[];
-extern char __xsz1[], __xsz2[], __xsz3[], __xgen1[], __xgen2[];
+extern char __xsz1[], __xszg[], __xszp[], __xsz3[], __xgen1[], __xgen2[];
+extern const unsigned core_ext_fields[];        /* (wide fields) by index: scope and kind, first bit, count */
 extern char core_xh_sound[], core_xh_kit[], core_xh_pattern[], core_x_id[], core_x_count[];
 
 unsigned core_store_get(unsigned field, void *item, int index);
@@ -76,6 +77,7 @@ int core_store_field_in(unsigned field, void *item, unsigned a, unsigned n);
 #define SC_XTRACK 10
 #define SC_XPATTERN 11
 #define SC_XPROJECT 12
+#define SC_TABLE 13                             /* (wide fields) bits 0..15 index core_ext_fields */
 
 static struct ext X;
 static unsigned mutex[3];
@@ -168,7 +170,8 @@ static void stored_named(struct ext *x)
 void core_ext_boot_init(void)
 {
     struct ext_geo g;
-    ext_geo_from(&g, (unsigned)__xsz1, (unsigned)__xsz2, (unsigned)__xsz3, (unsigned)__xgen1, (unsigned)__xgen2);
+    ext_geo_from(&g, (unsigned)__xsz1, (unsigned)__xszg, (unsigned)__xszp, (unsigned)__xsz3, (unsigned)__xgen1,
+                 (unsigned)__xgen2);
     ready = g.sectors != 0;
     if (ready) {
         ext_setup(&X, __ext_ram, &g);
@@ -768,10 +771,25 @@ static unsigned log_field[LOG_N], log_value[LOG_N];
 static void *log_item[LOG_N];
 static unsigned char log_index[LOG_N];
 
+/* a field's extension scope and first bit: from its descriptor, or for a
+ * wide one (scope SC_TABLE) from its core_ext_fields entry (bits 0..15 its
+ * index; entries are read by index only, the +Drive's after the flashed) */
+static unsigned where(unsigned field, unsigned *o)
+{
+    const unsigned *e;
+    if (field >> 28 != SC_TABLE) {
+        *o = field & 0xffff;
+        return field >> 28;
+    }
+    e = core_ext_fields + 3 * (field & 0xffff);
+    *o = e[1];
+    return e[0] >> 24 & 15 ? 0 : e[0] >> 28;   /* only a field's kind (0) here */
+}
+
 static void put_field(unsigned field, void *item, int index, unsigned value)
 {
-    unsigned o = field & 0xffff, w = field >> 22 & 63;
-    unsigned char *r = record(field >> 28, item, index, !!value);   /* a zero into no record: nothing to keep */
+    unsigned o, w = field >> 22 & 63;
+    unsigned char *r = record(where(field, &o), item, index, !!value);   /* a zero into no record: nothing to keep */
     if (!r)
         return;
     ext_put(r, o, w, value);
@@ -827,14 +845,14 @@ static int log_find(unsigned field, void *item, int index)
 unsigned core_ext_get(unsigned field, void *item, int index)
 {
     unsigned char *r;
-    unsigned i;
+    unsigned i, o;
     if (loading) {
         if ((i = (unsigned)log_find(field, item, index)) != (unsigned)-1)
             return log_value[i];
         return core_store_stage_get(field, item, index, &i) ? i : 0;
     }
-    r = record(field >> 28, item, index, 0);
-    return r ? ext_get(r, field & 0xffff, field >> 22 & 63) : 0;
+    r = record(where(field, &o), item, index, 0);
+    return r ? ext_get(r, o, field >> 22 & 63) : 0;
 }
 
 void core_ext_set(unsigned field, void *item, int index, unsigned value)

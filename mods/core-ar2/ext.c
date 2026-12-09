@@ -36,7 +36,7 @@
 
 #define MAGIC 0x58543237u               /* "XT27" */
 #define FOOT 0x5853u                    /* "XS" */
-#define FORMAT 1
+#define FORMAT 2                        /* 2: a record's bytes in 32 bits (1: 16, still read) */
 
 static const unsigned bits_of[XS_N] = {0, 0, 12, 9, 8, 0};   /* store.py's handle_bits; none for the fixed scopes */
 /* store.py's records: as many as the live items name at once (extio.c's scan): the 2 kit sets' 3072
@@ -113,12 +113,13 @@ unsigned ext_handles(const struct ext *x, unsigned k)
     return k < XS_N ? handles_of(&x->g, k) : 0;
 }
 
-/* the linker's __xsz1..3 and __xgen1..2 -> the layout (store.ext_geometry's) */
-void ext_geo_from(struct ext_geo *g, unsigned xsz1, unsigned xsz2, unsigned xsz3, unsigned xgen1, unsigned xgen2)
+/* the linker's __xsz1, __xszg, __xszp, __xsz3, __xgen1 and __xgen2 -> the layout (store.ext_geometry's) */
+void ext_geo_from(struct ext_geo *g, unsigned xsz1, unsigned xszg, unsigned xszp, unsigned xsz3, unsigned xgen1,
+                  unsigned xgen2)
 {
     unsigned k, p = 0;
-    g->rec[XS_PROJECT] = xsz2 & 0xffff;
-    g->rec[XS_GLOBAL] = xsz2 >> 16;
+    g->rec[XS_PROJECT] = xszp;
+    g->rec[XS_GLOBAL] = xszg;
     g->rec[XS_SOUND] = xsz1 >> 16;
     g->rec[XS_KIT] = xsz1 & 0xffff;
     g->rec[XS_PATTERN] = xsz3 & 0xffff;
@@ -433,26 +434,32 @@ static void header(const struct ext *x, unsigned char *p, unsigned id, unsigned 
         p[16 + k] = x->g.gen[k];
     put16(p + 22, x->home);
     for (k = 0; k < XS_N; k++) {
-        put16(p + 24 + 8 * k, x->g.rec[k]);
-        put16(p + 26 + 8 * k, x->g.count[k]);
-        put32(p + 28 + 8 * k, x->g.at[k]);
+        put32(p + 24 + 12 * k, x->g.rec[k]);
+        put16(p + 28 + 12 * k, x->g.count[k]);
+        put32(p + 32 + 12 * k, x->g.at[k]);
     }
     put32(p + 508, ext_crc32(p, 508));
 }
 
 static int header_read(const unsigned char *p, struct ext_geo *g, unsigned id, unsigned count)
 {
-    unsigned k, end = 0;
-    if (get32(p) != MAGIC || get16(p + 4) != FORMAT || get32(p + 508) != ext_crc32(p, 508) ||
+    unsigned k, end = 0, f = get16(p + 4);
+    if (get32(p) != MAGIC || (f != FORMAT && f != 1) || get32(p + 508) != ext_crc32(p, 508) ||
         get32(p + 8) != id || get32(p + 12) != count)
         return 0;
     g->sectors = get16(p + 6);
     for (k = 0; k < XG_N; k++)
         g->gen[k] = p[16 + k];
     for (k = 0; k < XS_N; k++) {
-        g->rec[k] = get16(p + 24 + 8 * k);
-        g->count[k] = get16(p + 26 + 8 * k);
-        g->at[k] = get32(p + 28 + 8 * k);
+        if (f == 1) {
+            g->rec[k] = get16(p + 24 + 8 * k);
+            g->count[k] = get16(p + 26 + 8 * k);
+            g->at[k] = get32(p + 28 + 8 * k);
+        } else {
+            g->rec[k] = get32(p + 24 + 12 * k);
+            g->count[k] = get16(p + 28 + 12 * k);
+            g->at[k] = get32(p + 32 + 12 * k);
+        }
         shape(g, k);
         if (g->count[k] > EXT_MAXREC || g->at[k] < end || g->at[k] % EXT_PAY ||
             g->rec[k] > EXT_MAXSEC * EXT_PAY)

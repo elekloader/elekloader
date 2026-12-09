@@ -54,7 +54,8 @@ export const EXT_STAMP: [string, number][] = [['core_x_id', 32], ['core_x_count'
 export const EXT_PINS: Record<string, number> = { core_xh_sound: 0, core_xh_kit: 0, core_xh_pattern: 0, core_x_id: 0, core_x_count: 32 }
 export const EXT_PAYLOAD = 504                 // each 512 B sector's bytes before its 8 B footer
 export const EXT_SECTORS = 4096                // 2 MiB a project's extension
-export const EXT_GEO_SYMS = ['__xsz1', '__xsz2', '__xsz3', '__xgen1', '__xgen2']
+const X_ROOM = (EXT_SECTORS - 1) * EXT_PAYLOAD * 8   // an extension record's room: the shared budget's
+export const EXT_GEO_SYMS = ['__xsz1', '__xszg', '__xszp', '__xsz3', '__xgen1', '__xgen2']
 export const MAX_ANCESTORS = 15
 const MAX_BITS = 32
 export const GEN_SYMS = ['__store_gen', '__store_gen2']
@@ -71,6 +72,9 @@ const FIRST_CODE = 42, LAST_CODE = 127         // a device's codes unless its sp
 export const INITS_TABLE = 'core_field_inits'  // core-ar2 0.10: the fields' inits, by slot
 export const HANDLES_TABLE = 'core_handles'    // core-ar2 0.11: the handle fields' descriptors
 export const MOVES_TABLE = 'core_ext_moves'    // core-ar2 0.28: where moved fields were (moveEntries)
+export const FIELDS_TABLE = 'core_ext_fields'  // core-ar2 0.28: the fields a descriptor can't place (fieldEntries)
+export const SC_TABLE = 13                     // a descriptor's scope for them: bits 0..15 index FIELDS_TABLE
+export const WIDE = 1 << 16                    // an extension field's first bit from here on is wide
 export const MOVES_KEY = 'moves'               // the lockfile's moves (moves): not part of the layout
 export const MAX_MOVES = 256
 export const KNOB_TOP = 0xFFFF                 // the last knob id: page knob lists hold 16 bits (abs16)
@@ -125,12 +129,12 @@ const DEVICES: Record<string, Spec> = {
     // of the pool, the CCs stock maps on the FX channel (0x413dcb14): a kit field (the FX track's) gets none of them
     fxCcsTaken: [84, 85],
     // core-ar2 0.28: the extension, in raw eMMC beside each project slot (mods/core-ar2/ext.c). The scopes share its
-    // 2 MiB (extGeometry refuses a layout past it); a record's own limit is the most a field descriptor's 16-bit offset
-    // reaches in whole sector payloads: 16 sectors, 8064 bytes. The handle's width per scope that has one: 2**bits - 1
+    // 2 MiB, which is also a record's own limit (extGeometry refuses a layout past it; a field past a descriptor's 16-bit
+    // offset is a wide one, FIELDS_TABLE). The handle's width per scope that has one: 2**bits - 1
     // records
     ext: {
       from: '0.28', tracks: 13,
-      room: { xsound: 8064 * 8, xkit: 8064 * 8, xglobal: 8064 * 8, xtrack: 8064 * 8, xpattern: 8064 * 8, xproject: 8064 * 8 },
+      room: { xsound: X_ROOM, xkit: X_ROOM, xglobal: X_ROOM, xtrack: X_ROOM, xpattern: X_ROOM, xproject: X_ROOM },
       handleBits: { sound: 12, kit: 9, pattern: 8 },
       // the records each keeps: as many as a project's items can name at once (store.py's 'records')
       records: { sound: 2 * 128 * 12 + 128 + 2 * 12, kit: 2 * 128 + 2, pattern: 1 + 128 + 2 },
@@ -1380,12 +1384,34 @@ function inited(lock: Lock): Field[] {
   return out
 }
 
+/** The placed fields a descriptor's 16-bit offset can't reach (an extension field from bit WIDE), in the lockfile's
+ * order: FIELDS_TABLE's entries 0.. (core-ar2 0.28). store._wide. */
+function wideFields(lock: Lock): Lock['fields'] {
+  return lock.fields.filter(f => f.offset >= WIDE)
+}
+
 /** -> {mod\0sym: descriptor} of the placed fields: scope in bits 28..31, width in 22..27, the init's slot in 16..21
- * (0: none), the offset in 0..15. store.descriptors. */
+ * (0: none), the offset in 0..15; a wide field has scope SC_TABLE and its FIELDS_TABLE index in 0..15.
+ * store.descriptors. */
 export function descriptors(lock: Lock): Map<string, number> {
   const slot = new Map(inited(lock).map((f, i) => [f.mod + '\0' + f.sym, i + 1]))
-  return new Map(lock.fields.map(f => [f.mod + '\0' + f.sym,
-    ((SCOPE_NUM[f.scope] << 28) | (f.bits << 22) | ((slot.get(f.mod + '\0' + f.sym) ?? 0) << 16) | f.offset) >>> 0]))
+  const wide = new Map(wideFields(lock).map((f, i) => [f.mod + '\0' + f.sym, i]))
+  return new Map(lock.fields.map(f => {
+    const k = f.mod + '\0' + f.sym
+    const at = wide.has(k) ? (SC_TABLE << 28) | wide.get(k)! : (SCOPE_NUM[f.scope] << 28) | f.offset
+    return [k, (at | (f.bits << 22) | ((slot.get(k) ?? 0) << 16)) >>> 0]
+  }))
+}
+
+/** -> the table FIELDS_TABLE's entries (core-ar2 0.28), 12 bytes each, by index: the field's scope in bits 28..31 and
+ * its kind (0, a field) in 24..27; its first bit; 0. store.field_entries. */
+export function fieldEntries(lock: Lock): Uint8Array[] {
+  return wideFields(lock).map(f => {
+    const e = new Uint8Array(12), v = new DataView(e.buffer)
+    v.setUint32(0, (SCOPE_NUM[f.scope] << 28) >>> 0)
+    v.setUint32(4, f.offset)
+    return e
+  })
 }
 
 /** -> the table core_field_inits' entries: each init, 4 bytes, by slot. store.init_entries. */
@@ -1413,7 +1439,8 @@ export function symbols(lock: Lock, devKey: string | null = null): [Map<string, 
   if (geo) {                            // core-ar2 0.28: the extension's record sizes and generations
     const z = geo.size, xg = lock.generation
     out.set('__xsz1', ((z.xsound << 16) | z.xkit) >>> 0)
-    out.set('__xsz2', ((z.xglobal << 16) | z.xproject) >>> 0)
+    out.set('__xszg', z.xglobal)
+    out.set('__xszp', z.xproject)
     out.set('__xsz3', ((z.xtrack << 16) | z.xpattern) >>> 0)
     out.set('__xgen1', ((xg.xsound << 24) | (xg.xkit << 16) | (xg.xglobal << 8) | xg.xtrack) >>> 0)
     out.set('__xgen2', ((xg.xpattern << 24) | (xg.xproject << 16) | geo.sectors) >>> 0)

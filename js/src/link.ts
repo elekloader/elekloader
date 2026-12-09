@@ -1114,6 +1114,8 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     ;[newLock, storeNotes] = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive, pins,
       tables.has(store.MOVES_TABLE))
     storeNotes = [...placeNotes, ...storeNotes]
+    if (store.fieldEntries(newLock).length && !tables.has(store.FIELDS_TABLE))
+      throw new ModError(`the mods' extension fields need ${Math.max(...newLock.fields.map(f => f.offset + f.bits))} bits of a record, past what ${core.label()} keeps (no table ${store.FIELDS_TABLE})`)
     let ids: Uint8Array[]
     ;[storeSyms, ids] = store.symbols(newLock, dev.key)
     if (!storeSyms.has(store.LOCK_DST)) storeSyms.set(store.LOCK_DST, 0)    // not placed: no LFO field
@@ -1121,7 +1123,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     if (ext)                                 // no extension field: no handle, no stamp, no RAM
       for (const nm of [...Object.values(store.EXT_HANDLES), ...store.EXT_STAMP.map(([n]) => n), ...store.EXT_GEO_SYMS])
         if (!storeSyms.has(nm)) storeSyms.set(nm, 0)
-    for (const [table, made] of [[store.CODES_TABLE, (l: store.Lock) => store.codeEntries(l, lfos, rough, routes)], [store.CCS_TABLE, store.ccEntries], [store.INITS_TABLE, store.initEntries], [store.HANDLES_TABLE, (l: store.Lock) => store.handleEntries(l, handles)], [store.MOVES_TABLE, store.moveEntries]] as const)
+    for (const [table, made] of [[store.CODES_TABLE, (l: store.Lock) => store.codeEntries(l, lfos, rough, routes)], [store.CCS_TABLE, store.ccEntries], [store.INITS_TABLE, store.initEntries], [store.HANDLES_TABLE, (l: store.Lock) => store.handleEntries(l, handles)], [store.MOVES_TABLE, store.moveEntries], [store.FIELDS_TABLE, store.fieldEntries]] as const)
       if (tables.has(table))
         made(newLock).forEach((data, i) => entries.get(table)!.push([-1, '', i, core, { to: table, order: -1, data, relocs: [], claims: [], i, linker: true }]))
     const taken = new Set(order.flatMap(m => m.exports))

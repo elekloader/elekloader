@@ -45,7 +45,7 @@ def check_geometry(exe):
         lock, _ = store.allocate(None, decls, DEV, '0.28')
         syms, _ = store.symbols(lock, DEV)
         geo = store.ext_geometry(lock, DEV)
-        args = [str(syms[k]) for k in ('__xsz1', '__xsz2', '__xsz3', '__xgen1', '__xgen2')]
+        args = [str(syms[k]) for k in store.EXT_GEO_SYMS]
         out = subprocess.run([exe, 'geo'] + args, capture_output=True, text=True, check=True).stdout.split('\n')
         got = [tuple(int(v) for v in ln.split()) for ln in out[:6]]
         want = [(geo['record'][s], geo['count'][s], geo['at'][s]) for s in store.EXT_ORDER]

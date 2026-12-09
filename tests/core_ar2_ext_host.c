@@ -3,7 +3,7 @@
  * card that starts full of factory bytes and can lose power after any write
  * or tear the write it dies in. tests/test_core_ar2_ext.py builds and runs
  * it: with no argument every scenario, "ok NAME" or "FAIL NAME: why" each;
- * with "geo XSZ1 XSZ2 XSZ3 XGEN1 XGEN2" the layout ext_geo_from gives. */
+ * with "geo XSZ1 XSZG XSZP XSZ3 XGEN1 XGEN2" the layout ext_geo_from gives. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -72,11 +72,11 @@ static void geo(struct ext_geo *g, unsigned snd, unsigned kit, unsigned gsound, 
 {
     unsigned pay, sectors;
     struct ext_geo t;
-    ext_geo_from(&t, snd << 16 | kit, 2 << 16 | 5, 1 << 16 | 2, gsound << 24 | gkit << 16 | 1 << 8 | 1,
+    ext_geo_from(&t, snd << 16 | kit, 2, 5, 1 << 16 | 2, gsound << 24 | gkit << 16 | 1 << 8 | 1,
                  1 << 24 | 1 << 16 | EXT_MAXSEC);
     pay = t.at[XS_TRACK] + EXT_PAY * ((t.count[XS_TRACK] + t.per[XS_TRACK] - 1) / t.per[XS_TRACK]);
     sectors = 1 + pay / EXT_PAY;
-    ext_geo_from(g, snd << 16 | kit, 2 << 16 | 5, 1 << 16 | 2, gsound << 24 | gkit << 16 | 1 << 8 | 1,
+    ext_geo_from(g, snd << 16 | kit, 2, 5, 1 << 16 | 2, gsound << 24 | gkit << 16 | 1 << 8 | 1,
                  1 << 24 | 1 << 16 | sectors);
 }
 
@@ -556,6 +556,68 @@ static void t_fewer_records(void)
     printf("ok %s\n", name);
 }
 
+static unsigned be(const unsigned char *p, int n)
+{
+    unsigned v = 0;
+    while (n--)
+        v = v << 8 | *p++;
+    return v;
+}
+
+static void tobe(unsigned char *p, unsigned v, int n)
+{
+    while (n--)
+        p[n] = v, v >>= 8;
+}
+
+static void t_wide(void)
+{
+    const char *name = "a project record past 64 KiB, and a header of format 1 still loads";
+    struct ext_geo g;
+    struct ext *x, *y;
+    unsigned char old[EXT_SECTOR];
+    unsigned k, pay, sec;
+    factory();
+    ext_geo_from(&g, 6 << 16 | 3, 2, 70000, 1 << 16 | 2, 1 << 24 | 1 << 16 | 1 << 8 | 1, 1 << 24 | 1 << 16 | EXT_MAXSEC);
+    pay = g.at[XS_TRACK] + EXT_PAY * ((g.count[XS_TRACK] + g.per[XS_TRACK] - 1) / g.per[XS_TRACK]);
+    sec = 1 + pay / EXT_PAY;
+    ext_geo_from(&g, 6 << 16 | 3, 2, 70000, 1 << 16 | 2, 1 << 24 | 1 << 16 | 1 << 8 | 1, 1 << 24 | 1 << 16 | sec);
+    CHECK(g.sectors == sec && g.rec[XS_PROJECT] == 70000 && g.span[XS_PROJECT] == (70000 + EXT_PAY - 1) / EXT_PAY,
+          "geometry %u", g.rec[XS_PROJECT]);
+    x = fresh(&g);
+    sput(x, XS_PROJECT, 1, 8 * 69996, 32, 0x12345678);
+    sput(x, XS_PROJECT, 1, 8 * 65536, 16, 0xbeef);
+    CHECK(ext_write_all(x, &io, SLOT, 9, 1) == 0, "written");
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, SLOT, 9, 1) == EXT_LOADED, "loaded");
+    CHECK(sget(y, XS_PROJECT, 1, 8 * 69996, 32) == 0x12345678 && sget(y, XS_PROJECT, 1, 8 * 65536, 16) == 0xbeef,
+          "fields past bit 65536 come back");
+    gone(y);
+    gone(x);
+    /* the same layout under a format 1 header (16-bit record sizes): a small one */
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    x = fresh(&g);
+    sput(x, XS_SOUND, 3, 0, 32, 333);
+    CHECK(ext_write_all(x, &io, SLOT, 9, 1) == 0, "written");
+    memcpy(old, card[SLOT], EXT_SECTOR);
+    CHECK(be(old + 4, 2) == 2, "format 2 written");
+    tobe(old + 4, 1, 2);
+    memset(old + 24, 0, 480);
+    for (k = 0; k < XS_N; k++) {
+        tobe(old + 24 + 8 * k, be(card[SLOT] + 24 + 12 * k, 4), 2);
+        tobe(old + 26 + 8 * k, be(card[SLOT] + 28 + 12 * k, 2), 2);
+        tobe(old + 28 + 8 * k, be(card[SLOT] + 32 + 12 * k, 4), 4);
+    }
+    tobe(old + 508, ext_crc32(old, 508), 4);
+    memcpy(card[SLOT], old, EXT_SECTOR);
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, SLOT, 9, 1) == EXT_LOADED && sget(y, XS_SOUND, 3, 0, 32) == 333, "format 1 loads");
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
 static void t_bits(void)
 {
     const char *name = "fields across byte boundaries, 1 to 32 bits";
@@ -620,10 +682,10 @@ static void t_big_records(void)
     unsigned h, sec, pay;
     factory();
     /* kits 1000 bytes: two sectors each */
-    ext_geo_from(&g, 6 << 16 | 1000, 2 << 16 | 5, 1 << 16 | 2, 1 << 24 | 1 << 16 | 1 << 8 | 1, 1 << 24 | 1 << 16 | EXT_MAXSEC);
+    ext_geo_from(&g, 6 << 16 | 1000, 2, 5, 1 << 16 | 2, 1 << 24 | 1 << 16 | 1 << 8 | 1, 1 << 24 | 1 << 16 | EXT_MAXSEC);
     pay = g.at[XS_TRACK] + EXT_PAY * ((g.count[XS_TRACK] + g.per[XS_TRACK] - 1) / g.per[XS_TRACK]);
     sec = 1 + pay / EXT_PAY;
-    ext_geo_from(&g, 6 << 16 | 1000, 2 << 16 | 5, 1 << 16 | 2, 1 << 24 | 1 << 16 | 1 << 8 | 1, 1 << 24 | 1 << 16 | sec);
+    ext_geo_from(&g, 6 << 16 | 1000, 2, 5, 1 << 16 | 2, 1 << 24 | 1 << 16 | 1 << 8 | 1, 1 << 24 | 1 << 16 | sec);
     CHECK(g.sectors == sec && g.span[XS_KIT] == 2 && g.per[XS_KIT] == 0, "geometry");
     x = fresh(&g);
     for (h = 1; h <= NKIT; h++) {
@@ -652,11 +714,11 @@ static void t_crc(void)
 
 int main(int argc, char **argv)
 {
-    if (argc == 7 && !strcmp(argv[1], "geo")) {
+    if (argc == 8 && !strcmp(argv[1], "geo")) {
         struct ext_geo g;
         unsigned k;
         ext_geo_from(&g, strtoul(argv[2], 0, 0), strtoul(argv[3], 0, 0), strtoul(argv[4], 0, 0),
-                     strtoul(argv[5], 0, 0), strtoul(argv[6], 0, 0));
+                     strtoul(argv[5], 0, 0), strtoul(argv[6], 0, 0), strtoul(argv[7], 0, 0));
         for (k = 0; k < XS_N; k++)
             printf("%u %u %u\n", g.rec[k], g.count[k], g.at[k]);
         printf("%u\n", g.sectors);
@@ -677,5 +739,6 @@ int main(int argc, char **argv)
     t_copy();
     t_patterns();
     t_big_records();
+    t_wide();
     return fails != 0;
 }

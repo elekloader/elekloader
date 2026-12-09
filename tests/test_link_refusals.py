@@ -887,6 +887,20 @@ def _(B):
         [keeper(B), storing(B)]
 
 
+@row('link', "the mods' extension fields need <> bits of a record, past what <> keeps (no table <>)",
+     device='analog-rytm-mk2')
+def _(B):
+    # core-ar2 0.28: a field from a record's bit 65536 needs the table core_ext_fields
+    far = B.other('m', storage=[{'sym': 'st_w', 'scope': 'project', 'bits': 4, 'inline': False, 'offset': 65536}])
+    ext = keeper(B)
+    ext['imports'] = ext['imports'] + ['__ext_ram']
+    ext['sections']['.bss'] = {'align': 4, 'size': 8}
+    wide = copy.deepcopy(ext)
+    wide['collections']['core_ext_fields'] = {'entry': 12}
+    return [("the mods' extension fields need 65540 bits of a record, past what core 1 keeps (no table "
+             "core_ext_fields)", [ext, far])], [wide, far]
+
+
 @row('link', '<> declare<> lockable parameters, which <> does not keep (no table <>)', device='analog-rytm-mk2')
 def _(B):
     locking = B.other('m', storage=[{'sym': 'st_a', 'scope': 'sound', 'bits': 4, 'lock': True}])
@@ -1402,7 +1416,7 @@ def test_digitakt_fixtures():
 
 
 def test_analog_rytm_fixtures():
-    assert run_rows('analog-rytm-mk2') == 24
+    assert run_rows('analog-rytm-mk2') == 25
 
 
 def test_analog_rytm_mk1_fixtures():

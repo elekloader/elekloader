@@ -2001,8 +2001,7 @@ Drive Loader places them itself, and refuses `offset` as a format error.
 item's spare bits while they have room, else in its item's record in the
 project's extension, raw eMMC beside the project's slot that the stock OS
 never touches. The scopes share its 2 MiB: each
-scope's record is as long as its fields (up to 8064 bytes, the 16 sector
-payloads a field's offset reaches), a scope with no extension fields takes
+scope's record is as long as its fields, a scope with no extension fields takes
 nothing, and the build refuses a layout past 2 MiB. A scope keeps as many
 records as a project's items can name at once, so a field costs its bytes
 times the scope's records:
@@ -2076,9 +2075,14 @@ entry gives `mod`, `sym`, the old `scope`, `offset` and `bits`, the
 scope's `generation` then and the `split` then; an entry goes when its
 field's width changes or its scope's generation comes round again, and
 the newest 256 are kept. A move from a layout older than the lockfile's
-last one is kept only if that build's lockfile recorded it. The linker defines `__xsz1` (a
-sound's and a kit's record bytes, 16 bits each, high to low), `__xsz2` (a
-global slot's, the project's), `__xsz3` (a pattern track's part, the
+last one is kept only if that build's lockfile recorded it. A field from
+bit 65536 of its record, past a descriptor's 16-bit offset, is wide: its
+descriptor's scope is 13 and its low 16 bits index the core's table
+`core_ext_fields`, whose 12-byte entries give the field's scope and kind
+(bits 28..31, 24..27), its first bit and 0; a core without the table
+refuses it. The linker defines `__xsz1` (a
+sound's and a kit's record bytes, 16 bits each, high to low), `__xszg` and
+`__xszp` (a global slot's and the project's, 32 bits), `__xsz3` (a pattern track's part, the
 pattern's own), `__xgen1` (the xsound, xkit, xglobal and xtrack
 generations), `__xgen2` (xpattern, xproject, then the sectors in the low 16
 bits) and `__ext_ram`; each is 0 without an extension field.

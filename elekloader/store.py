@@ -250,7 +250,7 @@ them, inline, in every such build: a handle in each sound, kit and pattern
 (EXT_HANDLES, the item's record; a pattern's record holds its tracks' parts
 too) and the project's stamp (EXT_STAMP). ext_geometry
 gives the records' sizes, counts and places, which the linker passes as
-`__xsz1..3` and `__xgen1..2`, and the RAM the loaded project's extension
+EXT_GEO_SYMS, and the RAM the loaded project's extension
 takes after .bss. A core with the table MOVES_TABLE converts moved fields: the
 lockfile's "moves" keep where each field was (_moves, move_entries).
 
@@ -278,6 +278,7 @@ EXT_STAMP = (('core_x_id', 32), ('core_x_count', 32))
 # where the core's own extension fields sit: each handle at bit 0 of its scope, the stamp at the project's bits 0..63
 EXT_PINS = {'core_xh_sound': 0, 'core_xh_kit': 0, 'core_xh_pattern': 0, 'core_x_id': 0, 'core_x_count': 32}
 EXT_PAYLOAD = 504                                # each 512 B sector's bytes before its 8 B footer
+EXT_SECTORS = 4096                               # 2 MiB a project's extension
 MAX_ANCESTORS = 15
 MAX_BITS = 32
 GEN_SYMS = ('__store_gen', '__store_gen2')
@@ -294,6 +295,9 @@ FIRST_CODE, LAST_CODE = 42, 127                 # a device's codes unless its sp
 INITS_TABLE = 'core_field_inits'                # core-ar2 0.10: the fields' inits, by slot
 HANDLES_TABLE = 'core_handles'                  # core-ar2 0.11: the handle fields' descriptors
 MOVES_TABLE = 'core_ext_moves'                  # core-ar2 0.28: where moved fields were (move_entries)
+FIELDS_TABLE = 'core_ext_fields'                # core-ar2 0.28: the fields a descriptor can't place (field_entries)
+SC_TABLE = 13                                   # a descriptor's scope for them: bits 0..15 index FIELDS_TABLE
+WIDE = 1 << 16                                  # an extension field's first bit from here on is wide
 MOVES_KEY = 'moves'                             # the lockfile's moves (_moves): not part of the layout
 MAX_MOVES = 256
 KNOB_TOP = 0xFFFF                               # the last knob id: page knob lists hold 16 bits (abs16)
@@ -319,15 +323,15 @@ DEVICES = {
         # of the pool, the CCs stock maps on the FX channel (0x413dcb14): a kit field (the FX track's) gets none of them
         'fx_ccs_taken': (84, 85),
         # core-ar2 0.28: the extension, in raw eMMC beside each project slot (mods/core-ar2/ext.c). The
-        # scopes share its 2 MiB (ext_geometry refuses a layout past it); a record's own limit is the most a
-        # field descriptor's 16-bit offset reaches in whole sector payloads: 16 sectors, 8064 bytes. The
+        # scopes share its 2 MiB, which is also a record's own limit (ext_geometry refuses a layout past it;
+        # a field past a descriptor's 16-bit offset is a wide one, FIELDS_TABLE). The
         # handle's width per scope that has one, and the records it keeps (decided 2026-12-09): as many as a
         # project's items can name at once (mods/core-ar2/extio.c's scan): a sound in each of the 2 kit sets'
         # 128 kits' 12 tracks, the 128 pool sounds and a kit's 12 in each of the copy and the undo; the 2 kit
         # sets' kits and the copy's and undo's; the working pattern, the 128 and the copy's and undo's
         'ext': {'from': '0.28', 'tracks': 13,
-                'room': {s: 16 * EXT_PAYLOAD * 8 for s in ('xsound', 'xkit', 'xglobal', 'xtrack', 'xpattern',
-                                                           'xproject')},
+                'room': {s: (EXT_SECTORS - 1) * EXT_PAYLOAD * 8 for s in ('xsound', 'xkit', 'xglobal', 'xtrack',
+                                                                          'xpattern', 'xproject')},
                 'handle_bits': {'sound': 12, 'kit': 9, 'pattern': 8},
                 'records': {'sound': 2 * 128 * 12 + 128 + 2 * 12, 'kit': 2 * 128 + 2, 'pattern': 1 + 128 + 2}},
     },
@@ -1660,13 +1664,31 @@ def _inited(lock):
     return out
 
 
+def _wide(lock):
+    """-> the placed fields a descriptor's 16-bit offset can't reach (an extension field from bit WIDE), in the
+    lockfile's order: FIELDS_TABLE's entries 0.. (core-ar2 0.28)."""
+    return [f for f in lock['fields'] if f['offset'] >= WIDE]
+
+
 def descriptors(lock):
     """-> {(mod, sym): descriptor} of the placed fields: scope in bits 28..31,
     width in 22..27, the init's slot in 16..21 (0: none), the offset in
-    0..15."""
+    0..15; a wide field (_wide) has scope SC_TABLE and its FIELDS_TABLE
+    index in 0..15."""
     slot = {(f['mod'], f['sym']): i + 1 for i, f in enumerate(_inited(lock))}
-    return {(f['mod'], f['sym']): SCOPE_NUM[f['scope']] << 28 | f['bits'] << 22
-            | slot.get((f['mod'], f['sym']), 0) << 16 | f['offset'] for f in lock['fields']}
+    wide = {(f['mod'], f['sym']): i for i, f in enumerate(_wide(lock))}
+    out = {}
+    for f in lock['fields']:
+        k = (f['mod'], f['sym'])
+        out[k] = (SC_TABLE << 28 | wide[k] if k in wide else SCOPE_NUM[f['scope']] << 28 | f['offset'])             | f['bits'] << 22 | slot.get(k, 0) << 16
+    return out
+
+
+def field_entries(lock):
+    """-> the table FIELDS_TABLE's entries (core-ar2 0.28), 12 bytes each, by index: the field's scope in
+    bits 28..31 and its kind (0, a field) in 24..27; its first bit; 0."""
+    return [(SCOPE_NUM[f['scope']] << 28).to_bytes(4, 'big') + f['offset'].to_bytes(4, 'big') + bytes(4)
+            for f in _wide(lock)]
 
 
 def init_entries(lock):
@@ -1695,7 +1717,7 @@ def symbols(lock, dev_key):
     if geo is not None:                 # core-ar2 0.28: the extension's record sizes and generations
         z, xg = geo['size'], lock['generation']
         out.update({
-            '__xsz1': z['xsound'] << 16 | z['xkit'], '__xsz2': z['xglobal'] << 16 | z['xproject'],
+            '__xsz1': z['xsound'] << 16 | z['xkit'], '__xszg': z['xglobal'], '__xszp': z['xproject'],
             '__xsz3': z['xtrack'] << 16 | z['xpattern'],
             '__xgen1': xg['xsound'] << 24 | xg['xkit'] << 16 | xg['xglobal'] << 8 | xg['xtrack'],
             '__xgen2': xg['xpattern'] << 24 | xg['xproject'] << 16 | geo['sectors'],
@@ -1704,7 +1726,7 @@ def symbols(lock, dev_key):
     return out, [i.to_bytes(4, 'big') for i in ids]
 
 
-EXT_SECTORS = 4096                      # 2 MiB a project's extension
+EXT_GEO_SYMS = ('__xsz1', '__xszg', '__xszp', '__xsz3', '__xgen1', '__xgen2')
 EXT_ORDER = ('project', 'global', 'sound', 'kit', 'pattern', 'track')
 
 

@@ -68,7 +68,9 @@ CORE_RUNS = {
          F('core', 'core_x_id', 'project', 32), F('core', 'core_x_count', 'project', 32)],
         [F('b', 't', 'xtrack', 20), F('b', 'p', 'xpattern', 9), F('core', 'core_xh_pattern', 'pattern', 8),
          F('core', 'core_x_id', 'project', 32), F('core', 'core_x_count', 'project', 32)]]),
-    'core 0.28: a record past its room': ('0.28', [[F('a', 's', 'xproject', 8064 * 8 + 1)]]),
+    # a record past a descriptor's 16-bit offset: the fields from bit 65536 are wide (core_ext_fields)
+    'core 0.28: wide fields': ('0.28', [[F('a', 'w%04d' % i, 'xproject', 32) for i in range(2050)]
+                                        + [F('a', 'g', 'xglobal', 9)]]),
     # the scopes share the 2 MiB: 128 bytes a sound (past a quarter sector) fits, 256 bytes a sound (a sector each)
     # with a project field passes it
     'core 0.28: the scopes share the extension': ('0.28', [
@@ -518,6 +520,7 @@ def main():
                 lock, notes = store.allocate(lock, [tuple(d) for d in decls], dev, core)
                 syms, tab = store.symbols(lock, dev)
                 res.append({'lock': lock, 'notes': notes, 'symbols': syms, 'ids': [t.hex() for t in tab],
+                            'fields_table': [t.hex() for t in store.field_entries(lock)],
                             'json': store.dumps(lock), 'layout_id': store.layout_id(lock)})
             except ModError as e:
                 res.append({'error': str(e)})
@@ -584,6 +587,7 @@ def main():
                                              pins={(m, s): v for m, s, v in pins})
                 syms, tab = store.symbols(lock, DEV)
                 res.append({'lock': lock, 'notes': notes, 'symbols': syms, 'ids': [t.hex() for t in tab],
+                            'fields_table': [t.hex() for t in store.field_entries(lock)],
                             'json': store.dumps(lock), 'layout_id': store.layout_id(lock)})
             except ModError as e:
                 res.append({'error': str(e)})
