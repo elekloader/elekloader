@@ -54,7 +54,11 @@
 #define STEPX_CODE 136                          /* rows.c's: after the 8 owners' tags */
 #define STEPX_ITEMS ((STEPX_MAX + 1) / 2)
 
-extern const unsigned core_ext_steps[];         /* the linker's: {bits, offset}, ended by 0 */
+extern const unsigned core_ext_fields[];        /* extio.c's table (12 bytes an entry, ended by 0): a per-step
+                                                 * field's word 0 has bit 0 set and its width in bits 8..13 */
+#define SC_XTRACK 10
+#define KIND_ARRAY 1
+#define STEPX_FIELDS 160                        /* at most one a bit of STEPX_MAX */
 unsigned char *core_ext_track_rec(unsigned char *item, int t, int make);   /* extio.c */
 void core_ext_track_touch(const unsigned char *rec, unsigned len);
 int core_ext_track_ready(void);
@@ -65,6 +69,7 @@ unsigned core_steps_addr(int g);
 
 static struct stepx X;
 static int state = -1;                          /* -1 not set up, 0 no per-step field, 1 set up */
+static unsigned steps[2 * STEPX_FIELDS + 1];    /* stepx's table: {bits, offset}, ended by 0 */
 unsigned core_stepx_dropped;                    /* entries a full side store or scope lost (stats) */
 
 static unsigned mask(void)
@@ -80,12 +85,33 @@ static void unmask(unsigned was)
     __asm__ volatile("move.w %0,%%sr" : : "d"(sr) : "memory");
 }
 
+/* the per-step fields from core_ext_fields, once the first project's
+ * extension is in (the Drive Loader fills the spare entries at boot): the
+ * linker gives only xtrack arrays of 64 the mark */
+static int setup(void)
+{
+    const unsigned *e;
+    unsigned n = 0;
+    for (e = core_ext_fields; e[0] && n < STEPX_FIELDS; e += 3)
+        if ((e[0] & 1) && e[0] >> 28 == SC_XTRACK && (e[0] >> 24 & 15) == KIND_ARRAY && e[2] == STEPX_STEPS
+                && (e[0] >> 8 & 63)) {
+            steps[2 * n] = e[0] >> 8 & 63;
+            steps[2 * n + 1] = e[1];
+            n++;
+        }
+    steps[2 * n] = 0;
+    return stepx_setup(&X, steps);
+}
+
 /* per-step fields in this build; the side store runs whenever there are,
  * the track records only while the live project's are in (ready) */
 static int on(void)
 {
-    if (state < 0)
-        state = stepx_setup(&X, core_ext_steps);
+    if (state < 0) {
+        if (!core_ext_track_ready())
+            return 0;
+        state = setup();
+    }
     return state;
 }
 

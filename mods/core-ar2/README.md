@@ -950,7 +950,7 @@ audio interrupt) skips the tag codes.
 field's 64 entries, one a step, follow their steps through rows.c's sites
 as mod p-locks do; steps outside the live patterns keep theirs in a 16 KB
 side store; a whole pattern object's go with its handle.
-`core_ext_steps` lists them (`{bits, offset}`, ended by 0).
+ADAPTING.md, "Extension storage", has the `"steps"` key.
 
 ## Moments (0.11)
 
