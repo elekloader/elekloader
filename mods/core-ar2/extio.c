@@ -50,10 +50,11 @@ int core_store_field_in(unsigned field, void *item, unsigned a, unsigned n);
 
 #define SLOT_SECTOR(n) (0x100000u + 0x1000u * (n))  /* 20000000 + n x 2 MiB */
 #define STATE_SECTOR(i) (0x7b000u + 0x2000u * (i))  /* 0f600000, 0fa00000 */
-/* (0.29) cold blobs: 130 areas of COLD_AREA sectors from 00608000 (past a
- * refused sound upload's worst overrun, 00607a00), the 128 slots' and then
- * one beside each working-state slot; the last ends below 0f400000 */
-#define COLD_FIRST 0x3040u
+/* (0.29) cold blobs: 130 areas of COLD_AREA sectors from 0a23e000, the 128
+ * slots' and then one beside each working-state slot; the last ends at
+ * 0f400000. Below them, from 00608000 (past a refused sound upload's worst
+ * overrun, 00607a00), is the Drive Loader's mods store */
+#define COLD_FIRST 0x511f0u
 
 /* the live project (store.c's addresses) */
 #define LIVE_PROJECT ((unsigned char *)0x407c89cb)

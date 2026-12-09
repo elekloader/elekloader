@@ -12,14 +12,14 @@
 
 #define COLD_SECTOR 512
 #define COLD_PAY 500                    /* each data sector's bytes before its footer */
-#define COLD_AREA 3748                  /* sectors an area: 2 header copies, the map, then the pool */
+#define COLD_AREA 1288                  /* sectors an area: 2 header copies, the map, then the pool */
 #define COLD_HDR 2
 #define COLD_ENT 250                    /* map entries a map sector (2 bytes each) */
-#define COLD_MAPS 15                    /* map sectors, each with two homes from sector COLD_HDR */
-#define COLD_POOL (COLD_HDR + 2 * COLD_MAPS)    /* the pool's first sector */
-#define COLD_DATA (COLD_AREA - COLD_POOL)       /* logical data sectors, and the pool's sectors */
-#define COLD_GSEC 64                    /* a global slot's data sectors, at the end */
-#define COLD_PSEC (COLD_DATA - 4 * COLD_GSEC)   /* the project's, from data sector 0 */
+#define COLD_MAPS 6                     /* map sectors, each with two homes from sector COLD_HDR */
+#define COLD_POOL (COLD_HDR + 2 * COLD_MAPS)    /* the pool's first sector; the pool runs to the area's end */
+#define COLD_PSEC 1000                  /* the project's data sectors, from data sector 0 */
+#define COLD_GSEC 64                    /* a global slot's data sectors, after the project's */
+#define COLD_DATA (COLD_PSEC + 4 * COLD_GSEC)   /* logical data sectors (the pool holds 18 more) */
 #define COLD_PMAX (COLD_PSEC * COLD_PAY)
 #define COLD_GMAX (COLD_GSEC * COLD_PAY)
 #define COLD_SLOTS 128                  /* areas 0..127 the slots', then the two working areas */

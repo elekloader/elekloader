@@ -2114,13 +2114,14 @@ bits) and `__ext_ram`; each is 0 without an extension field.
 
 **Cold blobs (core-ar2 0.29).** A byte blob with `"cold": true`, in
 project or global scope, is kept only on the eMMC, outside the 2 MiB
-extension and outside RAM: in an area of its own per project slot, after
-the stock OS's sound-upload buffer (00608000) and below the working states
-(0f400000). There are 130 areas of 3,748 sectors: the 128 slots', then one
+extension and outside RAM: in an area of its own per project slot, from
+0a23e000 up to the working states (0f400000), above the Drive Loader's mods
+store. There are 130 areas of 1,288 sectors: the 128 slots', then one
 beside each working-state slot. Each area has two header copies, a map of
-15 sectors (each with two homes) and 3,716 data sectors of 500 bytes; the
-project's blobs share the first 3,460 data sectors (1,730,000 bytes), and
-each of the 4 global slots has 64 of the rest (32,000 bytes). The build refuses a layout past either.
+6 sectors (each with two homes) and a pool of 1,274 sectors of 500 bytes
+for 1,256 data sectors; the project's blobs share the first 1,000 data
+sectors (500,000 bytes), and each of the 4 global slots has 64 of the rest
+(32,000 bytes). The build refuses a layout past either.
 `core_store_read` and `core_store_write` copy a cold blob as they do any
 blob, `index` naming the global slot, and return 0 past its end, while a
 project loads, and when the core keeps no cold blobs; a cold blob is never

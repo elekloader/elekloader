@@ -10,7 +10,7 @@
  * card that tears writes and loses power between any two.
  *
  * An area: two header copies, then COLD_MAPS map sectors with two homes
- * each, then a pool of COLD_DATA sectors. Each sector past the headers holds
+ * each, then the pool to the area's end. Each sector past the headers holds
  * COLD_PAY bytes and a footer (a tag, its number, the area's epoch, a CRC);
  * one whose footer is not what its reader expects reads as zeros: bytes
  * another project, an older layout or a torn write left there. A slot's map
