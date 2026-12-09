@@ -232,8 +232,8 @@ def test_cold_blobs_take_the_cold_scopes():
     store.check_lock(lock, R)
     refused(store.check_lock, dict(lock, elekloader_store=3), R)
     refused(store.allocate, None, [('m', 'c', 'cproject', 8)], R, '0.29')            # not a blob
-    refused(store.allocate, None, [('m', 'c', 'cproject', 8)], R, '0.29', blobs={('m', 'c'): 3490 * 500 + 1})
-    store.allocate(None, [('m', 'c', 'cproject', 8)], R, '0.29', blobs={('m', 'c'): 3490 * 500})
+    refused(store.allocate, None, [('m', 'c', 'cproject', 8)], R, '0.29', blobs={('m', 'c'): 3460 * 500 + 1})
+    store.allocate(None, [('m', 'c', 'cproject', 8)], R, '0.29', blobs={('m', 'c'): 3460 * 500})
     refused(store.allocate, None, [('m', 'g', 'cglobal', 8)], R, '0.29', blobs={('m', 'g'): 64 * 500 + 1})
     refused(store.allocate, None, [('m', 'c', 'cproject', 8)], 'analog-four-mk2', blobs={('m', 'c'): 4})
     # a second cold blob is added after the first, which keeps its place

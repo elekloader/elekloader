@@ -153,7 +153,7 @@ const DEVICES: Record<string, Spec> = {
     },
     // core-ar2 0.29: cold blobs, in an eMMC area of 3,746 data sectors per slot and working state
     // (mods/core-ar2/cold.h): the project's part is the first 3,490, each global slot's 64 of the rest
-    cold: { from: '0.29', room: { cproject: 3490 * COLD_PAYLOAD * 8, cglobal: 64 * COLD_PAYLOAD * 8 } },
+    cold: { from: '0.29', room: { cproject: 3460 * COLD_PAYLOAD * 8, cglobal: 64 * COLD_PAYLOAD * 8 } },
   },
   'analog-four-mk2': {                          // core-a4mk2 (mods/core-a4mk2/store.c)
     fixed: { sound: 32, kit: 128, global: 64 },

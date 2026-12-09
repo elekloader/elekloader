@@ -2117,10 +2117,10 @@ project or global scope, is kept only on the eMMC, outside the 2 MiB
 extension and outside RAM: in an area of its own per project slot, after
 the stock OS's sound-upload buffer (00608000) and below the working states
 (0f400000). There are 130 areas of 3,748 sectors: the 128 slots', then one
-beside each working-state slot. Each area has two header sectors and 3,746
-data sectors of 500 bytes; the project's blobs share the first 3,490 data
-sectors (1,745,000 bytes), and each of the 4 global slots has 64 of the
-rest (32,000 bytes). The build refuses a layout past either.
+beside each working-state slot. Each area has two header copies, a map of
+15 sectors (each with two homes) and 3,716 data sectors of 500 bytes; the
+project's blobs share the first 3,460 data sectors (1,730,000 bytes), and
+each of the 4 global slots has 64 of the rest (32,000 bytes). The build refuses a layout past either.
 `core_store_read` and `core_store_write` copy a cold blob as they do any
 blob, `index` naming the global slot, and return 0 past its end, while a
 project loads, and when the core keeps no cold blobs; a cold blob is never
@@ -2133,7 +2133,12 @@ interrupt, the audio path or a handler that must stay short.
 The live project's blobs are an overlay. A load copies nothing: reads come
 from the loaded slot's area, and each written sector goes to the working
 area, a bit in the working header's map recording it. A save into the slot
-the project was loaded from copies only the mapped sectors; SAVE PROJECT AS
+the project was loaded from writes only the mapped sectors, into sectors
+the slot's last save does not use, then the map sectors that changed into
+their other homes, then a header copy under the new stamp beside the old
+one; a load takes the copy carrying the project's stamp, which stock writes
+with the project. (A change bigger than the slot's free sectors, only
+possible near a full layout, writes the whole slot.) SAVE PROJECT AS
 and the first save of a new project write every sector, and PASTE PROJECT
 copies the source's sectors to the target. At boot the working area of the
 last power-on is copied into this one's (each power-on alternates, with
@@ -2145,10 +2150,11 @@ sector whose footer fails (counted in `core_ext_cold_bad`;
 `core_ext_cold_last` is 1 + the last load's result, as `core_ext_last`;
 `core_ext_cold_copied` and `core_ext_cold_ms` the last save's sectors and
 time; `core_ext_cold_clear(area)` zeroes an area, for a test's cleanup).
-A power cut during a write loses at most the sector being written. During
-a save into the same slot the slot keeps each sector's old or new bytes;
-during SAVE PROJECT AS it reads as zeros until a save completes, and a
-failed cold save leaves that slot with no cold blobs. The linker defines
+A power cut during a write loses at most the sector being written. A cut
+during a save into the same slot leaves the slot whole at the save before,
+the save stock's project has; during SAVE PROJECT AS it reads as zeros
+until a save completes, and a failed SAVE PROJECT AS leaves that slot with
+no cold blobs. The linker defines
 `__xcold1` (the project part's bytes) and `__xcold2` (the cproject and
 cglobal generations in bits 24..31 and 16..23, a global slot's bytes
 below). A mod with cold blobs is refused with a core older than 0.29. The

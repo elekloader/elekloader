@@ -156,18 +156,24 @@ static int is(struct cold *c, unsigned at, unsigned n, unsigned v)
     return !memcmp(b, w, n);
 }
 
-/* each data sector's part of [0, PB) reads one of v's in vs (0 for zeros) */
-static int each_of(struct cold *c, const unsigned *vs, unsigned nv)
+/* global slot g's bytes [at, at + n) written with v, or read v's (0: zeros) */
+static int gput(struct cold *c, unsigned g, unsigned at, unsigned n, unsigned v)
 {
-    unsigned at, n, k;
-    for (at = 0; at < PB; at += n) {
-        n = COLD_PAY - at % COLD_PAY < PB - at ? COLD_PAY - at % COLD_PAY : PB - at;
-        for (k = 0; k < nv && !is(c, at, n, vs[k]); k++)
-            ;
-        if (k == nv)
-            return 0;
-    }
-    return 1;
+    unsigned char b[GB];
+    pattern(b, at + g * 977, n, v);
+    return cold_write(c, &io, cold_where(c, CS_GLOBAL, g, at, n), b, n) == (int)n;
+}
+
+static int gis(struct cold *c, unsigned g, unsigned at, unsigned n, unsigned v)
+{
+    unsigned char b[GB], w[GB];
+    if (cold_read(c, &io, cold_where(c, CS_GLOBAL, g, at, n), b, n) != (int)n)
+        return 0;
+    if (!v)
+        memset(w, 0, n);
+    else
+        pattern(w, at + g * 977, n, v);
+    return !memcmp(b, w, n);
 }
 
 static void t_roundtrip(void)
@@ -222,11 +228,13 @@ static void t_overlay(void)
     CHECK(is(c, 1000, 10, 2) && is(c, 0, 1000, 1) && is(c, 1010, PB - 1010, 1), "the change over the slot");
     w5 = area_writes[5];
     CHECK(cold_save(c, &io, 5, 9, 2, 81) == 0, "saved");
-    CHECK(area_writes[5] - w5 == 2, "one sector and the header to the slot (%ld)", area_writes[5] - w5);
+    CHECK(area_writes[5] - w5 == 3, "one sector, one map sector and a header copy to the slot (%ld)",
+          area_writes[5] - w5);
     free(c);
     c = fresh(1, 1);
-    CHECK(cold_load(c, &io, WA, 5, 9, 1, 82) == EXT_DEFAULTS, "the old stamp no longer loads");
-    CHECK(is(c, 0, PB, 0), "zeros under another stamp");
+    CHECK(cold_load(c, &io, WA, 5, 9, 1, 82) == EXT_LOADED && is(c, 0, PB, 1),
+          "the old stamp still loads the old bytes (stock's slot may still hold it)");
+    CHECK(cold_load(c, &io, WA, 5, 9, 3, 82) == EXT_DEFAULTS && is(c, 0, PB, 0), "zeros under another stamp");
     CHECK(cold_load(c, &io, WA, 5, 9, 2, 83) == EXT_LOADED, "the new stamp loads");
     CHECK(is(c, 1000, 10, 2) && is(c, 0, 1000, 1), "the save's bytes");
     free(c);
@@ -372,7 +380,7 @@ static void t_cut_write(void)
 
 static void t_cut_save(void)
 {
-    const char *name = "a cut save: each sector old, new or zeros, under either stamp; never another project's";
+    const char *name = "a cut save: the slot whole under the old stamp or the new; the working project new";
     unsigned char **s;
     struct cold *c;
     long k, n;
@@ -397,7 +405,6 @@ static void t_cut_save(void)
         free(c);
         for (t = 0; t < 2; t++)
             for (k = 1; k <= n; k++) {
-                unsigned vs[3] = {1, 3, 0};
                 unsigned id = home ? 9 : 61, cnt;
                 restore(s);
                 c = fresh(1, 1);
@@ -407,18 +414,24 @@ static void t_cut_save(void)
                 cold_save(c, &io, home ? 5 : 6, id, home ? 2 : 1, 132);
                 limit = -1;
                 free(c);
-                /* the working project: stock stamps it after the save, so either stamp */
+                /* the working project: stock stamps it after the save, so either stamp; it reads the
+                 * new bytes under whichever loads */
                 for (cnt = 1; cnt <= 2; cnt++) {
                     c = fresh(1, 1);
                     if (cold_boot(c, &io, WA, WB, 9, cnt) == EXT_LOADED)
-                        CHECK(each_of(c, vs, 3), "home %d cut %ld (tear %d): the working project, stamp (9, %u)",
+                        CHECK(is(c, 0, PB, 3), "home %d cut %ld (tear %d): the working project, stamp (9, %u)",
                               home, k, t, cnt);
                     free(c);
-                    c = fresh(1, 1);           /* the slot: (9, 1) or (9, 2) at home; SAVE AS's (61, 1) */
-                    if ((home || cnt == 1) && cold_load(c, &io, WB, home ? 5 : 6, id, cnt, 1) == EXT_LOADED)
-                        CHECK(each_of(c, vs, 3), "home %d cut %ld (tear %d): the slot, count %u", home, k, t, cnt);
-                    free(c);
                 }
+                c = fresh(1, 1);               /* at home the slot under the old stamp: whole, the old bytes */
+                if (home)
+                    CHECK(cold_load(c, &io, WB, 5, 9, 1, 1) == EXT_LOADED && is(c, 0, PB, 1),
+                          "home cut %ld (tear %d): the slot under the old stamp", k, t);
+                free(c);
+                c = fresh(1, 1);               /* under the new stamp, if it loads: whole, the new bytes */
+                if (cold_load(c, &io, WB, home ? 5 : 6, id, home ? 2 : 1, 1) == EXT_LOADED)
+                    CHECK(is(c, 0, PB, 3), "home %d cut %ld (tear %d): the slot under the new stamp", home, k, t);
+                free(c);
                 c = fresh(1, 1);               /* slot 6 never shows a mix of its own and the new project's */
                 if (!home && cold_load(c, &io, WB, 6, 60, 1, 1) == EXT_LOADED)
                     CHECK(is(c, 0, PB, 7), "cut %ld (tear %d): slot 6's old project half overwritten", k, t);
@@ -520,6 +533,148 @@ static void t_restart(void)
     printf("ok %s\n", name);
 }
 
+/* slot 5 at (9, 1): the project v=1, global slot 3 v=1; then loaded into WA and changed in project
+ * sectors 1 and 4 (map sector 0) and global slot 3's first sector (a map sector near the end) */
+static void home_start(void)
+{
+    struct cold *c = fresh(1, 1);
+    cold_new(c, &io, WB, 9, 0, 170);
+    put(c, 0, PB, 1);
+    gput(c, 3, 0, GB, 1);
+    cold_save(c, &io, 5, 9, 1, 171);
+    free(c);
+    c = fresh(1, 1);
+    cold_load(c, &io, WA, 5, 9, 1, 172);
+    put(c, 600, 300, 2);
+    put(c, 2100, 50, 2);
+    gput(c, 3, 10, 20, 2);
+    free(c);
+}
+
+/* the project and global slot 3 as save v left them: v=1 everywhere, or 1 with v=2's changes */
+static int home_is(struct cold *c, unsigned v)
+{
+    if (v == 1)
+        return is(c, 0, PB, 1) && gis(c, 3, 0, GB, 1);
+    return is(c, 0, 600, 1) && is(c, 600, 300, 2) && is(c, 900, 1200, 1) && is(c, 2100, 50, 2) &&
+           is(c, 2150, PB - 2150, 1) && gis(c, 3, 0, 10, 1) && gis(c, 3, 10, 20, 2) && gis(c, 3, 30, GB - 30, 1);
+}
+
+static void t_cut_home(void)
+{
+    const char *name = "a home save cut at any write: the slot loads whole under the old stamp; a retry and "
+                       "the next save land";
+    unsigned char **s;
+    struct cold *c;
+    long k, n;
+    int t;
+    unsigned v;
+    factory();
+    home_start();
+    s = snap();
+    c = fresh(1, 1);
+    cold_boot(c, &io, WA, WA, 9, 1);
+    writes = 0;
+    CHECK(cold_save(c, &io, 5, 9, 2, 173) == 0, "the save");
+    n = writes;
+    CHECK(c->copied == 3, "three sectors copied (%u)", c->copied);
+    free(c);
+    for (t = 0; t < 2; t++)
+        for (k = 1; k <= n; k++) {
+            restore(s);
+            c = fresh(1, 1);
+            cold_boot(c, &io, WA, WA, 9, 1);
+            limit = k;
+            tear = t;
+            cold_save(c, &io, 5, 9, 2, 173);
+            limit = -1;
+            free(c);
+            c = fresh(1, 1);
+            CHECK(cold_load(c, &io, WB, 5, 9, 1, 1) == EXT_LOADED && home_is(c, 1),
+                  "cut %ld (tear %d): the slot under the old stamp", k, t);
+            if (cold_load(c, &io, WB, 5, 9, 2, 1) == EXT_LOADED)
+                CHECK(home_is(c, 2), "cut %ld (tear %d): the slot under the new stamp", k, t);
+            free(c);
+            /* stock's write did not land: the boot under (9, 1), and the save again. Once the working
+             * header carries (9, 2) the boot falls back to the slot under (9, 1), as extio.c does */
+            c = fresh(1, 1);
+            v = 2;
+            if (cold_boot(c, &io, WA, WB, 9, 1) != EXT_LOADED) {
+                CHECK(k == n && !t, "cut %ld (tear %d): the working header lost", k, t);
+                CHECK(cold_load(c, &io, WB, 5, 9, 1, 176) == EXT_LOADED, "cut %ld: the slot", k);
+                v = 1;
+            }
+            CHECK(home_is(c, v), "cut %ld (tear %d): the working project reads save %u's", k, t, v);
+            CHECK(cold_save(c, &io, 5, 9, 2, 174) == 0, "cut %ld (tear %d): the retry", k, t);
+            CHECK(put(c, 0, 10, 4), "cut %ld (tear %d): a change after it", k, t);
+            CHECK(cold_save(c, &io, 5, 9, 3, 175) == 0, "cut %ld (tear %d): the next save", k, t);
+            free(c);
+            c = fresh(1, 1);
+            CHECK(cold_load(c, &io, WB, 5, 9, 3, 1) == EXT_LOADED && is(c, 0, 10, 4) && is(c, 10, 590, 1) &&
+                  is(c, 600, 300, v) && gis(c, 3, 10, 20, v), "cut %ld (tear %d): the next save loads", k, t);
+            CHECK(cold_load(c, &io, WB, 5, 9, 2, 1) == EXT_LOADED && home_is(c, v),
+                  "cut %ld (tear %d): the retry's save still loads", k, t);
+            CHECK(cold_load(c, &io, WB, 5, 9, 1, 1) == EXT_DEFAULTS, "cut %ld (tear %d): the first gone", k, t);
+            free(c);
+        }
+    unsnap(s);
+    printf("ok %s\n", name);
+}
+
+static void t_full_pool(void)
+{
+    const char *name = "a change bigger than the free pool falls back to a full save, and loads";
+    struct cold *c;
+    unsigned char *b = malloc(COLD_PMAX);
+    unsigned i;
+    factory();
+    c = fresh_pb(COLD_PMAX);
+    cold_new(c, &io, WB, 9, 0, 180);
+    for (i = 0; i < COLD_PMAX; i++)
+        b[i] = (unsigned char)(i * 13 + 1);
+    CHECK(cold_write(c, &io, 0, b, COLD_PMAX) == COLD_PMAX, "a full project part written");
+    CHECK(cold_save(c, &io, 5, 9, 1, 181) == 0 && c->copied == COLD_PSEC, "saved (%u)", c->copied);
+    for (i = 0; i < 300 * COLD_PAY; i++)
+        b[i] = (unsigned char)(i * 7 + 3);
+    CHECK(cold_write(c, &io, 0, b, 300 * COLD_PAY) == 300 * COLD_PAY, "300 sectors changed");
+    CHECK(cold_save(c, &io, 5, 9, 2, 182) == 0 && c->base == 5, "saved home, past the free pool");
+    CHECK(c->copied == COLD_PSEC, "every sector written again (%u)", c->copied);
+    free(c);
+    c = fresh_pb(COLD_PMAX);
+    CHECK(cold_load(c, &io, WA, 5, 9, 2, 183) == EXT_LOADED, "loads");
+    memset(b, 0, COLD_PMAX);
+    CHECK(cold_read(c, &io, 0, b, COLD_PMAX) == COLD_PMAX, "read");
+    for (i = 0; i < COLD_PMAX; i++)
+        if (b[i] != (unsigned char)(i < 300 * COLD_PAY ? i * 7 + 3 : i * 13 + 1))
+            break;
+    CHECK(i == COLD_PMAX, "every byte (first wrong at %u)", i);
+    free(c);
+    free(b);
+    printf("ok %s\n", name);
+}
+
+static void t_paste_home(void)
+{
+    const char *name = "a paste of a home-saved slot copies its sectors through its map";
+    struct cold *c;
+    factory();
+    home_start();
+    c = fresh(1, 1);
+    cold_boot(c, &io, WA, WA, 9, 1);
+    CHECK(cold_save(c, &io, 5, 9, 2, 190) == 0, "home save");
+    CHECK(cold_paste(c, &io, 5, 11, 9, 2) == 0, "pasted 5 to 11");
+    CHECK(cold_paste(c, &io, 5, 12, 9, 1) == 0, "and the old stamp's copy to 12");
+    free(c);
+    c = fresh(1, 1);
+    CHECK(cold_load(c, &io, WB, 11, 9, 2, 191) == EXT_LOADED && home_is(c, 2), "slot 11 holds the home save");
+    CHECK(cold_load(c, &io, WB, 12, 9, 1, 192) == EXT_LOADED && home_is(c, 1), "slot 12 the save before");
+    CHECK(put(c, 2400, 5, 6) && cold_save(c, &io, 12, 9, 3, 193) == 0, "slot 12 saved home");
+    CHECK(cold_load(c, &io, WB, 12, 9, 3, 194) == EXT_LOADED && is(c, 2400, 5, 6) && is(c, 0, 2400, 1),
+          "and loads");
+    free(c);
+    printf("ok %s\n", name);
+}
+
 static void t_copied_clear(void)
 {
     const char *name = "a save counts the sectors it copies; a cleared area reads as no project's";
@@ -527,8 +682,8 @@ static void t_copied_clear(void)
     unsigned s, z = 1;
     factory();
     c = saved5();
-    CHECK(c->copied == (PB + COLD_PAY - 1) / COLD_PAY + 4 * ((GB + COLD_PAY - 1) / COLD_PAY),
-          "a first save copies every used sector (%u)", c->copied);
+    CHECK(c->copied == (PB + COLD_PAY - 1) / COLD_PAY, "a first save copies every used sector but zeros (%u)",
+          c->copied);
     CHECK(put(c, 1000, 10, 2), "a change in one sector");
     CHECK(cold_save(c, &io, 5, 9, 2, 72) == 0 && c->copied == 1, "a home save copies one (%u)", c->copied);
     CHECK(cold_save(c, &io, 5, 9, 3, 73) == 0 && c->copied == 0, "nothing changed: none (%u)", c->copied);
@@ -564,6 +719,9 @@ int main(void)
     t_cut_save();
     t_cut_boot();
     t_copied_clear();
+    t_cut_home();
+    t_full_pool();
+    t_paste_home();
     factory();
     return fails != 0;
 }

@@ -12,9 +12,12 @@
 
 #define COLD_SECTOR 512
 #define COLD_PAY 500                    /* each data sector's bytes before its footer */
-#define COLD_AREA 3748                  /* sectors an area: 2 header copies, then the data */
+#define COLD_AREA 3748                  /* sectors an area: 2 header copies, the map, then the pool */
 #define COLD_HDR 2
-#define COLD_DATA (COLD_AREA - COLD_HDR)
+#define COLD_ENT 250                    /* map entries a map sector (2 bytes each) */
+#define COLD_MAPS 15                    /* map sectors, each with two homes from sector COLD_HDR */
+#define COLD_POOL (COLD_HDR + 2 * COLD_MAPS)    /* the pool's first sector */
+#define COLD_DATA (COLD_AREA - COLD_POOL)       /* logical data sectors, and the pool's sectors */
 #define COLD_GSEC 64                    /* a global slot's data sectors, at the end */
 #define COLD_PSEC (COLD_DATA - 4 * COLD_GSEC)   /* the project's, from data sector 0 */
 #define COLD_PMAX (COLD_PSEC * COLD_PAY)
@@ -23,6 +26,7 @@
 #define COLD_AREAS (COLD_SLOTS + 2)
 #define COLD_NOBASE 0xffff
 #define COLD_MAP ((COLD_DATA + 7) / 8)
+#define COLD_FREE ((COLD_AREA + 7) / 8)
 
 enum { CS_PROJECT, CS_GLOBAL, CS_N };
 
@@ -41,13 +45,17 @@ struct cold {
     unsigned epoch;                     /* the working area's data sectors carry it */
     unsigned base;                      /* the slot clean sectors are read from, COLD_NOBASE none */
     unsigned bepoch;                    /* the base's data sectors carry it */
+    unsigned char bpos;                 /* the base's committed header copy (0, 1) */
+    unsigned short bhomes;              /* bit per map sector: its home in the base's committed copy */
     unsigned char ok;                   /* bit per scope: the base's sectors of it are this layout's */
     unsigned char live;                 /* the working header is written */
     unsigned seq;                       /* the working header's last copy */
     unsigned bad;                       /* sectors that failed their footer (stats) */
     unsigned copied;                    /* data sectors the last save wrote (stats) */
     unsigned char map[COLD_MAP];        /* data sectors changed since the load: in the working area */
+    unsigned short bmap[COLD_DATA];     /* the base's committed map: data sector -> its sector, 0 zeros */
     unsigned char stage[COLD_SECTOR];
+    unsigned char aux[COLD_SECTOR];     /* a save's free bitmap, a paste's map sector */
 };
 
 /* cold_load's and cold_boot's answers (ext.h's) */
