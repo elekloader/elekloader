@@ -1207,6 +1207,8 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
   }
   for (const f of gone) {
     const w = want.get(keyOf(f.mod, f.sym))
+    if (moves && w && SCOPES.includes(f.scope) && w[1] === f.bits && w[2] === (f.init ?? 0) && !w[3] && !w[4])
+      continue                           // a move: keepMoves notes it, and the core converts it
     if (w || repacked.has(f.scope))
       notes.push(`${f.mod} ${f.sym} (${f.scope}): ${!w ? 'no longer in the build' : sameShape(w, shape(f)) ? 'moved to its offset' : w[0] === f.scope && w[1] === f.bits && w[3] === (f.count ?? 0) && w[4] === (f.bytes ?? 0) ? 'changed its init' : 'changed size'}, its data is dropped`)
     else notes.push(`${f.mod} ${f.sym} (${f.scope}): no longer in the build; its bits are kept, so it gets its values back if it returns`)

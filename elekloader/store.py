@@ -1468,8 +1468,10 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
         else:
             repack(s)
     for f in gone:
-        if (f['mod'], f['sym']) in want or f['scope'] in repacked:
-            w = want.get((f['mod'], f['sym']))
+        w = want.get((f['mod'], f['sym']))
+        if moves and w and f['scope'] in SCOPES and w[1:] == (f['bits'], f.get('init', 0), 0, 0):
+            continue                    # a move: _moves notes it, and the core converts it
+        if w or f['scope'] in repacked:
             notes.append('%s %s (%s): %s, its data is dropped'
                          % (f['mod'], f['sym'], f['scope'],
                             'no longer in the build' if w is None
