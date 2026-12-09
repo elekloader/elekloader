@@ -53,7 +53,7 @@ export const EXT_STAMP: [string, number][] = [['core_x_id', 32], ['core_x_count'
 /** Where the core's own extension fields sit: each handle at bit 0 of its scope, the stamp at the project's bits 0..63. */
 export const EXT_PINS: Record<string, number> = { core_xh_sound: 0, core_xh_kit: 0, core_xh_pattern: 0, core_x_id: 0, core_x_count: 32 }
 export const EXT_PAYLOAD = 504                 // each 512 B sector's bytes before its 8 B footer
-export const EXT_RUN = 16                      // sectors core-ar2 writes in one call (ext.h EXT_RUN): their staging after the clip
+export const EXT_RUN = 128                     // sectors core-ar2 writes in one call (ext.h EXT_RUN): their staging after the clip
 export const EXT_SECTORS = 4061                // a slot's 2 MiB less its 2 header copies and 34 map sectors (ext.h EXT_SLOTSEC)
 const X_ROOM = (EXT_SECTORS - 1) * EXT_PAYLOAD * 8   // an extension record's room: the shared budget's
 export const EXT_GEO_SYMS = ['__xsz1', '__xszg', '__xszp', '__xsz3', '__xgen1', '__xgen2']

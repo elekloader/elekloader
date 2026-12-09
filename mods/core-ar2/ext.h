@@ -19,7 +19,7 @@ enum { XG_SOUND, XG_KIT, XG_GLOBAL, XG_TRACK, XG_PATTERN, XG_PROJECT, XG_N };   
 #define EXT_MAPS 17                     /* map sectors: 17 x 252 entries cover EXT_MAXSEC */
 #define EXT_POOL (EXT_HDRS + 2 * EXT_MAPS)   /* a slot's first data sector (each map sector has two homes) */
 #define EXT_SLOTSEC (1 + EXT_MAXSEC - EXT_POOL)  /* the most sectors (header and payload) a slot holds: 4061 */
-#define EXT_RUN 16                      /* sectors one write_n call takes (store.py's EXT_RUN; the RAM after the clip) */
+#define EXT_RUN 128                     /* sectors one write_n call takes: 64 KiB, the block write's one transfer (store.py's EXT_RUN; the RAM after the clip) */
 #define EXT_TRACKS 13
 #define EXT_HSOUND 0                    /* bit of handle h in the handle maps: base + h */
 #define EXT_HKIT 4096

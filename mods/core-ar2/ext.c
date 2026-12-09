@@ -635,9 +635,11 @@ static unsigned nmaps(unsigned sectors)
     return (sectors + EXT_MAPE - 1) / EXT_MAPE;
 }
 
+/* map sector j's home b: the first homes 2..18, the second 19..35, so a whole
+ * save writes the map in one call */
 static unsigned map_home(unsigned j, unsigned b)
 {
-    return EXT_HDRS + 2 * j + b;
+    return EXT_HDRS + b * EXT_MAPS + j;
 }
 
 /* the slot copy at base under the stamp (id, count): F_SLOT with the newest
@@ -803,6 +805,8 @@ static int pend_header(struct ext *x, const struct ext_io *io, unsigned base)
     return 1;
 }
 
+static int put_n(const struct ext_io *io, unsigned at, unsigned n, const unsigned char *buf);
+
 /* the run's sectors in one call; a failed write marks each dirty again */
 static int run_out(struct ext *x, const struct ext_io *io)
 {
@@ -811,11 +815,7 @@ static int run_out(struct ext *x, const struct ext_io *io)
     if (!n)
         return 0;
     x->run_n = 0;
-    if (io->write_n)
-        r = io->write_n(io->ctx, x->run_at, n, x->run);
-    else
-        for (r = 0, i = 0; i < n && !r; i++)
-            r = io->write(io->ctx, x->run_at + i, x->run + EXT_SECTOR * i);
+    r = put_n(io, x->run_at, n, x->run);
     if (!r)
         return 0;
     was = io->mask(io->ctx);
@@ -933,16 +933,34 @@ int ext_restage(struct ext *x, const struct ext_io *io, unsigned base, unsigned 
     return 0;
 }
 
-/* map sector j of smap to sector at */
-static int put_map(struct ext *x, const struct ext_io *io, unsigned at, unsigned j)
+/* map sector j of smap into b, with its footer */
+static void map_sector(struct ext *x, unsigned char *b, unsigned j)
 {
     unsigned n = 2 * x->g.sectors - EXT_PAY * j;
     if (n > EXT_PAY)
         n = EXT_PAY;
-    zero(x->stage2, EXT_SECTOR);
-    copy(x->stage2, x->smap + EXT_PAY * j, n);
-    footer_put(x->stage2, FOOTM, j);
+    zero(b, EXT_SECTOR);
+    copy(b, x->smap + EXT_PAY * j, n);
+    footer_put(b, FOOTM, j);
+}
+
+/* map sector j of smap to sector at */
+static int put_map(struct ext *x, const struct ext_io *io, unsigned at, unsigned j)
+{
+    map_sector(x, x->stage2, j);
     return io->write(io->ctx, at, x->stage2);
+}
+
+/* n sectors from buf at sector at: one call where the device takes runs */
+static int put_n(const struct ext_io *io, unsigned at, unsigned n, const unsigned char *buf)
+{
+    unsigned i;
+    if (io->write_n)
+        return io->write_n(io->ctx, at, n, buf);
+    for (i = 0; i < n; i++)
+        if (io->write(io->ctx, at + i, buf + EXT_SECTOR * i))
+            return -1;
+    return 0;
 }
 
 /* the slot copy's header, at position pos */
@@ -968,9 +986,15 @@ int ext_write_all(struct ext *x, const struct ext_io *io, unsigned base, unsigne
     x->mbase = 0;
     x->wrote = 0;
     setall(x->sdirty, sizeof x->sdirty);
-    zero(x->stage, EXT_SECTOR);
-    if (io->write(io->ctx, base, x->stage) || io->write(io->ctx, base + 1, x->stage))
-        return -1;
+    if (x->run) {
+        zero(x->run, EXT_HDRS * EXT_SECTOR);
+        if (put_n(io, base, EXT_HDRS, x->run))
+            return -1;
+    } else {
+        zero(x->stage, EXT_SECTOR);
+        if (io->write(io->ctx, base, x->stage) || io->write(io->ctx, base + 1, x->stage))
+            return -1;
+    }
     zero(x->smap, 2 * x->g.sectors);
     for (s = 1; s < x->g.sectors; s++) {
         was = io->mask(io->ctx);
@@ -987,9 +1011,15 @@ int ext_write_all(struct ext *x, const struct ext_io *io, unsigned base, unsigne
     }
     if (run_out(x, io))
         return -1;
-    for (j = 0; j < nmaps(x->g.sectors); j++)
-        if (put_map(x, io, base + map_home(j, 0), j))
+    if (x->run) {                        /* the map's first homes are consecutive: one call */
+        for (j = 0; j < nmaps(x->g.sectors); j++)
+            map_sector(x, x->run + EXT_SECTOR * j, j);
+        if (put_n(io, base + map_home(0, 0), nmaps(x->g.sectors), x->run))
             return -1;
+    } else
+        for (j = 0; j < nmaps(x->g.sectors); j++)
+            if (put_map(x, io, base + map_home(j, 0), j))
+                return -1;
     if (put_head(x, io, base, 0, 1, 0, id, count))
         return -1;
     x->mbase = base;

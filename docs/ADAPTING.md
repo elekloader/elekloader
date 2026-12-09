@@ -2071,7 +2071,7 @@ which header copy a load uses. So a power cut at any point leaves the
 slot's extension wholly at the old save or wholly at the new one, the one
 that matches the project stock has. A save to another slot, or a change
 larger than the slot's free sectors, writes every sector holding data.
-Consecutive sectors go out 16 to a call (8 KiB of staging after the
+Consecutive sectors go out 128 to a call (64 KiB, the block write's one transfer, staged after the
 clipboard's stash), since each call is a blocking eMMC write. The working copy
 beside stock's state slot holds only the sectors changed since the last
 load or save, written on a UI tick, and reads the rest from that slot; so

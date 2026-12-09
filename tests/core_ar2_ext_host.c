@@ -1129,7 +1129,9 @@ static void t_too_big(void)
     r = ext_rec(x, XS_PROJECT, 1);
     for (i = 0; i < 1400000; i += 400)
         r[i] = 1, ext_touch(x, r + i, 1);
+    calls = 0;
     CHECK(ext_write_all(x, &io, SLOT, 5, 1) == 0, "first save");
+    CHECK(calls == (long)(x->wrote + EXT_RUN - 1) / EXT_RUN + 3, "a whole save of %u sectors in %ld calls", x->wrote, calls);
     for (i = 0; i < 1400000; i += 400)
         r[i] = 2, ext_touch(x, r + i, 1);
     CHECK(ext_save(x, &io, SLOT, 5, 1, 5, 2) == 0 && x->wrote > EXT_MAXSEC / 2, "whole (%u)", x->wrote);
@@ -1160,7 +1162,7 @@ static void t_runs(void)
     w = writes;
     CHECK(ext_write_all(x, &io, SLOT, 5, 1) == 0, "saved");
     CHECK(writes - w == (long)d + 4, "sectors %ld: two header copies zeroed, the data, a map sector, a header", writes - w);
-    CHECK(calls - c == (long)(d + EXT_RUN - 1) / EXT_RUN + 4, "calls %ld for %u data sectors", calls - c, d);
+    CHECK(calls - c == (long)(d + EXT_RUN - 1) / EXT_RUN + 3, "calls %ld for %u data sectors: the header copies, the data runs, the map, the header", calls - c, d);
     c = calls;
     CHECK(ext_flush(x, &io, WORK) == 0 && calls - c == (long)(d + EXT_RUN - 1) / EXT_RUN, "a flush's calls %ld",
           calls - c);
