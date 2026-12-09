@@ -2142,7 +2142,9 @@ rest of the working project does. Each area carries the project's stamp;
 an area whose stamp differs from the project's, or written under another
 layout of that scope (its cold generation), reads as zeros, and so does a
 sector whose footer fails (counted in `core_ext_cold_bad`;
-`core_ext_cold_last` is 1 + the last load's result, as `core_ext_last`).
+`core_ext_cold_last` is 1 + the last load's result, as `core_ext_last`;
+`core_ext_cold_copied` and `core_ext_cold_ms` the last save's sectors and
+time; `core_ext_cold_clear(area)` zeroes an area, for a test's cleanup).
 A power cut during a write loses at most the sector being written. During
 a save into the same slot the slot keeps each sector's old or new bytes;
 during SAVE PROJECT AS it reads as zeros until a save completes, and a

@@ -520,6 +520,37 @@ static void t_restart(void)
     printf("ok %s\n", name);
 }
 
+static void t_copied_clear(void)
+{
+    const char *name = "a save counts the sectors it copies; a cleared area reads as no project's";
+    struct cold *c;
+    unsigned s, z = 1;
+    factory();
+    c = saved5();
+    CHECK(c->copied == (PB + COLD_PAY - 1) / COLD_PAY + 4 * ((GB + COLD_PAY - 1) / COLD_PAY),
+          "a first save copies every used sector (%u)", c->copied);
+    CHECK(put(c, 1000, 10, 2), "a change in one sector");
+    CHECK(cold_save(c, &io, 5, 9, 2, 72) == 0 && c->copied == 1, "a home save copies one (%u)", c->copied);
+    CHECK(cold_save(c, &io, 5, 9, 3, 73) == 0 && c->copied == 0, "nothing changed: none (%u)", c->copied);
+    CHECK(cold_clear(c, &io, 5) == 0, "slot 5 cleared");
+    CHECK(c->base == COLD_NOBASE && is(c, 0, PB, 0), "the live project lost its base: zeros");
+    for (s = 0; s < COLD_AREA; s++) {
+        unsigned char b[COLD_SECTOR];
+        unsigned i;
+        rd(0, 5 * COLD_AREA + s, b);
+        for (i = 0; i < COLD_SECTOR; i++)
+            z &= !b[i];
+    }
+    CHECK(z, "every sector of area 5 zero");
+    free(c);
+    c = fresh(1, 1);
+    CHECK(cold_load(c, &io, WB, 5, 9, 3, 74) == EXT_DEFAULTS && is(c, 0, PB, 0), "slot 5 loads at defaults");
+    CHECK(cold_clear(c, &io, WB) == 0 && !c->live, "the working area cleared: no cold reads or writes");
+    CHECK(cold_clear(c, &io, COLD_AREAS) == -1, "past the areas: refused");
+    free(c);
+    printf("ok %s\n", name);
+}
+
 int main(void)
 {
     t_epoch();
@@ -532,6 +563,7 @@ int main(void)
     t_cut_write();
     t_cut_save();
     t_cut_boot();
+    t_copied_clear();
     factory();
     return fails != 0;
 }

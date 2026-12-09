@@ -358,6 +358,7 @@ int cold_save(struct cold *c, const struct ext_io *io, unsigned slot, unsigned i
 {
     struct head h;
     unsigned d, home = slot == c->base, ep = home ? c->bepoch : epoch;
+    c->copied = 0;
     if (slot >= COLD_SLOTS)
         return -1;
     if (!home && head_kill(c, io, slot))
@@ -367,6 +368,7 @@ int cold_save(struct cold *c, const struct ext_io *io, unsigned slot, unsigned i
             continue;
         if (live_read(c, io, d) || data_write(c, io, slot, d, ep))
             return -1;
+        c->copied++;
     }
     h.seq = 0;
     if (home && head_read(c, io, slot, &h, 0) < 0)
@@ -476,4 +478,29 @@ int cold_write(struct cold *c, const struct ext_io *io, unsigned off, const unsi
         i += k;
     }
     return (int)i;
+}
+
+/* Area a (0..COLD_AREAS - 1) zeroed, its headers first, then every data
+ * sector (a test's cleanup: nothing reads it as a project's again). The
+ * live project's base or working area cleared: it reads and writes no
+ * cold data until the next load */
+int cold_clear(struct cold *c, const struct ext_io *io, unsigned a)
+{
+    unsigned d;
+    if (a >= COLD_AREAS)
+        return -1;
+    if (a == c->base) {
+        c->base = COLD_NOBASE;
+        c->ok = 0;
+    }
+    if (a == c->work) {
+        c->live = 0;
+        zero(c->map, sizeof c->map);
+    }
+    if (head_kill(c, io, a))
+        return -1;
+    for (d = 0; d < COLD_DATA; d++)                     /* c->stage is zeros from head_kill */
+        if (io->write(io->ctx, area_at(c, a) + COLD_HDR + d, c->stage))
+            return -1;
+    return 0;
 }

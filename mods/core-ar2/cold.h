@@ -45,6 +45,7 @@ struct cold {
     unsigned char live;                 /* the working header is written */
     unsigned seq;                       /* the working header's last copy */
     unsigned bad;                       /* sectors that failed their footer (stats) */
+    unsigned copied;                    /* data sectors the last save wrote (stats) */
     unsigned char map[COLD_MAP];        /* data sectors changed since the load: in the working area */
     unsigned char stage[COLD_SECTOR];
 };
@@ -65,5 +66,6 @@ int cold_save(struct cold *c, const struct ext_io *io, unsigned slot, unsigned i
 int cold_paste(struct cold *c, const struct ext_io *io, unsigned from, unsigned to, unsigned id, unsigned count);
 int cold_read(struct cold *c, const struct ext_io *io, unsigned off, unsigned char *buf, unsigned n);
 int cold_write(struct cold *c, const struct ext_io *io, unsigned off, const unsigned char *buf, unsigned n);
+int cold_clear(struct cold *c, const struct ext_io *io, unsigned a);
 
 #endif

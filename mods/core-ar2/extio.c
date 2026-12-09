@@ -93,6 +93,9 @@ unsigned core_ext_cold[2];                      /* (0.29) __xcold1, __xcold2 fro
 static unsigned built_cold[2];
 unsigned core_ext_cold_bad;                     /* (0.29, stats) cold sectors that failed their footer */
 unsigned core_ext_cold_last;                    /* (0.29, stats) 1 + the last load's cold result, as core_ext_last */
+unsigned core_ext_cold_copied;                  /* (0.29, stats) data sectors the last cold save wrote */
+unsigned core_ext_cold_ms;                      /* (0.29, stats) how long it took, in ms (to 32 s) */
+#define TICKS_MS 132000u                        /* DMA timer 0 a millisecond (rows.c's HELD_TICKS) */
 static unsigned mutex[3];
 static unsigned char ready;                     /* set up, with an extension */
 static unsigned char live;                      /* the RAM holds the live project's records */
@@ -669,8 +672,12 @@ void core_ext_save(int slot)
     if (!ext_write_all(&X, &io, SLOT_SECTOR(slot), id, n) && !ext_flush(&X, &io, work_sector()) &&
         !ext_write_header(&X, &io, work_sector(), id, n)) {
         X.pending = 0;                   /* the working header is written: no drain's waits */
-        if (cold_ready)                  /* (0.29) a failed cold save leaves that slot no cold data */
+        if (cold_ready) {                /* (0.29) a failed cold save leaves that slot no cold data */
+            unsigned t0 = DTCN0;
             cold_save(&C, &io, (unsigned)slot, id, n, mint());
+            core_ext_cold_ms = (DTCN0 - t0) / TICKS_MS;
+            core_ext_cold_copied = C.copied;
+        }
         cur_id = id;
         cur_count = n;
         stamp(id, n);
@@ -1026,6 +1033,22 @@ static int cold_blob(const unsigned *e, int index, unsigned char *buf, unsigned 
     if (live && C.live && !loading && off != ~0u)
         r = write ? cold_write(&C, &io, off, buf, n) : cold_read(&C, &io, off, buf, n);
     core_ext_cold_bad = C.bad;
+    unlock();
+    return r;
+}
+
+/* (0.29) a test's cleanup: cold area a (0..127 the slots', 128 and 129
+ * beside the working states) zeroed. From a task, not during a load: 0
+ * done, -1 not done. The live project's area cleared keeps no cold data
+ * until the next load */
+int core_ext_cold_clear(unsigned a)
+{
+    int r = -1;
+    if (loading || a >= COLD_AREAS)
+        return -1;
+    lock();
+    if (!loading)
+        r = cold_clear(&C, &io, a);
     unlock();
     return r;
 }
