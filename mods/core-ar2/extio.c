@@ -135,6 +135,9 @@ static unsigned work_sector(void)
     return STATE_SECTOR(b < 0 || b > 1 ? 0 : (b + 1) & 1);
 }
 
+static unsigned char *stash;                     /* after the sectors' RAM: the linker's ext_geometry 'clip' */
+static unsigned stash_n;
+
 /* .boot (core_store_boot_init): the layout the linker gave, every record at
  * defaults */
 void core_ext_boot_init(void)
@@ -142,8 +145,16 @@ void core_ext_boot_init(void)
     struct ext_geo g;
     ext_geo_from(&g, (unsigned)__xsz1, (unsigned)__xsz2, (unsigned)__xsz3, (unsigned)__xgen1, (unsigned)__xgen2);
     ready = g.sectors != 0;
-    if (ready)
+    if (ready) {
         ext_setup(&X, __ext_ram, &g);
+        /* the clipboard's stash: the linker's 'clip' bytes after the sectors (store.ext_geometry) */
+        stash = __ext_ram + EXT_SECTOR * g.sectors;
+        stash_n = g.rec[XS_SOUND];
+        if (g.rec[XS_KIT] + 12 * g.rec[XS_SOUND] > stash_n)
+            stash_n = g.rec[XS_KIT] + 12 * g.rec[XS_SOUND];
+        if (g.rec[XS_PATTERN] + EXT_TRACKS * g.rec[XS_TRACK] > stash_n)
+            stash_n = g.rec[XS_PATTERN] + EXT_TRACKS * g.rec[XS_TRACK];
+    }
 }
 
 static void lock(void)
@@ -243,8 +254,6 @@ static void scan_rest(void)
  * at each). Before the records are replaced, the copy's items' records are
  * kept here; after the new project's are in, each gets a record of the new
  * project with the same values, and its handle. */
-#define STASH 4096
-static unsigned char stash[STASH];
 static struct clip_item kept[13];
 static unsigned short kept_n, kept_has;          /* items, and which of them had a record */
 
@@ -282,7 +291,7 @@ static void clip_keep(void)
     kept_has = 0;
     for (k = 0; k < kept_n; k++) {
         h = kept[k].field && ext_handles(&X, kept[k].xs) ? core_store_get(kept[k].field, kept[k].item, 0) : 0;
-        if (!h || at + item_size(kept[k].xs) > STASH)
+        if (!h || at + item_size(kept[k].xs) > stash_n)
             continue;
         at += item_bytes(kept[k].xs, h, stash + at, 0);
         kept_has |= 1 << k;

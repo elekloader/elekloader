@@ -68,7 +68,12 @@ CORE_RUNS = {
          F('core', 'core_x_id', 'project', 32), F('core', 'core_x_count', 'project', 32)],
         [F('b', 't', 'xtrack', 20), F('b', 'p', 'xpattern', 9), F('core', 'core_xh_pattern', 'pattern', 8),
          F('core', 'core_x_id', 'project', 32), F('core', 'core_x_count', 'project', 32)]]),
-    'core 0.28: an extension past its room': ('0.28', [[F('a', 's', 'xsound', 1025)]]),
+    'core 0.28: a record past its room': ('0.28', [[F('a', 's', 'xproject', 8064 * 8 + 1)]]),
+    # the scopes share the 2 MiB: 128 bytes a sound (past a quarter sector) fits, 256 bytes a sound (a sector each)
+    # with a project field passes it
+    'core 0.28: the scopes share the extension': ('0.28', [
+        [F('a', 's%02d' % i, 'xsound', 32) for i in range(32)],
+        [F('a', 's%02d' % i, 'xsound', 32) for i in range(64)] + [F('a', 'j', 'xproject', 32)]]),
 }
 # runs on another device (each scope's room is that device's): the Analog Four MKII (core-a4mk2)
 DEV_RUNS = {

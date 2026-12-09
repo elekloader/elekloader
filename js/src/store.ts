@@ -124,12 +124,13 @@ const DEVICES: Record<string, Spec> = {
     fxLockDst: 7,                               // core_fx_lfo_dst (core-ar2 0.9): the same, for the FX LFO
     // of the pool, the CCs stock maps on the FX channel (0x413dcb14): a kit field (the FX track's) gets none of them
     fxCcsTaken: [84, 85],
-    // core-ar2 0.28: the extension, in raw eMMC beside each project slot (mods/core-ar2/ext.c). Bits a record holds
-    // at most per item (a pattern's record holds its 13 tracks' and its own), and the handle's width per scope that
-    // has one: 2**bits - 1 records
+    // core-ar2 0.28: the extension, in raw eMMC beside each project slot (mods/core-ar2/ext.c). The scopes share its
+    // 2 MiB (extGeometry refuses a layout past it); a record's own limit is the most a field descriptor's 16-bit offset
+    // reaches in whole sector payloads: 16 sectors, 8064 bytes. The handle's width per scope that has one: 2**bits - 1
+    // records
     ext: {
       from: '0.28', tracks: 13,
-      room: { xsound: 126 * 8, xkit: 1008 * 8, xglobal: 64 * 8, xtrack: 100 * 8, xpattern: 1008 * 8, xproject: 8064 * 8 },
+      room: { xsound: 8064 * 8, xkit: 8064 * 8, xglobal: 8064 * 8, xtrack: 8064 * 8, xpattern: 8064 * 8, xproject: 8064 * 8 },
       handleBits: { sound: 12, kit: 9, pattern: 8 },
     },
   },
@@ -1075,6 +1076,7 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
     lock.ancestors = anc.slice(0, MAX_ANCESTORS)
     notes.push(`layout ID ${lock.id} (from ${old}, whose projects it still reads)`)
   }
+  extGeometry(lock, devKey)                    // (core-ar2 0.28) the scopes share the extension: refuses past 2 MiB
   return [lock, notes]
 }
 
@@ -1317,7 +1319,7 @@ export function symbols(lock: Lock, devKey: string | null = null): [Map<string, 
 }
 
 export type ExtGeometry = { size: Record<string, number>; count: Record<string, number>; at: Record<string, number>;
-  record: Record<string, number>; sectors: number; ram: number }
+  record: Record<string, number>; sectors: number; clip: number; ram: number }
 
 const EXT_ORDER = ['project', 'global', 'sound', 'kit', 'pattern', 'track']
 
@@ -1353,7 +1355,8 @@ export function extGeometry(lock: { generation?: Record<string, number>; next: R
   const sectors = 1 + p / EXT_PAYLOAD
   if (sectors > EXT_SECTORS)
     throw new ModError(`the mods' extension fields need ${sectors} sectors of a project's extension; it has ${EXT_SECTORS}`)
-  return { size, count, at, record: rec, sectors, ram: 512 * sectors }
+  const clip = Math.max(rec.sound, rec.kit + 12 * rec.sound, rec.pattern + x.tracks * rec.track)
+  return { size, count, at, record: rec, sectors, clip, ram: 512 * sectors + ((clip + 15) & ~15) }
 }
 
 /** -> the table core_lock_codes' entries: {field descriptor, code}, 8 bytes each, by code; the code of a field in lfos

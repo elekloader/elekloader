@@ -1999,21 +1999,28 @@ Drive Loader places them itself, and refuses `offset` as a format error.
 
 **Extension storage (core-ar2 0.28).** With core-ar2 0.28 a field goes in its
 item's record in the project's extension, raw eMMC beside the project's
-slot that the stock OS never touches, so a scope has far more room:
+slot that the stock OS never touches. The scopes share its 2 MiB: each
+scope's record is as long as its fields (up to 8064 bytes, the 16 sector
+payloads a field's offset reaches), a scope with no extension fields takes
+nothing, and the build refuses a layout past 2 MiB. Each record a scope
+may need is kept in it, so a field costs its bytes times the scope's
+records:
 
-| scope | room per item | records |
-|---|---|---|
-| `sound` | 126 bytes | 4095 |
-| `kit` | 1008 bytes | 511 |
-| `global` | 64 bytes | the 4 slots |
-| `track` | 100 bytes | 13 under each pattern's handle |
-| `pattern` | 1008 bytes | 255 |
-| `project` | 8064 bytes | 1 |
+| scope | records |
+|---|---|
+| `sound` | 4095 |
+| `kit` | 511 |
+| `global` | the 4 slots |
+| `track` | 13 under each pattern's handle |
+| `pattern` | 255 |
+| `project` | 1 |
+
+No field crosses a sector's 504-byte payload.
 
 A field the stock bytes must carry (one an item takes with it into the
 +Drive library, a SysEx dump or another project) says so with
-`"inline": true` and stays in the item's own bytes, with the room in the
-table above less the item's handle. The mod reads and writes a field through `core_store_get` and
+`"inline": true` and stays in the item's own bytes, with the item's room
+less its handle. The mod reads and writes a field through `core_store_get` and
 `core_store_set` either way. Each sound, kit and pattern with extension
 fields holds a handle to its record (a field of core's own, inline), and
 the project holds a random ID and a save counter that its extension repeats:

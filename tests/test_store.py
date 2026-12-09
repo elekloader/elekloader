@@ -542,7 +542,14 @@ def test_extension_fields_get_their_own_scopes_and_a_format_3_lockfile():
     assert geo['count']['sound'] == 4095 and geo['count']['kit'] == 0
     assert geo['at'] == {'project': 0, 'global': 0, 'sound': 0, 'kit': 33 * 504, 'pattern': 33 * 504,
                          'track': 33 * 504}
-    assert geo['sectors'] == 1 + 33 + 14 and geo['ram'] == 512 * geo['sectors']
+    assert geo['sectors'] == 1 + 33 + 14
+    # the clipboard's stash after the sectors: its largest item, here a kit's 12 sounds
+    assert geo['clip'] == 12 * 4 and geo['ram'] == 512 * geo['sectors'] + 48
+    # the scopes share the 2 MiB: a record may take up to 16 sectors in any scope, the total refuses
+    wide, _ = store.allocate(None, [('a', 'k%03d' % i, 'xkit', 32) for i in range(300)], DEV)
+    assert store.ext_geometry(wide, DEV)['record']['kit'] == 1200
+    assert 'sectors of a project' in refused(store.allocate, None,
+                                             [('a', 'k%03d' % i, 'xkit', 32) for i in range(1009)], DEV)
     # no extension field crosses a sector's 4032 bits
     paged, _ = store.allocate(None, [('a', 'f%03d' % i, 'xproject', 32) for i in range(125)]
                               + [('a', 'g', 'xproject', 31), ('a', 'h', 'xproject', 2)], DEV)

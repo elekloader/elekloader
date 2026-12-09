@@ -6779,21 +6779,965 @@
     }
    ]
   },
-  "core 0.28: an extension past its room": {
+  "core 0.28: a record past its room": {
    "steps": [
     [
      [
       "a",
       "s",
-      "xsound",
-      1025
+      "xproject",
+      64513
      ]
     ]
    ],
    "core": "0.28",
    "results": [
     {
-     "error": "the mods need 1025 bits of xsound storage; the analog-rytm-mk2 has 1008"
+     "error": "the mods need 64513 bits of xproject storage; the analog-rytm-mk2 has 64512"
+    }
+   ]
+  },
+  "core 0.28: the scopes share the extension": {
+   "steps": [
+    [
+     [
+      "a",
+      "s00",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s01",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s02",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s03",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s04",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s05",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s06",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s07",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s08",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s09",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s10",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s11",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s12",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s13",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s14",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s15",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s16",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s17",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s18",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s19",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s20",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s21",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s22",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s23",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s24",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s25",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s26",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s27",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s28",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s29",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s30",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s31",
+      "xsound",
+      32
+     ]
+    ],
+    [
+     [
+      "a",
+      "s00",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s01",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s02",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s03",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s04",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s05",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s06",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s07",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s08",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s09",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s10",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s11",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s12",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s13",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s14",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s15",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s16",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s17",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s18",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s19",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s20",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s21",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s22",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s23",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s24",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s25",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s26",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s27",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s28",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s29",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s30",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s31",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s32",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s33",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s34",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s35",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s36",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s37",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s38",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s39",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s40",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s41",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s42",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s43",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s44",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s45",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s46",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s47",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s48",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s49",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s50",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s51",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s52",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s53",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s54",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s55",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s56",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s57",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s58",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s59",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s60",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s61",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s62",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "s63",
+      "xsound",
+      32
+     ],
+     [
+      "a",
+      "j",
+      "xproject",
+      32
+     ]
+    ]
+   ],
+   "core": "0.28",
+   "results": [
+    {
+     "lock": {
+      "elekloader_store": 3,
+      "device": "analog-rytm-mk2",
+      "id": "0xfd235e32",
+      "ancestors": [],
+      "split": {
+       "track": 2,
+       "pattern": 4
+      },
+      "generation": {
+       "sound": 1,
+       "kit": 1,
+       "global": 1,
+       "track": 1,
+       "pattern": 1,
+       "project": 1,
+       "xsound": 1,
+       "xkit": 1,
+       "xglobal": 1,
+       "xtrack": 1,
+       "xpattern": 1,
+       "xproject": 1
+      },
+      "next": {
+       "sound": 0,
+       "kit": 0,
+       "global": 0,
+       "track": 0,
+       "pattern": 0,
+       "project": 0,
+       "xsound": 1024,
+       "xkit": 0,
+       "xglobal": 0,
+       "xtrack": 0,
+       "xpattern": 0,
+       "xproject": 0
+      },
+      "fields": [
+       {
+        "mod": "a",
+        "sym": "s00",
+        "scope": "xsound",
+        "offset": 0,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s01",
+        "scope": "xsound",
+        "offset": 32,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s02",
+        "scope": "xsound",
+        "offset": 64,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s03",
+        "scope": "xsound",
+        "offset": 96,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s04",
+        "scope": "xsound",
+        "offset": 128,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s05",
+        "scope": "xsound",
+        "offset": 160,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s06",
+        "scope": "xsound",
+        "offset": 192,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s07",
+        "scope": "xsound",
+        "offset": 224,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s08",
+        "scope": "xsound",
+        "offset": 256,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s09",
+        "scope": "xsound",
+        "offset": 288,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s10",
+        "scope": "xsound",
+        "offset": 320,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s11",
+        "scope": "xsound",
+        "offset": 352,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s12",
+        "scope": "xsound",
+        "offset": 384,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s13",
+        "scope": "xsound",
+        "offset": 416,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s14",
+        "scope": "xsound",
+        "offset": 448,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s15",
+        "scope": "xsound",
+        "offset": 480,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s16",
+        "scope": "xsound",
+        "offset": 512,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s17",
+        "scope": "xsound",
+        "offset": 544,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s18",
+        "scope": "xsound",
+        "offset": 576,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s19",
+        "scope": "xsound",
+        "offset": 608,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s20",
+        "scope": "xsound",
+        "offset": 640,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s21",
+        "scope": "xsound",
+        "offset": 672,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s22",
+        "scope": "xsound",
+        "offset": 704,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s23",
+        "scope": "xsound",
+        "offset": 736,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s24",
+        "scope": "xsound",
+        "offset": 768,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s25",
+        "scope": "xsound",
+        "offset": 800,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s26",
+        "scope": "xsound",
+        "offset": 832,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s27",
+        "scope": "xsound",
+        "offset": 864,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s28",
+        "scope": "xsound",
+        "offset": 896,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s29",
+        "scope": "xsound",
+        "offset": 928,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s30",
+        "scope": "xsound",
+        "offset": 960,
+        "bits": 32
+       },
+       {
+        "mod": "a",
+        "sym": "s31",
+        "scope": "xsound",
+        "offset": 992,
+        "bits": 32
+       }
+      ],
+      "freed": []
+     },
+     "notes": [
+      "a new lockfile, layout ID 0xfd235e32: projects and sounds saved by builds with other layouts load their mod data at defaults",
+      "a s00: 32 bits of xsound storage at bit 0",
+      "a s01: 32 bits of xsound storage at bit 32",
+      "a s02: 32 bits of xsound storage at bit 64",
+      "a s03: 32 bits of xsound storage at bit 96",
+      "a s04: 32 bits of xsound storage at bit 128",
+      "a s05: 32 bits of xsound storage at bit 160",
+      "a s06: 32 bits of xsound storage at bit 192",
+      "a s07: 32 bits of xsound storage at bit 224",
+      "a s08: 32 bits of xsound storage at bit 256",
+      "a s09: 32 bits of xsound storage at bit 288",
+      "a s10: 32 bits of xsound storage at bit 320",
+      "a s11: 32 bits of xsound storage at bit 352",
+      "a s12: 32 bits of xsound storage at bit 384",
+      "a s13: 32 bits of xsound storage at bit 416",
+      "a s14: 32 bits of xsound storage at bit 448",
+      "a s15: 32 bits of xsound storage at bit 480",
+      "a s16: 32 bits of xsound storage at bit 512",
+      "a s17: 32 bits of xsound storage at bit 544",
+      "a s18: 32 bits of xsound storage at bit 576",
+      "a s19: 32 bits of xsound storage at bit 608",
+      "a s20: 32 bits of xsound storage at bit 640",
+      "a s21: 32 bits of xsound storage at bit 672",
+      "a s22: 32 bits of xsound storage at bit 704",
+      "a s23: 32 bits of xsound storage at bit 736",
+      "a s24: 32 bits of xsound storage at bit 768",
+      "a s25: 32 bits of xsound storage at bit 800",
+      "a s26: 32 bits of xsound storage at bit 832",
+      "a s27: 32 bits of xsound storage at bit 864",
+      "a s28: 32 bits of xsound storage at bit 896",
+      "a s29: 32 bits of xsound storage at bit 928",
+      "a s30: 32 bits of xsound storage at bit 960",
+      "a s31: 32 bits of xsound storage at bit 992"
+     ],
+     "symbols": {
+      "__store_gen": 16843009,
+      "__store_gen2": 16843268,
+      "s00": 2013265920,
+      "s01": 2013265952,
+      "s02": 2013265984,
+      "s03": 2013266016,
+      "s04": 2013266048,
+      "s05": 2013266080,
+      "s06": 2013266112,
+      "s07": 2013266144,
+      "s08": 2013266176,
+      "s09": 2013266208,
+      "s10": 2013266240,
+      "s11": 2013266272,
+      "s12": 2013266304,
+      "s13": 2013266336,
+      "s14": 2013266368,
+      "s15": 2013266400,
+      "s16": 2013266432,
+      "s17": 2013266464,
+      "s18": 2013266496,
+      "s19": 2013266528,
+      "s20": 2013266560,
+      "s21": 2013266592,
+      "s22": 2013266624,
+      "s23": 2013266656,
+      "s24": 2013266688,
+      "s25": 2013266720,
+      "s26": 2013266752,
+      "s27": 2013266784,
+      "s28": 2013266816,
+      "s29": 2013266848,
+      "s30": 2013266880,
+      "s31": 2013266912,
+      "__xsz1": 8388608,
+      "__xsz2": 0,
+      "__xsz3": 0,
+      "__xgen1": 16843009,
+      "__xgen2": 16844118
+     },
+     "ids": [
+      "fd235e32"
+     ],
+     "json": "{\n \"elekloader_store\": 3,\n \"device\": \"analog-rytm-mk2\",\n \"id\": \"0xfd235e32\",\n \"ancestors\": [],\n \"split\": {\n  \"track\": 2,\n  \"pattern\": 4\n },\n \"generation\": {\n  \"sound\": 1,\n  \"kit\": 1,\n  \"global\": 1,\n  \"track\": 1,\n  \"pattern\": 1,\n  \"project\": 1,\n  \"xsound\": 1,\n  \"xkit\": 1,\n  \"xglobal\": 1,\n  \"xtrack\": 1,\n  \"xpattern\": 1,\n  \"xproject\": 1\n },\n \"next\": {\n  \"sound\": 0,\n  \"kit\": 0,\n  \"global\": 0,\n  \"track\": 0,\n  \"pattern\": 0,\n  \"project\": 0,\n  \"xsound\": 1024,\n  \"xkit\": 0,\n  \"xglobal\": 0,\n  \"xtrack\": 0,\n  \"xpattern\": 0,\n  \"xproject\": 0\n },\n \"fields\": [\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s00\",\n   \"scope\": \"xsound\",\n   \"offset\": 0,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s01\",\n   \"scope\": \"xsound\",\n   \"offset\": 32,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s02\",\n   \"scope\": \"xsound\",\n   \"offset\": 64,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s03\",\n   \"scope\": \"xsound\",\n   \"offset\": 96,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s04\",\n   \"scope\": \"xsound\",\n   \"offset\": 128,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s05\",\n   \"scope\": \"xsound\",\n   \"offset\": 160,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s06\",\n   \"scope\": \"xsound\",\n   \"offset\": 192,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s07\",\n   \"scope\": \"xsound\",\n   \"offset\": 224,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s08\",\n   \"scope\": \"xsound\",\n   \"offset\": 256,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s09\",\n   \"scope\": \"xsound\",\n   \"offset\": 288,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s10\",\n   \"scope\": \"xsound\",\n   \"offset\": 320,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s11\",\n   \"scope\": \"xsound\",\n   \"offset\": 352,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s12\",\n   \"scope\": \"xsound\",\n   \"offset\": 384,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s13\",\n   \"scope\": \"xsound\",\n   \"offset\": 416,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s14\",\n   \"scope\": \"xsound\",\n   \"offset\": 448,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s15\",\n   \"scope\": \"xsound\",\n   \"offset\": 480,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s16\",\n   \"scope\": \"xsound\",\n   \"offset\": 512,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s17\",\n   \"scope\": \"xsound\",\n   \"offset\": 544,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s18\",\n   \"scope\": \"xsound\",\n   \"offset\": 576,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s19\",\n   \"scope\": \"xsound\",\n   \"offset\": 608,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s20\",\n   \"scope\": \"xsound\",\n   \"offset\": 640,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s21\",\n   \"scope\": \"xsound\",\n   \"offset\": 672,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s22\",\n   \"scope\": \"xsound\",\n   \"offset\": 704,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s23\",\n   \"scope\": \"xsound\",\n   \"offset\": 736,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s24\",\n   \"scope\": \"xsound\",\n   \"offset\": 768,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s25\",\n   \"scope\": \"xsound\",\n   \"offset\": 800,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s26\",\n   \"scope\": \"xsound\",\n   \"offset\": 832,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s27\",\n   \"scope\": \"xsound\",\n   \"offset\": 864,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s28\",\n   \"scope\": \"xsound\",\n   \"offset\": 896,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s29\",\n   \"scope\": \"xsound\",\n   \"offset\": 928,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s30\",\n   \"scope\": \"xsound\",\n   \"offset\": 960,\n   \"bits\": 32\n  },\n  {\n   \"mod\": \"a\",\n   \"sym\": \"s31\",\n   \"scope\": \"xsound\",\n   \"offset\": 992,\n   \"bits\": 32\n  }\n ],\n \"freed\": []\n}\n",
+     "layout_id": 4246953522
+    },
+    {
+     "error": "the mods' extension fields need 4097 sectors of a project's extension; it has 4096"
     }
    ]
   },
