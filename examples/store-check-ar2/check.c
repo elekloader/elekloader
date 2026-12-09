@@ -27,7 +27,8 @@
  * (most significant first, a 2-pixel block a set bit), each followed by a
  * mark when that handle is junk; the last load's result as two blocks
  * (left: records loaded; right: none, a project with no extension or
- * another's stamp; both: failed) and a block when it found a bad sector.
+ * another's stamp; both: failed) and a block when it found a bad sector;
+ * and at x 118..123 an eighth column for the array, blob and wide field.
  */
 #include "analog-rytm-mk2/store.h"
 
@@ -50,6 +51,13 @@ STORE_FIELD(sc_global_a);
 STORE_FIELD(sc_global_b);
 STORE_FIELD(sc_project_a);
 STORE_FIELD(sc_project_b);
+/* (1.4) in the project's extension record: an array, a byte blob and a
+ * field past bit 65536 (core-ar2 0.28's core_ext_fields) */
+STORE_FIELD(sc_array);
+STORE_FIELD(sc_blob);
+STORE_FIELD(sc_wide);
+#define SC_ARRAY_N 300
+#define SC_BLOB_N 1000
 
 extern void core_additem(void *menu, const void *row);
 extern void sc_label(void);
@@ -87,7 +95,7 @@ static unsigned handle(int k, void *item)
 /* the columns' counts, from the last walk of each: the draw only shows them,
  * so a frame costs no more than stock's (walking every column each frame
  * kept the CPU busy enough to stall an OS upgrade) */
-static volatile unsigned char sc_bad[7];
+static volatile unsigned char sc_bad[8];
 static volatile unsigned sc_rounds;
 
 void sc_tick(void *ctrl)
@@ -96,7 +104,7 @@ void sc_tick(void *ctrl)
     int bad;
     if ((++sc_ticks & 3) != 0)
         return;
-    /* a column every fourth tick: all seven in 1.4 s */
+    /* a column every fourth tick: all eight in 1.6 s */
     bad = walk(col, 1);
     if (bad > 16)
         bad = 16;
@@ -104,7 +112,7 @@ void sc_tick(void *ctrl)
         sc_bad[col] = bad;
         redraw = 1;
     }
-    if (col == 6) {
+    if (col == 7) {
         sc_lost = core_ext_dropped != 0;
         sc_junk = core_ext_junk;
         sc_last = core_ext_last;
@@ -114,7 +122,7 @@ void sc_tick(void *ctrl)
         sc_rounds++;
         redraw = 1;
     }
-    col = col == 6 ? 0 : col + 1;
+    col = col == 7 ? 0 : col + 1;
     /* the screen is redrawn only when something it shows has changed: every
      * forced redraw sends the panel bytes, and stock's reset after an OS
      * upgrade waits for those with interrupts masked */
@@ -145,10 +153,44 @@ static int one(unsigned field, unsigned salt, void *item, int index, unsigned n,
     return core_store_get(field, item, index) != mark(field, salt, n);
 }
 
+/* (1.4) the extension column: the array's elements, the blob's bytes and
+ * the wide field, written (mode 0) or counted (mode 1) */
+static int extension(int mode)
+{
+    unsigned char buf[64];
+    unsigned e, i, k, v;
+    int bad = 0;
+    for (e = 0; e < SC_ARRAY_N; e++) {
+        v = mark(STORE(sc_array), 11, e);
+        if (mode == 0)
+            core_store_set_at(STORE(sc_array), 0, 0, e, v);
+        else
+            bad += core_store_get_at(STORE(sc_array), 0, 0, e) != v;
+    }
+    for (i = 0; i < SC_BLOB_N; i += k) {
+        k = SC_BLOB_N - i < sizeof buf ? SC_BLOB_N - i : sizeof buf;
+        if (mode == 0) {
+            for (e = 0; e < k; e++)
+                buf[e] = (unsigned char)((i + e) * 13 + 7);
+            core_store_write(STORE(sc_blob), 0, 0, buf, i, k);
+        } else {
+            if (core_store_read(STORE(sc_blob), 0, 0, buf, i, k) != (int)k)
+                bad += k;
+            else
+                for (e = 0; e < k; e++)
+                    bad += buf[e] != (unsigned char)((i + e) * 13 + 7);
+        }
+    }
+    bad += one(STORE(sc_wide), 12, 0, 0, 0, mode);
+    return bad;
+}
+
 static int walk(int col, int mode)
 {
     int a, b, bad = 0;
     switch (col) {
+    case 7:
+        return extension(mode);
     case 0:
         for (a = 1; a < 129; a++)
             for (b = 0; b < 13; b++)
@@ -194,7 +236,7 @@ static int walk(int col, int mode)
 static void sc_select(void)
 {
     int col;
-    for (col = 0; col < 7; col++)
+    for (col = 0; col < 8; col++)
         walk(col, 0);
 }
 
@@ -261,4 +303,6 @@ void sc_draw(void *bmp, void *ctrl)
         FILLRECT(bmp, 113, 14, 115, 16, 1);
     if (sc_bad_sectors)
         FILLRECT(bmp, 108, 10, 110, 12, 1);
+    if (sc_bad[7])                       /* the extension column (array, blob, wide field) */
+        FILLRECT(bmp, 118, 0, 123, sc_bad[7] - 1, 1);
 }

@@ -21,7 +21,10 @@
   {"sym": "sc_global_a", "scope": "global", "bits": 32},
   {"sym": "sc_global_b", "scope": "global", "bits": 8},
   {"sym": "sc_project_a", "scope": "project", "bits": 32},
-  {"sym": "sc_project_b", "scope": "project", "bits": 7}
+  {"sym": "sc_project_b", "scope": "project", "bits": 7},
+  {"sym": "sc_array", "scope": "project", "bits": 20, "count": 300},
+  {"sym": "sc_blob", "scope": "project", "bytes": 1000},
+  {"sym": "sc_wide", "scope": "project", "bits": 32, "inline": false, "offset": 70000}
  ],
  "subscribe": [
   {"event": "ev_tick", "fn": "sc_tick", "order": 60},

@@ -13,6 +13,9 @@ It declares a field in every scope and does nothing until asked:
 | `sc_kit_a`, `sc_kit_b` | kit | 32 each |
 | `sc_global_a`, `sc_global_b` | global slot | 32 and 8 |
 | `sc_project_a`, `sc_project_b` | project | 32 and 7 |
+| `sc_array` | project, extension | 300 elements of 20 bits (`"count"`), across two sector payloads |
+| `sc_blob` | project, extension | 1,000 bytes (`"bytes"`), across sectors |
+| `sc_wide` | project, extension | 32, pinned at bit 70,000 (past the descriptor's 16-bit offset) |
 
 Selecting STORE CHECK in SETTINGS writes a marker into every field of every
 item, through `core_store_set`: the 13 tracks and the pattern of each of the
@@ -63,6 +66,7 @@ extension:
 | 64..99, 10..12 | the same for the working pattern; junk block at x 102 |
 | 108, 113 at 14..16 | the last load: left block, records loaded; right block, none (no extension, or another project's stamp); both, failed (`core_ext_last`) |
 | 108, 10..12 | the last load found a bad sector (`core_ext_bad`) |
+| 118..123, 0..16 | the extension column: a pixel for each array element, blob byte or wide field that no longer reads back, up to 16 |
 
 An item whose handle names no record here (garbage, or a paste that
 brought another project's handle) lengthens the junk bar, and the working
