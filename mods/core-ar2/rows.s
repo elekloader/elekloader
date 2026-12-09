@@ -19,9 +19,23 @@ core_memcpy:
         bhi.w   0f
         tst.l   core_step_owners          | (0.17) step owners: always followed
         bne.w   1f
-        tst.l   core_stepx_follow         | (0.28) and per-step fields
-        bne.w   1f
-        tst.l   core_rows_ents            | no lock entries: nothing to follow,
+        tst.l   core_stepx_follow         | (0.28) per-step fields: a copy
+        beq.w   4f                        | that meets the live patterns, or
+        tst.l   core_stepx_side           | any while the side store holds
+        bne.w   1f                        | entries
+        move.l  8(%sp),%d0
+        cmp.l   core_stepx_hi,%d0
+        bcc.s   5f
+        add.l   12(%sp),%d0
+        cmp.l   core_stepx_lo,%d0
+        bhi.w   1f
+5:      move.l  4(%sp),%d0
+        cmp.l   core_stepx_hi,%d0
+        bcc.s   4f
+        add.l   12(%sp),%d0
+        cmp.l   core_stepx_lo,%d0
+        bhi.w   1f
+4:      tst.l   core_rows_ents            | no lock entries: nothing to follow,
         beq.w   3f                        | stock's copy alone (or the extension's)
         move.l  8(%sp),%d0                | (0.17) src and dst both outside
         cmp.l   core_rows_hi,%d0          | [core_rows_lo, core_rows_hi), the
@@ -99,9 +113,17 @@ core_memset:
         bhi.s   1f
         tst.l   core_step_owners          | (0.17) nothing to drop: no step
         bne.s   0f                        | owners, no per-step fields (0.28)
-        tst.l   core_stepx_follow         | and the block outside the
-        bne.s   0f                        | entries' span (or none)
-        tst.l   core_rows_ents
+        tst.l   core_stepx_follow         | in the live patterns or the side
+        beq.s   4f                        | store, and the block outside the
+        tst.l   core_stepx_side           | entries' span (or none)
+        bne.s   0f
+        move.l  4(%sp),%d0
+        cmp.l   core_stepx_hi,%d0
+        bcc.s   4f
+        add.l   12(%sp),%d0
+        cmp.l   core_stepx_lo,%d0
+        bhi.s   0f
+4:      tst.l   core_rows_ents
         beq.s   1f
         move.l  4(%sp),%d0
         cmp.l   core_rows_hi,%d0
@@ -128,9 +150,11 @@ core_new_array:
         beq.s   1f
         tst.l   core_step_owners          | (0.17) nothing to drop: no step
         bne.s   0f                        | owners, no per-step fields (0.28)
-        tst.l   core_stepx_follow         | and the block outside the
-        bne.s   0f                        | entries' span (or none)
-        tst.l   core_rows_ents
+        tst.l   core_stepx_follow         | with side store entries (a block
+        beq.s   4f                        | given out is never in the live
+        tst.l   core_stepx_side           | patterns), and the block outside
+        bne.s   0f                        | the entries' span (or none)
+4:      tst.l   core_rows_ents
         beq.s   1f
         cmp.l   core_rows_hi,%d0
         bcc.s   1f
