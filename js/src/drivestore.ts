@@ -14,6 +14,7 @@ import { ModError } from './elemod.ts'
 import * as store from './store.ts'
 import type { Build } from './drive.ts'
 import { crc32 } from './zip.ts'
+import { repr } from './py.ts'
 
 export const MAGIC = 'DLST'
 export const FORMAT = 1
@@ -177,6 +178,8 @@ export class Want {
     this.mods = sorted.map(m => m.id)
     for (const m of sorted) {
       const mid = m.id as string
+      for (const sym of store.parseCold(m))    // core-ar2 0.29's cold blobs: a flashed build's only
+        throw new ModError(`${mid}: storage field ${repr(sym)}: +Drive storage keeps no cold blobs ("cold": true)`)
       for (const [sym, scope, bits] of store.parseDecls(m)) this.decls.push([mid, sym, scope, bits])
       for (const s of store.parseLocks(m)) this.locks.add(K(mid, s))
       for (const s of store.parseCcs(m)) this.ccs.add(K(mid, s))

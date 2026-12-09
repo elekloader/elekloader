@@ -2150,8 +2150,8 @@ failed cold save leaves that slot with no cold blobs. The linker defines
 `__xcold1` (the project part's bytes) and `__xcold2` (the cproject and
 cglobal generations in bits 24..31 and 16..23, a global slot's bytes
 below). A mod with cold blobs is refused with a core older than 0.29. The
-+Drive loader does not place cold blobs: a mod with them is for a flashed
-build.
++Drive storage refuses them (`drive_store.Want`): a mod with cold blobs is
+for a flashed build.
 
 **What is checked.** Sounds and kits carry the layout ID and their
 generation in their own spare bytes and are checked on every load. Pattern

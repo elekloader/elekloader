@@ -287,6 +287,17 @@ def test_a_real_build():
     assert ds.fit(alone, w) == ds.fit(b, w)
 
 
+def test_a_cold_blob_is_refused():
+    """core-ar2 0.29's cold blobs are kept only by a flashed build."""
+    m = {'id': 'm', 'storage': [{'sym': 'c', 'scope': 'project', 'bytes': 64, 'cold': True}]}
+    try:
+        ds.Want([m])
+    except ModError as e:
+        assert str(e) == "m: storage field 'c': +Drive storage keeps no cold blobs (\"cold\": true)", e
+    else:
+        raise AssertionError('a cold blob on +Drive was not refused')
+
+
 if __name__ == '__main__':
     n = 0
     for name, fn in sorted(globals().items()):

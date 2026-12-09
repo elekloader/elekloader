@@ -242,6 +242,8 @@ class Want:
         self.lfos, self.rough, self.routes, self.handles, self.cvs = set(), set(), set(), set(), set()
         for m in sorted(mods, key=lambda m: _b(m['id'])):
             mid = m['id']
+            for sym in store.parse_cold(m):     # core-ar2 0.29's cold blobs: a flashed build's only
+                raise ModError('%s: storage field %r: +Drive storage keeps no cold blobs ("cold": true)' % (mid, sym))
             for sym, scope, bits in store.parse_decls(m):
                 self.decls.append((mid, sym, scope, bits))
             for name, out in (('locks', self.locks), ('ccs', self.ccs), ('lfos', self.lfos),
