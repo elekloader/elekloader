@@ -393,7 +393,9 @@ int cold_load(struct cold *c, const struct ext_io *io, unsigned work, unsigned s
 }
 
 /* The boot: the working area beside the state slot stock loaded (from)
- * when its header carries the stamp; its mapped sectors go to the working
+ * when a header copy carries the stamp (the newest such: after a save whose
+ * stamp stock did not write, the copy before the save, whose map still
+ * names the changes); its mapped sectors go to the working
  * area of this power-on (work), then its header, the base kept while a
  * copy of the base's header still carries the stamp and its epoch.
  * EXT_DEFAULTS when from has no such header: the caller tries the other,
@@ -405,10 +407,10 @@ int cold_boot(struct cold *c, const struct ext_io *io, unsigned from, unsigned w
     int r;
     if (!id)
         return EXT_DEFAULTS;
-    r = head_pick(c, io, from, 0, 0, 0, &h, c->map, 0);
+    r = head_pick(c, io, from, 1, id, count, &h, c->map, 0);
     if (r < 0)
         return EXT_FAILED;
-    if (!r || h.id != id || h.count != count) {
+    if (!r) {
         zero(c->map, sizeof c->map);
         return EXT_DEFAULTS;
     }
@@ -478,12 +480,7 @@ static int home_save(struct cold *c, const struct ext_io *io, unsigned id, unsig
         return 0;
     for (i = 0; i < COLD_MAPS; i++) {
         for (d = i * COLD_ENT; d < (i + 1) * COLD_ENT && d < COLD_DATA; d++) {
-            if (!used(c, d)) {
-                if (c->bmap[d])
-                    c->bmap[d] = 0, dirty |= 1u << i;
-                continue;
-            }
-            if (!bit(c->map, d) && c->ok >> scope_of(d) & 1)
+            if (!used(c, d) || (!bit(c->map, d) && c->ok >> scope_of(d) & 1))
                 continue;
             if (live_read(c, io, d))
                 goto fail;
@@ -526,18 +523,17 @@ fail:
 
 /* A save into another slot than the base: its header zeroed, every
  * non-zero sector the layout uses written into the pool in order under a
- * new epoch, the map to home 0, then header copy 0; the slot becomes the
- * base */
+ * new epoch, every map sector to home 0, then header copy 0; the slot
+ * becomes the base */
 static int full_save(struct cold *c, const struct ext_io *io, unsigned slot, unsigned id, unsigned count,
                      unsigned epoch)
 {
     struct head h;
-    unsigned d, i, any, f = COLD_POOL;
+    unsigned d, i, f = COLD_POOL, old = c->base;
     if (head_kill(c, io, slot))
         return -1;
     for (i = 0; i < COLD_MAPS; i++) {
         zero(c->aux, COLD_PAY);
-        any = 0;
         for (d = i * COLD_ENT; d < (i + 1) * COLD_ENT && d < COLD_DATA; d++) {
             if (!used(c, d))
                 continue;
@@ -549,10 +545,8 @@ static int full_save(struct cold *c, const struct ext_io *io, unsigned slot, uns
                 return -1;
             c->copied++;
             put16(c->aux + 2 * (d - i * COLD_ENT), f++);
-            any = 1;
         }
-        /* a map sector of zeros is not written: what its home holds is no map of this epoch */
-        if (any && sec_write(c, io, msec(c, slot, i, 0), c->aux, MFOOT, i, epoch))
+        if (sec_write(c, io, msec(c, slot, i, 0), c->aux, MFOOT, i, epoch))
             return -1;
     }
     h.seq = 0;
@@ -567,7 +561,12 @@ static int full_save(struct cold *c, const struct ext_io *io, unsigned slot, uns
     h.gen[CS_GLOBAL] = c->l.gen[CS_GLOBAL];
     if (head_write(c, io, slot, 0, &h, 0))
         return -1;
-    return base_open(c, io, slot, id, count, &h) > 0 ? 0 : -1;
+    if (base_open(c, io, slot, id, count, &h) > 0)
+        return 0;
+    /* the new map unread: the old base's read again, so the live project reads what it read */
+    if (old == COLD_NOBASE || base_open(c, io, old, c->id, c->count, &h) <= 0)
+        c->base = COLD_NOBASE, c->ok = 0;
+    return -1;
 }
 
 /* A save of the live project into slot under the stamp (id, count) it gets:

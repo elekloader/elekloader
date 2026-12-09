@@ -18,6 +18,7 @@
 static unsigned char *card[CARD];
 static long limit = -1;                 /* writes left before the power goes; -1: no cut */
 static int tear;
+static long fail_after = -1;            /* writes left before one fails (the device answers an error) */
 static long writes, area_writes[COLD_AREAS];
 
 static void factory_bytes(unsigned s, unsigned char *b)
@@ -48,6 +49,8 @@ static int wr(void *ctx, unsigned s, const unsigned char *buf)
         return -1;
     if (limit == 0)
         return 0;                       /* the power is gone: nothing lands, nobody hears back */
+    if (fail_after >= 0 && fail_after-- == 0)
+        return -1;
     if (!card[s]) {
         card[s] = malloc(COLD_SECTOR);
         factory_bytes(s, card[s]);
@@ -75,6 +78,7 @@ static void factory(void)
     }
     limit = -1;
     tear = 0;
+    fail_after = -1;
     writes = 0;
     memset(area_writes, 0, sizeof area_writes);
 }
@@ -252,7 +256,8 @@ static void t_save_as(void)
     CHECK(c->base == 7, "slot 7 is the base");
     free(c);
     c = fresh(1, 1);
-    CHECK(cold_load(c, &io, WB, 7, 33, 1, 91) == EXT_LOADED, "slot 7 loads");
+    CHECK(cold_load(c, &io, WB, 7, 33, 1, 91) == EXT_LOADED && !c->bad, "slot 7 loads, no sector failed (%u)",
+          c->bad);
     CHECK(is(c, 10, 5, 4) && is(c, 0, 10, 1) && is(c, 15, PB - 15, 1), "every byte");
     CHECK(cold_load(c, &io, WB, 5, 9, 1, 92) == EXT_LOADED && is(c, 0, PB, 1), "slot 5 as it was");
     free(c);
@@ -416,6 +421,10 @@ static void t_cut_save(void)
                 free(c);
                 /* the working project: stock stamps it after the save, so either stamp; it reads the
                  * new bytes under whichever loads */
+                c = fresh(1, 1);
+                CHECK(cold_boot(c, &io, WA, WB, 9, 1) == EXT_LOADED, "home %d cut %ld (tear %d): the boot under the "
+                      "old stamp", home, k, t);
+                free(c);
                 for (cnt = 1; cnt <= 2; cnt++) {
                     c = fresh(1, 1);
                     if (cold_boot(c, &io, WA, WB, 9, cnt) == EXT_LOADED)
@@ -568,7 +577,6 @@ static void t_cut_home(void)
     struct cold *c;
     long k, n;
     int t;
-    unsigned v;
     factory();
     home_start();
     s = snap();
@@ -595,24 +603,18 @@ static void t_cut_home(void)
             if (cold_load(c, &io, WB, 5, 9, 2, 1) == EXT_LOADED)
                 CHECK(home_is(c, 2), "cut %ld (tear %d): the slot under the new stamp", k, t);
             free(c);
-            /* stock's write did not land: the boot under (9, 1), and the save again. Once the working
-             * header carries (9, 2) the boot falls back to the slot under (9, 1), as extio.c does */
+            /* stock's write did not land: the boot under (9, 1) keeps the changes, and the save again */
             c = fresh(1, 1);
-            v = 2;
-            if (cold_boot(c, &io, WA, WB, 9, 1) != EXT_LOADED) {
-                CHECK(k == n && !t, "cut %ld (tear %d): the working header lost", k, t);
-                CHECK(cold_load(c, &io, WB, 5, 9, 1, 176) == EXT_LOADED, "cut %ld: the slot", k);
-                v = 1;
-            }
-            CHECK(home_is(c, v), "cut %ld (tear %d): the working project reads save %u's", k, t, v);
+            CHECK(cold_boot(c, &io, WA, WB, 9, 1) == EXT_LOADED && home_is(c, 2),
+                  "cut %ld (tear %d): the working project's changes", k, t);
             CHECK(cold_save(c, &io, 5, 9, 2, 174) == 0, "cut %ld (tear %d): the retry", k, t);
             CHECK(put(c, 0, 10, 4), "cut %ld (tear %d): a change after it", k, t);
             CHECK(cold_save(c, &io, 5, 9, 3, 175) == 0, "cut %ld (tear %d): the next save", k, t);
             free(c);
             c = fresh(1, 1);
             CHECK(cold_load(c, &io, WB, 5, 9, 3, 1) == EXT_LOADED && is(c, 0, 10, 4) && is(c, 10, 590, 1) &&
-                  is(c, 600, 300, v) && gis(c, 3, 10, 20, v), "cut %ld (tear %d): the next save loads", k, t);
-            CHECK(cold_load(c, &io, WB, 5, 9, 2, 1) == EXT_LOADED && home_is(c, v),
+                  is(c, 600, 300, 2) && gis(c, 3, 10, 20, 2), "cut %ld (tear %d): the next save loads", k, t);
+            CHECK(cold_load(c, &io, WB, 5, 9, 2, 1) == EXT_LOADED && home_is(c, 2),
                   "cut %ld (tear %d): the retry's save still loads", k, t);
             CHECK(cold_load(c, &io, WB, 5, 9, 1, 1) == EXT_DEFAULTS, "cut %ld (tear %d): the first gone", k, t);
             free(c);
@@ -675,6 +677,41 @@ static void t_paste_home(void)
     printf("ok %s\n", name);
 }
 
+static void t_device_fails(void)
+{
+    const char *name = "a device error in a home save: the live project and the slot read as before, the next "
+                       "save lands";
+    unsigned char **s;
+    struct cold *c;
+    long k, n;
+    factory();
+    home_start();
+    s = snap();
+    c = fresh(1, 1);
+    cold_boot(c, &io, WA, WA, 9, 1);
+    writes = 0;
+    cold_save(c, &io, 5, 9, 2, 200);
+    n = writes;
+    free(c);
+    for (k = 0; k < n - 1; k++) {       /* the last write is the working header, after the slot's */
+        restore(s);
+        c = fresh(1, 1);
+        cold_boot(c, &io, WA, WA, 9, 1);
+        fail_after = k;
+        CHECK(cold_save(c, &io, 5, 9, 2, 200) == -1, "error at write %ld: reported", k);
+        fail_after = -1;
+        CHECK(c->base == 5 && home_is(c, 2), "error at write %ld: the live project's bytes", k);
+        CHECK(cold_save(c, &io, 5, 9, 2, 201) == 0, "error at write %ld: the save again", k);
+        free(c);
+        c = fresh(1, 1);
+        CHECK(cold_load(c, &io, WB, 5, 9, 2, 1) == EXT_LOADED && home_is(c, 2), "error at write %ld: loads", k);
+        CHECK(cold_load(c, &io, WB, 5, 9, 1, 1) == EXT_LOADED && home_is(c, 1), "error at write %ld: the old", k);
+        free(c);
+    }
+    unsnap(s);
+    printf("ok %s\n", name);
+}
+
 static void t_copied_clear(void)
 {
     const char *name = "a save counts the sectors it copies; a cleared area reads as no project's";
@@ -722,6 +759,7 @@ int main(void)
     t_cut_home();
     t_full_pool();
     t_paste_home();
+    t_device_fails();
     factory();
     return fails != 0;
 }

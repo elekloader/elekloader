@@ -2138,7 +2138,8 @@ the slot's last save does not use, then the map sectors that changed into
 their other homes, then a header copy under the new stamp beside the old
 one; a load takes the copy carrying the project's stamp, which stock writes
 with the project. (A change bigger than the slot's free sectors, only
-possible near a full layout, writes the whole slot.) SAVE PROJECT AS
+possible near a full layout, rewrites the whole slot as SAVE PROJECT AS
+does.) SAVE PROJECT AS
 and the first save of a new project write every sector, and PASTE PROJECT
 copies the source's sectors to the target. At boot the working area of the
 last power-on is copied into this one's (each power-on alternates, with
@@ -2152,9 +2153,9 @@ sector whose footer fails (counted in `core_ext_cold_bad`;
 time; `core_ext_cold_clear(area)` zeroes an area, for a test's cleanup).
 A power cut during a write loses at most the sector being written. A cut
 during a save into the same slot leaves the slot whole at the save before,
-the save stock's project has; during SAVE PROJECT AS it reads as zeros
-until a save completes, and a failed SAVE PROJECT AS leaves that slot with
-no cold blobs. The linker defines
+the save stock's project has, unless the save rewrites the whole slot;
+during SAVE PROJECT AS or such a rewrite it reads as zeros until a save
+completes, and a failed one leaves that slot with no cold blobs. The linker defines
 `__xcold1` (the project part's bytes) and `__xcold2` (the cproject and
 cglobal generations in bits 24..31 and 16..23, a global slot's bytes
 below). A mod with cold blobs is refused with a core older than 0.29. The
