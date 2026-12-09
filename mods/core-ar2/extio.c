@@ -887,7 +887,18 @@ unsigned char *core_ext_track_rec(unsigned char *item, int t, int make)
  * project load (its records are not in yet) or without an extension */
 int core_ext_track_ready(void)
 {
-    return ready && live && !loading && X.g.rec[XS_TRACK];
+    return ready && live && !loading && X.g.rec[XS_TRACK] && !core_store_guarded();
+}
+
+/* a live pattern object copied whole: its handle is named twice now, so
+ * the next write makes a record of its own (before a scan would see it) */
+void core_ext_pattern_named(unsigned char *item)
+{
+    unsigned h;
+    if (!ready || !live || !(unsigned)core_xh_pattern)
+        return;
+    h = core_store_get((unsigned)core_xh_pattern, item, 0);
+    ext_mark_shared(&X, XS_PATTERN, h);
 }
 
 void core_ext_track_touch(const unsigned char *rec, unsigned len)

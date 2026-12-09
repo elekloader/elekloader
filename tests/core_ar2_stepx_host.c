@@ -215,6 +215,7 @@ static unsigned char M[MSIZE];
 static unsigned char pool[HANDLES][2][RECB];
 static unsigned char truth[4000][STEPX_MAX];
 static unsigned ids = 1, handles = 1;
+static unsigned char mshared[HANDLES];          /* as of the last scan, and marks since (extio.c's) */
 
 static unsigned rd32(unsigned a)
 {
@@ -286,7 +287,7 @@ static int m_give(int g, const unsigned char *snap)
     m_take(g, cur);
     if (stepx_same(&X, cur, snap))
         return 1;
-    if (!h || named(h) > 1) {                   /* copy on write */
+    if (!h || mshared[h]) {                     /* copy on write */
         if (handles >= HANDLES)
             return 0;
         n = handles++;
@@ -299,11 +300,24 @@ static int m_give(int g, const unsigned char *snap)
     return 1;
 }
 
+/* the scan (extio.c's, on a UI tick): which handles are named twice */
+static void m_scan(void)
+{
+    unsigned h;
+    for (h = 1; h < handles; h++)
+        mshared[h] = named(h) > 1;
+}
+
+static void m_named(int g)
+{
+    mshared[rd32(home_of(g))] = 1;
+}
+
 static unsigned m_mask(void) { return 0; }
 static void m_unmask(unsigned was) { (void)was; }
 
 static const struct stepx_env MENV = {
-    m_span, m_live, m_addr, m_carries, m_take, m_give, m_mask, m_unmask, 88, OBJ_STEPS, LIVE, LIVE + OBJ_SIZE * NOBJ,
+    m_span, m_live, m_addr, m_carries, m_take, m_give, m_named, m_mask, m_unmask, 88, OBJ_STEPS, LIVE, LIVE + OBJ_SIZE * NOBJ,
 };
 
 static unsigned rnd_state = 12345;
@@ -384,7 +398,9 @@ static void walk(void)
         int k = rnd(NOBJ), k2 = rnd(NOBJ), t = rnd(2), t2 = rnd(2), s = rnd(64), s2 = rnd(64);
         int len = 1 + rnd(64 - (s > s2 ? s : s2));
         unsigned h = rnd(HEAP_RECS - 64), h2 = rnd(HEAP_RECS - 64);
-        switch (rnd(12)) {
+        if (rnd(8) == 0)
+            m_scan();
+        switch (rnd(14)) {
         case 0:
             what = "steps live to live";
             m_copy(track_at(k2, t2, s2), track_at(k, t, s), 88 * len);
@@ -426,6 +442,13 @@ static void walk(void)
             what = "pattern back from the slot";
             if (rd32(SLOT + HOME) || rnd(4) == 0)
                 m_copy(LIVE + OBJ_SIZE * k, SLOT, OBJ_SIZE);
+            break;
+        case 12:                                /* CLEAR PATTERN: to undo, its steps cleared, its handle gone */
+            what = "pattern cleared after its undo copy";
+            m_copy(SLOT, LIVE + OBJ_SIZE * k, OBJ_SIZE);
+            m_drop(LIVE + OBJ_SIZE * k, HOME);
+            wr32(LIVE + OBJ_SIZE * k + HOME, 0);
+            m_drop(LIVE + OBJ_SIZE * k, HOME);
             break;
         case 9:
             what = "steps cleared";

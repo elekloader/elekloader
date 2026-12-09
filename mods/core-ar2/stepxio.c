@@ -27,13 +27,16 @@
  *
  * A copy that carries a pattern object's handle (its range covers the
  * object's spare bytes, PATTERN_HOME) carries its records whole, so that
- * object's steps are left to the handle. Stock moves whole patterns so: a
- * pattern switch, RELOAD PATTERN, a pattern's copy, paste and undo each copy
- * the object's 0x14f00 bytes in one memcpy (traced 2026-12-09: the memcpy
- * calls with 0x14f00 in 0x40011d38, 0x400abe4c, 0x400abf2c, 0x400ac062,
- * 0x400ac188, 0x400ae538, 0x400ae5f4, 0x400af5b0, 0x400af64c, 0x4018bb1e,
- * 0x4018c828, 0x4018c918); a step-level move into a target whose handle
- * comes later would still be right, only slower. Track copy and paste carry the
+ * object's steps are left to the handle, and the handle is marked shared at
+ * once (extio.c), so the next write to either copy makes a record of its
+ * own before a scan would see the copy. Stock's memcpy calls with a size of
+ * 0x14f00, a whole object, are in 0x40011d38, 0x400abe4c, 0x400abf2c,
+ * 0x400ac062, 0x400ac188, 0x400ae538, 0x400ae5f4, 0x400af5b0, 0x400af64c,
+ * 0x4018bb1e, 0x4018c828 and 0x4018c918 (which of them is the pattern
+ * switch, RELOAD PATTERN or a copy, paste or undo is not traced, nor copies
+ * of a computed size). A step-level move into a target whose handle comes
+ * later is still right, only slower. Pattern init zeroes the handle before
+ * its steps are cleared (store.c), so it writes nothing. Track copy and paste carry the
  * track's record (extio.c). A target record another item shares is made the
  * item's own first, as any field's set does.
  *
@@ -55,6 +58,7 @@ extern const unsigned core_ext_steps[];         /* the linker's: {bits, offset},
 unsigned char *core_ext_track_rec(unsigned char *item, int t, int make);   /* extio.c */
 void core_ext_track_touch(const unsigned char *rec, unsigned len);
 int core_ext_track_ready(void);
+void core_ext_pattern_named(unsigned char *item);
 int core_steps_live(unsigned addr);             /* steps.c */
 int core_steps_span(unsigned a, unsigned b, int *g0, int *g1);
 unsigned core_steps_addr(int g);
@@ -76,11 +80,13 @@ static void unmask(unsigned was)
     __asm__ volatile("move.w %0,%%sr" : : "d"(sr) : "memory");
 }
 
+/* per-step fields in this build; the side store runs whenever there are,
+ * the track records only while the live project's are in (ready) */
 static int on(void)
 {
     if (state < 0)
         state = stepx_setup(&X, core_ext_steps);
-    return state && core_ext_track_ready();
+    return state;
 }
 
 static unsigned char *item_of(int g)
@@ -98,6 +104,8 @@ static int carries(int g, unsigned a, unsigned n)
 /* a live step's snapshot; nonzero when any entry is set */
 static int take(int g, unsigned char *snap)
 {
+    if (!core_ext_track_ready())
+        return stepx_take(&X, 0, 0, snap);
     return stepx_take(&X, core_ext_track_rec(item_of(g), g % STEPS / 64, 0), g % 64, snap);
 }
 
@@ -106,6 +114,8 @@ static int take(int g, unsigned char *snap)
 static int give(int g, const unsigned char *snap)
 {
     unsigned char cur[STEPX_MAX], *rec;
+    if (!core_ext_track_ready())
+        return 1;                               /* a load's or no extension: nothing to keep */
     take(g, cur);
     if (stepx_same(&X, cur, snap))
         return 1;
@@ -117,8 +127,13 @@ static int give(int g, const unsigned char *snap)
     return 1;
 }
 
+static void named(int g)
+{
+    core_ext_pattern_named(item_of(g));
+}
+
 static const struct stepx_env ENV = {
-    core_steps_span, core_steps_live, core_steps_addr, carries, take, give, mask, unmask,
+    core_steps_span, core_steps_live, core_steps_addr, carries, take, give, named, mask, unmask,
     STEP_LOCKS, STEPS, LIVE_PATTERNS, LIVE_END,
 };
 
@@ -148,7 +163,7 @@ int core_stepx_list(unsigned addr, int (*push)(void *, int, int), void *entry)
     unsigned char snap[STEPX_MAX + 1];
     unsigned was, i;
     int g = core_steps_live(addr), any;
-    if (g < 0 || !on())
+    if (g < 0 || !on() || !core_ext_track_ready())
         return 0;
     was = mask();
     any = take(g, snap);
@@ -168,7 +183,7 @@ int core_stepx_paste(unsigned addr, int item, int value)
     unsigned char snap[STEPX_MAX + 1];
     unsigned was;
     int g = core_steps_live(addr), ok;
-    if (g < 0 || (unsigned)item >= STEPX_ITEMS || 2 * (unsigned)item >= X.bytes || !on())
+    if (g < 0 || !on() || !core_ext_track_ready() || (unsigned)item >= STEPX_ITEMS || 2 * (unsigned)item >= X.bytes)
         return 0;
     was = mask();
     take(g, snap);

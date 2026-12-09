@@ -256,6 +256,7 @@ void stepx_copy(struct stepx *x, const struct stepx_env *e, unsigned dst, unsign
     if (e->span(src, src + n, &g0, &g1))
         for (g = g0; g < g1; g++) {
             if (e->carries(g, src, n)) {        /* the whole object: its handle takes its records */
+                e->named(g);
                 g = (g / e->object + 1) * e->object - 1;
                 continue;
             }
@@ -274,8 +275,11 @@ void stepx_copy(struct stepx *x, const struct stepx_env *e, unsigned dst, unsign
     if (e->span(dst, dst + n, &g0, &g1)) {
         step = dst > src ? -1 : 1;
         for (g = step > 0 ? g0 : g1 - 1; step > 0 ? g < g1 : g >= g0; g += step) {
-            if (e->carries(g, dst, n))
+            if (e->carries(g, dst, n)) {
+                if (g % e->object == 0 || g == g1 - 1)
+                    e->named(g);                /* the handle that landed is shared with its source */
                 continue;
+            }
             at = e->addr(g);
             if (at + e->rec > dst + n)
                 continue;

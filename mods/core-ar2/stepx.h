@@ -66,6 +66,7 @@ struct stepx_env {
     int (*carries)(int g, unsigned a, unsigned n);
     int (*take)(int g, unsigned char *snap);
     int (*give)(int g, const unsigned char *snap);
+    void (*named)(int g);               /* step g's object was copied whole: its records are shared now */
     unsigned (*mask)(void);
     void (*unmask)(unsigned was);
     unsigned rec, object, lo, hi;       /* a step record's bytes, steps an object, the live range */
