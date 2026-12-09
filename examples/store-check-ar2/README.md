@@ -66,7 +66,7 @@ extension:
 | 64..99, 10..12 | the same for the working pattern; junk block at x 102 |
 | 108, 113 at 14..16 | the last load: left block, records loaded; right block, none (no extension, or another project's stamp); both, failed (`core_ext_last`) |
 | 108, 10..12 | the last load found a bad sector (`core_ext_bad`) |
-| 118..123, 0..16 | the extension column: a pixel for each array element, blob byte or wide field that no longer reads back, up to 16 |
+| 118..123, 0..16 | the extension column: a pixel for each array element, blob byte or wide field whose marker reads back wrong, up to 16 |
 
 An item whose handle names no record here (garbage, or a paste that
 brought another project's handle) lengthens the junk bar, and the working
