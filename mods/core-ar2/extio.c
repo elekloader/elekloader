@@ -138,6 +138,23 @@ static unsigned work_sector(void)
 static unsigned char *stash;                     /* after the sectors' RAM: the linker's ext_geometry 'clip' */
 static unsigned stash_n;
 
+/* the full-scope retry's: the records the stored project's copies name */
+void core_store_stored_handles(unsigned fs, unsigned fk, unsigned fp, void (*f)(int what, unsigned h));
+
+static void keep_one(int what, unsigned h)
+{
+    static const unsigned char xs[3] = {XS_SOUND, XS_KIT, XS_PATTERN};
+    ext_keep(&X, xs[what], h);
+}
+
+static void stored_named(struct ext *x)
+{
+    (void)x;
+    core_store_stored_handles(ext_handles(&X, XS_SOUND) ? (unsigned)core_xh_sound : 0,
+                              ext_handles(&X, XS_KIT) ? (unsigned)core_xh_kit : 0,
+                              ext_handles(&X, XS_PATTERN) ? (unsigned)core_xh_pattern : 0, keep_one);
+}
+
 /* .boot (core_store_boot_init): the layout the linker gave, every record at
  * defaults */
 void core_ext_boot_init(void)
@@ -147,6 +164,7 @@ void core_ext_boot_init(void)
     ready = g.sectors != 0;
     if (ready) {
         ext_setup(&X, __ext_ram, &g);
+        X.named = stored_named;
         /* the clipboard's stash: the linker's 'clip' bytes after the sectors (store.ext_geometry) */
         stash = __ext_ram + EXT_SECTOR * g.sectors;
         stash_n = g.rec[XS_SOUND];
@@ -654,6 +672,8 @@ static unsigned char *record(unsigned scope, unsigned char *item, int index, int
     if (!item || !hf)
         return 0;
     h = core_store_get(hf, item, 0);
+    if (h > ext_handles(&X, xs))         /* past this build's records (an older 0.28 build's handle): none */
+        h = 0;
     if (make && (!h || ext_shared(&X, xs, h))) {
         n = h ? ext_clone(&X, xs, h) : ext_alloc(&X, xs);
         if (!n)

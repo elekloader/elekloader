@@ -1857,6 +1857,62 @@ unsigned core_store_image_word(const unsigned char *img, unsigned field)
     return v;
 }
 
+/* (0.28) field (at most 32 bits, in the first HOME_BYTES) out of n of an item's
+ * home bytes as stored, b */
+static unsigned home_bits(unsigned field, const unsigned char *b, unsigned n)
+{
+    unsigned w = field >> 22 & 63, o = field & 0xffff, v = 0, i;
+    if (!field || o + w > 8 * n)
+        return 0;
+    for (i = 0; i < w; i++, o++)
+        v = v << 1 | (b[o >> 3] >> (7 - (o & 7)) & 1);
+    return v ^ field_init(field);
+}
+
+static unsigned stored_sound_handle(unsigned fs, const unsigned char *p)
+{
+    unsigned char b[SOUND_BYTES];
+    unsigned j;
+    if (!known_id(rd32(p + SOUND_SPARE + 3)))
+        return 0;
+    for (j = 0; j < SOUND_BYTES; j++)
+        b[j] = j < 3 ? p[SOUND_SPARE + j] : p[SOUND_SPARE2 + j - 3];
+    return home_bits(fs, b, SOUND_BYTES);
+}
+
+static void stored_kit_handles(unsigned fs, unsigned fk, const unsigned char *p, void (*f)(int what, unsigned h))
+{
+    unsigned t;
+    if (fk && known_id(rd32(p + KIT_SPARE + 8)))
+        f(1, home_bits(fk, p + KIT_SPARE, 8));
+    if (fs)
+        for (t = 0; t < 12; t++)
+            f(0, stored_sound_handle(fs, p + STORED_KIT_SOUNDS + SOUND_STORED * t));
+}
+
+/* (0.28, extio.c's full-scope retry) the handles the stored project's copies
+ * carry (the working kit, the 128 kits and their sounds, the pool, the working
+ * pattern and the 128): a recall brings them back, and the scan of the live
+ * items never sees them. f(0 sound, 1 kit, 2 pattern, handle); a field of 0
+ * skips its scope */
+void core_store_stored_handles(unsigned fs, unsigned fk, unsigned fp, void (*f)(int what, unsigned h))
+{
+    unsigned char b[HOME_BYTES];
+    unsigned k, j;
+    stored_kit_handles(fs, fk, S + WORKING_KIT, f);
+    for (k = 0; k < 128; k++)
+        stored_kit_handles(fs, fk, S + KITS_AT + KIT_STORED * k, f);
+    if (fs)
+        for (k = 0; k < 128; k++)
+            f(0, stored_sound_handle(fs, S + POOL_AT + SOUND_STORED * k));
+    if (fp && store_ok(S, SC_PATTERN) && SPLIT_P <= HOME_BYTES)
+        for (k = 0; k < 129; k++) {
+            for (j = 0; j < SPLIT_P; j++)
+                b[j] = B(store_byte(S, PATTERNS_AT + SPLIT_P * k + j));
+            f(2, home_bits(fp, b, SPLIT_P));
+        }
+}
+
 unsigned core_store_get(unsigned field, void *item, int index)
 {
     unsigned scope = field >> 28, w = field >> 22 & 63, o = field & 0xffff, v = 0, i, k, n;

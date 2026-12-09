@@ -443,10 +443,16 @@ static void t_copy(void)
     printf("ok %s\n", name);
 }
 
+/* the stored project's copies (a recall restores them) name sound 8 */
+static void stored_8(struct ext *x)
+{
+    ext_keep(x, XS_SOUND, 8);
+}
+
 static void t_handles(void)
 {
     const char *name = "handles: shared ones cloned, held ones given before a save only when none is free, "
-                       "named and foreign ones never";
+                       "named, stored and foreign ones never";
     struct ext_geo g;
     struct ext *x, *y;
     unsigned h, n;
@@ -466,6 +472,7 @@ static void t_handles(void)
     ext_scan_mark(y, XS_SOUND, 7);
     ext_scan_end(y);
     ext_settle(y);
+    y->named = stored_8;
     CHECK(ext_shared(y, XS_SOUND, 5) && !ext_shared(y, XS_SOUND, 4), "shared");
     CHECK(blank(y, 0) && sget(y, XS_SOUND, 6, 0, 32) == 0 && sget(y, XS_SOUND, 7, 0, 32) == 1007, "settle zeroes what nobody names");
     n = ext_clone(y, XS_SOUND, 5);
@@ -473,10 +480,11 @@ static void t_handles(void)
     CHECK(ext_handles(y, XS_SOUND) == 2 * 128 * 12 + 128 + 2 * 12, "sound records %u", ext_handles(y, XS_SOUND));
     while ((h = ext_alloc(y, XS_SOUND)) > 10)
         ;
-    /* the scope is full: the held records nobody names (6, 8, 9, 10) are given again, at defaults */
-    CHECK(h == 6 && y->reused == 4 && sget(y, XS_SOUND, 6, 0, 32) == 0, "first held one given: %u, reused %u", h,
+    /* the scope is full: the held records no live item and no stored copy names (6, 9, 10) are given
+     * again, at defaults; 8, which the stored project names, is not */
+    CHECK(h == 6 && y->reused == 3 && sget(y, XS_SOUND, 6, 0, 32) == 0, "first held one given: %u, reused %u", h,
           y->reused);
-    CHECK(ext_alloc(y, XS_SOUND) == 8 && ext_alloc(y, XS_SOUND) == 9 && ext_alloc(y, XS_SOUND) == 10, "the others");
+    CHECK(ext_alloc(y, XS_SOUND) == 9 && ext_alloc(y, XS_SOUND) == 10, "the others");
     CHECK(ext_alloc(y, XS_SOUND) == 0 && y->dropped == 1, "then none: dropped %u", y->dropped);
     CHECK(sget(y, XS_SOUND, 7, 0, 32) == 1007 && sget(y, XS_SOUND, 5, 0, 32) == 1005, "named ones untouched");
     /* at a save only what the items name stays */

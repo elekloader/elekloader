@@ -55,8 +55,12 @@ struct ext {
     unsigned char held[EXT_HMAX / 8];   /* not to be given before the next save */
     unsigned char sused[EXT_HMAX / 8];  /* a scan's marks until ext_scan_end */
     unsigned char sshared[EXT_HMAX / 8];
+    unsigned char keep[EXT_HMAX / 8];   /* named by a stored copy the scan does not see (named) */
     unsigned char scanning;             /* a scan is between its begin and its end */
     unsigned char stage[EXT_SECTOR];
+    /* a full scope's retry: marks with ext_keep each record a copy outside the
+     * scan names (the stored project a recall restores), or 0 */
+    void (*named)(struct ext *x);
 };
 
 /* ext_load's answers */
@@ -78,6 +82,7 @@ void ext_scan_begin(struct ext *x);
 void ext_scan_mark(struct ext *x, unsigned scope, unsigned h);
 void ext_scan_end(struct ext *x);
 int ext_shared(const struct ext *x, unsigned scope, unsigned h);
+void ext_keep(struct ext *x, unsigned scope, unsigned h);
 unsigned ext_alloc(struct ext *x, unsigned scope);
 unsigned ext_clone(struct ext *x, unsigned scope, unsigned h);
 void ext_settle(struct ext *x);

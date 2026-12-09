@@ -2043,9 +2043,10 @@ of a project, whatever its fields), an `ev_store_adopt` handler's write as
 one entry for the field (4096 a load), and the handlers' writes go in last.
 A read meanwhile gives the handler's value, else the conversion's, else the
 default. A record that no item names is given to another item after the
-next save; before it only when its scope has no other free record (after a
-power cut that stock's power-fail write missed, the working state it
-boots may still name it). A write with no room is dropped and counted in
+next save; before it only when its scope has no other free record, and
+never while the stored project (which a recall restores) names it. After
+a power cut that stock's power-fail write missed, the working state it
+boots may still name one given again. A write with no room is dropped and counted in
 `core_ext_dropped`. Records follow their items through copy and paste of tracks and
 projects. The extension's sectors (as many as the build's fields need, at
 most 2 MiB) are held in RAM after the mods' `.bss`, and a changed sector is

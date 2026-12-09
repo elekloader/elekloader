@@ -151,6 +151,7 @@ void ext_setup(struct ext *x, unsigned char *ram, const struct ext_geo *g)
     x->cursor = 1;
     x->dropped = 0;
     x->reused = 0;
+    x->named = 0;
     x->bad = 0;
     x->home = EXT_NOHOME;
     ext_clear(x);
@@ -253,6 +254,13 @@ void ext_scan_mark(struct ext *x, unsigned scope, unsigned h)
     set(x->held, b);
 }
 
+/* (from x->named) a record a copy outside the scan names: not given again before a save */
+void ext_keep(struct ext *x, unsigned scope, unsigned h)
+{
+    if (scope < XS_N && h && h <= handles_of(&x->g, scope))
+        set(x->keep, hbase[scope] + h);
+}
+
 int ext_shared(const struct ext *x, unsigned scope, unsigned h)
 {
     if (scope >= XS_N || !h || h > handles_of(&x->g, scope))
@@ -308,13 +316,17 @@ unsigned ext_alloc(struct ext *x, unsigned scope)
     h = free_one(x, scope, n);
     if (!h) {
         /* none free (decided 2026-12-09): the records held since the last save
-         * that no item named at the last scan, nor since, are given again
-         * (x->reused counts them). Only a project the working state slot holds
-         * from before the edits (a power cut stock's own power-fail write
-         * missed) can still name one, and reads its new values */
+         * that no item named at the last scan, nor since, and no stored copy
+         * names (x->named: the stored project a recall restores), are given
+         * again (x->reused counts them). Only a project the working state slot
+         * holds from before the edits (a power cut stock's own power-fail
+         * write missed) can still name one, and reads its new values */
+        zero(x->keep, sizeof x->keep);
+        if (x->named)
+            x->named(x);
         for (h = 1; h <= n; h++) {
             b = hbase[scope] + h;
-            if (bit(x->held, b) && !bit(x->used, b) && !(x->scanning && bit(x->sused, b))) {
+            if (bit(x->held, b) && !bit(x->used, b) && !bit(x->keep, b) && !(x->scanning && bit(x->sused, b))) {
                 clr(x->held, b);
                 x->reused++;
             }
