@@ -377,6 +377,10 @@ DECLS = {
     'count range': {'storage': [{'sym': 'a', 'scope': 'track', 'bits': 7, 'count': 0}]},
     'count lockable': {'storage': [{'sym': 'a', 'scope': 'sound', 'bits': 7, 'count': 4, 'lock': True}]},
     'count inline': {'storage': [{'sym': 'a', 'scope': 'sound', 'bits': 7, 'count': 4, 'inline': True}]},
+    'bytes': {'storage': [{'sym': 'a', 'scope': 'project', 'bytes': 300}, {'sym': 'b', 'scope': 'sound', 'bits': 3}]},
+    'bytes and bits': {'storage': [{'sym': 'a', 'scope': 'project', 'bytes': 30, 'bits': 8}]},
+    'bytes lockable': {'storage': [{'sym': 'a', 'scope': 'sound', 'bytes': 30, 'lock': True}]},
+    'bytes offset': {'storage': [{'sym': 'a', 'scope': 'project', 'bytes': 30, 'offset': 12}]},
 }
 
 # pinned fields ("offset"): each run is steps of [decls, pins ([mod, sym, offset]), core]
@@ -395,6 +399,13 @@ ARRAY_RUNS = {
         [[F('a', 'arr', 'xtrack', 20), F('a', 'x', 'xtrack', 8), F('a', 'big', 'xproject', 31),
           F('a', 'j', 'xproject', 5)], [['a', 'arr', 65], ['a', 'big', 300]]]],
     'an array only in an extension scope': [[[F('a', 'arr', 'sound', 4)], [['a', 'arr', 3]]]],
+    # byte blobs: [decls, counts, blobs]
+    'a byte blob across sectors, fields after it on a byte or not': [
+        [[F('a', 'x', 'xproject', 3), F('a', 'blob', 'xproject', 8), F('a', 'y', 'xproject', 7)], [],
+         [['a', 'blob', 1000]]],
+        [[F('a', 'x', 'xproject', 3), F('a', 'blob', 'xproject', 8), F('a', 'y', 'xproject', 7),
+          F('a', 'b2', 'xkit', 8)], [], [['a', 'blob', 1000], ['a', 'b2', 7]]]],
+    'a byte blob only in an extension scope': [[[F('a', 'b', 'kit', 8)], [], [['a', 'b', 3]]]],
 }
 PLACE_RUNS = {
     'prefer fills the spare bits, then the extension; true evicts a prefer field': [
@@ -620,10 +631,11 @@ def main():
         out['move_runs'][name] = {'steps': [list(st) for st in steps], 'results': res}
     for name, steps in ARRAY_RUNS.items():
         lock, res = None, []
-        for decls, counts in steps:
+        for decls, counts, *blobs in steps:
             try:
                 lock, notes = store.allocate(lock, [tuple(d) for d in decls], DEV, '0.28',
-                                             counts={(m, s): n for m, s, n in counts})
+                                             counts={(m, s): n for m, s, n in counts},
+                                             blobs={(m, s): n for m, s, n in (blobs[0] if blobs else [])})
                 syms, _tab = store.symbols(lock, DEV)
                 res.append({'lock': lock, 'notes': notes, 'symbols': syms,
                             'fields_table': [t.hex() for t in store.field_entries(lock)],
@@ -690,6 +702,7 @@ def main():
                                   'rough': store.parse_rough(doc), 'routes': store.parse_routes(doc),
                                   'cvs': store.parse_cvs(doc), 'inits': store.parse_inits(doc), 'handles': store.parse_handles(doc),
                                   'inline': store.parse_inline(doc), 'counts': store.parse_counts(doc),
+                                  'blobs': store.parse_blobs(doc),
                                   'offsets': store.parse_offsets(doc)}
         except ModError as e:
             out['decls'][name] = {'doc': doc, 'error': str(e)}

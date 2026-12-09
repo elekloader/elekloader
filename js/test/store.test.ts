@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { allocate, ccEntries, checkFlags, checkLock, fresh, knobs, machines, poolIds, codeEntries, dumps, fromImage, handleEntries, initEntries, layoutId, moveEntries, parseCcs, parseCvs, parseDecls, parseHandles, parseInline, parseInits, parseLfos, parseOffsets, parseLocks, parseRough, parseRoutes, symbols, trailer, place, fieldEntries, parseCounts, extPins, type Decl, type Lock, type Where } from '../src/store.ts'
+import { allocate, ccEntries, checkFlags, checkLock, fresh, knobs, machines, poolIds, codeEntries, dumps, fromImage, handleEntries, initEntries, layoutId, moveEntries, parseCcs, parseCvs, parseDecls, parseHandles, parseInline, parseInits, parseLfos, parseOffsets, parseLocks, parseRough, parseRoutes, symbols, trailer, place, fieldEntries, parseCounts, parseBlobs, extPins, type Decl, type Lock, type Where } from '../src/store.ts'
 
 const V = JSON.parse(readFileSync(new URL('./store-vectors.json', import.meta.url), 'utf8'))
 const DEV = 'analog-rytm-mk2'
@@ -163,9 +163,9 @@ test('pinned fields ("offset"): the same lockfiles, notes, symbols and IDs, and 
 test('arrays (core-ar2 0.28): the same lockfiles, notes, symbols and core_ext_fields', () => {
   for (const [name, run] of Object.entries<any>(V.array_runs)) {
     let lock: Lock | null = null
-    run.steps.forEach(([decls, counts]: [Decl[], [string, string, number][]], i: number) => {
+    run.steps.forEach(([decls, counts, blobs]: [Decl[], [string, string, number][], [string, string, number][]?], i: number) => {
       const want = run.results[i]
-      const go = () => allocate(lock, decls, DEV, '0.28', [], [], [], [], null, [], false, counts)
+      const go = () => allocate(lock, decls, DEV, '0.28', [], [], [], [], null, [], false, counts, blobs ?? [])
       if (want.error) {
         assert.throws(go, (e: Error) => e.message === want.error, `${name} step ${i}`)
         return
@@ -260,6 +260,7 @@ test('a mod\'s "storage": what it reads, and what it refuses', () => {
       assert.deepEqual(parseHandles(c.doc), c.handles, name)
       assert.deepEqual(Object.fromEntries(parseInline(c.doc)), c.inline, name)
       assert.deepEqual(Object.fromEntries(parseCounts(c.doc)), c.counts, name)
+      assert.deepEqual(Object.fromEntries(parseBlobs(c.doc)), c.blobs, name)
       assert.deepEqual(Object.fromEntries(parseOffsets(c.doc)), c.offsets, name)
     }
   }

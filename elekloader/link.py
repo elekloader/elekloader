@@ -350,6 +350,7 @@ class Mod2:
             self.handles = store.parse_handles(doc)
             self.inline = store.parse_inline(doc)
             self.counts = store.parse_counts(doc)
+            self.blobs = store.parse_blobs(doc)
         except ModError as e:
             raise ModError('%s: %s' % (name, e))
         self.copied = [(_int(c['lo'], name), _int(c['hi'], name), _int(c['to'], name))
@@ -1088,7 +1089,8 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     ext = keeps and store.EXT_SYM in core.imports and store.ext_spec(dev.key, core.version) is not None
     where = {(m.id, sym): w for m in order for sym, w in (getattr(m, 'inline', None) or {}).items()}
     counts = {(m.id, sym): n for m in order for sym, n in (getattr(m, 'counts', None) or {}).items()}
-    where.update({k: False for k in counts})    # an array lives in its item's extension record
+    blobs = {(m.id, sym): n for m in order for sym, n in (getattr(m, 'blobs', None) or {}).items()}
+    where.update({k: False for k in list(counts) + list(blobs)})    # arrays and blobs live in the extension
     for w, what in ((True, 'inline'), (False, 'extension')):
         users = sorted({k[0] for k, v in where.items() if v is w})
         if users and not ext:
@@ -1144,10 +1146,10 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
         if ext:                                     # each field inline or in its extension record (store.place)
             decls, place_notes = store.place(lock, decls, where, dev.key, core.id, core.version, locks=locks,
                                              ccs=ccs, inits=inits, cvs=cvs, drive=drive, pins=pins,
-                                             moves=store.MOVES_TABLE in tables, counts=counts)
+                                             moves=store.MOVES_TABLE in tables, counts=counts, blobs=blobs)
             pins = store.ext_pins(decls, pins, core.id)
         new_lock, store_notes = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive,
-                                               pins, store.MOVES_TABLE in tables, counts)
+                                               pins, store.MOVES_TABLE in tables, counts, blobs)
         store_notes = place_notes + store_notes
         wide = store.field_entries(new_lock)
         if wide and store.FIELDS_TABLE not in tables:

@@ -132,6 +132,14 @@ void core_store_set(unsigned field, void *item, int index, unsigned value);
 unsigned core_store_get_at(unsigned field, void *item, int index, unsigned element);
 void core_store_set_at(unsigned field, void *item, int index, unsigned element, unsigned value);
 
+/* core-ar2 0.28: a byte blob ("bytes": n in the mod's "storage", no "bits")
+ * is copied out of its item's extension record or into it, n bytes from
+ * byte at. Returns the bytes copied: 0 past the blob's end or while a
+ * project loads; a read of an item that keeps no record gives zeros. Not
+ * for an interrupt or the audio path. */
+int core_store_read(unsigned field, void *item, int index, void *buf, unsigned at, unsigned n);
+int core_store_write(unsigned field, void *item, int index, const void *buf, unsigned at, unsigned n);
+
 /* core-ar2 0.8: after a mod's own keys, encoders or settings change a field
  * of the live project, so that a project load asks first (ANY CHANGES WILL
  * BE LOST), as after a stock edit. Any context; the mark is made on the next

@@ -535,6 +535,7 @@ void core_store_set(unsigned field, void *item, int index, unsigned value);
 unsigned core_ext_get(unsigned field, void *item, int index);
 void core_ext_set(unsigned field, void *item, int index, unsigned value);
 unsigned core_ext_get_at(unsigned field, void *item, int index, unsigned elem);
+int core_ext_blob(unsigned field, void *item, int index, unsigned char *buf, unsigned at, unsigned n, int write);
 void core_ext_set_at(unsigned field, void *item, int index, unsigned elem, unsigned value);
 void core_ext_boot_init(void);
 void core_ext_new(int boot_wait);
@@ -1942,6 +1943,19 @@ void core_store_set_at(unsigned field, void *item, int index, unsigned elem, uns
     sr = irq_mask();
     core_ext_set_at(field, item, index, elem, value ^ field_init(field));
     irq_restore(sr);
+}
+
+/* (0.28) a byte blob ("bytes"): n bytes from byte at, out of the item's
+ * extension record or into it. -> the bytes copied (0 past the blob or
+ * during a project load) */
+int core_store_read(unsigned field, void *item, int index, void *buf, unsigned at, unsigned n)
+{
+    return core_ext_blob(field, item, index, buf, at, n, 0);
+}
+
+int core_store_write(unsigned field, void *item, int index, const void *buf, unsigned at, unsigned n)
+{
+    return core_ext_blob(field, item, index, (unsigned char *)buf, at, n, 1);
 }
 
 /* (0.28, extio.c's copies) does [a, a + n) hold every byte of an inline

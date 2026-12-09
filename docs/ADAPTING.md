@@ -2090,7 +2090,16 @@ no element crosses a sector's payload; an array longer than one payload
 starts at a payload's first bit. A mod reads and writes an element with
 `core_store_get_at(field, item, index, element)` and
 `core_store_set_at(field, item, index, element, value)`; an element past n
-reads the field's default and takes no write. The linker defines `__xsz1` (a
+reads the field's default and takes no write.
+
+A byte blob is a field with `"bytes": n` and no `bits`: n bytes in its
+item's extension record, from a byte boundary, across sector payloads
+(never inline, no init, not lockable, not a handle). Its entry has kind 2
+and n. `core_store_read(field, item, index, buf, at, len)` and
+`core_store_write(field, item, index, buf, at, len)` copy len bytes from
+byte `at`, 64 bytes at a time with interrupts kept out, and return the
+bytes copied: 0 past the blob's end or while a project loads. A read of an
+item that keeps no record gives zeros. The linker defines `__xsz1` (a
 sound's and a kit's record bytes, 16 bits each, high to low), `__xszg` and
 `__xszp` (a global slot's and the project's, 32 bits), `__xsz3` (a pattern track's part, the
 pattern's own), `__xgen1` (the xsound, xkit, xglobal and xtrack

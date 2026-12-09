@@ -570,6 +570,37 @@ static void tobe(unsigned char *p, unsigned v, int n)
         p[n] = v, v >>= 8;
 }
 
+/* a byte blob (core-ar2 0.28) across a sector's payload: extio.c's
+ * core_ext_blob copies into the record and touches the bytes in runs */
+static void t_blob(void)
+{
+    const char *name = "a byte blob across sector payloads comes back whole";
+    struct ext_geo g;
+    struct ext *x, *y;
+    unsigned char *r;
+    unsigned i, at = EXT_PAY - 100, n = 1000, ok = 1;
+    factory();
+    ext_geo_from(&g, 6 << 16 | 3, 2, 4000, 1 << 16 | 2, 1 << 24 | 1 << 16 | 1 << 8 | 1, 1 << 24 | 1 << 16 | EXT_MAXSEC);
+    x = fresh(&g);
+    r = ext_rec(x, XS_PROJECT, 1);
+    for (i = 0; i < n; i += 64) {
+        unsigned k = n - i < 64 ? n - i : 64, j;
+        for (j = 0; j < k; j++)
+            r[at + i + j] = (unsigned char)(i + j) * 7 + 1;
+        ext_touch(x, r + at + i, k);
+    }
+    CHECK(ext_write_all(x, &io, SLOT, 9, 1) == 0, "written");
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, SLOT, 9, 1) == EXT_LOADED, "loaded");
+    r = ext_rec(y, XS_PROJECT, 1);
+    for (i = 0; i < n; i++)
+        ok &= r[at + i] == (unsigned char)((unsigned char)i * 7 + 1);
+    CHECK(ok, "the blob's bytes come back");
+    gone(y);
+    gone(x);
+    printf("ok %s\n", name);
+}
+
 static void t_wide(void)
 {
     const char *name = "a project record past 64 KiB, and a header of format 1 still loads";
@@ -740,5 +771,6 @@ int main(int argc, char **argv)
     t_patterns();
     t_big_records();
     t_wide();
+    t_blob();
     return fails != 0;
 }

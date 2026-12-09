@@ -53654,6 +53654,7 @@
     "a_b1": "prefer"
    },
    "counts": {},
+   "blobs": {},
    "offsets": {}
   },
   "not a list": {
@@ -53775,6 +53776,7 @@
     "a": "prefer"
    },
    "counts": {},
+   "blobs": {},
    "offsets": {}
   },
   "lock kit": {
@@ -53815,6 +53817,7 @@
     "a": "prefer"
    },
    "counts": {},
+   "blobs": {},
    "offsets": {}
   },
   "lock global": {
@@ -53865,6 +53868,7 @@
     "a": "prefer"
    },
    "counts": {},
+   "blobs": {},
    "offsets": {}
   },
   "track cv": {
@@ -53918,6 +53922,7 @@
     "b": "prefer"
    },
    "counts": {},
+   "blobs": {},
    "offsets": {}
   },
   "track fx": {
@@ -54023,6 +54028,7 @@
     "b": "prefer"
    },
    "counts": {},
+   "blobs": {},
    "offsets": {}
   },
   "cc without lock": {
@@ -54101,6 +54107,7 @@
     "b": "prefer"
    },
    "counts": {},
+   "blobs": {},
    "offsets": {}
   },
   "lfo without lock": {
@@ -54192,6 +54199,7 @@
     "c": "prefer"
    },
    "counts": {},
+   "blobs": {},
    "offsets": {}
   },
   "mod": {
@@ -54261,6 +54269,7 @@
     "c": "prefer"
    },
    "counts": {},
+   "blobs": {},
    "offsets": {}
   },
   "mod without lock": {
@@ -54387,6 +54396,7 @@
     "c": "prefer"
    },
    "counts": {},
+   "blobs": {},
    "offsets": {
     "a": 30,
     "b": 0
@@ -54484,6 +54494,7 @@
     "c": "prefer"
    },
    "counts": {},
+   "blobs": {},
    "offsets": {}
   },
   "inline type": {
@@ -54542,6 +54553,7 @@
    "counts": {
     "a": 64
    },
+   "blobs": {},
    "offsets": {}
   },
   "count range": {
@@ -54584,6 +54596,90 @@
     ]
    },
    "error": "storage field a: an array (\"count\") is kept in the extension record of its item, and is not lockable or a handle"
+  },
+  "bytes": {
+   "doc": {
+    "storage": [
+     {
+      "sym": "a",
+      "scope": "project",
+      "bytes": 300
+     },
+     {
+      "sym": "b",
+      "scope": "sound",
+      "bits": 3
+     }
+    ]
+   },
+   "ok": [
+    [
+     "a",
+     "project",
+     8
+    ],
+    [
+     "b",
+     "sound",
+     3
+    ]
+   ],
+   "locks": [],
+   "ccs": [],
+   "lfos": [],
+   "rough": [],
+   "routes": [],
+   "cvs": [],
+   "inits": {},
+   "handles": [],
+   "inline": {
+    "a": "prefer",
+    "b": "prefer"
+   },
+   "counts": {},
+   "blobs": {
+    "a": 300
+   },
+   "offsets": {}
+  },
+  "bytes and bits": {
+   "doc": {
+    "storage": [
+     {
+      "sym": "a",
+      "scope": "project",
+      "bytes": 30,
+      "bits": 8
+     }
+    ]
+   },
+   "error": "storage field 'a': a byte blob has \"bytes\" (1 to 2097152) and no \"bits\""
+  },
+  "bytes lockable": {
+   "doc": {
+    "storage": [
+     {
+      "sym": "a",
+      "scope": "sound",
+      "bytes": 30,
+      "lock": true
+     }
+    ]
+   },
+   "error": "storage field 'a': a byte blob (\"bytes\") is kept in the extension record of its item, and has no init, count or lock and is not a handle"
+  },
+  "bytes offset": {
+   "doc": {
+    "storage": [
+     {
+      "sym": "a",
+      "scope": "project",
+      "bytes": 30,
+      "offset": 12
+     }
+    ]
+   },
+   "error": "storage field 'a': the offset of a byte blob is on a byte (a multiple of 8)"
   }
  },
  "knob_runs": {
@@ -62870,6 +62966,296 @@
    "results": [
     {
      "error": "the storage field arr is an array, which only an extension scope keeps"
+    }
+   ]
+  },
+  "a byte blob across sectors, fields after it on a byte or not": {
+   "steps": [
+    [
+     [
+      [
+       "a",
+       "x",
+       "xproject",
+       3
+      ],
+      [
+       "a",
+       "blob",
+       "xproject",
+       8
+      ],
+      [
+       "a",
+       "y",
+       "xproject",
+       7
+      ]
+     ],
+     [],
+     [
+      [
+       "a",
+       "blob",
+       1000
+      ]
+     ]
+    ],
+    [
+     [
+      [
+       "a",
+       "x",
+       "xproject",
+       3
+      ],
+      [
+       "a",
+       "blob",
+       "xproject",
+       8
+      ],
+      [
+       "a",
+       "y",
+       "xproject",
+       7
+      ],
+      [
+       "a",
+       "b2",
+       "xkit",
+       8
+      ]
+     ],
+     [],
+     [
+      [
+       "a",
+       "blob",
+       1000
+      ],
+      [
+       "a",
+       "b2",
+       7
+      ]
+     ]
+    ]
+   ],
+   "results": [
+    {
+     "lock": {
+      "elekloader_store": 3,
+      "device": "analog-rytm-mk2",
+      "id": "0xeb5c7a9c",
+      "ancestors": [],
+      "split": {
+       "track": 2,
+       "pattern": 4
+      },
+      "generation": {
+       "sound": 1,
+       "kit": 1,
+       "global": 1,
+       "track": 1,
+       "pattern": 1,
+       "project": 1,
+       "xsound": 1,
+       "xkit": 1,
+       "xglobal": 1,
+       "xtrack": 1,
+       "xpattern": 1,
+       "xproject": 1
+      },
+      "next": {
+       "sound": 0,
+       "kit": 0,
+       "global": 0,
+       "track": 0,
+       "pattern": 0,
+       "project": 0,
+       "xsound": 0,
+       "xkit": 0,
+       "xglobal": 0,
+       "xtrack": 0,
+       "xpattern": 0,
+       "xproject": 8010
+      },
+      "fields": [
+       {
+        "mod": "a",
+        "sym": "blob",
+        "scope": "xproject",
+        "offset": 0,
+        "bits": 8,
+        "bytes": 1000
+       },
+       {
+        "mod": "a",
+        "sym": "x",
+        "scope": "xproject",
+        "offset": 8000,
+        "bits": 3
+       },
+       {
+        "mod": "a",
+        "sym": "y",
+        "scope": "xproject",
+        "offset": 8003,
+        "bits": 7
+       }
+      ],
+      "freed": []
+     },
+     "notes": [
+      "a new lockfile, layout ID 0xeb5c7a9c: projects and sounds saved by builds with other layouts load their mod data at defaults",
+      "a blob: 1000 bytes of xproject storage at bit 0",
+      "a x: 3 bits of xproject storage at bit 8000",
+      "a y: 7 bits of xproject storage at bit 8003"
+     ],
+     "symbols": {
+      "__store_gen": 16843009,
+      "__store_gen2": 16843268,
+      "blob": 3489660928,
+      "x": 3233816384,
+      "y": 3250593603,
+      "__xsz1": 0,
+      "__xszg": 0,
+      "__xszp": 1002,
+      "__xsz3": 0,
+      "__xgen1": 16843009,
+      "__xgen2": 16842755
+     },
+     "fields_table": [
+      "c200000000000000000003e8"
+     ],
+     "layout_id": 3948706460
+    },
+    {
+     "lock": {
+      "elekloader_store": 3,
+      "device": "analog-rytm-mk2",
+      "id": "0xaa79b047",
+      "ancestors": [
+       "0xeb5c7a9c"
+      ],
+      "split": {
+       "track": 2,
+       "pattern": 4
+      },
+      "generation": {
+       "sound": 1,
+       "kit": 1,
+       "global": 1,
+       "track": 1,
+       "pattern": 1,
+       "project": 1,
+       "xsound": 1,
+       "xkit": 1,
+       "xglobal": 1,
+       "xtrack": 1,
+       "xpattern": 1,
+       "xproject": 1
+      },
+      "next": {
+       "sound": 0,
+       "kit": 0,
+       "global": 0,
+       "track": 0,
+       "pattern": 0,
+       "project": 0,
+       "xsound": 0,
+       "xkit": 56,
+       "xglobal": 0,
+       "xtrack": 0,
+       "xpattern": 0,
+       "xproject": 8010
+      },
+      "fields": [
+       {
+        "mod": "a",
+        "sym": "b2",
+        "scope": "xkit",
+        "offset": 0,
+        "bits": 8,
+        "bytes": 7
+       },
+       {
+        "mod": "a",
+        "sym": "blob",
+        "scope": "xproject",
+        "offset": 0,
+        "bits": 8,
+        "bytes": 1000
+       },
+       {
+        "mod": "a",
+        "sym": "x",
+        "scope": "xproject",
+        "offset": 8000,
+        "bits": 3
+       },
+       {
+        "mod": "a",
+        "sym": "y",
+        "scope": "xproject",
+        "offset": 8003,
+        "bits": 7
+       }
+      ],
+      "freed": []
+     },
+     "notes": [
+      "a b2: 7 bytes of xkit storage at bit 0",
+      "layout ID 0xaa79b047 (from 0xeb5c7a9c, whose projects it still reads)"
+     ],
+     "symbols": {
+      "__store_gen": 16843009,
+      "__store_gen2": 16843268,
+      "b2": 3489660928,
+      "blob": 3489660929,
+      "x": 3233816384,
+      "y": 3250593603,
+      "__xsz1": 7,
+      "__xszg": 0,
+      "__xszp": 1002,
+      "__xsz3": 0,
+      "__xgen1": 16843009,
+      "__xgen2": 16842759
+     },
+     "fields_table": [
+      "820000000000000000000007",
+      "c200000000000000000003e8"
+     ],
+     "layout_id": 2860101703
+    }
+   ]
+  },
+  "a byte blob only in an extension scope": {
+   "steps": [
+    [
+     [
+      [
+       "a",
+       "b",
+       "kit",
+       8
+      ]
+     ],
+     [],
+     [
+      [
+       "a",
+       "b",
+       3
+      ]
+     ]
+    ]
+   ],
+   "results": [
+    {
+     "error": "the storage field b is a byte blob, which only an extension scope keeps"
     }
    ]
   }

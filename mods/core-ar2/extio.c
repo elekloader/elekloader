@@ -897,6 +897,57 @@ unsigned core_ext_get(unsigned field, void *item, int index)
     return core_ext_get_at(field, item, index, 0);
 }
 
+/* a byte blob ("bytes", kind 2): n of its bytes from byte at, into buf
+ * (write 0) or from it (write 1), a 64-byte run at a time with the audio
+ * interrupt kept out. -> the bytes copied: none past the blob, during a
+ * project load or without a record (a read gives zeros then, its default);
+ * fewer when a load begins part way */
+#define BLOB_RUN 64
+
+static void copy_bytes(unsigned char *d, const unsigned char *s, unsigned n)
+{
+    while (n--)
+        *d++ = *s++;
+}
+
+int core_ext_blob(unsigned field, void *item, int index, unsigned char *buf, unsigned at, unsigned n, int write)
+{
+    const unsigned *e;
+    unsigned char *r, *p;
+    unsigned i, k;
+    unsigned short sr;
+    if (field >> 28 != SC_TABLE || !n)
+        return 0;
+    e = core_ext_fields + 3 * (field & 0xffff);
+    if ((e[0] >> 24 & 15) != 2 || at >= e[2] || n > e[2] - at)
+        return 0;
+    sr = irq_mask();
+    r = loading ? 0 : record(e[0] >> 28, item, index, write);
+    irq_restore(sr);
+    if (!r) {
+        if (!write)
+            for (i = 0; i < n; i++)
+                buf[i] = 0;
+        return write ? 0 : (int)n;
+    }
+    p = r + (e[1] >> 3) + at;
+    for (i = 0; i < n; i += k) {
+        k = n - i < BLOB_RUN ? n - i : BLOB_RUN;
+        sr = irq_mask();
+        if (loading) {                   /* a load began between runs: its records are not ours */
+            irq_restore(sr);
+            return (int)i;
+        }
+        if (write) {
+            copy_bytes(p + i, buf + i, k);
+            ext_touch(&X, p + i, k);
+        } else
+            copy_bytes(buf + i, p + i, k);
+        irq_restore(sr);
+    }
+    return (int)n;
+}
+
 void core_ext_set(unsigned field, void *item, int index, unsigned value)
 {
     core_ext_set_at(field, item, index, 0, value);

@@ -282,6 +282,7 @@ EXT_SECTORS = 4096                               # 2 MiB a project's extension
 MAX_ANCESTORS = 15
 MAX_BITS = 32
 MAX_COUNT = 1 << 16                             # an array's elements at most (core-ar2 0.28)
+MAX_BLOB = 1 << 21                              # a byte blob's bytes at most: the 2 MiB (core-ar2 0.28)
 GEN_SYMS = ('__store_gen', '__store_gen2')
 IDS_TABLE = 'core_store_ids'
 CODES_TABLE = 'core_lock_codes'
@@ -542,6 +543,11 @@ def parse_inline(m):
     return {f['sym']: f.get('inline', PREFER) for f in m.get('storage', []) if isinstance(f, dict)}
 
 
+def parse_blobs(m):
+    """A mod document's "storage" -> {sym: bytes} of its byte blobs ("bytes", core-ar2 0.28)."""
+    return {f['sym']: f['bytes'] for f in m.get('storage', []) if isinstance(f, dict) and 'bytes' in f}
+
+
 def parse_counts(m):
     """A mod document's "storage" -> {sym: elements} of its arrays ("count", core-ar2 0.28)."""
     return {f['sym']: f['count'] for f in m.get('storage', []) if isinstance(f, dict) and 'count' in f}
@@ -555,7 +561,7 @@ def parse_decls(m):
         raise ModError('"storage" is a list of fields')
     for f in st:
         if not isinstance(f, dict) or set(f) - {'sym', 'scope', 'bits', 'lock', 'cc', 'lfo', 'smooth', 'mod', 'track', 'init',
-                                                'handle', 'offset', 'inline', 'count'}:
+                                                'handle', 'offset', 'inline', 'count', 'bytes'}:
             raise ModError('a storage field is {"sym", "scope", "bits"}, and "lock" for a lockable one')
         for k in ('lock', 'cc', 'lfo', 'smooth', 'mod', 'handle', 'inline'):
             if k in f and not isinstance(f[k], bool) and not (k == 'inline' and f[k] == PREFER):
@@ -586,6 +592,16 @@ def parse_decls(m):
             raise ModError('storage field %r: "track" is "cv", on a lockable kit field (the CV track\'s)'
                            % (f.get('sym'),))
         sym, scope, bits = f.get('sym'), f.get('scope'), f.get('bits')
+        if 'bytes' in f:                # a byte blob (core-ar2 0.28): bytes, not bits
+            if 'bits' in f or not _whole(f['bytes']) or not 1 <= f['bytes'] <= MAX_BLOB:
+                raise ModError('storage field %r: a byte blob has "bytes" (1 to %d) and no "bits"'
+                               % (sym, MAX_BLOB))
+            if any(k in f for k in ('lock', 'handle', 'init', 'count')) or f.get('inline') is True:
+                raise ModError('storage field %r: a byte blob ("bytes") is kept in the extension record of its item, '
+                               'and has no init, count or lock and is not a handle' % (sym,))
+            if 'offset' in f and _whole(f['offset']) and f['offset'] % 8:
+                raise ModError('storage field %r: the offset of a byte blob is on a byte (a multiple of 8)' % (sym,))
+            bits = 8
         if not isinstance(sym, str) or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', sym):
             raise ModError('storage field %r: "sym" is a C name' % (sym,))
         if scope not in SCOPES:
@@ -624,7 +640,8 @@ def layout_id(lock):
             [lock['generation'][s] for s in sc], [lock['next'][s] for s in sc]]
     for k in ('fields', 'freed'):       # a field's init counts only where there is one: older IDs stay
         what.append([[f['scope'], f['offset'], f['bits'], f['mod'], f['sym']] + ([f['init']] if f.get('init') else [])
-                     + ([['count', f['count']]] if f.get('count') else []) for f in sorted(lock[k], key=_field_key)])
+                     + ([['count', f['count']]] if f.get('count') else [])
+                     + ([['bytes', f['bytes']]] if f.get('bytes') else []) for f in sorted(lock[k], key=_field_key)])
     if lock.get('codes') or lock.get('freed_codes'):   # a lockfile with no codes keeps its ID
         if isinstance(lock['next_code'], dict):         # codes per track kind (core-a4mk2 0.5): the kind counts
             ks = kinds(lock['device'])
@@ -694,9 +711,12 @@ def check_lock(lock, dev_key):
         if not isinstance(fs, list):
             raise ModError('lockfile: "%s" is a list' % k)
         for f in fs:
-            if not isinstance(f, dict) or set(f) - {'init', 'count'} != {'mod', 'sym', 'scope', 'offset', 'bits'} \
+            if not isinstance(f, dict) or set(f) - {'init', 'count', 'bytes'} != {'mod', 'sym', 'scope', 'offset', 'bits'} \
                     or 'count' in f and (f['scope'] not in XSCOPES or not _whole(f['count']) or f['count'] < 1
                                          or f['count'] > MAX_COUNT) \
+                    or 'bytes' in f and (f['scope'] not in XSCOPES or not _whole(f['bytes']) or f['bytes'] < 1
+                                         or f['bytes'] > MAX_BLOB or f['bits'] != 8 or 'count' in f or 'init' in f
+                                         or not _whole(f['offset']) or f['offset'] % 8) \
                     or not isinstance(f['mod'], str) or not isinstance(f['sym'], str) \
                     or f['scope'] not in sc or not _whole(f['offset']) or f['offset'] < 0 \
                     or not _whole(f['bits']) or not 1 <= f['bits'] <= MAX_BITS \
@@ -1075,14 +1095,31 @@ def _span_of(bits, count=0):
 
 
 def _span(f):
-    return _span_of(f['bits'], f.get('count', 0))
+    return 8 * f['bytes'] if f.get('bytes') else _span_of(f['bits'], f.get('count', 0))
+
+
+def _shape(f):
+    """What a field is, beyond where: (scope, bits, init, count, bytes), as allocate's want."""
+    return (f['scope'], f['bits'], f.get('init', 0), f.get('count', 0), f.get('bytes', 0))
+
+
+def _want_span(w):
+    return 8 * w[4] if w[4] else _span_of(w[1], w[3])
+
+
+def _fit(taken, f, cap, page):
+    """_first_fit for a field: a byte blob (core-ar2 0.28) on a byte and across sectors, anything else inside
+    page."""
+    if f.get('bytes'):
+        return _first_fit(taken, _span(f), cap, None, 8)
+    return _first_fit(taken, _span(f), cap, page)
 
 
 def _spans(fs):
     return sorted((f['offset'], f['offset'] + _span(f)) for f in fs)
 
 
-def _first_fit(taken, bits, cap, page=None):
+def _first_fit(taken, bits, cap, page=None, align=1):
     """The lowest bit where `bits` bits lie clear of the spans taken and inside cap, or None; with a page, inside
     one page of that many bits (an extension field never crosses a sector)."""
     at = 0
@@ -1100,7 +1137,7 @@ def _first_fit(taken, bits, cap, page=None):
     for a, b in sorted(taken):
         if at + bits <= a:
             break
-        at = max(at, b)
+        at = -(-max(at, b) // align) * align
     return at if at + bits <= cap else None
 
 
@@ -1123,7 +1160,7 @@ def _pack(fs, pins, cap, page=None):
                 out[k] = pins[k]
                 taken.append((pins[k], pins[k] + _span(f)))
         for f in sorted(free, key=order):
-            at = _first_fit(taken, _span(f), cap, page)
+            at = _fit(taken, f, cap, page)
             if at is None:
                 break
             out[(f['mod'], f['sym'])] = at
@@ -1229,7 +1266,7 @@ def place(lock, decls, where, dev_key, core_id, core=None, **kw):
 
 
 def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=(), drive=None, pins=None,
-             moves=False, counts=None):
+             moves=False, counts=None, blobs=None):
     """lock: a lockfile (dict) or None for a new one; decls: [(mod id, sym,
     scope, bits)]; core: the build's core's version (None: the newest core's
     room); locks: [(mod id, sym)] of the lockable fields; ccs: those of them
@@ -1241,10 +1278,12 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
     the core converts moved fields (core-ar2 0.28, MOVES_TABLE), so the
     lockfile keeps where each field it moves was ("moves"); counts: {(mod id,
     sym): elements} of the arrays (core-ar2 0.28, extension scopes only), each
-    element the field's bits.
+    element the field's bits; blobs: {(mod id, sym): bytes} of the byte blobs
+    (core-ar2 0.28, extension scopes only: on a byte, across sectors).
     -> (the new lockfile, [notes]). The lockfile given is not changed."""
     inits = {k: v for k, v in (inits or {}).items() if v}
     counts = {k: v for k, v in (counts or {}).items() if v}
+    blobs = {k: v for k, v in (blobs or {}).items() if v}
     pins = dict(pins or {})
     notes = []
     if lock is None:
@@ -1273,11 +1312,15 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
             raise ModError('the storage field %s is declared by two mods' % sym)
         if counts.get((mid, sym)) and scope not in XSCOPES:
             raise ModError('the storage field %s is an array, which only an extension scope keeps' % sym)
-        want[(mid, sym)] = (scope, bits, inits.get((mid, sym), 0), counts.get((mid, sym), 0))
+        if blobs.get((mid, sym)) and scope not in XSCOPES:
+            raise ModError('the storage field %s is a byte blob, which only an extension scope keeps' % sym)
+        if blobs.get((mid, sym)) and (mid, sym) in pins and pins[(mid, sym)] % 8:
+            raise ModError('the storage field %s is a byte blob: its offset is on a byte' % sym)
+        want[(mid, sym)] = (scope, bits, inits.get((mid, sym), 0), counts.get((mid, sym), 0), blobs.get((mid, sym), 0))
     pins = {k: v for k, v in pins.items() if k in want}
     # pinned fields of a scope must lie apart: nothing the allocator does can move one off the other
     for s in scopes_of(lock):
-        ps = sorted((pins[k], pins[k] + _span_of(want[k][1], want[k][3]), k) for k in pins if want[k][0] == s)
+        ps = sorted((pins[k], pins[k] + _want_span(want[k]), k) for k in pins if want[k][0] == s)
         for (a0, a1, ka), (b0, b1, kb) in zip(ps, ps[1:]):
             if b0 < a1:
                 raise ModError('the storage fields %s (%s, bits %d..%d) and %s (%s, bits %d..%d) are both pinned '
@@ -1289,23 +1332,22 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
         return k not in pins or pins[k] == f['offset']
     kept, gone = [], []
     for f in lock['fields']:
-        if want.get((f['mod'], f['sym'])) == (f['scope'], f['bits'], f.get('init', 0), f.get('count', 0)) \
-                and pin_ok(f):
+        if want.get((f['mod'], f['sym'])) == _shape(f) and pin_ok(f):
             kept.append(f)
         else:
             gone.append(f)
     have = {(f['mod'], f['sym']) for f in kept}
     added = [dict({'mod': mid, 'sym': sym, 'scope': want[(mid, sym)][0], 'offset': None,
                    'bits': want[(mid, sym)][1]}, **({'init': want[(mid, sym)][2]} if want[(mid, sym)][2] else {}),
-                  **({'count': want[(mid, sym)][3]} if want[(mid, sym)][3] else {}))
+                  **({'count': want[(mid, sym)][3]} if want[(mid, sym)][3] else {}),
+                  **({'bytes': want[(mid, sym)][4]} if want[(mid, sym)][4] else {}))
              for mid, sym in sorted(want) if (mid, sym) not in have]
     # a freed field back with the same scope and width takes its old place: no
     # field was given those bits since, so its values are still there
     back = set()
     for f in added:
-        same = [g for g in lock['freed'] if (g['mod'], g['sym'], g['scope'], g['bits'], g.get('init', 0),
-                                             g.get('count', 0))
-                == (f['mod'], f['sym'], f['scope'], f['bits'], f.get('init', 0), f.get('count', 0)) and pin_ok(g)]
+        same = [g for g in lock['freed'] if (g['mod'], g['sym']) + _shape(g) == (f['mod'], f['sym']) + _shape(f)
+                and pin_ok(g)]
         if same:
             f['offset'] = same[-1]['offset']
             lock['freed'].remove(same[-1])
@@ -1373,7 +1415,7 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
         for k in moved:
             repack(k)
     for k in sorted(pins):
-        s, bits = want[k][0], _span_of(want[k][1], want[k][3])
+        s, bits = want[k][0], _want_span(want[k])
         if pins[k] + bits > cap[s]:
             more = capacity(dev_key, lock['split'])[s]
             raise ModError('%s: storage field %s: offset %d with %d bits ends past the %d bits of %s storage '
@@ -1413,7 +1455,7 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
                     ok = False          # a field's bits, or a freed one's values: the scope is packed again
                     break
             else:
-                at = _first_fit(taken, _span(f), cap[s], _page(s))
+                at = _fit(taken, f, cap[s], _page(s))
                 if at is None:
                     ok = False
                     break
@@ -1431,9 +1473,8 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
             notes.append('%s %s (%s): %s, its data is dropped'
                          % (f['mod'], f['sym'], f['scope'],
                             'no longer in the build' if w is None
-                            else 'moved to its offset' if w == (f['scope'], f['bits'], f.get('init', 0),
-                                                                f.get('count', 0))
-                            else 'changed its init' if w[:2] == (f['scope'], f['bits']) and w[3] == f.get('count', 0)
+                            else 'moved to its offset' if w == _shape(f)
+                            else 'changed its init' if w[:2] == (f['scope'], f['bits']) and w[3:] == _shape(f)[3:]
                             else 'changed size'))
         else:
             notes.append('%s %s (%s): no longer in the build; its bits are kept, so it gets its '
@@ -1444,7 +1485,8 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
                          % (f['mod'], f['sym'], f['offset'], f['scope']))
         else:
             notes.append('%s %s: %s of %s storage at bit %d'
-                         % (f['mod'], f['sym'], '%d bits' % f['bits'] if not f.get('count') else
+                         % (f['mod'], f['sym'], '%d bytes' % f['bytes'] if f.get('bytes') else
+                            '%d bits' % f['bits'] if not f.get('count') else
                             '%d elements of %d bits (%d bits)' % (f['count'], f['bits'], _span(f)),
                             f['scope'], f['offset']))
     lock['fields'] = sorted(fields, key=lambda f: (SCOPE_NUM[f['scope']], f['offset']))
@@ -1498,7 +1540,7 @@ def _moves(lock, was, gen0, split0, notes):
     out = []
     for k, f0 in sorted(was.items(), key=lambda kv: _field_key(kv[1])):
         f1 = now.get(k)
-        if f1 is None or f0['scope'] not in SCOPES or f1['bits'] != f0['bits'] or f1.get('count') or                 f1.get('init', 0) != f0.get('init', 0):
+        if f1 is None or f0['scope'] not in SCOPES or f1['bits'] != f0['bits'] or f1.get('count') or f1.get('bytes') or                 f1.get('init', 0) != f0.get('init', 0):
             continue
         if (f1['scope'], f1['offset']) == (f0['scope'], f0['offset']) and                 lock['generation'][f0['scope']] == gen0[f0['scope']]:
             continue
@@ -1707,7 +1749,7 @@ def _inited(lock):
 def _wide(lock):
     """-> the placed fields a descriptor can't place: an extension field from bit WIDE, past its 16-bit offset,
     and every array, in the lockfile's order: FIELDS_TABLE's entries 0.. (core-ar2 0.28)."""
-    return [f for f in lock['fields'] if f['offset'] >= WIDE or f.get('count')]
+    return [f for f in lock['fields'] if f['offset'] >= WIDE or f.get('count') or f.get('bytes')]
 
 
 def descriptors(lock):
@@ -1720,7 +1762,7 @@ def descriptors(lock):
     out = {}
     for f in lock['fields']:
         k = (f['mod'], f['sym'])
-        out[k] = (SC_TABLE << 28 | wide[k] if k in wide else SCOPE_NUM[f['scope']] << 28 | f['offset'])             | f['bits'] << 22 | slot.get(k, 0) << 16
+        out[k] = (SC_TABLE << 28 | wide[k] if k in wide else SCOPE_NUM[f['scope']] << 28 | f['offset'])             | (0 if f.get('bytes') else f['bits']) << 22 | slot.get(k, 0) << 16
     return out
 
 
@@ -1729,9 +1771,12 @@ KIND_FIELD, KIND_ARRAY, KIND_BLOB = 0, 1, 2      # FIELDS_TABLE's kinds
 
 def field_entries(lock):
     """-> the table FIELDS_TABLE's entries (core-ar2 0.28), 12 bytes each, by index: the field's scope in
-    bits 28..31 and its kind in 24..27 (KIND_FIELD, KIND_ARRAY); its first bit; an array's elements, else 0."""
-    return [(SCOPE_NUM[f['scope']] << 28 | (KIND_ARRAY if f.get('count') else KIND_FIELD) << 24).to_bytes(4, 'big')
-            + f['offset'].to_bytes(4, 'big') + f.get('count', 0).to_bytes(4, 'big') for f in _wide(lock)]
+    bits 28..31 and its kind in 24..27 (KIND_FIELD, KIND_ARRAY, KIND_BLOB); its first bit; an array's elements,
+    a blob's bytes, else 0."""
+    def kind(f):
+        return KIND_BLOB if f.get('bytes') else KIND_ARRAY if f.get('count') else KIND_FIELD
+    return [(SCOPE_NUM[f['scope']] << 28 | kind(f) << 24).to_bytes(4, 'big') + f['offset'].to_bytes(4, 'big')
+            + (f.get('bytes') or f.get('count', 0)).to_bytes(4, 'big') for f in _wide(lock)]
 
 
 def init_entries(lock):
