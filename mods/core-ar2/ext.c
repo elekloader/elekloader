@@ -569,6 +569,15 @@ int ext_load(struct ext *x, const struct ext_io *io, unsigned base, unsigned id,
 /* One payload sector, copied out with the interrupt kept out, then written.
  * With clean the sector's dirty bit is cleared before the copy, so a write
  * during the card's write marks it again; a failed write marks it again. */
+/* ext_restage's header, once its sectors are out */
+static int pend_header(struct ext *x, const struct ext_io *io, unsigned base)
+{
+    if (ext_write_header(x, io, base, x->pend_id, x->pend_count))
+        return -1;
+    x->pending = 0;
+    return 1;
+}
+
 static int put_sector(struct ext *x, const struct ext_io *io, unsigned base, unsigned s, int clean)
 {
     unsigned lo = (s - 1) * EXT_PAY, p = payload(&x->g), n = lo < p ? (p - lo < EXT_PAY ? p - lo : EXT_PAY) : 0, was;
@@ -597,10 +606,7 @@ int ext_write_header(struct ext *x, const struct ext_io *io, unsigned base, unsi
     if (!x->g.sectors)
         return 0;
     header(x, x->stage, id, count);
-    if (io->write(io->ctx, base, x->stage))
-        return -1;
-    x->pending = 0;                     /* a header written whole: nothing waits */
-    return 0;
+    return io->write(io->ctx, base, x->stage) ? -1 : 0;
 }
 
 /* The whole extension to the working mirror at base, a sector a UI tick
@@ -685,7 +691,7 @@ int ext_tick(struct ext *x, const struct ext_io *io, unsigned base)
 {
     unsigned i, s;
     if (x->g.sectors < 2)
-        return x->pending ? (ext_write_header(x, io, base, x->pend_id, x->pend_count) ? -1 : 1) : 0;
+        return x->pending ? pend_header(x, io, base) : 0;
     if (x->cursor < 1 || x->cursor >= x->g.sectors)
         x->cursor = 1;
     for (i = 0, s = x->cursor; i < x->g.sectors - 1; i++, s = s + 1 < x->g.sectors ? s + 1 : 1) {
@@ -695,6 +701,6 @@ int ext_tick(struct ext *x, const struct ext_io *io, unsigned base)
         return put_sector(x, io, base, s, 1) ? -1 : 1;
     }
     if (x->pending)                     /* ext_restage's sectors are all out: its header */
-        return ext_write_header(x, io, base, x->pend_id, x->pend_count) ? -1 : 1;
+        return pend_header(x, io, base);
     return 0;
 }

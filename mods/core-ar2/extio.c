@@ -587,6 +587,7 @@ void core_ext_save(int slot)
     X.home = (unsigned)slot;
     if (!ext_write_all(&X, &io, SLOT_SECTOR(slot), id, n) && !ext_flush(&X, &io, work_sector()) &&
         !ext_write_header(&X, &io, work_sector(), id, n)) {
+        X.pending = 0;                   /* the working header is written: no drain's waits */
         cur_id = id;
         cur_count = n;
         stamp(id, n);
