@@ -1520,7 +1520,7 @@ export function symbols(lock: Lock, devKey: string | null = null): [Map<string, 
 }
 
 export type ExtGeometry = { size: Record<string, number>; count: Record<string, number>; at: Record<string, number>;
-  record: Record<string, number>; sectors: number; clip: number; ram: number }
+  record: Record<string, number>; sectors: number; clip: number; packed: number; ram: number }
 
 const EXT_ORDER = ['project', 'global', 'sound', 'kit', 'pattern', 'track']
 
@@ -1531,11 +1531,12 @@ function extSectors(rec: number, count: number): number {
   return rec <= EXT_PAYLOAD ? Math.ceil(count / Math.floor(EXT_PAYLOAD / rec)) : count * Math.ceil(rec / EXT_PAYLOAD)
 }
 
-/** The extension a lockfile's fields need (core-ar2 0.28), or null where it has none. The payload runs over each
- * sector's first EXT_PAYLOAD bytes from sector 1: the project's record, the 4 global slots', the sounds', the kits',
+/** The extension a lockfile's fields need (core-ar2 0.28), or null where it has none. On the card the payload runs
+ * over each sector's first EXT_PAYLOAD bytes from sector 1: the project's record, the 4 global slots', the sounds', the kits',
  * the patterns' and their tracks' (13 a pattern, under the pattern's handle), each scope from a sector of its own; no
  * record smaller than a sector's payload crosses one, and a larger one starts a sector, so no field crosses a sector.
- * A scope with no field has no records. Throws when it passes 2 MiB. store.ext_geometry. */
+ * In RAM the records run back to back with none of the card's filler: packed, then the sector map (2 bytes a sector),
+ * each rounded to 16, then the clip and the runs' staging (ram). A scope with no field has no records. Throws when it passes 2 MiB. store.ext_geometry. */
 export function extGeometry(lock: { generation?: Record<string, number>; next: Record<string, number> }, devKey: string): ExtGeometry | null {
   if (!lock.generation || !Object.hasOwn(lock.generation, 'xsound')) return null
   const x = spec(devKey).ext!
@@ -1557,7 +1558,9 @@ export function extGeometry(lock: { generation?: Record<string, number>; next: R
   if (sectors > EXT_SECTORS)
     throw new ModError(`the mods' extension fields need ${sectors} sectors of a project's extension; it has ${EXT_SECTORS}`)
   const clip = Math.max(rec.sound, rec.kit + 12 * rec.sound, rec.pattern + x.tracks * rec.track)
-  return { size, count, at, record: rec, sectors, clip, ram: 512 * sectors + ((clip + 15) & ~15) + 512 * EXT_RUN }
+  const packed = EXT_ORDER.reduce((n, s) => n + rec[s] * count[s], 0)
+  return { size, count, at, record: rec, sectors, clip, packed,
+    ram: ((packed + 15) & ~15) + ((2 * sectors + 15) & ~15) + ((clip + 15) & ~15) + 512 * EXT_RUN }
 }
 
 /** -> the table core_lock_codes' entries: {field descriptor, code}, 8 bytes each, by code; the code of a field in lfos

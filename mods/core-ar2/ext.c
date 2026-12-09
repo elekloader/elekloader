@@ -7,13 +7,17 @@
  * handles, and tests/core_ar2_ext_host.c runs it on a computer against a
  * fake card that tears writes and loses power between any two.
  *
- * In RAM the payload is as on the card, EXT_PAY bytes a sector: the
- * project's record, the 4 global slots', the sounds', the kits', the
- * patterns' and their tracks' (13 a pattern, under its handle), each scope
- * from a sector of its own, as store.ext_geometry lays them out. A record
- * no larger than a sector's payload never crosses one (as many as fit go
- * to each sector), a larger one starts a sector, and the linker keeps every
- * field inside a sector, so no torn write leaves half a value. Each sector
+ On the card the payload is EXT_PAY bytes a sector: the project's record,
+ * the 4 global slots', the sounds', the kits', the patterns' and their
+ * tracks' (13 a pattern, under its handle), each scope from a sector of its
+ * own, as store.ext_geometry lays them out. A record no larger than a
+ * sector's payload never crosses one (as many as fit go to each sector,
+ * from its first byte), a larger one starts a sector, and the linker keeps
+ * every field inside a sector, so no torn write leaves half a value. In RAM
+ * the records run back to back, each scope's after the last's, with none of
+ * the card's filler (g.ram): a sector's records are one run of RAM there
+ * too, so a sector goes out or comes in as one copy (sec_ram), and a write
+ * marks the sectors its bytes are in (ext_touch, ram_sec). Each sector
  * on the card ends in a footer (a magic, its number, a CRC-32 of the rest),
  * so one torn write costs the records in one sector. A header names the
  * project (its ID and save counter, which the project's own stamp repeats),
@@ -91,11 +95,6 @@ unsigned ext_crc32(const unsigned char *p, unsigned n)
     return ~c;
 }
 
-static unsigned payload(const struct ext_geo *g)
-{
-    return g->sectors ? (g->sectors - 1) * EXT_PAY : 0;
-}
-
 /* how a scope's records go to sectors: per a sector, or span sectors each */
 static void shape(struct ext_geo *g, unsigned k)
 {
@@ -110,12 +109,69 @@ static unsigned scope_bytes(const struct ext_geo *g, unsigned k)
     return EXT_PAY * (g->per[k] ? (g->count[k] + g->per[k] - 1) / g->per[k] : g->count[k] * g->span[k]);
 }
 
-/* record r (from 0) of scope k: its first payload byte */
+/* record r (from 0) of scope k: its first byte in RAM */
 static unsigned rec_at(const struct ext_geo *g, unsigned k, unsigned r)
 {
+    return g->ram[k] + r * g->rec[k];
+}
+
+/* where each scope's records go in RAM: back to back, in scope order */
+static void place(struct ext_geo *g)
+{
+    unsigned k, p = 0;
+    for (k = 0; k < XS_N; k++) {
+        g->ram[k] = p;
+        p += g->rec[k] * g->count[k];
+    }
+    g->bytes = p;
+}
+
+/* the RAM ext_setup takes: the records, then smap (2 bytes a sector), each
+ * from a 16-byte boundary; the clip and the runs' staging follow it
+ * (store.ext_geometry's 'ram') */
+unsigned ext_ram_bytes(const struct ext_geo *g)
+{
+    return g->sectors ? ((g->bytes + 15) & ~15u) + ((2 * g->sectors + 15) & ~15u) : 0;
+}
+
+/* payload sector s's records in RAM: their first byte (*lo) and their bytes
+ * (0: none). On the card they are the sector's first bytes, in the same
+ * order, and the rest of its payload is zeros */
+static unsigned sec_ram(const struct ext_geo *g, unsigned s, unsigned *lo)
+{
+    unsigned k, i = (s - 1) * EXT_PAY, r, n;
+    if (!s)
+        return 0;
+    for (k = 0; k < XS_N; k++)
+        if (g->count[k] && i >= g->at[k] && i < g->at[k] + scope_bytes(g, k))
+            break;
+    if (k == XS_N)
+        return 0;
+    i = (i - g->at[k]) / EXT_PAY;       /* the scope's sector */
+    if (g->per[k]) {
+        r = i * g->per[k];
+        n = g->count[k] - r < g->per[k] ? g->count[k] - r : g->per[k];
+        *lo = g->ram[k] + r * g->rec[k];
+        return n * g->rec[k];
+    }
+    r = i / g->span[k];
+    i = i % g->span[k] * EXT_PAY;       /* the record's bytes before this sector */
+    *lo = g->ram[k] + r * g->rec[k] + i;
+    n = g->rec[k] - i;
+    return n < EXT_PAY ? n : EXT_PAY;
+}
+
+/* the payload sector RAM byte o (< g->bytes) goes to on the card */
+static unsigned ram_sec(const struct ext_geo *g, unsigned o)
+{
+    unsigned k = XS_N, r;
+    while (k-- > 1 && (!g->count[k] || !g->rec[k] || o < g->ram[k]))
+        ;
+    o -= g->ram[k];
+    r = o / g->rec[k];
     if (g->per[k])
-        return g->at[k] + r / g->per[k] * EXT_PAY + r % g->per[k] * g->rec[k];
-    return g->at[k] + r * g->span[k] * EXT_PAY;
+        return 1 + g->at[k] / EXT_PAY + r / g->per[k];
+    return 1 + g->at[k] / EXT_PAY + r * g->span[k] + (o - r * g->rec[k]) / EXT_PAY;
 }
 
 /* the handles a scope gives: a pattern's name its tracks' records too */
@@ -164,13 +220,14 @@ void ext_geo_from(struct ext_geo *g, unsigned xsz1, unsigned xszg, unsigned xszp
     g->sectors = xgen2 & 0xffff;
     if (g->sectors > EXT_MAXSEC || (g->sectors && p > (g->sectors - 1) * EXT_PAY) || (!g->sectors && p))
         g->sectors = 0;                 /* a layout the linker can't give: keep no extension */
+    place(g);
 }
 
 void ext_setup(struct ext *x, unsigned char *ram, const struct ext_geo *g)
 {
     copy((unsigned char *)&x->g, (const unsigned char *)g, sizeof *g);   /* no struct copy: no memcpy to link */
     x->pay = ram;
-    x->smap = ram + payload(g);         /* the 8 bytes a sector the payload leaves of the linker's 512 */
+    x->smap = ram + ((g->bytes + 15) & ~15u);   /* after the records (ext_ram_bytes) */
     x->cursor = 1;
     x->dropped = 0;
     x->reused = 0;
@@ -195,15 +252,19 @@ unsigned char *ext_track(struct ext *x, unsigned h, unsigned t)
     return ext_rec(x, XS_TRACK, (h - 1) * EXT_TRACKS + t + 1);
 }
 
-/* bytes of the payload changed: their sectors go to the working mirror */
+/* bytes of the records changed: their sectors go to the working mirror (the
+ * RAM keeps the card's order, so the sectors from the first byte's to the
+ * last's) */
 void ext_touch(struct ext *x, const unsigned char *at, unsigned len)
 {
     unsigned o = at - x->pay, s, e;
-    if (!len || !x->g.sectors)
+    if (!len || !x->g.sectors || o >= x->g.bytes)
         return;
-    for (s = o / EXT_PAY, e = (o + len - 1) / EXT_PAY; s <= e; s++) {
-        set(x->dirty, s + 1);
-        set(x->sdirty, s + 1);
+    if (len > x->g.bytes - o)
+        len = x->g.bytes - o;
+    for (s = ram_sec(&x->g, o), e = ram_sec(&x->g, o + len - 1); s <= e; s++) {
+        set(x->dirty, s);
+        set(x->sdirty, s);
     }
 }
 
@@ -239,7 +300,7 @@ void ext_put(unsigned char *rec, unsigned o, unsigned w, unsigned v)
 void ext_clear(struct ext *x)
 {
     unsigned i;
-    zero(x->pay, x->g.sectors ? payload(&x->g) : 0);
+    zero(x->pay, x->g.sectors ? x->g.bytes : 0);
     zero(x->dirty, sizeof x->dirty);
     zero(x->used, sizeof x->used);
     zero(x->shared, sizeof x->shared);
@@ -501,10 +562,7 @@ static int mapped(const unsigned char *map, unsigned s)
 /* whether payload sector s holds anything but zeros */
 static int holds(const struct ext *x, unsigned s)
 {
-    unsigned lo = (s - 1) * EXT_PAY, p = payload(&x->g), n, i;
-    if (lo >= p)
-        return 0;
-    n = p - lo < EXT_PAY ? p - lo : EXT_PAY;
+    unsigned lo = 0, n = sec_ram(&x->g, s, &lo), i;
     for (i = 0; i < n; i++)
         if (x->pay[lo + i])
             return 1;
@@ -550,6 +608,7 @@ static int header_read(const unsigned char *p, struct ext_geo *g, unsigned id, u
     if (g->sectors < 1 || g->sectors > EXT_MAXSEC || end > (g->sectors - 1) * EXT_PAY ||
         (f == F_SLOT && g->sectors > EXT_SLOTSEC))
         return 0;
+    place(g);                           /* bounded by the card's: no record past its sectors */
     return 1;
 }
 
@@ -616,11 +675,12 @@ static void footer_put(unsigned char *p, unsigned foot, unsigned s)
 /* payload sector s, read in a layout o, into the RAM */
 static void take(struct ext *x, const struct ext_geo *o, int eq, unsigned s, const unsigned char *src)
 {
-    unsigned lo = (s - 1) * EXT_PAY, p = payload(&x->g);
-    if (eq)
-        copy(x->pay + lo, src, p - lo < EXT_PAY ? p - lo : EXT_PAY);
-    else
-        remap(x, o, lo, src);
+    unsigned lo = 0, n;
+    if (eq) {
+        n = sec_ram(&x->g, s, &lo);
+        copy(x->pay + lo, src, n);
+    } else
+        remap(x, o, (s - 1) * EXT_PAY, src);
 }
 
 static void setall(unsigned char *m, unsigned n)
@@ -834,7 +894,7 @@ static int run_out(struct ext *x, const struct ext_io *io)
  * again, and a failed write marks it again. A slot's: the same with sdirty. */
 static int put_at(struct ext *x, const struct ext_io *io, unsigned at, unsigned s, int work)
 {
-    unsigned lo = (s - 1) * EXT_PAY, p = payload(&x->g), n = lo < p ? (p - lo < EXT_PAY ? p - lo : EXT_PAY) : 0, was;
+    unsigned lo = 0, n = sec_ram(&x->g, s, &lo), was;
     unsigned char *m = work ? x->dirty : x->sdirty, *b = x->stage;
     if (x->run) {
         if (x->run_n && (at != x->run_at + x->run_n || x->run_n == EXT_RUN || x->run_work != (unsigned)work) &&

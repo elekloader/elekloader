@@ -488,10 +488,11 @@ test('extension fields (core-ar2 0.28): each field in its item\'s extension unle
       ['core', 'core_xh_pattern', 'pattern', 0, 8], ['core', 'core_x_id', 'project', 0, 32],
       ['core', 'core_x_count', 'project', 32, 32], ['m', 'st_x', 'xsound', 0, 4]])
     assert.equal(out.store!.elekloader_store, 3)
-    // the extension's RAM after .bss, 16-aligned: 8 sectors (a 1-byte record for each of 3224 sounds, and the header),
-    // then the clipboard's stash (a kit's 12 sounds, rounded to 16), then the write runs'
+    // the extension's RAM after .bss, 16-aligned: the records packed (a 1-byte record for each of 3224 sounds, rounded
+    // to 16), the map of 8 sectors (2 bytes each), the clipboard's stash (a kit's 12 sounds, rounded to 16), then the
+    // write runs'
     const [b0, b1] = out.layout.bss
-    assert.equal(b1, ((b0 + 8 + 15) & ~15) + 8 * 512 + 16 + EXT_RUN * 512)
+    assert.equal(b1, ((b0 + 8 + 15) & ~15) + 3232 + 16 + 16 + EXT_RUN * 512)
     const plain = link(mods(core(true), { ...mod, storage: [mod.storage[1]] }), image)
     // inline fields alone: no extension, but every handle and the stamp all the same (decided 2026-12-09: a +Drive
     // mod's extension fields find them)

@@ -1836,12 +1836,14 @@ def ext_geometry(lock, dev_key):
     bytes of an item's record part}, 'count': {scope: records}, 'at': {scope: first payload byte}, 'record':
     {scope: bytes a record}, 'sectors': the header sector and the payload's, 'clip': bytes the core keeps the
     clipboard's records in across a load (its largest item: a sound, a kit and its 12 sounds, or a pattern and its
-    tracks), 'ram': the sectors' bytes, then clip's rounded to 16, then EXT_RUN sectors' (the write runs')}. The payload runs
-    over each sector's first EXT_PAYLOAD bytes from sector 1: the project's record, the 4 global slots', the
-    sounds', the kits', the patterns' and their tracks' (13 a pattern, under the pattern's handle), each scope
-    from a sector of its own. No record smaller than a sector's payload crosses one, and a larger one starts a
-    sector, so no field crosses a sector (_page). Only what the fields need is kept: a scope with no field has
-    no records. Raises ModError when it passes 2 MiB."""
+    tracks), 'packed': the records' bytes in RAM, 'ram': packed and the sector map (2 bytes a sector) each rounded
+    to 16, then clip's rounded to 16, then EXT_RUN sectors' (the write runs')}. On the card the payload runs over
+    each sector's first EXT_PAYLOAD bytes from sector 1: the project's record, the 4 global slots', the sounds',
+    the kits', the patterns' and their tracks' (13 a pattern, under the pattern's handle), each scope from a
+    sector of its own. No record smaller than a sector's payload crosses one, and a larger one starts a sector,
+    so no field crosses a sector (_page). In RAM the records run back to back with none of the card's filler
+    (core-ar2's ext.c, place). Only what the fields need is kept: a scope with no field has no records. Raises
+    ModError when it passes 2 MiB."""
     if 'xsound' not in lock.get('generation', {}):
         return None
     x = _spec(dev_key)['ext']
@@ -1865,8 +1867,10 @@ def ext_geometry(lock, dev_key):
         raise ModError('the mods\' extension fields need %d sectors of a project\'s extension; it has %d'
                        % (sectors, EXT_SECTORS))
     clip = max(rec['sound'], rec['kit'] + 12 * rec['sound'], rec['pattern'] + x['tracks'] * rec['track'])
+    packed = sum(rec[s] * count[s] for s in EXT_ORDER)
     return {'size': size, 'count': count, 'at': at, 'record': rec, 'sectors': sectors, 'clip': clip,
-            'ram': 512 * sectors + (clip + 15 & ~15) + 512 * EXT_RUN}
+            'packed': packed,
+            'ram': (packed + 15 & ~15) + (2 * sectors + 15 & ~15) + (clip + 15 & ~15) + 512 * EXT_RUN}
 
 
 def code_entries(lock, lfos=(), rough=(), routes=()):

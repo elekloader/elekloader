@@ -30,13 +30,16 @@ enum { XG_SOUND, XG_KIT, XG_GLOBAL, XG_TRACK, XG_PATTERN, XG_PROJECT, XG_N };   
 #define EXT_NOHOME 0xffff               /* struct ext's home: records saved to no slot */
 
 /* what the linked fields need (store.ext_geometry): bytes a record, records,
- * first payload byte, per XS_ scope; records to a sector's payload (0: a
- * record takes span bytes, whole sectors). A pattern's 13 tracks have
- * records of their own under its handle: XS_TRACK's (h - 1) * 13 + t + 1 */
+ * first payload byte on the card, per XS_ scope; records to a sector's
+ * payload (0: a record takes span sectors). In RAM each scope's records run
+ * back to back from ram, no filler (store.ext_geometry's 'packed'). A
+ * pattern's 13 tracks have records of their own under its handle:
+ * XS_TRACK's (h - 1) * 13 + t + 1 */
 struct ext_geo {
-    unsigned rec[XS_N], count[XS_N], at[XS_N], per[XS_N], span[XS_N];
+    unsigned rec[XS_N], count[XS_N], at[XS_N], per[XS_N], span[XS_N], ram[XS_N];
     unsigned char gen[XG_N];
     unsigned sectors;                   /* the header and the payload's; 0: no extension */
+    unsigned bytes;                     /* the records' bytes in RAM */
 };
 
 /* the block device; read and write return 0 when done. mask and unmask
@@ -54,7 +57,7 @@ struct ext_io {
 
 struct ext {
     struct ext_geo g;
-    unsigned char *pay;                 /* the payload, records back to back */
+    unsigned char *pay;                 /* the records in RAM, back to back (g.ram) */
     unsigned cursor;                    /* the next sector ext_tick looks at */
     unsigned dropped;                   /* writes a full scope dropped */
     unsigned reused;                    /* held records a full scope gave again before a save */
@@ -107,6 +110,7 @@ struct ext {
 void ext_geo_from(struct ext_geo *g, unsigned xsz1, unsigned xszg, unsigned xszp, unsigned xsz3, unsigned xgen1,
                   unsigned xgen2);
 void ext_setup(struct ext *x, unsigned char *ram, const struct ext_geo *g);
+unsigned ext_ram_bytes(const struct ext_geo *g);
 unsigned char *ext_rec(struct ext *x, unsigned scope, unsigned h);
 unsigned char *ext_track(struct ext *x, unsigned h, unsigned t);
 unsigned ext_handles(const struct ext *x, unsigned scope);

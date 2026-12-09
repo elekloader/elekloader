@@ -191,7 +191,7 @@ static unsigned work_sector(void)
     return STATE_SECTOR(b < 0 || b > 1 ? 0 : (b + 1) & 1);
 }
 
-static unsigned char *stash;                     /* after the sectors' RAM: the linker's ext_geometry 'clip' */
+static unsigned char *stash;                     /* after the records' RAM: the linker's ext_geometry 'clip' */
 static unsigned stash_n;
 
 /* the full-scope retry's: the records the stored project's copies name */
@@ -222,8 +222,8 @@ void core_ext_boot_init(void)
     if (ready) {
         ext_setup(&X, __ext_ram, &g);
         X.named = stored_named;
-        /* the clipboard's stash: the linker's 'clip' bytes after the sectors (store.ext_geometry) */
-        stash = __ext_ram + EXT_SECTOR * g.sectors;
+        /* the clipboard's stash: the linker's 'clip' bytes after the records and smap (store.ext_geometry) */
+        stash = __ext_ram + ext_ram_bytes(&g);
         stash_n = g.rec[XS_SOUND];
         if (g.rec[XS_KIT] + 12 * g.rec[XS_SOUND] > stash_n)
             stash_n = g.rec[XS_KIT] + 12 * g.rec[XS_SOUND];

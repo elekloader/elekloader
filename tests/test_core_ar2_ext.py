@@ -49,7 +49,7 @@ def check_geometry(exe):
         out = subprocess.run([exe, 'geo'] + args, capture_output=True, text=True, check=True).stdout.split('\n')
         got = [tuple(int(v) for v in ln.split()) for ln in out[:6]]
         want = [(geo['record'][s], geo['count'][s], geo['at'][s]) for s in store.EXT_ORDER]
-        if got != want or int(out[6]) != geo['sectors']:
+        if got != want or int(out[6]) != geo['sectors'] or int(out[7]) != geo['packed']:
             bad += 1
             print('FAIL geometry %s: got %s %s, want %s %s' % (decls[:2], got, out[6], want, geo['sectors']))
     if not bad:

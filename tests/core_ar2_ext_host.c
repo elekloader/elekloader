@@ -104,7 +104,7 @@ static void geo(struct ext_geo *g, unsigned snd, unsigned kit, unsigned gsound, 
 static struct ext *fresh(const struct ext_geo *g)
 {
     struct ext *x = calloc(1, sizeof *x);
-    ext_setup(x, calloc(g->sectors ? g->sectors : 1, EXT_SECTOR), g);
+    ext_setup(x, calloc(1, g->sectors ? ext_ram_bytes(g) : 1), g);   /* exactly the RAM the linker gives */
     x->run = malloc(EXT_SECTOR * EXT_RUN);
     return x;
 }
@@ -576,6 +576,11 @@ static void t_fewer_records(void)
             p += EXT_PAY * (o.per[k] ? (o.count[k] + o.per[k] - 1) / o.per[k] : o.count[k] * o.span[k]);
     }
     o.sectors = 1 + p / EXT_PAY;
+    for (k = 0, p = 0; k < XS_N; k++) {   /* in RAM back to back (ext.c's place) */
+        o.ram[k] = p;
+        p += o.rec[k] * o.count[k];
+    }
+    o.bytes = p;
     x = fresh(&o);
     sput(x, XS_SOUND, 3, 0, 32, 333);
     sput(x, XS_SOUND, 3224, 0, 32, 3224);
@@ -845,7 +850,7 @@ static void t_big_records(void)
     x = fresh(&g);
     for (h = 1; h <= NKIT; h++) {
         unsigned char *r = ext_rec(x, XS_KIT, h);
-        CHECK((unsigned)(r - x->pay) % EXT_PAY == 0, "kit %u starts a sector", h);
+        CHECK((unsigned)(r - x->pay) == g.ram[XS_KIT] + 1000 * (h - 1), "kit %u packed in RAM", h);
         ext_put(r, 0, 32, 0x10000 + h);
         ext_put(r, 8 * 996, 32, 0x20000 + h);
     }
@@ -1231,6 +1236,91 @@ static void t_drain_runs(void)
     printf("ok %s\n", name);
 }
 
+/* where record r (from 0) of scope k sits on the card, as the layout before RAM packing had it in RAM too:
+ * the payload sector and the byte in it */
+static unsigned card_at(const struct ext_geo *g, unsigned k, unsigned r, unsigned b, unsigned *byte)
+{
+    unsigned o;
+    if (g->per[k])
+        o = g->at[k] + r / g->per[k] * EXT_PAY + r % g->per[k] * g->rec[k] + b;
+    else
+        o = g->at[k] + r * g->span[k] * EXT_PAY + b;
+    *byte = o % EXT_PAY;
+    return 1 + o / EXT_PAY;
+}
+
+/* RAM packed tight, the card as before: every record's bytes land where the
+ * card layout puts them, the filler stays zeros, a touch marks the sector
+ * the card holds the byte in and no other, and a load brings them back */
+static void t_packed(void)
+{
+    const char *name = "records packed in RAM go to the card's padded layout and back";
+    static const unsigned sz[][4] = {   /* sound, kit, project, track|pattern (track << 16 | pattern) */
+        {300, 3, 5, 1 << 16 | 2}, {6, 1000, 70, 7 << 16 | 33}, {2, 505, 504, 250 << 16 | 1200}, {1, 1, 4000, 0}};
+    unsigned c, k, h, b, s, by, i, v = 777, bad;
+    for (c = 0; c < sizeof sz / sizeof sz[0]; c++) {
+        struct ext_geo g, t;
+        struct ext *x, *y;
+        unsigned char sec[EXT_SECTOR];
+        factory();
+        ext_geo_from(&t, sz[c][0] << 16 | sz[c][1], 9, sz[c][2], sz[c][3], 1 << 24 | 1 << 16 | 1 << 8 | 1,
+                     1 << 24 | 1 << 16 | EXT_MAXSEC);
+        for (k = 0, s = 0; k < XS_N; k++)
+            if (t.count[k])
+                s = t.at[k] / EXT_PAY + (t.per[k] ? (t.count[k] + t.per[k] - 1) / t.per[k] : t.count[k] * t.span[k]);
+        ext_geo_from(&g, sz[c][0] << 16 | sz[c][1], 9, sz[c][2], sz[c][3], 1 << 24 | 1 << 16 | 1 << 8 | 1,
+                     1 << 24 | 1 << 16 | (1 + s));
+        CHECK(g.sectors == 1 + s, "case %u: layout", c);
+        for (k = 0, s = 0; k < XS_N; k++)
+            s += g.rec[k] * g.count[k];
+        CHECK(g.bytes == s && ext_ram_bytes(&g) == ((s + 15) & ~15u) + ((2 * g.sectors + 15) & ~15u),
+              "case %u: RAM %u of %u", c, g.bytes, s);
+        x = fresh(&g);
+        /* a touch of one byte marks its card sector alone */
+        for (k = 0; k < XS_N; k++)
+            for (h = 1; h <= g.count[k]; h += 1 + h / 3) {
+                unsigned char *r = ext_rec(x, k, h);
+                b = (h * 131) % g.rec[k];
+                memset(x->dirty, 0, sizeof x->dirty);
+                ext_touch(x, r + b, 1);
+                s = card_at(&g, k, h - 1, b, &by);
+                for (i = 1, bad = 0; i < g.sectors; i++)
+                    bad += (x->dirty[i >> 3] >> (i & 7) & 1) != (i == s);
+                CHECK(!bad, "case %u: scope %u record %u byte %u marks sector %u alone", c, k, h, b, s);
+            }
+        /* every byte of every record: a value of its own, through ext_touch */
+        for (k = 0; k < XS_N; k++)
+            for (h = 1; h <= g.count[k]; h++) {
+                unsigned char *r = ext_rec(x, k, h);
+                for (b = 0; b < g.rec[k]; b++)
+                    v = v * 1103515245u + 12345u, r[b] = (v >> 16) | 1;
+                ext_touch(x, r, g.rec[k]);
+            }
+        memset(x->dirty, 0, sizeof x->dirty);
+        for (s = 1; s < g.sectors; s++)
+            x->dirty[s >> 3] |= 1 << (s & 7);
+        CHECK(ext_flush(x, &io, WORK) == 0 && ext_write_header(x, &io, WORK, 9, 1) == 0, "case %u: written", c);
+        /* the card: each record's bytes where the padded layout has them, zeros elsewhere in each payload */
+        for (s = 1; s < g.sectors; s++) {
+            static unsigned char want[EXT_PAY];
+            memset(want, 0, sizeof want);
+            for (k = 0; k < XS_N; k++)
+                for (h = 1; h <= g.count[k]; h++)
+                    for (b = 0; b < g.rec[k]; b++)
+                        if (card_at(&g, k, h - 1, b, &by) == s)
+                            want[by] = ext_rec(x, k, h)[b];
+            rd(0, WORK + s, sec);
+            CHECK(!memcmp(sec, want, EXT_PAY), "case %u: sector %u holds the padded layout", c, s);
+        }
+        y = fresh(&g);
+        CHECK(ext_load(y, &io, WORK, 9, 1) == EXT_LOADED && !y->bad, "case %u: loaded", c);
+        CHECK(!memcmp(x->pay, y->pay, g.bytes), "case %u: the records come back", c);
+        gone(y);
+        gone(x);
+    }
+    printf("ok %s\n", name);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 8 && !strcmp(argv[1], "geo")) {
@@ -1241,6 +1331,7 @@ int main(int argc, char **argv)
         for (k = 0; k < XS_N; k++)
             printf("%u %u %u\n", g.rec[k], g.count[k], g.at[k]);
         printf("%u\n", g.sectors);
+        printf("%u\n", g.bytes);
         return 0;
     }
     t_crc();
@@ -1258,6 +1349,7 @@ int main(int argc, char **argv)
     t_copy();
     t_patterns();
     t_big_records();
+    t_packed();
     t_wide();
     t_blob();
     t_junk();
