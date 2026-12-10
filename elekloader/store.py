@@ -342,7 +342,7 @@ DEVICES = {
         # project's items can name at once (mods/core-ar2/extio.c's scan): a sound in each of the 2 kit sets'
         # 128 kits' 12 tracks, the 128 pool sounds and a kit's 12 in each of the copy and the undo; the 2 kit
         # sets' kits and the copy's and undo's; the working pattern, the 128 and the copy's and undo's
-        'ext': {'from': '0.28', 'tracks': 13,
+        'ext': {'from': '0.28', 'tracks': 13, 'kit_sounds': 12, 'track_copies': 0,
                 'room': {s: (EXT_SECTORS - 1) * EXT_PAYLOAD * 8 for s in ('xsound', 'xkit', 'xglobal', 'xtrack',
                                                                           'xpattern', 'xproject')},
                 'handle_bits': {'sound': 12, 'kit': 9, 'pattern': 8},
@@ -365,6 +365,15 @@ DEVICES = {
         'ccs': (12, 13, 14, 15, 28, 29, 30, 31, 35, 36, 37) + tuple(range(39, 48)) + (60, 61, 62, 63, 96, 97, 100, 101),
         # of the pool, the CCs the FX (12..14, 28..31) or CV (12..15) tables map: a kit field gets none of them
         'fx_ccs_taken': (12, 13, 14, 15, 28, 29, 30, 31),
+        # core-a4mk2 0.14: the extension (its own ext.c, built with 6 tracks a pattern and an 11-bit sound handle:
+        # the sound keeps 32 inline bits), each project slot's at 20000000 + n x 2 MiB; the scopes share it as on
+        # the Rytm, and keep the records a project's items name at once: 4 sounds a kit. Its RAM keeps 2 track
+        # records more: a copied track's and the record its paste replaced (extio.c's track copy and paste)
+        'ext': {'from': '0.14', 'tracks': 6, 'kit_sounds': 4, 'track_copies': 2,
+                'room': {s: (EXT_SECTORS - 1) * EXT_PAYLOAD * 8 for s in ('xsound', 'xkit', 'xglobal', 'xtrack',
+                                                                          'xpattern', 'xproject')},
+                'handle_bits': {'sound': 11, 'kit': 9, 'pattern': 8},
+                'records': {'sound': 2 * 128 * 4 + 128 + 2 * 4, 'kit': 2 * 128 + 2, 'pattern': 1 + 128 + 2}},
     },
 }
 
@@ -433,7 +442,8 @@ def _spec(dev_key):
 
 
 def ext_spec(dev_key, core=None):
-    """The device's extension (core-ar2 0.28) with a core of that version (None: the newest), or None."""
+    """The device's extension (core-ar2 0.28, core-a4mk2 0.14) with a core of that version (None: the newest),
+    or None."""
     x = _spec(dev_key).get('ext')
     if x is None or core is not None and version_key(core) < version_key(x['from']):
         return None
@@ -1891,11 +1901,12 @@ def ext_geometry(lock, dev_key):
     """The extension a lockfile's fields need (core-ar2 0.28), or None where it has none: {'size': {xscope:
     bytes of an item's record part}, 'count': {scope: records}, 'at': {scope: first payload byte}, 'record':
     {scope: bytes a record}, 'sectors': the header sector and the payload's, 'clip': bytes the core keeps the
-    clipboard's records in across a load (its largest item: a sound, a kit and its 12 sounds, or a pattern and its
+    clipboard's records in across a load (its largest item: a sound, a kit and its sounds, or a pattern and its
     tracks), 'packed': the records' bytes in RAM, 'ram': packed and the sector map (2 bytes a sector) each rounded
-    to 16, then clip's rounded to 16, then EXT_RUN sectors' (the write runs')}. On the card the payload runs over
+    to 16, then clip's and the device's 'track_copies' track records, each rounded to 16, then EXT_RUN sectors'
+    (the write runs')}. On the card the payload runs over
     each sector's first EXT_PAYLOAD bytes from sector 1: the project's record, the 4 global slots', the sounds',
-    the kits', the patterns' and their tracks' (13 a pattern, under the pattern's handle), each scope from a
+    the kits', the patterns' and their tracks' (the device's tracks a pattern, under the pattern's handle), each scope from a
     sector of its own. No record smaller than a sector's payload crosses one, and a larger one starts a sector,
     so no field crosses a sector (_page). In RAM the records run back to back with none of the card's filler
     (core-ar2's ext.c, place). Only what the fields need is kept: a scope with no field has no records. Raises
@@ -1922,11 +1933,12 @@ def ext_geometry(lock, dev_key):
     if sectors > EXT_SECTORS:
         raise ModError('the mods\' extension fields need %d sectors of a project\'s extension; it has %d'
                        % (sectors, EXT_SECTORS))
-    clip = max(rec['sound'], rec['kit'] + 12 * rec['sound'], rec['pattern'] + x['tracks'] * rec['track'])
+    clip = max(rec['sound'], rec['kit'] + x['kit_sounds'] * rec['sound'], rec['pattern'] + x['tracks'] * rec['track'])
     packed = sum(rec[s] * count[s] for s in EXT_ORDER)
     return {'size': size, 'count': count, 'at': at, 'record': rec, 'sectors': sectors, 'clip': clip,
             'packed': packed,
-            'ram': (packed + 15 & ~15) + (2 * sectors + 15 & ~15) + (clip + 15 & ~15) + 512 * EXT_RUN}
+            'ram': (packed + 15 & ~15) + (2 * sectors + 15 & ~15) + (clip + 15 & ~15)
+            + x['track_copies'] * (rec['track'] + 15 & ~15) + 512 * EXT_RUN}
 
 
 def code_entries(lock, lfos=(), rough=(), routes=()):

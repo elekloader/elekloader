@@ -496,9 +496,8 @@ with a sound `"lfo"` field, a core that imports `core_lfo_dst` gets it as a soun
 field of its own (`mod` its id, the device's bits: 7 on the Analog Rytm
 MKII), placed like a mod's, and in a build with a kit `"lfo"` field one that
 imports `core_fx_lfo_dst` gets that as a kit field (7 bits); in a build
-without one the symbol is 0 and the field is not placed. docs/ADAPTING.md ("Mod storage
-(core-ar2 0.2, Analog Rytm MKII)" and "Mod storage (core-a4mk2 0.1, Analog
-Four MKII)") has the rest.
+without one the symbol is 0 and the field is not placed. docs/ADAPTING.md's
+two "Mod storage" sections have the rest.
 
 ### DSP code
 

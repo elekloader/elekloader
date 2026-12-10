@@ -3,16 +3,35 @@
  * card that starts full of factory bytes and can lose power after any write
  * or tear the write it dies in. tests/test_core_ar2_ext.py builds and runs
  * it: with no argument every scenario, "ok NAME" or "FAIL NAME: why" each;
- * with "geo XSZ1 XSZG XSZP XSZ3 XGEN1 XGEN2" the layout ext_geo_from gives. */
+ * with "geo XSZ1 XSZG XSZP XSZ3 XGEN1 XGEN2" the layout ext_geo_from gives. It
+ * builds twice: with core-ar2's ext.c (the Rytm's widths), and with
+ * core-a4mk2's own copy (mod.json's cflags: 6 tracks, an 11-bit sound
+ * handle, EXT_RESTAMP). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../mods/core-ar2/ext.h"
+#include "ext.h"            /* -I the core's folder (test_core_ar2_ext.py) */
+
+/* core-ar2's ext.h names the Rytm's widths in its code; core-a4mk2's copy
+ * takes them from the cflags */
+#ifndef EXT_BITS_SOUND
+#define EXT_BITS_SOUND 12
+#define EXT_BITS_KIT 9
+#define EXT_BITS_PATTERN 8
+#endif
+#ifndef EXT_RECORDS_SOUND
+#define EXT_RECORDS_SOUND (2 * 128 * 12 + 128 + 2 * 12)
+#define EXT_RECORDS_KIT (2 * 128 + 2)
+#define EXT_RECORDS_PATTERN (1 + 128 + 2)
+#endif
 
 #define CARD 24000                      /* sectors */
 #define WORK 100                        /* the working-state mirror */
 #define SLOT 12000                      /* project slot 0's mirror */
 #define SLOT2 (SLOT + 5000)             /* project slot 1's */
+#define NSOUND EXT_RECORDS_SOUND             /* the records each scope keeps (ext.c's real_of) */
+#define NKIT EXT_RECORDS_KIT
+#define NPATTERN EXT_RECORDS_PATTERN
 
 static unsigned char card[CARD][EXT_SECTOR];
 static long limit = -1;                 /* writes left before the power goes; -1: no cut */
@@ -394,11 +413,6 @@ static void t_write_during_write(void)
     printf("ok %s\n", name);
 }
 
-/* the records each scope keeps (ext.c's real_of, store.py's 'records') */
-#define NSOUND (2 * 128 * 12 + 128 + 2 * 12)
-#define NKIT (2 * 128 + 2)
-#define NPATTERN (1 + 128 + 2)
-
 static void t_layout_grows(void)
 {
     const char *name = "a build whose records grew reads the old records into their places";
@@ -415,7 +429,7 @@ static void t_layout_grows(void)
         sput(x, XS_GLOBAL, h, 0, 16, 0x100 + h);
     sput(x, XS_PROJECT, 1, 0, 40, 0x55);
     for (h = 1; h <= NPATTERN; h++)
-        sput(x, XS_PATTERN, h, 0, 16, 0x7000 + h), ext_put(ext_track(x, h, 12), 0, 8, h);
+        sput(x, XS_PATTERN, h, 0, 16, 0x7000 + h), ext_put(ext_track(x, h, EXT_TRACKS - 1), 0, 8, h);
     ext_write_all(x, &io, SLOT, 5, 3);
     y = fresh(&g2);
     CHECK(ext_load(y, &io, SLOT, 5, 3) == EXT_LOADED, "load");
@@ -428,7 +442,7 @@ static void t_layout_grows(void)
         CHECK(sget(y, XS_GLOBAL, h, 0, 16) == 0x100 + h, "globals");
     CHECK(sget(y, XS_PROJECT, 1, 0, 40) == 0x55, "project");
     for (h = 1; h <= NPATTERN; h++)
-        CHECK(ext_get(ext_track(y, h, 12), 0, 8) == h && sget(y, XS_PATTERN, h, 0, 16) == 0x7000 + h, "patterns");
+        CHECK(ext_get(ext_track(y, h, EXT_TRACKS - 1), 0, 8) == h && sget(y, XS_PATTERN, h, 0, 16) == 0x7000 + h, "patterns");
     gone(x);
     gone(y);
     printf("ok %s\n", name);
@@ -502,6 +516,52 @@ static void t_copy(void)
     printf("ok %s\n", name);
 }
 
+#ifdef EXT_RESTAMP
+static struct ext *loaded(const struct ext_geo *g, unsigned id, unsigned count, unsigned n, unsigned seed);
+
+/* core-a4mk2's paste: the copy takes a new stamp and home; the source keeps
+ * its own; a header under another stamp is left alone */
+static void t_restamp(void)
+{
+    const char *name = "a pasted extension takes a new stamp and home, its records kept (a home-saved one too)";
+    struct ext_geo g;
+    struct ext *x, *y;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    x = fresh(&g);
+    fill(x, 10, 4);
+    x->home = 5;
+    ext_write_all(x, &io, SLOT, 7, 2);
+    y = fresh(&g);
+    CHECK(ext_copy(y, &io, SLOT, SLOT + 5000, 7, 2) == 0, "copy");
+    CHECK(ext_restamp(y, &io, SLOT + 5000, 7, 2, 99, 1, 9) == 1, "restamp");
+    CHECK(ext_load(y, &io, SLOT + 5000, 7, 2) == EXT_DEFAULTS, "the old stamp reads nothing");
+    CHECK(ext_load(y, &io, SLOT + 5000, 99, 1) == EXT_LOADED && holds(y, 10, 4) && y->home == 9, "new stamp, home 9");
+    CHECK(ext_load(y, &io, SLOT, 7, 2) == EXT_LOADED && holds(y, 10, 4) && y->home == 5, "source kept");
+    CHECK(ext_restamp(y, &io, SLOT + 5000, 7, 2, 100, 1, 3) == 0, "another stamp: left alone");
+    CHECK(ext_load(y, &io, SLOT + 5000, 99, 1) == EXT_LOADED, "still the new one");
+    gone(x);
+    gone(y);
+    /* (core-a4mk2 0.14) a slot whose newest header copy is a changed-only save's, at sector 1 */
+    factory();
+    x = loaded(&g, 7, 1, 200, 1);
+    sput(x, XS_SOUND, 1, 0, 32, 4242);
+    ext_scan_end(x);
+    ext_cleanup(x);
+    CHECK(ext_save(x, &io, SLOT, 7, 1, 7, 2) == 0, "home save");
+    y = fresh(&g);
+    CHECK(ext_copy(y, &io, SLOT, SLOT2, 7, 2) == 0, "copy of the home-saved slot");
+    CHECK(ext_restamp(y, &io, SLOT2, 7, 2, 99, 1, 9) == 1, "restamp of its newest header copy");
+    CHECK(ext_load(y, &io, SLOT2, 7, 2) == EXT_DEFAULTS, "the old stamp reads nothing there");
+    CHECK(ext_load(y, &io, SLOT2, 99, 1) == EXT_LOADED && y->home == 9 && sget(y, XS_SOUND, 1, 0, 32) == 4242 &&
+          sget(y, XS_SOUND, 2, 0, 32) == 1002, "new stamp, the saved values");
+    CHECK(ext_load(y, &io, SLOT, 7, 2) == EXT_LOADED && sget(y, XS_SOUND, 1, 0, 32) == 4242, "source kept");
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+#endif
+
 /* the stored project's copies (a recall restores them) name sound 8 */
 static void stored_8(struct ext *x)
 {
@@ -555,7 +615,7 @@ static void t_handles(void)
     CHECK(blank(y, 0) && sget(y, XS_SOUND, 6, 0, 32) == 0 && sget(y, XS_SOUND, 7, 0, 32) == 1007, "settle zeroes what nobody names");
     n = ext_clone(y, XS_SOUND, 5);
     CHECK(n > 10 && sget(y, XS_SOUND, n, 0, 32) == 1005 && sget(y, XS_SOUND, n, 32, 16) == 5, "clone %u", n);
-    CHECK(ext_handles(y, XS_SOUND) == 2 * 128 * 12 + 128 + 2 * 12, "sound records %u", ext_handles(y, XS_SOUND));
+    CHECK(ext_handles(y, XS_SOUND) == NSOUND, "sound records %u", ext_handles(y, XS_SOUND));
     while ((h = ext_alloc(y, XS_SOUND)) > 10)
         ;
     /* the scope is full: the held records no live item and no stored copy names (6, 9, 10) are given
@@ -589,10 +649,10 @@ static void t_fewer_records(void)
     factory();
     geo(&g, 6, 3, 1, 1);
     o = g;
-    o.count[XS_SOUND] = 4095;
-    o.count[XS_KIT] = 511;
-    o.count[XS_PATTERN] = 255;
-    o.count[XS_TRACK] = 255 * EXT_TRACKS;
+    o.count[XS_SOUND] = (1u << EXT_BITS_SOUND) - 1;
+    o.count[XS_KIT] = (1u << EXT_BITS_KIT) - 1;
+    o.count[XS_PATTERN] = (1u << EXT_BITS_PATTERN) - 1;
+    o.count[XS_TRACK] = o.count[XS_PATTERN] * EXT_TRACKS;
     for (k = 0; k < XS_N; k++) {
         o.at[k] = p;
         if (o.rec[k] && o.count[k])
@@ -606,15 +666,15 @@ static void t_fewer_records(void)
     o.bytes = p;
     x = fresh(&o);
     sput(x, XS_SOUND, 3, 0, 32, 333);
-    sput(x, XS_SOUND, 3224, 0, 32, 3224);
-    sput(x, XS_SOUND, 4000, 0, 32, 4000);
-    sput(x, XS_KIT, 258, 0, 16, 258);
+    sput(x, XS_SOUND, NSOUND, 0, 32, NSOUND);
+    sput(x, XS_SOUND, NSOUND + 1, 0, 32, 4000);
+    sput(x, XS_KIT, NKIT, 0, 16, NKIT);
     CHECK(ext_write_all(x, &io, SLOT, 9, 1) == 0, "written");
     y = fresh(&g);
     CHECK(ext_load(y, &io, SLOT, 9, 1) == EXT_LOADED, "loaded");
-    CHECK(sget(y, XS_SOUND, 3, 0, 32) == 333 && sget(y, XS_SOUND, 3224, 0, 32) == 3224 &&
-          sget(y, XS_KIT, 258, 0, 16) == 258, "the records the build keeps came along");
-    CHECK(ext_rec(y, XS_SOUND, 4000) == 0, "one past them has none");
+    CHECK(sget(y, XS_SOUND, 3, 0, 32) == 333 && sget(y, XS_SOUND, NSOUND, 0, 32) == NSOUND &&
+          sget(y, XS_KIT, NKIT, 0, 16) == NKIT, "the records the build keeps came along");
+    CHECK(ext_rec(y, XS_SOUND, NSOUND + 1) == 0, "one past them has none");
     gone(x);
     gone(y);
     printf("ok %s\n", name);
@@ -821,7 +881,7 @@ static void t_bits(void)
 
 static void t_patterns(void)
 {
-    const char *name = "a pattern's handle carries its 13 tracks' records: given, cloned and released together";
+    const char *name = "a pattern's handle carries its tracks' records: given, cloned and released together";
     struct ext_geo g;
     struct ext *x;
     unsigned t, n, m;
@@ -833,8 +893,8 @@ static void t_patterns(void)
     sput(x, XS_PATTERN, n, 0, 16, 0x4242);
     for (t = 0; t < EXT_TRACKS; t++)
         ext_put(ext_track(x, n, t), 0, 8, 0x80 + t);
-    CHECK(ext_track(x, n, 13) == 0 && ext_track(x, 0, 0) == 0, "track 13 or handle 0");
-    CHECK(ext_track(x, NPATTERN, 12) != 0 && ext_track(x, NPATTERN + 1, 0) == 0, "the last pattern's tracks");
+    CHECK(ext_track(x, n, EXT_TRACKS) == 0 && ext_track(x, 0, 0) == 0, "track %d or handle 0", EXT_TRACKS);
+    CHECK(ext_track(x, NPATTERN, EXT_TRACKS - 1) != 0 && ext_track(x, NPATTERN + 1, 0) == 0, "the last pattern's tracks");
     ext_scan_begin(x);
     ext_scan_mark(x, XS_PATTERN, n);
     ext_scan_mark(x, XS_PATTERN, n);
@@ -1471,6 +1531,9 @@ int main(int argc, char **argv)
     t_handles();
     t_fewer_records();
     t_copy();
+#ifdef EXT_RESTAMP
+    t_restamp();
+#endif
     t_patterns();
     t_big_records();
     t_packed();
