@@ -1075,9 +1075,12 @@ int core_ext_loading(void)
     return loading;
 }
 
+void core_sample_unsync(void);          /* (0.30) slots.c */
+
 void core_ext_load_begin(void)
 {
     unsigned short sr;
+    core_sample_unsync();                /* (0.30) no slot checked until the loaded project's sync */
     if (!ready)
         return;
     sr = irq_mask();

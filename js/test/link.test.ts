@@ -512,7 +512,7 @@ test('extension fields (core-ar2 0.28): each field in its item\'s extension unle
     const xs = got.fields.filter(f => f.scope[0] === 'x')
     assert.deepEqual(xs.map(f => [f.sym, f.scope, f.count, f.bits]), [['st_p', 'xkit', 12, 16], ['st_s', 'xkit', 12, 7]])
     const per = new Map([['m\0st_s', 'scene'], ['m\0st_p', 'perf']])
-    const ents = fieldEntries(got, per).map(e => [...e.slice(0, 4)].map(b => b.toString(16).padStart(2, '0')).join(''))
+    const ents = fieldEntries(got, [], per).map(e => [...e.slice(0, 4)].map(b => b.toString(16).padStart(2, '0')).join(''))
     assert.deepEqual(ents, ['81200010', '81400007'])
     const hand = { ...mod, storage: [{ sym: 'st_s', scope: 'kit', bits: 7, count: 12 }, { sym: 'st_p', scope: 'kit', bits: 16, count: 12 }] }
     const old = link(mods(scCore, hand), image).store!
@@ -530,7 +530,7 @@ test('extension fields (core-ar2 0.28): each field in its item\'s extension unle
     const g4 = link(mods(a4Core, ps), image).store!
     assert.deepEqual(g4.fields.filter(f => f.scope[0] === 'x').map(f => [f.sym, f.scope, f.count, f.bits]),
       [['st_p', 'xkit', 12, 5], ['st_t', 'xtrack', 64, 9]])
-    const e4 = fieldEntries(g4, new Map([['m\0st_p', 'perf'], ['m\0st_t', 'step']])).map(e => [...e.slice(0, 4)].map(b => b.toString(16).padStart(2, '0')).join(''))
+    const e4 = fieldEntries(g4, [], new Map([['m\0st_p', 'perf'], ['m\0st_t', 'step']])).map(e => [...e.slice(0, 4)].map(b => b.toString(16).padStart(2, '0')).join(''))
     assert.deepEqual(e4, ['81200005', 'a1100009'])   // xtrack is scope 10
     assert.throws(() => link(mods(a4Core, sc), image),
       { message: 'm declares scene- or perf-scope storage ("scope": "scene" or "perf"), which core 1 does not keep (core-ar2 0.28 does)' })

@@ -338,6 +338,7 @@ class Mod2:
                                    'mod\'s "events"' % what)
                 self.contribute[-1]['event'] = str(c['to'])
         try:
+            doc, self.samples = store.expand_samples(doc)   # core-ar2 0.30: as the project arrays they are
             doc, self.scenes = store.expand_scenes(doc)     # core-ar2 0.28: as the kit arrays they are
             self.storage = store.parse_decls(doc)
             self.locks = store.parse_locks(doc)
@@ -815,7 +816,7 @@ def check(mods, image):
         fields.update({x: None for x in store.GEN_SYMS + (store.LOCK_DST, store.FX_LOCK_DST)})
         # core-ar2 0.28: the extension's RAM, sizes, generations, handles and stamp (0 where none)
         fields.update({x: None for x in (store.EXT_SYM,) + store.EXT_GEO_SYMS + store.COLD_GEO_SYMS
-                       + tuple(store.EXT_HANDLES.values()) + tuple(nm for nm, _b in store.EXT_STAMP)})
+                       + (store.SAMPLE_IDS,) + tuple(store.EXT_HANDLES.values()) + tuple(nm for nm, _b in store.EXT_STAMP)})
     for m in mods:
         for x in m.imports:
             if x in owner or x in tables or x in LINKER_SYMS or x in sized or x in m.weak \
@@ -1104,6 +1105,15 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
             raise ModError('%s declare%s %s storage fields, which %s does not keep (no extension storage)'
                            % (', '.join(users), 's' if len(users) == 1 else '', what, core.label()))
     decls = [(m.id, sym, scope, bits) for m in order for sym, scope, bits in m.storage]
+    samples = [(m.id, sym) for m in order for sym in (getattr(m, 'samples', None) or ())]
+    if samples:                                 # core-ar2 0.30: the core keeps each slot's identity in a blob
+        if store.SAMPLE_IDS not in core.imports or store.ext_spec(dev.key, core.version) is None:
+            users = sorted({k[0] for k in samples})
+            raise ModError('%s declare%s sample-scope storage ("scope": "sample"), which %s does not keep '
+                           '(core-ar2 0.30 does)' % (', '.join(users), 's' if len(users) == 1 else '', core.label()))
+        decls.append((core.id, store.SAMPLE_IDS, 'project', 8))
+        blobs[(core.id, store.SAMPLE_IDS)] = store.SAMPLE_IDS_BYTES
+        where[(core.id, store.SAMPLE_IDS)] = False
     scenes = {(m.id, sym): per for m in order for sym, per in (getattr(m, 'scenes', None) or {}).items()}
     if scenes:                                  # core-ar2 0.28: the core moves their elements with stock's
         per = set(scenes.values())                # core-a4mk2 0.15 keeps perf (core_perf_moved) and step, no scenes
@@ -1178,7 +1188,7 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
         new_lock, store_notes = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive,
                                                pins, store.MOVES_TABLE in tables, counts, blobs)
         store_notes = place_notes + store_notes
-        wide = store.field_entries(new_lock, scenes)
+        wide = store.field_entries(new_lock, samples, scenes)
         if wide and store.FIELDS_TABLE not in tables:
             raise ModError("the mods' extension fields need %d bits of a record, past what %s keeps (no table %s)"
                            % (max(f['offset'] + f['bits'] for f in new_lock['fields']), core.label(),
@@ -1189,13 +1199,13 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
         if ext:                                     # no extension field: no handle, no stamp, no RAM
             for nm in list(store.EXT_HANDLES.values()) + [nm for nm, _b in store.EXT_STAMP]:
                 store_syms.setdefault(nm, 0)
-            for nm in store.EXT_GEO_SYMS + store.COLD_GEO_SYMS:
+            for nm in store.EXT_GEO_SYMS + store.COLD_GEO_SYMS + (store.SAMPLE_IDS,):
                 store_syms.setdefault(nm, 0)
         for table, made in ((store.CODES_TABLE, lambda l: store.code_entries(l, lfos, rough, routes)),
                             (store.CCS_TABLE, store.cc_entries), (store.INITS_TABLE, store.init_entries),
                             (store.HANDLES_TABLE, lambda l: store.handle_entries(l, handles)),
                             (store.MOVES_TABLE, store.move_entries),
-                            (store.FIELDS_TABLE, lambda l: store.field_entries(l, scenes))):
+                            (store.FIELDS_TABLE, lambda l: store.field_entries(l, samples, scenes))):
             if table in tables:
                 for i, data in enumerate(made(new_lock)):
                     entries[table].append((-1, '', i, core, {'data': data, 'relocs': [], 'linker': True}))
