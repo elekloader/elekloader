@@ -226,8 +226,11 @@ def test_core_ar2_sites():
     # turn's two reads, the push's and the list's creation), and the USB-MIDI sender's entry
     # (0.19, usbring.s), and the sample intake's call (0.23, intake.s: ev_sample_intake), and the
     # project manager's COPY and LOAD PROJECT's slot load (0.24), and the track copy's and
-    # paste's entries (0.28, extio.s), and the slot clear's and the slots' reload's entries (0.29, slots.s)
-    assert len(mod['sites']) == 201
+    # paste's entries (0.28, extio.s), the trig page's two lock clears (0.28, rows.s), and the
+    # scene and performance lists' fourteen (0.28, scenekeep.s: copy, cut, paste, undo, clear
+    # and clear all of each, and the host's two list writes), the slot clear's and the slots' reload's (0.30, slots.s), and the
+    # library's get and put (0.30, libkeep.s)
+    assert len(mod['sites']) == 219
     # (0.17) the UI, MIDI and voice events' sites give "len" and "stock_sha256", no stock bytes,
     # the knob flags' and the sender's entry's too
     ui = [x for x in mod['sites'] if 'stock_sha256' in x]

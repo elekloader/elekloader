@@ -102,21 +102,14 @@ leaves them so, which needs no other aftertouch site. Kept in `route.s`.
 **Per-part saves (0.3).** After a front-panel edit and on a pattern change,
 stock saves each edited track, a pattern's settings and its parameter locks
 into the stored project one part at a time, not through the pattern
-serializer, so 0.2 kept a pattern-track or pattern field only when the whole
-pattern was saved (SAVE PROJECT, a project file): a field a mod set was lost
-at a power cycle. From 0.3 each of those saves also writes the pattern's
-track and pattern fields into the store. No stock routine loads one of
-those parts by itself: a pattern comes back whole, through the pattern
-load. Up to 0.6 a field a mod set from its own page reached the stored
-project only at the next stock save of that pattern's track, settings or
-locks, or the next whole save.
+serializer, so each of those saves also writes the pattern's track and
+pattern fields into the store. No stock routine loads one of those parts by
+itself: a pattern comes back whole, through the pattern load.
 
 **Write-through (0.7).** Stock writes each parameter edit of the current
 kit both into the live kit and into the stored project's copy of it (the
 working kit, stored +0x19c9c5, the copy of the kit whose index is at
-+0x19d3f7), which is what a power cycle brings back. Up to 0.6 a field set
-with `core_store_set` waited for a stock save of its part, and was lost at a
-power cycle before one. From 0.7 `core_store_set` writes the item's bytes
++0x19d3f7), which is what a power cycle brings back. `core_store_set` writes the item's bytes
 straight into its stored copy, with the item's layout ID and generation
 where it carries its own:
 
@@ -946,20 +939,19 @@ audio interrupt) skips the tag codes.
 
 ## Per-step fields
 
-`stepx.c` and `stepxio.c` (details in their headers): a step-scope
-field's 64 entries, one a step, follow their steps through rows.c's sites
-as mod p-locks do; steps outside the live patterns keep theirs in a 16 KB
-side store; a whole pattern object's go with its handle. Core finds the
-fields by walking `core_ext_fields` to its zero entry, so fields the Drive
-Loader adds at boot count; `core_step_moved` counts the moves followed.
-ADAPTING.md, "Extension storage", has `"scope": "step"`.
+`stepx.c`, `stepxio.c` (their headers have the details): a step-scope
+field's 64 entries follow their steps through rows.c's sites as mod
+p-locks do; steps outside the live patterns keep theirs in a 16 KB side
+store, and a pattern object's go with its handle. Core walks
+`core_ext_fields` to its zero entry, so the Drive Loader's fields count;
+`core_step_moved` counts the moves. ADAPTING.md, "Extension storage", has
+`"scope": "step"`.
 
-For them rows.s sends a copy or clear of 88 bytes or more, or an
-allocation, to rows.c only when the block meets the live patterns or the
-span of the side store's keys (`core_stepx_slo`, `core_stepx_shi`); every
-other block goes straight to stock's routine. Sending them all costs about
-10 points of idle CPU on the unit and makes CREATE NEW several times
-slower; the emulator does not show it.
+rows.s sends a copy or clear of 88 bytes or more, or an allocation, to
+rows.c only when it meets the live patterns or the side store's key span
+(`core_stepx_slo`, `core_stepx_shi`); sending all of them costs about 10
+points of idle CPU on a unit and slows CREATE NEW several times (not seen
+in the emulator).
 
 ## Moments (0.11)
 

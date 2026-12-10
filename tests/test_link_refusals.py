@@ -1012,10 +1012,10 @@ def _(B):
              '(core-ar2 0.28 does)', [ext, sc])], [both, sc]
 
 
-@row('link', '<> declare<> step-scope storage ("scope": "step"), which <> does not keep (core-a4mk2 0.15 does)',
+@row('link', '<> declare<> step-scope storage ("scope": "step"), which <> does not keep (core-a4mk2 0.14 does)',
      device='analog-rytm-mk2')
 def _(B):
-    # core-a4mk2 0.15: a step-scope field needs a core that keeps extension storage and exports core_step_moved
+    # core-a4mk2 0.14: a step-scope field needs a core that keeps extension storage and exports core_step_moved
     # (it moves the elements with stock's step edits)
     st = B.other('m', storage=[{'sym': 'st_t', 'scope': 'step', 'bits': 4}])
     ext = keeper(B)
@@ -1027,7 +1027,7 @@ def _(B):
     both = copy.deepcopy(ext)
     both['symbols']['core_step_moved'] = ['.bss', 4]
     both['exports'] = both['exports'] + ['core_step_moved']
-    return [('m declares step-scope storage ("scope": "step"), which core 1 does not keep (core-a4mk2 0.15 does)',
+    return [('m declares step-scope storage ("scope": "step"), which core 1 does not keep (core-a4mk2 0.14 does)',
              [ext, st])], [both, st]
 
 
@@ -1884,7 +1884,7 @@ def test_scene_and_perf_scope_fields_are_the_kit_arrays_they_lay_out_as_flagged(
 
 
 def test_perf_and_step_scope_fields_with_a_core_that_keeps_no_scenes():
-    """core-a4mk2 0.15 exports core_perf_moved and core_step_moved, not core_scene_moved: perf- and step-scope
+    """core-a4mk2 0.14 exports core_perf_moved and core_step_moved, not core_scene_moved: perf- and step-scope
     fields link, a step field as a track array of 64 flagged STEP_FLAG, and a scene-scope field is refused
     (js/test/link.test.ts)."""
     with Bench('analog-rytm-mk2') as B:

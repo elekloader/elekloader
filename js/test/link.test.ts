@@ -519,14 +519,14 @@ test('extension fields (core-ar2 0.28): each field in its item\'s extension unle
     assert.deepEqual(link(mods(scCore, sc), image, old).store, old)
     assert.throws(() => new Mod2(structuredClone({ ...mod, storage: [{ sym: 'st_x', scope: 'scene', bits: 4, count: 2 }] }), 'm'),
       { message: "m: storage field 'st_x': a scene-scope field (\"scope\": \"scene\") has one element a scene: no \"count\", \"bytes\" or \"offset\", not lockable, a handle or inline" })
-    // core-a4mk2 0.15: perf and step with core_perf_moved and core_step_moved, no scenes
+    // core-a4mk2 0.14: perf and step with core_perf_moved and core_step_moved, no scenes
     // (test_link_refusals.py, test_perf_and_step_scope_fields_with_a_core_that_keeps_no_scenes)
     const a4Core = keeper(core(true))
     a4Core.symbols = { ...a4Core.symbols, core_perf_moved: ['.bss', 0], core_step_moved: ['.bss', 4] }
     a4Core.exports = [...a4Core.exports, 'core_perf_moved', 'core_step_moved']
     const ps = { ...mod, storage: [{ sym: 'st_p', scope: 'perf', bits: 5 }, { sym: 'st_t', scope: 'step', bits: 9 }] }
     assert.throws(() => link(mods(scCore, ps), image),
-      { message: 'm declares step-scope storage ("scope": "step"), which core 1 does not keep (core-a4mk2 0.15 does)' })
+      { message: 'm declares step-scope storage ("scope": "step"), which core 1 does not keep (core-a4mk2 0.14 does)' })
     const g4 = link(mods(a4Core, ps), image).store!
     assert.deepEqual(g4.fields.filter(f => f.scope[0] === 'x').map(f => [f.sym, f.scope, f.count, f.bits]),
       [['st_p', 'xkit', 12, 5], ['st_t', 'xtrack', 64, 9]])
