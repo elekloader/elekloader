@@ -139,6 +139,8 @@ extern const unsigned core_store_ids[];         /* this build's layout ID first 
 
 /* steps.c (0.11): the live patterns' dense tag tables */
 #define TAG_CODE 128                            /* a step tag's code: TAG_CODE + its owner */
+#define STEPX_CODE 136                          /* per-step fields' list items (stepxio.c): after the 8 owners' tags, */
+#define STEPX_ITEMS 10                          /* 2 bytes of the step's snapshot each */
 int core_steps_any(unsigned a, unsigned b);
 void core_steps_copy(unsigned dst, unsigned src, unsigned n);
 int core_steps_src(unsigned dst, unsigned src, unsigned n, struct ent *out);
@@ -147,6 +149,10 @@ void core_steps_reload(unsigned store);
 int core_steps_list(unsigned addr, int (*push)(void *, int, int), void *list);
 int core_steps_paste(unsigned addr, int owner, int handle);
 int core_steps_live(unsigned addr);
+void core_stepx_copy(unsigned dst, unsigned src, unsigned n);           /* stepxio.c: per-step fields */
+void core_stepx_drop(unsigned a, unsigned n);
+int core_stepx_list(unsigned addr, int (*push)(void *, int, int), void *list);
+int core_stepx_paste(unsigned addr, int item, int value);
 
 /* (0.11) the ledger, split per region: one array for each of the 129 live
  * pattern objects' lock stores and one for everything else (the heap: the
@@ -599,13 +605,18 @@ static int moved(unsigned dst, unsigned src, unsigned n, struct ent *out)
     return k | (runs > 1 ? 0x40000000 : 0);
 }
 
+void core_ext_copied(unsigned dst, unsigned src, unsigned n);    /* extio.c: an item's handle copied */
+
 /* memcpy (dst, src, n), after the copy (rows.s): n >= 88 */
 void core_rows_memcpy(unsigned dst, unsigned src, unsigned n)
 {
     struct ent *add;
     int k, d, runs;
-    int dense = core_steps_any(dst, dst + n) || core_steps_any(src, src + n);
-    int from = any_in(src, src + n), to = any_in(dst, dst + n);
+    int dense, from, to;
+    core_ext_copied(dst, src, n);
+    core_stepx_copy(dst, src, n);       /* per-step fields: their entries go with the step records */
+    dense = core_steps_any(dst, dst + n) || core_steps_any(src, src + n);
+    from = any_in(src, src + n), to = any_in(dst, dst + n);
     if (dst == src || (!dense && !from && !to))
         return;
     if (dense || from)                  /* (0.11) a sparse tag may land in a live step */
@@ -638,6 +649,7 @@ void core_rows_memcpy(unsigned dst, unsigned src, unsigned n)
 void core_rows_drop(unsigned a, unsigned n)
 {
     int dense = core_steps_any(a, a + n);
+    core_stepx_drop(a, n);              /* per-step fields: their entries go */
     if (!dense && !any_in(a, a + n))
         return;
     if (dense)
@@ -838,8 +850,10 @@ void core_rows_list(unsigned rec, int step, void *list, struct listed *e)
         e->fine = 0;
         LIST_PUSH(list, e);
     }
-    if (a)                              /* (0.11) and its step tags, code TAG_CODE + owner */
+    if (a) {                            /* (0.11) and its step tags, code TAG_CODE + owner */
         core_steps_list(a, list_tag, e);
+        core_stepx_list(a, list_tag, e);  /* and its per-step fields, code STEPX_CODE */
+    }
 }
 
 static int put(unsigned addr, int code, int v);
@@ -855,6 +869,8 @@ int core_rows_paste(unsigned rec, int step, int code, int value)
     if (code < FIRST_CODE || code >= DEAD || TRACK_LENGTH(rec) < step || !(a = step_addr(rec, step)))
         return 0;
     value >>= 8;
+    if (code >= STEPX_CODE && code < STEPX_CODE + STEPX_ITEMS)   /* a listed step's per-step fields */
+        return core_stepx_paste(a, code - STEPX_CODE, value);
     if (code >= TAG_CODE)               /* (0.11) a listed step tag */
         return core_steps_paste(a, code - TAG_CODE, value);
     p = core_lock_by_code(code);

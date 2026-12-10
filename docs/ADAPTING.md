@@ -1997,6 +1997,185 @@ repacks the scope (its generation goes up). A field whose `offset` changes
 moves there, and its data is dropped. +Drive mods can't pin fields: the
 Drive Loader places them itself, and refuses `offset` as a format error.
 
+**Extension storage (core-ar2 0.28).** With core-ar2 0.28 a field goes in its
+item's spare bits while they have room, else in its item's record in the
+project's extension, raw eMMC beside the project's slot that the stock OS
+never touches. The scopes share its 2 MiB: each
+scope's record is as long as its fields, a scope with no extension fields takes
+nothing, and the build refuses a layout past 2 MiB. A scope keeps as many
+records as a project's items can name at once, so a field costs its bytes
+times the scope's records:
+
+| scope | records |
+|---|---|
+| `sound` | 3224: 12 in each kit of the two kit sets (edited and saved), the 128 pool sounds, and a kit's 12 in each of the copy and undo |
+| `kit` | 258: the two kit sets', the copy's and undo's |
+| `global` | the 4 slots |
+| `track` | 13 under each pattern's handle |
+| `pattern` | 131: the working pattern, the 128, the copy's and undo's |
+| `project` | 1 |
+
+No field crosses a sector's 504-byte payload.
+
+A field's `"inline"` says where it goes:
+
+| `"inline"` | where |
+|---|---|
+| absent, or `"prefer"` | the item's spare bits while they have room after the handle and the `true` fields, else the extension |
+| `true` | the item's spare bits, which the stock bytes carry (into the +Drive library, a SysEx dump or another project); the build is refused when they have no room |
+| `false` | the extension |
+
+A field stays where the lockfile has it. A `"prefer"` field that is
+inline moves to the extension when a `true` field needs its bits, and the
+build's notes say so; the core converts older items at load. The mod reads
+and writes a field through `core_store_get` and `core_store_set` either
+way. Each sound, kit and pattern holds a handle to its record (a field of
+core's own, inline, in every build whose core keeps extension storage), and
+the project holds a random ID and a save counter that its extension repeats:
+an extension whose stamp differs from the project's (the project was saved
+by stock or by another unit, or the extension by another project) loads at
+defaults. A save into another slot than the records were last saved to
+(SAVE PROJECT AS, a pasted project's first save) gives the project a new
+ID, so two slots share a stamp only while they hold the same pasted copy.
+A field the build moves (into its extension, or to other bits when its
+scope is repacked, as the handle's pin at bit 0 does) keeps its value:
+the lockfile's `moves` list where it was, under which generation and
+split, the linker gives core that list as `core_ext_moves` (12 bytes an
+entry), and core reads each old item's old bits into the field when it
+loads (sounds and kits before `ev_store_adopt`; global slots, patterns,
+their tracks and the project too). It reads only items saved under a
+layout ID the build knows, at the generation the move names. A write
+into the extension during a project load waits until the project's records
+are in: a conversion waits as one entry for its item (room for every item
+of a project, whatever its fields), an `ev_store_adopt` handler's write as
+one entry for the field (4096 a load), and the handlers' writes go in last.
+A read meanwhile gives the handler's value, else the conversion's, else the
+default. A record that no item names is given to another item after the
+next save; before it only when its scope has no other free record, and
+never while the stored project (which a recall restores) names it. After
+a power cut that stock's power-fail write missed, the working state it
+boots may still name one given again. A write with no room is dropped and counted in
+`core_ext_dropped`. Records follow their items through copy and paste of tracks and
+projects. An item whose handle stock copies with its memcpy (a pattern to
+the copy or undo) shares its record until the next write to either copy,
+which gives that one a record of its own. The extension's sectors (as many as the build's fields need, at
+most 4,061: a slot's 2 MiB less its header copies and map) are held in RAM
+after the mods' `.bss`. A slot keeps two header copies, a map saying which
+of its sectors holds each extension sector, and the sectors; a sector
+holding only defaults is left out of the map and loads as defaults. A save
+to the slot the project was loaded from or last saved to writes only the
+sectors that changed since, each into a sector the slot's last save does
+not use, then the map sectors naming them and a header copy under the new
+save count; the project's stamp, which stock writes with the project, says
+which header copy a load uses. So a power cut at any point leaves the
+slot's extension wholly at the old save or wholly at the new one, the one
+that matches the project stock has. A save to another slot, or a change
+larger than the slot's free sectors, writes every sector holding data.
+Consecutive sectors go out 128 to a call (64 KiB, the block write's one transfer, staged after the
+clipboard's stash), since each call is a blocking eMMC write. A load and a
+PASTE PROJECT read the same way: a slot's sectors in the order they sit on
+the card, whatever order its saves left them in, up to 128 to a call (a
+few unneeded ones between two needed are read along), and a paste writes
+them to the target slot in runs too. The working copy
+beside stock's state slot holds only the sectors changed since the last
+load or save, and reads the rest from that slot; so
+a load writes its header alone, and the boot reads the slot under its
+changes. Those writes run in a task of core's own at priority 1, below
+every stock task but the idle loop, which the UI tick wakes while a sector
+waits, so the UI never waits on the card (`core_ext_drained` counts them).
+No field crosses a sector, so a power cut leaves each field of the
+working copy with its new value or its old one.
+
+The lockfile keeps these scopes as `xsound`, `xkit`, `xglobal`, `xtrack`,
+`xpattern` and `xproject` (format 3, all six from the first such field; the
+layout ID counts them only then). Core's own inline fields come with them:
+`core_xh_sound`, `core_xh_kit` and `core_xh_pattern` (12, 9 and 8 bits, at
+bit 0 of their scope) and `core_x_id` and `core_x_count` (the project's
+bits 0..63), in every build whose core keeps extension storage. A
+repack of an item scope zeroes its handles with its fields, so its items'
+records load at defaults too. `moves` is not part of the layout: each
+entry gives `mod`, `sym`, the old `scope`, `offset` and `bits`, the
+scope's `generation` then and the `split` then; an entry goes when its
+field's width changes or its scope's generation comes round again, and
+the newest 256 are kept. A move from a layout older than the lockfile's
+last one is kept only if that build's lockfile recorded it. A field from
+bit 65536 of its record, past a descriptor's 16-bit offset, is wide: its
+descriptor's scope is 13 and its low 16 bits index the core's table
+`core_ext_fields`, whose 12-byte entries give the field's scope and kind
+(bits 28..31, 24..27), its first bit and 0; a core without the table
+refuses it.
+
+An array is a field with `"count": n`: n elements of its `bits` each, in
+its item's extension record (never inline, not lockable, not a handle).
+Its entry in `core_ext_fields` has kind 1 and n. Element e sits at
+`first + e / per * 4032 + e % per * bits`, `per` being `4032 / bits`, so
+no element crosses a sector's payload; an array longer than one payload
+starts at a payload's first bit. A mod reads and writes an element with
+`core_store_get_at(field, item, index, element)` and
+`core_store_set_at(field, item, index, element, value)`; an element past n
+reads the field's default and takes no write.
+
+A byte blob is a field with `"bytes": n` and no `bits`: n bytes in its
+item's extension record, from a byte boundary, across sector payloads
+(never inline, no init, not lockable, not a handle). Its entry has kind 2
+and n. `core_store_read(field, item, index, buf, at, len)` and
+`core_store_write(field, item, index, buf, at, len)` copy len bytes from
+byte `at`, 64 bytes at a time with interrupts kept out, and return the
+bytes copied: 0 past the blob's end or while a project loads. A read of an
+item that keeps no record gives zeros. The linker defines `__xsz1` (a
+sound's and a kit's record bytes, 16 bits each, high to low), `__xszg` and
+`__xszp` (a global slot's and the project's, 32 bits), `__xsz3` (a pattern track's part, the
+pattern's own), `__xgen1` (the xsound, xkit, xglobal and xtrack
+generations), `__xgen2` (xpattern, xproject, then the sectors in the low 16
+bits) and `__ext_ram`; each is 0 without an extension field.
+
+**Scene and perf scopes (core-ar2 0.28).** A field with `"scope": "scene"`
+keeps one value per scene of a kit, and `"scope": "perf"` one per
+performance. The linker lays it out as the kit field it stands for, an
+array of 12 (`"count": 12`) in the kit's extension record: scene or
+performance n's element is n (0..11), read and written with
+`core_store_get_at` and `core_store_set_at` on the kit. This is the layout
+of such a field declared by hand, so a lockfile that has one keeps its
+place, and its data, when it is declared as a scene or perf field. It takes
+`bits` (1 to 32) and `init`, but no `count`, `bytes`, `offset`, lock, handle
+or inline. Its entry in `core_ext_fields` carries bit 22 (scene) or bit 21
+(perf), and its element width in bits 0..5. A build keeps at most 32 of
+each.
+
+Whole-kit moves (kit copy and paste, RELOAD KIT, LOAD KIT, SAVE KIT, project
+loads, SysEx) carry the kit's record, so these fields go with them as every
+kit field does. Core follows stock's own moves of one scene or performance
+(scenekeep.c): COPY copies the element into a shadow of core's own, PASTE
+writes it into the target (from another kit too, as stock's locks go), CLEAR
+and a clear inside a paste or an undo set it to its default, CLEAR ALL sets
+all 12, and UNDO CLEAR and UNDO PASTE give back what was there. A paste or an
+undo writes the element only while the clipboard still holds the record core
+saw: when another copy replaced it outside core's view, the element stays at
+its default. A host that writes a kit's whole scene or performance list
+(Overbridge's items 0x11 and 0x10) sends no mod data: core compares the
+received locks of each scene or performance (track, parameter and the
+value's high byte, which is all the list's transfer keeps; mod parameters'
+locks too) with the kit's, in any order, and sets only those that changed
+to their default. A performance field moves with a performance where stock's
+quick-performance bit does not, and a paste whose 48-lock pool is full
+drops some of stock's locks but moves the whole element. A mod with scene or
+perf fields is refused with a core that does not export `core_scene_moved`
+(the moves made, for stats), and by the +Drive storage (`drive_store.Want`):
+such a mod is for a flashed build.
+
+**Step scope.** A field with `"scope": "step"` keeps one value per step of
+a pattern track: the linker lays it out as a track array of 64 (step n's
+element is n), read and written with `core_store_get_at` and
+`core_store_set_at` on the track. `"steps": true` on a track field is the
+same field, laid out the same. It takes `bits` (1 to 63) and `init`, as a
+scene field does. Its entry in `core_ext_fields` carries bit 20 and its
+element width in bits 0..5. Core-ar2 moves the element with its step
+through stock's step moves (trig shift, trig copy and paste, page copy and
+paste, clears and their undo), keeps it through the trig page's lock
+clear, and keeps the steps of patterns outside the live set in a side store
+(mods/core-ar2/README.md, "Per-step fields"). A mod with step fields is
+refused with a core that does not export `core_step_moved`.
+
 **What is checked.** Sounds and kits carry the layout ID and their
 generation in their own spare bytes and are checked on every load. Pattern
 tracks, patterns, the project and globals are checked against the header of

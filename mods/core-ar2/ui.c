@@ -62,6 +62,7 @@ extern const fn_mute std_mute[];
 extern const fn_view std_view[];
 
 int core_current_track(void);           /* moments.c */
+void core_ext_start(void);              /* extio.c */
 
 static unsigned short irq_mask(void)
 {
@@ -153,6 +154,7 @@ void core_boot_done(void)
     const fn_void *f;
     crash_install();
     core_usb_boot();                    /* usbphy.c: the PHY's boot readout */
+    core_ext_start();                   /* extio.c: the extension's drain task */
     usb_report();
     for (f = std_boot_done; *f; f++)
         (*f)();

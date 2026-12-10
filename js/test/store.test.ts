@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { allocate, ccEntries, checkFlags, checkLock, fresh, knobs, machines, poolIds, codeEntries, dumps, fromImage, handleEntries, initEntries, layoutId, parseCcs, parseCvs, parseDecls, parseHandles, parseInits, parseLfos, parseOffsets, parseLocks, parseRough, parseRoutes, symbols, trailer, type Decl, type Lock } from '../src/store.ts'
+import { allocate, ccEntries, checkFlags, checkLock, fresh, knobs, machines, poolIds, codeEntries, dumps, fromImage, handleEntries, initEntries, layoutId, moveEntries, parseCcs, parseCvs, parseDecls, parseHandles, parseInline, parseInits, parseLfos, parseOffsets, parseLocks, parseRough, parseRoutes, symbols, trailer, place, fieldEntries, parseCounts, parseBlobs, extPins, type Decl, type Lock, type Where } from '../src/store.ts'
 
 const V = JSON.parse(readFileSync(new URL('./store-vectors.json', import.meta.url), 'utf8'))
 const DEV = 'analog-rytm-mk2'
@@ -25,9 +25,10 @@ test('a run of builds: the same lockfiles, notes, symbols and IDs', () => {
       lock = l
       assert.deepEqual(l, want.lock, `${name} step ${i}: lockfile`)
       assert.deepEqual(notes, want.notes, `${name} step ${i}: notes`)
-      const [syms, tab] = symbols(l)
+      const [syms, tab] = symbols(l, dev)
       assert.deepEqual(Object.fromEntries(syms), want.symbols, `${name} step ${i}: symbols`)
       assert.deepEqual(tab.map(hex), want.ids, `${name} step ${i}: IDs`)
+      assert.deepEqual(fieldEntries(l).map(hex), want.fields_table, `${name} step ${i}: core_ext_fields`)
       assert.equal(layoutId(l), want.layout_id, `${name} step ${i}: layout ID`)
       assert.equal(dumps(l), want.json, `${name} step ${i}: JSON`)
     })
@@ -159,6 +160,75 @@ test('pinned fields ("offset"): the same lockfiles, notes, symbols and IDs, and 
   }
 })
 
+test('arrays (core-ar2 0.28): the same lockfiles, notes, symbols and core_ext_fields', () => {
+  for (const [name, run] of Object.entries<any>(V.array_runs)) {
+    let lock: Lock | null = null
+    run.steps.forEach(([decls, counts, blobs]: [Decl[], [string, string, number][], [string, string, number][]?], i: number) => {
+      const want = run.results[i]
+      const go = () => allocate(lock, decls, DEV, '0.28', [], [], [], [], null, [], false, counts, blobs ?? [])
+      if (want.error) {
+        assert.throws(go, (e: Error) => e.message === want.error, `${name} step ${i}`)
+        return
+      }
+      const [l, notes] = go()
+      lock = l
+      assert.deepEqual(l, want.lock, `${name} step ${i}: lockfile`)
+      assert.deepEqual(notes, want.notes, `${name} step ${i}: notes`)
+      assert.deepEqual(Object.fromEntries(symbols(l, DEV)[0]), want.symbols, `${name} step ${i}: symbols`)
+      assert.deepEqual(fieldEntries(l).map(hex), want.fields_table, `${name} step ${i}: core_ext_fields`)
+      assert.equal(layoutId(l), want.layout_id, `${name} step ${i}: layout ID`)
+    })
+  }
+})
+
+test('"inline" (core-ar2 0.28): store.place gives the same scopes and notes, and the same lockfiles after', () => {
+  for (const [name, run] of Object.entries<any>(V.place_runs)) {
+    let lock: Lock | null = null
+    run.steps.forEach(([decls, where]: [Decl[], [string, string, boolean | string][]], i: number) => {
+      const want = run.results[i]
+      const w = new Map(where.map(([m, s, v]) => [m + ' ' + s, v as Where]))
+      const go = () => {
+        const [d, pnotes] = place(lock, decls, w, DEV, 'core', '0.28', { moves: true })
+        return [d, pnotes, ...allocate(lock, d, DEV, '0.28', [], [], [], [], null, extPins(d, [], 'core'), true)] as const
+      }
+      if (want.error) {
+        assert.throws(go, (e: Error) => e.message === want.error, `${name} step ${i}`)
+        return
+      }
+      const [d, pnotes, l, notes] = go()
+      lock = l
+      assert.deepEqual(d, want.decls, `${name} step ${i}: decls`)
+      assert.deepEqual(pnotes, want.place_notes, `${name} step ${i}: place notes`)
+      assert.deepEqual(l, want.lock, `${name} step ${i}: lockfile`)
+      assert.deepEqual(notes, want.notes, `${name} step ${i}: notes`)
+    })
+  }
+})
+
+test('moved fields (core-ar2 0.28): the same lockfiles with their moves, notes and core_ext_moves entries', () => {
+  for (const [name, run] of Object.entries<any>(V.move_runs)) {
+    let lock: Lock | null = null
+    run.steps.forEach(([decls, pins, core]: [Decl[], [string, string, number][], string | null], i: number) => {
+      const want = run.results[i]
+      if (want.error) {
+        assert.throws(() => allocate(lock, decls, DEV, core, [], [], [], [], null, pins, true),
+          (e: Error) => e.message === want.error, `${name} step ${i}`)
+        return
+      }
+      const [l, notes] = allocate(lock, decls, DEV, core, [], [], [], [], null, pins, true)
+      lock = l
+      assert.deepEqual(l, want.lock, `${name} step ${i}: lockfile`)
+      assert.deepEqual(notes, want.notes, `${name} step ${i}: notes`)
+      const [syms, tab] = symbols(l, DEV)
+      assert.deepEqual(Object.fromEntries(syms), want.symbols, `${name} step ${i}: symbols`)
+      assert.deepEqual(tab.map(hex), want.ids, `${name} step ${i}: IDs`)
+      assert.deepEqual(moveEntries(l).map(hex), want.moves_table, `${name} step ${i}: core_ext_moves`)
+      assert.equal(layoutId(l), want.layout_id, `${name} step ${i}: layout ID`)
+      assert.equal(dumps(l), want.json, `${name} step ${i}: JSON`)
+    })
+  }
+})
+
 test('handles (core-ar2 0.11): core_handles as store.py lists it, with the lockfile and layout of the same fields', () => {
   for (const [name, c] of Object.entries<any>(V.handle_runs)) {
     const [l] = allocate(null, c.decls, DEV)
@@ -188,6 +258,9 @@ test('a mod\'s "storage": what it reads, and what it refuses', () => {
       assert.deepEqual(parseCvs(c.doc), c.cvs, name)
       assert.deepEqual(Object.fromEntries(parseInits(c.doc)), c.inits, name)
       assert.deepEqual(parseHandles(c.doc), c.handles, name)
+      assert.deepEqual(Object.fromEntries(parseInline(c.doc)), c.inline, name)
+      assert.deepEqual(Object.fromEntries(parseCounts(c.doc)), c.counts, name)
+      assert.deepEqual(Object.fromEntries(parseBlobs(c.doc)), c.blobs, name)
       assert.deepEqual(Object.fromEntries(parseOffsets(c.doc)), c.offsets, name)
     }
   }

@@ -211,7 +211,7 @@ def test_a_mods_storage_declarations():
 
 def test_lockfiles_it_refuses():
     good, _ = store.allocate(None, [], DEV)
-    for k, v in (('elekloader_store', 3), ('device', 'digitakt'), ('id', '0x0'), ('fields', {})):
+    for k, v in (('elekloader_store', 4), ('device', 'digitakt'), ('id', '0x0'), ('fields', {})):
         bad = dict(good, **{k: v})
         refused(store.allocate, bad, [], DEV)
 
@@ -521,6 +521,133 @@ def test_pins_it_refuses():
                                                                     'offset': bad}]})
     assert store.parse_offsets({'storage': [{'sym': 'a', 'scope': 'sound', 'bits': 3, 'offset': 30},
                                             {'sym': 'b', 'scope': 'sound', 'bits': 3}]}) == {'a': 30}
+
+
+def test_extension_fields_get_their_own_scopes_and_a_format_3_lockfile():
+    # core-ar2 0.28: a field not declared inline goes to its scope's extension; a lockfile with none keeps
+    # its format, its scopes and its ID
+    plain, _ = store.allocate(None, [('a', 'x', 'sound', 4)], DEV)
+    assert store.scopes_of(plain) == store.SCOPES and plain['elekloader_store'] == 1
+    assert store.ext_geometry(plain, DEV) is None
+    lock, _ = store.allocate(plain, [('a', 'x', 'sound', 4), ('a', 'big', 'xsound', 32), ('a', 'p', 'xtrack', 9),
+                                     ('core', 'core_xh_sound', 'sound', 12)], DEV)
+    assert lock['elekloader_store'] == 3 and store.scopes_of(lock) == store.SCOPES + store.XSCOPES
+    assert where(lock)['big'] == ('xsound', 0, 32) and where(lock)['x'] == ('sound', 0, 4)
+    assert lock['ancestors'] == [plain['id']]
+    store.check_lock(json.loads(store.dumps(lock)), DEV)
+    geo = store.ext_geometry(lock, DEV)
+    assert geo['size']['xsound'] == 4 and geo['size']['xtrack'] == 2
+    # as many records as the live items can name at once: 126 sound records to a sector, 252 track records;
+    # each scope from a sector of its own
+    assert geo['record']['track'] == 2 and geo['count']['track'] == 131 * 13 and geo['count']['pattern'] == 0
+    assert geo['count']['sound'] == 2 * 128 * 12 + 128 + 2 * 12 == 3224 and geo['count']['kit'] == 0
+    assert geo['at'] == {'project': 0, 'global': 0, 'sound': 0, 'kit': 26 * 504, 'pattern': 26 * 504,
+                         'track': 26 * 504}
+    assert geo['sectors'] == 1 + 26 + 7
+    # in RAM the records run back to back (no card filler), then the sector map, then the clipboard's stash (its
+    # largest item, here a kit's 12 sounds), then the write runs' staging
+    assert geo['packed'] == 3224 * 4 + 131 * 13 * 2
+    assert geo['clip'] == 12 * 4 and geo['ram'] == 16304 + 80 + 48 + 512 * store.EXT_RUN
+    # the scopes share the 2 MiB: a record may take up to 16 sectors in any scope, the total refuses
+    wide, _ = store.allocate(None, [('a', 'k%03d' % i, 'xkit', 32) for i in range(300)], DEV)
+    assert store.ext_geometry(wide, DEV)['record']['kit'] == 1200
+    assert 'sectors of a project' in refused(store.allocate, None,
+                                             [('a', 'k%04d' % i, 'xkit', 32) for i in range(2016)], DEV)
+    # no extension field crosses a sector's 4032 bits
+    paged, _ = store.allocate(None, [('a', 'f%03d' % i, 'xproject', 32) for i in range(125)]
+                              + [('a', 'g', 'xproject', 31), ('a', 'h', 'xproject', 2)], DEV)
+    assert where(paged)['g'] == ('xproject', 4000, 31) and where(paged)['h'] == ('xproject', 4032, 2)
+    syms, _t = store.symbols(lock, DEV)
+    assert syms['big'] >> 28 == 7 and syms['__xsz1'] == 4 << 16 and syms['__xsz3'] == 2 << 16
+    assert syms['__xgen2'] & 0xffff == geo['sectors']
+    # the A4 keeps no extension
+    assert 'no extension' in refused(store.allocate, None, [('a', 'big', 'xsound', 8)], 'analog-four-mk2')
+    assert store.ext_spec(DEV, '0.26') is None and store.ext_spec(DEV, '0.28') is not None
+    assert store.parse_inline({'storage': [{'sym': 'a', 'scope': 'sound', 'bits': 3, 'inline': True},
+                                           {'sym': 'b', 'scope': 'sound', 'bits': 3},
+                                           {'sym': 'c', 'scope': 'sound', 'bits': 3, 'inline': False},
+                                           {'sym': 'd', 'scope': 'sound', 'bits': 3, 'inline': 'prefer'}]})         == {'a': True, 'b': 'prefer', 'c': False, 'd': 'prefer'}
+    assert 'or "prefer"' in refused(store.parse_decls, {'storage': [{'sym': 'a', 'scope': 'sound', 'bits': 3,
+                                                                      'inline': 'yes'}]})
+
+
+def test_array_elements_never_cross_a_sector_payload():
+    # core-ar2 0.28: element e of an array at first + e // per * 4032 + e % per * bits (mods/core-ar2/extio.c's
+    # where), per = 4032 // bits; the span the allocator gives it ends at its last element
+    page = 8 * store.EXT_PAYLOAD
+    for bits in (1, 7, 20, 31, 32, 63):
+        for count in (1, 2, page // bits, page // bits + 1, 3 * (page // bits) + 5):
+            per = page // bits
+            at = [e // per * page + e % per * bits for e in range(count)]
+            assert all(a // page == (a + bits - 1) // page for a in at), (bits, count)
+            assert store._span_of(bits, count) == at[-1] + bits, (bits, count)
+    lock, _ = store.allocate(None, [('a', 'x', 'xtrack', 8), ('a', 'arr', 'xtrack', 20)], DEV, '0.28',
+                             counts={('a', 'arr'): 300})
+    f = {g['sym']: g for g in lock['fields']}
+    assert f['arr']['offset'] % page == 0 and f['arr']['count'] == 300     # past a payload: from a payload's start
+    assert 'past its' not in str(lock) and store.field_entries(lock)[0][:1] == bytes([0xa1])
+
+
+def test_prefer_fields_go_inline_while_there_is_room():
+    # core-ar2 0.28 (decided 2026-12-09): a field with no "inline" key prefers the item's spare bits (56 a sound
+    # here), then its extension record; true needs the spare bits, false takes the extension
+    P = store.PREFER
+    decls = [('a', 's1', 'sound', 20), ('a', 's2', 'sound', 20), ('a', 's3', 'sound', 20), ('a', 'k', 'kit', 8),
+             ('a', 'x', 'kit', 4)]
+    where = {('a', 'x'): False}
+    got, notes = store.place(None, decls, where, DEV, 'core', '0.28')
+    sc = {d[1]: d[2] for d in got}
+    assert sc['s1'] == sc['s2'] == 'sound' and sc['s3'] == 'xsound', sc
+    assert sc['k'] == 'kit' and sc['x'] == 'xkit' and sc['core_xh_sound'] == 'sound' and sc['core_xh_kit'] == 'kit'
+    assert sc['core_x_id'] == 'project'
+    assert any('s3' in n and 'extension record' in n for n in notes)
+    # 12 bits of handle + 20 + 20 = 52 of 56
+    lock, _ = store.allocate(None, got, DEV, '0.28', pins=store.ext_pins(got, {}, 'core'))
+    # the next build keeps each where it is, even with room freed: s1 gone, s3 stays in the extension
+    got2, _ = store.place(lock, [d for d in decls if d[1] != 's1'], where, DEV, 'core', '0.28')
+    assert {d[1]: d[2] for d in got2}['s3'] == 'xsound'
+    # an "inline": true field that needs a prefer field's bits moves it to the extension (converted at load)
+    got3, notes3 = store.place(lock, decls + [('b', 't', 'sound', 20)], {**where, ('b', 't'): True}, DEV,
+                               'core', '0.28')
+    sc3 = {d[1]: d[2] for d in got3}
+    assert sc3['t'] == 'sound' and [sc3['s1'], sc3['s2']].count('xsound') == 1 and sc3['s3'] == 'xsound'
+    assert any('"inline": true' in n for n in notes3)
+    # one that can't fit even so is refused
+    assert 'bits of sound storage' in refused(store.place, lock, decls + [('b', 't', 'sound', 60)],
+                                              {**where, ('b', 't'): True}, DEV, 'core', '0.28')
+
+
+def test_moved_fields_keep_where_they_were():
+    # core-ar2 0.28: a field moved into its scope's extension, or displaced by the handle's pin at bit 0,
+    # keeps its old place, generation and split in the lockfile's "moves", for the core to convert old items
+    old, _ = store.allocate(None, [('a', 'x', 'sound', 4), ('a', 'y', 'sound', 6), ('a', 'p', 'pattern', 3)], DEV)
+    decls = [('a', 'x', 'xsound', 4), ('a', 'y', 'sound', 6), ('a', 'p', 'pattern', 3),
+             ('core', 'core_xh_sound', 'sound', 12)]
+    pins = {('core', 'core_xh_sound'): 0}
+    lock, notes = store.allocate(old, decls, DEV, None, (), (), None, (), None, pins, True)
+    ms = {m['sym']: m for m in lock['moves']}
+    assert set(ms) == {'x', 'y'}                       # p stays: its scope kept its generation
+    assert ms['x'] == {'mod': 'a', 'sym': 'x', 'scope': 'sound', 'offset': 0, 'bits': 4, 'generation': 1,
+                       'split': dict(old['split'])}
+    assert ms['y']['offset'] == 4 and where(lock)['y'] == ('sound', 12, 6) and lock['generation']['sound'] == 2
+    assert any('a x: moved from bit 0 of sound storage (generation 1)' in n for n in notes)
+    assert store.layout_id(lock) == int(lock['id'], 16)  # not part of the layout
+    store.check_lock(json.loads(store.dumps(lock)), DEV)
+    e = store.move_entries(lock)
+    d = store.descriptors(lock)
+    assert e[0] == (1 << 28 | 4 << 22 | 0).to_bytes(4, 'big') + (1 << 24 | old['split']['track'] << 8
+                                                                 | old['split']['pattern']).to_bytes(4, 'big')         + d[('a', 'x')].to_bytes(4, 'big')
+    # the next build keeps them while their field has the same width; without the core's table, none
+    again, _ = store.allocate(lock, decls, DEV, None, (), (), None, (), None, pins, True)
+    assert again['moves'] == lock['moves']
+    resized, _ = store.allocate(lock, [('a', 'x', 'xsound', 5)] + decls[1:], DEV, None, (), (), None, (), None,
+                                pins, True)
+    assert [m['sym'] for m in resized['moves']] == ['y']
+    plain, _ = store.allocate(old, decls, DEV, None, (), (), None, (), None, pins)
+    assert 'moves' not in plain
+    bad = json.loads(store.dumps(lock))
+    bad['moves'][0]['generation'] = 0
+    assert 'moves' in refused(store.check_lock, bad, DEV)
 
 
 if __name__ == '__main__':

@@ -282,6 +282,17 @@ static int live_steps(unsigned a, unsigned b, int *g0, int *g1)
     return *g0 < *g1;
 }
 
+/* per-step fields (stepxio.c) walk the same steps */
+int core_steps_span(unsigned a, unsigned b, int *g0, int *g1)
+{
+    return live_steps(a, b, g0, g1);
+}
+
+unsigned core_steps_addr(int g)
+{
+    return addr_of(g);
+}
+
 static void set_at(int o, int g, unsigned v)
 {
     unsigned short old = table[o][g];

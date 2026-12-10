@@ -87,7 +87,7 @@ LINKER_SYMS = {'__run_load', '__run_start', '__run_words', '__bss_start', '__bss
 STD_SETS = ('std1',)              # what a mod's "events" names (ADAPTING.md, "Standard events (std1)")
 MAX_SPARE = 4096                  # a table's spare entries (a collection's "spare")
 # the tables a build descriptor gives no spare entries: the linker fills them, from storage and payloads
-NO_SPARE = (PAYLOADS,)
+NO_SPARE = (PAYLOADS, store.MOVES_TABLE)
 # the tables the linker fills from storage that a build descriptor opens to the loader alone (desc.F_LOADER):
 # spare entries for the +Drive mods' fields, which a mod's own contributions may not take
 LOADER_ONLY = (store.IDS_TABLE, store.CODES_TABLE, store.CCS_TABLE, store.INITS_TABLE, store.HANDLES_TABLE)
@@ -338,6 +338,7 @@ class Mod2:
                                    'mod\'s "events"' % what)
                 self.contribute[-1]['event'] = str(c['to'])
         try:
+            doc, self.scenes = store.expand_scenes(doc)     # core-ar2 0.28: as the kit arrays they are
             self.storage = store.parse_decls(doc)
             self.locks = store.parse_locks(doc)
             self.ccs = store.parse_ccs(doc)
@@ -348,6 +349,9 @@ class Mod2:
             self.inits = store.parse_inits(doc)
             self.offsets = store.parse_offsets(doc)
             self.handles = store.parse_handles(doc)
+            self.inline = store.parse_inline(doc)
+            self.counts = store.parse_counts(doc)
+            self.blobs = store.parse_blobs(doc)
         except ModError as e:
             raise ModError('%s: %s' % (name, e))
         self.copied = [(_int(c['lo'], name), _int(c['hi'], name), _int(c['to'], name))
@@ -808,6 +812,9 @@ def check(mods, image):
             fields[sym] = m
     if store.IDS_TABLE in tables:
         fields.update({x: None for x in store.GEN_SYMS + (store.LOCK_DST, store.FX_LOCK_DST)})
+        # core-ar2 0.28: the extension's RAM, sizes, generations, handles and stamp (0 where none)
+        fields.update({x: None for x in (store.EXT_SYM,) + store.EXT_GEO_SYMS
+                       + tuple(store.EXT_HANDLES.values()) + tuple(nm for nm, _b in store.EXT_STAMP)})
     for m in mods:
         for x in m.imports:
             if x in owner or x in tables or x in LINKER_SYMS or x in sized or x in m.weak \
@@ -1078,7 +1085,38 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
 
     # mod storage: the fields' places from the lockfile, as symbols and the IDs' table
     keeps = store.GEN_SYMS[0] in core.imports
+    # core-ar2 0.28: a core that imports __ext_ram keeps a field in its item's spare bits or its extension
+    # record: "inline" true, false, or "prefer" (the default; store.place)
+    ext = keeps and store.EXT_SYM in core.imports and store.ext_spec(dev.key, core.version) is not None
+    where = {(m.id, sym): w for m in order for sym, w in (getattr(m, 'inline', None) or {}).items()}
+    counts = {(m.id, sym): n for m in order for sym, n in (getattr(m, 'counts', None) or {}).items()}
+    blobs = {(m.id, sym): n for m in order for sym, n in (getattr(m, 'blobs', None) or {}).items()}
+    where.update({k: False for k in list(counts) + list(blobs)})    # arrays and blobs live in the extension
+    for w, what in ((True, 'inline'), (False, 'extension')):
+        users = sorted({k[0] for k, v in where.items() if v is w})
+        if users and not ext:
+            raise ModError('%s declare%s %s storage fields, which %s does not keep (no extension storage)'
+                           % (', '.join(users), 's' if len(users) == 1 else '', what, core.label()))
     decls = [(m.id, sym, scope, bits) for m in order for sym, scope, bits in m.storage]
+    scenes = {(m.id, sym): per for m in order for sym, per in (getattr(m, 'scenes', None) or {}).items()}
+    if scenes:                                  # core-ar2 0.28: the core moves their elements with stock's
+        per = set(scenes.values())                # core-a4mk2 0.14 keeps perf (core_perf_moved) and step, no scenes
+        kept = ('scene' not in per or store.SCENE_SYM in core.exports) and \
+            ('perf' not in per or store.SCENE_SYM in core.exports or store.PERF_SYM in core.exports)
+        if per - {'step'} and (not kept or not ext):
+            users = sorted({k[0] for k, v in scenes.items() if v != 'step'})
+            raise ModError('%s declare%s scene- or perf-scope storage ("scope": "scene" or "perf"), which %s does '
+                           'not keep (core-ar2 0.28 does)' % (', '.join(users), 's' if len(users) == 1 else '',
+                                                              core.label()))
+        if 'step' in scenes.values() and (store.STEP_SYM not in core.exports or not ext):
+            users = sorted({k[0] for k, v in scenes.items() if v == 'step'})
+            raise ModError('%s declare%s step-scope storage ("scope": "step"), which %s does not keep '
+                           '(core-a4mk2 0.14 does)' % (', '.join(users), 's' if len(users) == 1 else '', core.label()))
+        for per in ('scene', 'perf', 'step'):
+            n = sum(1 for v in scenes.values() if v == per)
+            if n > store.MAX_SCENE_FIELDS:
+                raise ModError('the mods declare %d %s-scope storage fields; %s keeps at most %d'
+                               % (n, per, core.label(), store.MAX_SCENE_FIELDS))
     new_lock, store_notes, store_syms = None, [], {}
     if decls and not keeps:
         users = sorted({d[0] for d in decls})
@@ -1124,14 +1162,33 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
             raise ModError('%s mark%s storage fields as handles, which %s does not keep (no table %s)'
                            % (', '.join(users), 's' if len(users) == 1 else '', core.label(), store.HANDLES_TABLE))
         pins = {(m.id, sym): v for m in order for sym, v in m.offsets.items()}
+        place_notes = []
+        if ext:                                     # each field inline or in its extension record (store.place)
+            decls, place_notes = store.place(lock, decls, where, dev.key, core.id, core.version, locks=locks,
+                                             ccs=ccs, inits=inits, cvs=cvs, drive=drive, pins=pins,
+                                             moves=store.MOVES_TABLE in tables, counts=counts, blobs=blobs)
+            pins = store.ext_pins(decls, pins, core.id)
         new_lock, store_notes = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive,
-                                               pins)
+                                               pins, store.MOVES_TABLE in tables, counts, blobs)
+        store_notes = place_notes + store_notes
+        wide = store.field_entries(new_lock, scenes)
+        if wide and store.FIELDS_TABLE not in tables:
+            raise ModError("the mods' extension fields need %d bits of a record, past what %s keeps (no table %s)"
+                           % (max(f['offset'] + f['bits'] for f in new_lock['fields']), core.label(),
+                              store.FIELDS_TABLE))
         store_syms, ids = store.symbols(new_lock, dev.key)
         store_syms.setdefault(store.LOCK_DST, 0)    # not placed: no LFO field
         store_syms.setdefault(store.FX_LOCK_DST, 0)
+        if ext:                                     # no extension field: no handle, no stamp, no RAM
+            for nm in list(store.EXT_HANDLES.values()) + [nm for nm, _b in store.EXT_STAMP]:
+                store_syms.setdefault(nm, 0)
+            for nm in store.EXT_GEO_SYMS:
+                store_syms.setdefault(nm, 0)
         for table, made in ((store.CODES_TABLE, lambda l: store.code_entries(l, lfos, rough, routes)),
                             (store.CCS_TABLE, store.cc_entries), (store.INITS_TABLE, store.init_entries),
-                            (store.HANDLES_TABLE, lambda l: store.handle_entries(l, handles))):
+                            (store.HANDLES_TABLE, lambda l: store.handle_entries(l, handles)),
+                            (store.MOVES_TABLE, store.move_entries),
+                            (store.FIELDS_TABLE, lambda l: store.field_entries(l, scenes))):
             if table in tables:
                 for i, data in enumerate(made(new_lock)):
                     entries[table].append((-1, '', i, core, {'data': data, 'relocs': [], 'linker': True}))
@@ -1387,6 +1444,14 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     pay_end = at
     run_end = _align(at, 4)
     bss_end = _align(lay_out(order, '.bss', run_end, base), 4)
+    # core-ar2 0.28: the loaded project's extension, as many sectors as the fields need, after every .bss
+    # (cleared with it); none without an extension field
+    geo = store.ext_geometry(new_lock, dev.key) if new_lock is not None and store.EXT_SYM in core.imports \
+        else None
+    ext_ram = 0
+    if geo is not None:
+        ext_ram = _align(bss_end, 16)
+        bss_end = ext_ram + geo['ram']
     if pay_mods and bss_end > ddr_end:
         raise ModError('the payloads (%d bytes) and the mods need RAM to 0x%08x, past 0x%08x (%d bytes over): '
                        'the area has room for %d bytes of payload'
@@ -1442,6 +1507,8 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
         if c in dsp_tables:
             dspsym.add((None, c))
     glob.update(store_syms)
+    if store.EXT_SYM in core.imports:
+        glob[store.EXT_SYM] = ext_ram if geo is not None else 0
     if with_desc:
         glob[desc.SYM] = desc_at
     glob.update({'__run_load': run_load, '__run_start': ddr_base,

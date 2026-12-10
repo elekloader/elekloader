@@ -38,12 +38,39 @@ import { sha } from './bytes.ts'
 import { ModError, cmpVersions, int } from './elemod.ts'
 import { dumps as pyDumps, repr, str } from './py.ts'
 
-export const FORMAT = 2                        // 2 only for a lockfile with a field's init (core-ar2 0.10)
+export const FORMAT = 3                        // 2 for a field's init (core-ar2 0.10), 3 for extension fields (0.28)
 export const SCOPES = ['sound', 'kit', 'global', 'track', 'pattern', 'project'] as const
 export type Scope = typeof SCOPES[number]
-const SCOPE_NUM: Record<string, number> = Object.fromEntries(SCOPES.map((s, i) => [s, i + 1]))
+/** core-ar2 0.28: each scope's extension, records in raw eMMC beside the project. */
+export const XSCOPES = SCOPES.map(s => 'x' + s)
+const SCOPE_NUM: Record<string, number> = Object.fromEntries([...SCOPES, ...XSCOPES].map((s, i) => [s, i + 1]))
+export const EXT_SYM = '__ext_ram'             // a core that keeps extension storage imports it (core-ar2 0.28)
+/** The core's own handle fields: the item's record in its scope's extension (a pattern's holds its tracks'). */
+export const EXT_HANDLES: Record<string, string> = { sound: 'core_xh_sound', kit: 'core_xh_kit', pattern: 'core_xh_pattern' }
+export const EXT_HANDLE_OF: Record<string, string> = { xsound: 'sound', xkit: 'kit', xtrack: 'pattern', xpattern: 'pattern' }
+/** The project's stamp: an ID and a save counter, inline in the project's bytes, which the extension's header repeats. */
+export const EXT_STAMP: [string, number][] = [['core_x_id', 32], ['core_x_count', 32]]
+/** Where the core's own extension fields sit: each handle at bit 0 of its scope, the stamp at the project's bits 0..63. */
+export const EXT_PINS: Record<string, number> = { core_xh_sound: 0, core_xh_kit: 0, core_xh_pattern: 0, core_x_id: 0, core_x_count: 32 }
+export const EXT_PAYLOAD = 504                 // each 512 B sector's bytes before its 8 B footer
+export const EXT_RUN = 128                     // sectors core-ar2 writes in one call (ext.h EXT_RUN): their staging after the clip
+export const EXT_SECTORS = 4061                // a slot's 2 MiB less its 2 header copies and 34 map sectors (ext.h EXT_SLOTSEC)
+const X_ROOM = (EXT_SECTORS - 1) * EXT_PAYLOAD * 8   // an extension record's room: the shared budget's
+export const EXT_GEO_SYMS = ['__xsz1', '__xszg', '__xszp', '__xsz3', '__xgen1', '__xgen2']
+export const SCENE_ELEMS = 12                  // (0.28) a scene- or perf-scope field's elements: one a scene or performance
+export const SCENE_FLAG = 1 << 22             // (0.28) in a FIELDS_TABLE entry: an array of a kit keyed by scene,
+export const PERF_FLAG = 1 << 21              // or by performance; the element width in bits 0..5
+export const STEP_ELEMS = 64                   // (core-a4mk2 0.14) a step-scope field's elements: one a step of its track
+export const STEP_FLAG = 1 << 20              // (core-a4mk2 0.14) in a FIELDS_TABLE entry: an array of a track keyed by step
+export const SCENE_SCOPES: Record<string, number> = { scene: SCENE_FLAG, perf: PERF_FLAG, step: STEP_FLAG }
+export const MAX_SCENE_FIELDS = 32            // (0.28) scene- and perf-scope fields a build keeps, each (scenekeep.c SK_MAX)
+export const SCENE_SYM = 'core_scene_moved'   // (0.28) a core that keeps scene- and perf-scope fields exports it
+export const PERF_SYM = 'core_perf_moved'     // (core-a4mk2 0.14) a core that keeps perf-scope fields only exports it
+export const STEP_SYM = 'core_step_moved'     // (core-a4mk2 0.14) a core that keeps step-scope fields exports it
 export const MAX_ANCESTORS = 15
 const MAX_BITS = 32
+export const MAX_COUNT = 1 << 16                // an array's elements at most (core-ar2 0.28)
+export const MAX_BLOB = 1 << 21                 // a byte blob's bytes at most: the 2 MiB (core-ar2 0.28)
 export const GEN_SYMS = ['__store_gen', '__store_gen2']
 export const IDS_TABLE = 'core_store_ids'
 export const CODES_TABLE = 'core_lock_codes'
@@ -57,12 +84,18 @@ export const CV_FLAG = 0x800                   // in core_lock_codes: a kit fiel
 const FIRST_CODE = 42, LAST_CODE = 127         // a device's codes unless its spec says others
 export const INITS_TABLE = 'core_field_inits'  // core-ar2 0.10: the fields' inits, by slot
 export const HANDLES_TABLE = 'core_handles'    // core-ar2 0.11: the handle fields' descriptors
+export const MOVES_TABLE = 'core_ext_moves'    // core-ar2 0.28: where moved fields were (moveEntries)
+export const FIELDS_TABLE = 'core_ext_fields'  // core-ar2 0.28: the fields a descriptor can't place (fieldEntries)
+export const SC_TABLE = 13                     // a descriptor's scope for them: bits 0..15 index FIELDS_TABLE
+export const WIDE = 1 << 16                    // an extension field's first bit from here on is wide
+export const MOVES_KEY = 'moves'               // the lockfile's moves (moves): not part of the layout
+export const MAX_MOVES = 256
 export const KNOB_TOP = 0xFFFF                 // the last knob id: page knob lists hold 16 bits (abs16)
 export const MAX_INITS = 63                           // slots 1..63, in the descriptor's bits 16..21
 const LOCK_SCOPES = ['sound', 'kit']
 const KIND_NAMES: Record<string, string> = { synth: 'the synth tracks', fx: 'the FX track', cv: 'the CV track' }
 
-export type Field = { mod: string; sym: string; scope: string; offset: number; bits: number; init?: number }
+export type Field = { mod: string; sym: string; scope: string; offset: number; bits: number; init?: number; count?: number; bytes?: number }
 export type Lock = {
   elekloader_store: number; device: string; id: string; ancestors: string[]
   split: { track: number; pattern: number }; generation: Record<string, number>; next: Record<string, number>
@@ -73,7 +106,12 @@ export type Lock = {
   machines?: Machine[]; freed_machines?: Machine[]
   pool_ids?: PoolId[]; freed_pool_ids?: PoolId[]
   drive?: Drive
+  moves?: Move[]
 }
+/** Where a moved field was (core-ar2 0.28): its old scope, offset and width, that scope's generation then, the split
+ * then. store._moves. */
+export type Move = { mod: string; sym: string; scope: string; offset: number; bits: number; generation: number
+  split: { track: number; pattern: number } }
 export type PoolId = { pool: string; mod: string; index: number; id: number }
 /** What the unit's +Drive keeps (store.py, "drive"; drivestore.reserve): its live layout ID, each scope's low mark,
  * and the codes and CCs its fields and parked fields hold. Not stored data: not part of the layout ID. */
@@ -85,7 +123,8 @@ export type Code = { mod: string; sym: string; code: number; kind?: string }
 export type Cc = { mod: string; sym: string; cc: number }
 export type Decl = [string, string, string, number]          // mod id, sym, scope, bits
 
-type Spec = { fixed: Record<string, number>; coreFixed: [string, Record<string, number>][]; live: Record<string, number>; store: number; items: Record<string, number>; split: { track: number; pattern: number }; ccs?: number[]; lockDst?: number; fxLockDst?: number; fxCcsTaken?: number[]; codes?: [number, number]; kinds?: string[]; noLfo?: boolean }
+type Ext = { from: string; tracks: number; room: Record<string, number>; handleBits: Record<string, number>; records: Record<string, number> }
+type Spec = { fixed: Record<string, number>; coreFixed: [string, Record<string, number>][]; live: Record<string, number>; store: number; items: Record<string, number>; split: { track: number; pattern: number }; ccs?: number[]; lockDst?: number; fxLockDst?: number; fxCcsTaken?: number[]; codes?: [number, number]; kinds?: string[]; noLfo?: boolean; ext?: Ext }
 const range = (a: number, b: number) => Array.from({ length: b - a }, (_, i) => a + i)
 const DEVICES: Record<string, Spec> = {
   'analog-rytm-mk2': {
@@ -102,6 +141,17 @@ const DEVICES: Record<string, Spec> = {
     fxLockDst: 7,                               // core_fx_lfo_dst (core-ar2 0.9): the same, for the FX LFO
     // of the pool, the CCs stock maps on the FX channel (0x413dcb14): a kit field (the FX track's) gets none of them
     fxCcsTaken: [84, 85],
+    // core-ar2 0.28: the extension, in raw eMMC beside each project slot (mods/core-ar2/ext.c). The scopes share its
+    // 2 MiB, which is also a record's own limit (extGeometry refuses a layout past it; a field past a descriptor's 16-bit
+    // offset is a wide one, FIELDS_TABLE). The handle's width per scope that has one: 2**bits - 1
+    // records
+    ext: {
+      from: '0.28', tracks: 13,
+      room: { xsound: X_ROOM, xkit: X_ROOM, xglobal: X_ROOM, xtrack: X_ROOM, xpattern: X_ROOM, xproject: X_ROOM },
+      handleBits: { sound: 12, kit: 9, pattern: 8 },
+      // the records each keeps: as many as a project's items can name at once (store.py's 'records')
+      records: { sound: 2 * 128 * 12 + 128 + 2 * 12, kit: 2 * 128 + 2, pattern: 1 + 128 + 2 },
+    },
   },
   'analog-four-mk2': {                          // core-a4mk2 (mods/core-a4mk2/store.c)
     fixed: { sound: 32, kit: 128, global: 64 },
@@ -155,7 +205,7 @@ export function kinds(devKey: string): string[] {
 /** A lockable field's kind on the device: null where codes have no kinds. store.kind_of. */
 export function kindOf(devKey: string, scope: string | undefined, cv: boolean): string | null {
   if (!kinds(devKey).length) return null
-  return scope === 'sound' ? 'synth' : cv ? 'cv' : 'fx'
+  return baseScope(scope ?? '') === 'sound' ? 'synth' : cv ? 'cv' : 'fx'
 }
 
 /** The lockable fields' flags the device can't take; scopes: mod\0sym -> scope. Throws '<mod>: storage field ...'.
@@ -167,7 +217,7 @@ export function checkFlags(devKey: string, scopes: Map<string, string>, lfos: [s
   for (const [m, sy] of sorted(lfos))
     if (sp.noLfo) throw new ModError(`${m}: storage field ${repr(sy)}: on the ${devKey} every modulation source can target a "mod" field; "lfo" is the Analog Rytm MKII's`)
   for (const [m, sy] of sorted(routes))
-    if (scopes.get(m + '\0' + sy) === 'kit' && !kinds(devKey).length)
+    if (baseScope(scopes.get(m + '\0' + sy) ?? '') === 'kit' && !kinds(devKey).length)
       throw new ModError(`${m}: storage field ${repr(sy)}: a kit field (the FX track's) cannot be a velocity or aftertouch destination: the FX track has no routes`)
   for (const [m, sy] of sorted(cvs))
     if (!kinds(devKey).includes('cv')) throw new ModError(`${m}: storage field ${repr(sy)}: the ${devKey} has no CV track`)
@@ -180,6 +230,23 @@ function spec(devKey: string): Spec {
   return DEVICES[devKey]
 }
 
+/** The device's extension (core-ar2 0.28) with a core of that version (null: the newest), or null. store.ext_spec. */
+export function extSpec(devKey: string, core: string | null = null): Ext | null {
+  const x = spec(devKey).ext
+  if (!x || core !== null && cmpVersions(core, x.from) < 0) return null
+  return x
+}
+
+/** An extension scope's item scope ('xsound' -> 'sound'); an item scope as it is. store.base_scope. */
+export function baseScope(scope: string): string {
+  return XSCOPES.includes(scope) ? scope.slice(1) : scope
+}
+
+/** The scopes a lockfile keeps: SCOPES, then XSCOPES once it holds extension fields. store.scopes_of. */
+export function scopesOf(lock: { generation?: Record<string, number> }): readonly string[] {
+  return lock.generation && Object.hasOwn(lock.generation, 'xsound') ? [...SCOPES, ...XSCOPES] : SCOPES
+}
+
 /** -> {scope: bits} for a split, with a core of that version (null: the newest core's room). store.capacity. */
 export function capacity(devKey: string, split: { track: number; pattern: number }, core: string | null = null): Record<string, number> {
   const sp = spec(devKey)
@@ -188,6 +255,7 @@ export function capacity(devKey: string, split: { track: number; pattern: number
   cap.track = 8 * split.track
   cap.pattern = 8 * split.pattern
   cap.project = 8 * (sp.store - sp.items.track * split.track - sp.items.pattern * split.pattern)
+  if (sp.ext) Object.assign(cap, sp.ext.room)
   return cap
 }
 
@@ -270,6 +338,61 @@ export function parseHandles(m: Record<string, any>): string[] {
   return st.filter((f: unknown) => isDict(f) && f.handle === true).map((f: Record<string, any>) => f.sym)
 }
 
+export const PREFER = 'prefer'
+export type Where = boolean | typeof PREFER
+
+/** A mod document's "storage" -> {sym: where it goes where the core keeps extension storage (core-ar2 0.28)}: true,
+ * the item's own spare bits ("inline": true, refused without room); false, its extension record ("inline": false);
+ * PREFER, the spare bits while they have room, else the extension (the key absent, or "inline": "prefer"; place).
+ * store.parse_inline. */
+export function parseInline(m: Record<string, any>): Map<string, Where> {
+  const st = Object.hasOwn(m, 'storage') && Array.isArray(m.storage) ? m.storage : []
+  return new Map(st.filter((f: unknown) => isDict(f)).map((f: Record<string, any>) =>
+    [f.sym, Object.hasOwn(f, 'inline') ? f.inline : PREFER] as [string, Where]))
+}
+
+/** A mod document's "storage" -> {sym: bytes} of its byte blobs ("bytes", core-ar2 0.28). store.parse_blobs. */
+export function parseBlobs(m: Record<string, any>): Map<string, number> {
+  const st = Object.hasOwn(m, 'storage') && Array.isArray(m.storage) ? m.storage : []
+  return new Map(st.filter((f: unknown) => isDict(f) && Object.hasOwn(f, 'bytes')).map((f: Record<string, any>) => [f.sym, f.bytes] as [string, number]))
+}
+
+/** A mod document -> [a copy whose "storage" has each scene-, perf- or step-scope field ("scope": "scene" or "perf",
+ * core-ar2 0.28; "step", core-a4mk2 0.14) as the array it is laid out as: a kit array of 12, scene or performance n's
+ * element at n, or a track array of 64, step n's element at n; {sym: 'scene', 'perf' or 'step'} of those fields]. The
+ * document itself when it has none. store.expand_scenes. */
+/** A storage field with "steps": true (a track field, or one with no scope) -> the same field as "scope": "step",
+ * which it is an alias of; any other field unchanged. store._steps_alias. */
+function stepsAlias(f: unknown): unknown {
+  if (!isDict(f) || !Object.hasOwn(f, 'steps')) return f
+  if (f.steps !== true || !['track', 'step'].includes(f.scope ?? 'track'))
+    throw new ModError(`storage field ${repr(f.sym ?? null)}: "steps": true is "scope": "step" (a track field, one element a step)`)
+  const { steps: _, ...rest } = f
+  return { ...rest, scope: 'step' }
+}
+
+export function expandScenes(m: Record<string, any>): [Record<string, any>, Map<string, string>] {
+  const raw = isDict(m) && Object.hasOwn(m, 'storage') ? m.storage : null
+  const st = Array.isArray(raw) ? raw.map(stepsAlias) : raw
+  const per = (f: unknown) => isDict(f) && typeof f.scope === 'string' && Object.hasOwn(SCENE_SCOPES, f.scope)
+  if (!Array.isArray(st) || !st.some(per)) return [m, new Map()]
+  const out: unknown[] = [], syms = new Map<string, string>()
+  for (const f of st) {
+    if (!per(f)) { out.push(f); continue }
+    if (['count', 'bytes', 'lock', 'handle', 'offset'].some(k => Object.hasOwn(f, k)) || f.inline === true)
+      throw new ModError(`storage field ${repr(f.sym ?? null)}: a ${f.scope}-scope field ("scope": "${f.scope}") has one element a ${f.scope === 'perf' ? 'performance' : f.scope}: no "count", "bytes" or "offset", not lockable, a handle or inline`)
+    out.push(f.scope === 'step' ? { ...f, scope: 'track', count: STEP_ELEMS } : { ...f, scope: 'kit', count: SCENE_ELEMS })
+    syms.set(f.sym, f.scope)
+  }
+  return [{ ...m, storage: out }, syms]
+}
+
+/** A mod document's "storage" -> {sym: elements} of its arrays ("count", core-ar2 0.28). store.parse_counts. */
+export function parseCounts(m: Record<string, any>): Map<string, number> {
+  const st = Object.hasOwn(m, 'storage') && Array.isArray(m.storage) ? m.storage : []
+  return new Map(st.filter((f: unknown) => isDict(f) && Object.hasOwn(f, 'count')).map((f: Record<string, any>) => [f.sym, f.count] as [string, number]))
+}
+
 /** A mod document's "storage" -> [sym, scope, bits][]. */
 export function parseDecls(m: Record<string, any>): [string, string, number][] {
   const out: [string, string, number][] = []
@@ -277,11 +400,11 @@ export function parseDecls(m: Record<string, any>): [string, string, number][] {
   const st = Object.hasOwn(m, 'storage') ? m.storage : []
   if (!Array.isArray(st)) throw new ModError('"storage" is a list of fields')
   for (const f of st) {
-    if (!isDict(f) || Object.keys(f).some(k => !['sym', 'scope', 'bits', 'lock', 'cc', 'lfo', 'smooth', 'mod', 'track', 'init', 'handle', 'offset'].includes(k)))
+    if (!isDict(f) || Object.keys(f).some(k => !['sym', 'scope', 'bits', 'lock', 'cc', 'lfo', 'smooth', 'mod', 'track', 'init', 'handle', 'offset', 'inline', 'count', 'bytes'].includes(k)))
       throw new ModError('a storage field is {"sym", "scope", "bits"}, and "lock" for a lockable one')
-    for (const k of ['lock', 'cc', 'lfo', 'smooth', 'mod', 'handle'])
-      if (Object.hasOwn(f, k) && typeof f[k] !== 'boolean')
-        throw new ModError(`storage field ${repr(Object.hasOwn(f, 'sym') ? f.sym : null)}: "${k}" is true or false`)
+    for (const k of ['lock', 'cc', 'lfo', 'smooth', 'mod', 'handle', 'inline'])
+      if (Object.hasOwn(f, k) && typeof f[k] !== 'boolean' && !(k === 'inline' && f[k] === PREFER))
+        throw new ModError(`storage field ${repr(Object.hasOwn(f, 'sym') ? f.sym : null)}: "${k}" is true or false${k === 'inline' ? ', or "prefer"' : ''}`)
     if (f.cc && !f.lock)
       throw new ModError(`storage field ${repr(Object.hasOwn(f, 'sym') ? f.sym : null)}: only a lockable field ("lock": true) can have a CC`)
     if (f.lfo && !f.lock)
@@ -300,7 +423,16 @@ export function parseDecls(m: Record<string, any>): [string, string, number][] {
       throw new ModError(`storage field ${repr(Object.hasOwn(f, 'sym') ? f.sym : null)}: "track" is "cv", on a lockable kit field (the CV track's)`)
     const sym = Object.hasOwn(f, 'sym') ? f.sym : null
     const scope = Object.hasOwn(f, 'scope') ? f.scope : null
-    const bits = Object.hasOwn(f, 'bits') ? f.bits : null
+    let bits = Object.hasOwn(f, 'bits') ? f.bits : null
+    if (Object.hasOwn(f, 'bytes')) {     // a byte blob (core-ar2 0.28): bytes, not bits
+      if (Object.hasOwn(f, 'bits') || !whole(f.bytes) || !(f.bytes >= 1 && f.bytes <= MAX_BLOB))
+        throw new ModError(`storage field ${repr(sym)}: a byte blob has "bytes" (1 to ${MAX_BLOB}) and no "bits"`)
+      if (['lock', 'handle', 'init', 'count'].some(k => Object.hasOwn(f, k)) || f.inline === true)
+        throw new ModError(`storage field ${repr(sym)}: a byte blob ("bytes") is kept in the extension record of its item, and has no init, count or lock and is not a handle`)
+      if (Object.hasOwn(f, 'offset') && whole(f.offset) && f.offset % 8)
+        throw new ModError(`storage field ${repr(sym)}: the offset of a byte blob is on a byte (a multiple of 8)`)
+      bits = 8
+    }
     if (typeof sym !== 'string' || !sym || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(sym))
       throw new ModError(`storage field ${repr(sym)}: "sym" is a C name`)
     if (!(SCOPES as readonly unknown[]).includes(scope))
@@ -309,6 +441,10 @@ export function parseDecls(m: Record<string, any>): [string, string, number][] {
       throw new ModError(`storage field ${sym}: bits ${repr(bits)} (1 to ${MAX_BITS})`)
     if (Object.hasOwn(f, 'init') && (!whole(f.init) || !(f.init >= 0 && f.init < 2 ** bits)))
       throw new ModError(`storage field ${sym}: init ${repr(f.init)} (0 to ${2 ** bits - 1}, what its ${bits} bits hold)`)
+    if (Object.hasOwn(f, 'count') && (!whole(f.count) || !(f.count >= 1 && f.count <= MAX_COUNT)))
+      throw new ModError(`storage field ${sym}: count ${repr(f.count)} (the elements of an array, 1 to ${MAX_COUNT})`)
+    if (Object.hasOwn(f, 'count') && (f.lock || f.handle || f.inline === true))
+      throw new ModError(`storage field ${sym}: an array ("count") is kept in the extension record of its item, and is not lockable or a handle`)
     if (Object.hasOwn(f, 'offset') && (!whole(f.offset) || f.offset < 0))
       throw new ModError(`storage field ${sym}: offset ${repr(f.offset)} (its first bit in the scope, 0 or more)`)
     if (seen.has(sym)) throw new ModError(`storage field ${sym} is declared twice`)
@@ -327,9 +463,11 @@ const byField = (a: Field, b: Field) => SCOPE_NUM[a.scope] - SCOPE_NUM[b.scope] 
  * store.layout_id. */
 export function layoutId(lock: Lock): number {
   const what: unknown[] = [lock.elekloader_store, lock.device, [lock.split.track, lock.split.pattern],
-    SCOPES.map(s => lock.generation[s]), SCOPES.map(s => lock.next[s])]
+    // the extension's scopes count only where there are any: older IDs stay
+    scopesOf(lock).map(s => lock.generation[s]), scopesOf(lock).map(s => lock.next[s])]
   for (const k of ['fields', 'freed'] as const)
-    what.push([...lock[k]].sort(byField).map(f => [f.scope, f.offset, f.bits, f.mod, f.sym, ...(f.init ? [f.init] : [])]))
+    what.push([...lock[k]].sort(byField).map(f => [f.scope, f.offset, f.bits, f.mod, f.sym, ...(f.init ? [f.init] : []),
+      ...(f.count ? [['count', f.count]] : []), ...(f.bytes ? [['bytes', f.bytes]] : [])]))
   if (lock.codes?.length || lock.freed_codes?.length) {   // a lockfile with no codes keeps its ID
     const nc = lock.next_code
     if (isDict(nc)) {                                        // codes per track kind (core-a4mk2 0.5): the kind counts
@@ -374,12 +512,15 @@ export function checkLock(lock: unknown, devKey: string): asserts lock is Lock {
   const s0 = spec(devKey)
   if (cap.project < 0 || 8 * sp.track > s0.live.track || 8 * sp.pattern > s0.live.pattern)
     throw new ModError(`lockfile: the split ${sp.track}/${sp.pattern} does not fit the store`)
+  const sc: readonly string[] = isDict(lock.generation) && Object.hasOwn(lock.generation, 'xsound') ? [...SCOPES, ...XSCOPES] : SCOPES
+  if (sc !== SCOPES && (v < 3 || !s0.ext))
+    throw new ModError(`lockfile: extension scopes in a lockfile of format ${v}, or for a device with no extension`)
   for (const k of ['generation', 'next']) {
     const d = lock[k]
-    if (!isDict(d) || !sameKeys(d, SCOPES) || !SCOPES.every(s => whole(d[s])))
+    if (!isDict(d) || !sameKeys(d, sc) || !sc.every(s => whole(d[s])))
       throw new ModError(`lockfile: "${k}" gives a number per scope`)
   }
-  for (const s of SCOPES) {
+  for (const s of sc) {
     if (!(lock.generation[s] >= 1 && lock.generation[s] <= 255)) throw new ModError(`lockfile: generation ${repr(lock.generation[s])} of ${s}`)
     if (!(lock.next[s] >= 0 && lock.next[s] <= cap[s])) throw new ModError(`lockfile: next bit ${repr(lock.next[s])} of ${s}`)
   }
@@ -387,14 +528,18 @@ export function checkLock(lock: unknown, devKey: string): asserts lock is Lock {
     const fs = lock[k]
     if (!Array.isArray(fs)) throw new ModError(`lockfile: "${k}" is a list`)
     for (const f of fs) {
-      const hasInit = isDict(f) && Object.hasOwn(f, 'init')
-      if (!isDict(f) || !sameKeys(f, hasInit ? ['mod', 'sym', 'scope', 'offset', 'bits', 'init'] : ['mod', 'sym', 'scope', 'offset', 'bits'])
+      const hasInit = isDict(f) && Object.hasOwn(f, 'init'), hasCount = isDict(f) && Object.hasOwn(f, 'count')
+      const hasBytes = isDict(f) && Object.hasOwn(f, 'bytes')
+      if (!isDict(f) || !sameKeys(f, ['mod', 'sym', 'scope', 'offset', 'bits', ...(hasInit ? ['init'] : []), ...(hasCount ? ['count'] : []), ...(hasBytes ? ['bytes'] : [])])
+        || (hasCount && (!XSCOPES.includes(f.scope) || !whole(f.count) || f.count < 1 || f.count > MAX_COUNT))
+        || (hasBytes && (!XSCOPES.includes(f.scope) || !whole(f.bytes) || f.bytes < 1 || f.bytes > MAX_BLOB || f.bits !== 8
+          || hasCount || hasInit || !whole(f.offset) || f.offset % 8))
         || typeof f.mod !== 'string'
-        || typeof f.sym !== 'string' || !(SCOPES as readonly unknown[]).includes(f.scope) || !whole(f.offset) || f.offset < 0
+        || typeof f.sym !== 'string' || !(sc as readonly unknown[]).includes(f.scope) || !whole(f.offset) || f.offset < 0
         || !whole(f.bits) || !(f.bits >= 1 && f.bits <= MAX_BITS)
         || (hasInit && (v < 2 || !whole(f.init) || !(f.init > 0 && f.init < 2 ** f.bits))))
         throw new ModError(`lockfile: a bad entry in "${k}"`)
-      if (k === 'fields' && !(f.offset >= 0 && f.offset <= lock.next[f.scope] - f.bits))
+      if (k === 'fields' && !(f.offset >= 0 && f.offset <= lock.next[f.scope] - span(f)))
         throw new ModError(`lockfile: field ${f.sym} of ${f.mod} lies past its scope's used bits`)
     }
   }
@@ -420,7 +565,8 @@ export function checkLock(lock: unknown, devKey: string): asserts lock is Lock {
         seen.add(`${c.kind}\0${c.code}`)
       }
     }
-    const placed = new Map((lock.fields as Field[]).filter(f => LOCK_SCOPES.includes(f.scope)).map(f => [f.mod + '\0' + f.sym, f.scope]))
+    const placed = new Map((lock.fields as Field[]).filter(f => LOCK_SCOPES.includes(baseScope(f.scope)))
+      .map(f => [f.mod + '\0' + f.sym, baseScope(f.scope)]))
     if ((lock.codes as Code[]).some(c => !placed.has(c.mod + '\0' + c.sym)))
       throw new ModError('lockfile: a code for a field that is not a placed sound or kit field')
     if (ks.length && (lock.codes as Code[]).some(c => (placed.get(c.mod + '\0' + c.sym) === 'sound') !== (c.kind === 'synth')))
@@ -438,7 +584,7 @@ export function checkLock(lock: unknown, devKey: string): asserts lock is Lock {
         seen.add(c.cc)
       }
     }
-    const kits = new Set((lock.fields as Field[]).filter(f => f.scope === 'kit').map(f => f.mod + '\0' + f.sym))
+    const kits = new Set((lock.fields as Field[]).filter(f => baseScope(f.scope) === 'kit').map(f => f.mod + '\0' + f.sym))
     const fxTaken = spec(devKey).fxCcsTaken ?? []
     if ((lock.ccs as Cc[]).some(c => kits.has(c.mod + '\0' + c.sym) && fxTaken.includes(c.cc)))
       throw new ModError('lockfile: a kit field with a CC stock uses on the FX channel')
@@ -447,6 +593,21 @@ export function checkLock(lock: unknown, devKey: string): asserts lock is Lock {
       throw new ModError('lockfile: a CC for a field that has no lock code')
   }
   if (Object.hasOwn(lock, DRIVE_KEY)) checkDrive(lock[DRIVE_KEY], devKey)
+  if (Object.hasOwn(lock, MOVES_KEY)) {
+    const ms = lock[MOVES_KEY] as unknown
+    if (v < 3 || !Array.isArray(ms) || ms.length > MAX_MOVES)
+      throw new ModError(`lockfile: "${MOVES_KEY}" is a list of at most ${MAX_MOVES}, in format 3`)
+    const keys = ['mod', 'sym', 'scope', 'offset', 'bits', 'generation', 'split']
+    for (const m of ms as any[]) {
+      if (!isDict(m) || !sameKeys(m, keys) || typeof m.mod !== 'string' || typeof m.sym !== 'string'
+        || !SCOPES.includes(m.scope) || !whole(m.offset) || !(m.offset >= 0 && m.offset < 1 << 16)
+        || !whole(m.bits) || !(m.bits >= 1 && m.bits <= MAX_BITS)
+        || !whole(m.generation) || !(m.generation >= 1 && m.generation <= 255)
+        || !isDict(m.split) || !sameKeys(m.split, ['track', 'pattern'])
+        || !Object.values(m.split).every((x: any) => whole(x) && x >= 0 && x <= 255))
+        throw new ModError(`lockfile: a bad entry in "${MOVES_KEY}"`)
+    }
+  }
   checkKnobs(lock)
   checkMachines(lock)
   checkPoolIds(lock)
@@ -718,12 +879,44 @@ const byModSym = (a: { mod: string; sym: string }, b: { mod: string; sym: string
 const ceilDiv = (a: number, b: number) => Math.floor((a + b - 1) / b)
 const bySpan = (a: [number, number], b: [number, number]) => a[0] - b[0] || a[1] - b[1]
 
-/** The lowest bit where `bits` bits lie clear of the spans taken and inside cap, or null. store._first_fit. */
-function firstFit(taken: [number, number][], bits: number, cap: number): number | null {
+/** The lowest bit where `bits` bits lie clear of the spans taken and inside cap, or null; with a page, inside one page
+ * of that many bits (an extension field never crosses a sector). store._first_fit. */
+/** The bits a field takes: its width, or for an array of count elements (core-ar2 0.28) as many to a sector's payload
+ * as fit, each payload's run from its first bit (no element crosses a sector). store._span_of. */
+export function spanOf(bits: number, count = 0): number {
+  if (!count) return bits
+  const per = Math.floor(8 * EXT_PAYLOAD / bits)
+  return Math.floor((count - 1) / per) * 8 * EXT_PAYLOAD + ((count - 1) % per + 1) * bits
+}
+
+const span = (f: { bits: number; count?: number; bytes?: number }) => f.bytes ? 8 * f.bytes : spanOf(f.bits, f.count ?? 0)
+type Shape = [string, number, number, number, number]          // scope, bits, init, count, bytes: allocate's want
+const shape = (f: Field | { scope: string; bits: number; init?: number; count?: number; bytes?: number }): Shape =>
+  [f.scope, f.bits, f.init ?? 0, f.count ?? 0, f.bytes ?? 0]
+const sameShape = (a: Shape, b: Shape) => a.every((v, i) => v === b[i])
+const wantSpan = (w: Shape) => w[4] ? 8 * w[4] : spanOf(w[1], w[3])
+
+/** firstFit for a field: a byte blob (core-ar2 0.28) on a byte and across sectors, anything else inside page.
+ * store._fit. */
+function fit(taken: [number, number][], f: { bits: number; count?: number; bytes?: number }, cap: number, page: number | null): number | null {
+  return f.bytes ? firstFit(taken, span(f), cap, null, 8) : firstFit(taken, span(f), cap, page)
+}
+
+function firstFit(taken: [number, number][], bits: number, cap: number, page: number | null = null, align = 1): number | null {
   let at = 0
+  if (page) {
+    for (;;) {
+      if (bits > page) at = Math.ceil(at / page) * page   // an array past a sector's payload: from a payload's first bit
+      else if (Math.floor(at / page) !== Math.floor((at + bits - 1) / page)) at = (Math.floor(at / page) + 1) * page
+      const hit = taken.filter(([a, b]) => at < b && a < at + bits).map(([, b]) => b)
+      if (!hit.length) break
+      at = Math.max(...hit)
+    }
+    return at + bits <= cap ? at : null
+  }
   for (const [a, b] of [...taken].sort(bySpan)) {
     if (at + bits <= a) break
-    at = Math.max(at, b)
+    at = Math.ceil(Math.max(at, b) / align) * align
   }
   return at + bits <= cap ? at : null
 }
@@ -731,24 +924,27 @@ function firstFit(taken: [number, number][], bits: number, cap: number): number 
 /** Place fields from bit 0: the pinned ones at their offsets, then the others in (mod id, symbol) order, each at the
  * lowest bits clear of those placed; where that leaves one out, the others widest first. -> {mod id \0 sym: offset},
  * or null where they don't fit in cap bits. store._pack. */
-function pack(fs: { mod: string; sym: string; bits: number }[], pins: Map<string, number>, cap: number): Map<string, number> | null {
+/** The bits an extension scope's field stays inside: a sector's payload (core-ar2 0.28). store._page. */
+const pageOf = (scope: string) => XSCOPES.includes(scope) ? 8 * EXT_PAYLOAD : null
+
+function pack(fs: { mod: string; sym: string; bits: number; count?: number; bytes?: number }[], pins: Map<string, number>, cap: number, page: number | null = null): Map<string, number> | null {
   const free = fs.filter(f => !pins.has(f.mod + '\0' + f.sym))
-  type F = { mod: string; sym: string; bits: number }
-  for (const order of [byModSym, (a: F, b: F) => b.bits - a.bits || byModSym(a, b)]) {
+  type F = { mod: string; sym: string; bits: number; count?: number; bytes?: number }
+  for (const order of [byModSym, (a: F, b: F) => span(b) - span(a) || byModSym(a, b)]) {
     const out = new Map<string, number>(), taken: [number, number][] = []
     for (const f of fs) {
       const k = f.mod + '\0' + f.sym
       if (pins.has(k)) {
         out.set(k, pins.get(k)!)
-        taken.push([pins.get(k)!, pins.get(k)! + f.bits])
+        taken.push([pins.get(k)!, pins.get(k)! + span(f)])
       }
     }
     let ok = true
     for (const f of [...free].sort(order)) {
-      const at = firstFit(taken, f.bits, cap)
+      const at = fit(taken, f, cap, page)
       if (at === null) { ok = false; break }
       out.set(f.mod + '\0' + f.sym, at)
-      taken.push([at, at + f.bits])
+      taken.push([at, at + span(f)])
     }
     if (ok) return out
   }
@@ -761,11 +957,117 @@ function pack(fs: { mod: string; sym: string; bits: number }[], pins: Map<string
  * null to keep the lockfile's, false to drop it; pins: [mod id, sym, offset] of the fields declared with an "offset",
  * placed at that bit and nowhere else. -> [the new lockfile, notes]. The lockfile given is not changed.
  * store.allocate. */
+/** decls with the core's own inline fields: a handle in each sound, kit and pattern and the project's stamp, in every
+ * build whose core keeps extension storage (decided 2026-12-09), so a +Drive mod's extension fields find them however
+ * the flashed mods placed theirs. store._ext_decls. */
+function extDecls(decls: Decl[], coreId: string, devKey: string): Decl[] {
+  const out = [...decls]
+  for (const [scope, sym] of Object.entries(EXT_HANDLES).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)))
+    out.push([coreId, sym, scope, spec(devKey).ext!.handleBits[scope]])
+  for (const [sym, bits] of EXT_STAMP) out.push([coreId, sym, 'project', bits])
+  return out
+}
+
+/** pins with the core's own extension fields on their fixed bits: each handle at its scope's bit 0, the stamp at the
+ * project's bits 0..63, so another mod's fields never move them. store.ext_pins. */
+export function extPins(decls: Decl[], pins: [string, string, number][], coreId: string): [string, string, number][] {
+  const out = pins.filter(p => !(p[0] === coreId && Object.hasOwn(EXT_PINS, p[1])))
+  for (const d of decls) if (d[0] === coreId && Object.hasOwn(EXT_PINS, d[1])) out.push([coreId, d[1], EXT_PINS[d[1]]])
+  return out
+}
+
+export type AllocArgs = { locks?: [string, string][]; ccs?: [string, string][]; inits?: [string, string, number][];
+  cvs?: [string, string][]; drive?: Drive | false | null; pins?: [string, string, number][]; moves?: boolean;
+  counts?: [string, string, number][]; blobs?: [string, string, number][] }
+
+/** Where a build whose core keeps extension storage (core-ar2 0.28) puts each field: decls with each field's own scope;
+ * where {mod id + '\0' + sym: parseInline's true, false or PREFER} (absent: PREFER); kw as allocate takes them. A field
+ * kept in the lockfile stays where it is; a new PREFER field goes inline while its scope's spare bits take it without
+ * moving another field, else to the extension; a PREFER field already inline goes to the extension when an
+ * "inline": true field needs its bits (a move, converted at load). -> [decls with each field's scope, "x" + scope
+ * for the extension, and the core's own fields; notes]. store.place. */
+export function place(lock: Lock | null, decls: Decl[], where: Map<string, Where>, devKey: string, coreId: string,
+  core: string | null = null, kw: AllocArgs = {}): [Decl[], string[]] {
+  const key = (m: string, s: string) => m + '\0' + s
+  const old = new Map((lock?.fields ?? []).map(f => [key(f.mod, f.sym), f]))
+  const x = new Map<string, boolean | null>()
+  for (const [mid, sym, scope, bits] of decls) {
+    const k = key(mid, sym), w = where.has(k) ? where.get(k)! : PREFER
+    const o = old.get(k)
+    if (w !== PREFER) x.set(k, !w)
+    else if (o && baseScope(o.scope) === scope && o.bits === bits) x.set(k, o.scope !== scope)
+    else x.set(k, null)
+  }
+  const fresh_ = [...x.keys()].filter(k => x.get(k) === null).sort((a, b) => cmpKey(a, b))
+  for (const k of fresh_) x.set(k, false)
+  const notes: string[] = []
+  const sticky = new Set([...x.keys()].filter(k => (where.has(k) ? where.get(k) : PREFER) === PREFER && !fresh_.includes(k)))
+  const scopeOf = new Map(decls.map(d => [key(d[0], d[1]), d[2]]))
+  const bitsOf = new Map(decls.map(d => [key(d[0], d[1]), d[3]]))
+  let xs = x
+  const build = (m: Map<string, boolean | null>) => extDecls(decls.map(([mid, sym, scope, bits]) =>
+    [mid, sym, m.get(key(mid, sym)) ? 'x' + scope : scope, bits] as Decl), coreId, devKey)
+  const alloc = (d: Decl[]) => allocate(lock, d, devKey, core, kw.locks, kw.ccs, kw.inits, kw.cvs, kw.drive ?? null,
+    extPins(d, kw.pins ?? [], coreId), kw.moves ?? false, kw.counts ?? [], kw.blobs ?? [])
+  const bumped = (res: Lock, s: string) => lock !== null && Object.hasOwn(lock.generation, s) && res.generation[s] !== lock.generation[s]
+  for (let i = 0; i < 4 * decls.length + 4; i++) {
+    const d = build(xs)
+    let res: Lock
+    try {
+      res = alloc(d)[0]
+    } catch (e) {
+      if (!(e instanceof ModError)) throw e
+      const cap = capacity(devKey, (lock ?? fresh(devKey)).split, core)
+      const over = SCOPES.filter(s => d.filter(e2 => e2[2] === s).reduce((a, e2) => a + e2[3], 0) > cap[s])
+      const mv = fresh_.filter(k => !xs.get(k) && over.includes(scopeOf.get(k)!))
+      if (mv.length) {                              // a new field the spare bits can't take
+        xs.set(mv[mv.length - 1], true)
+        continue
+      }
+      const ev = [...sticky].filter(k => !xs.get(k) && over.includes(scopeOf.get(k)!))
+        .sort((a, b) => old.get(b)!.offset! - old.get(a)!.offset! || cmpKey(a, b))
+      if (ev.length) {                              // an "inline": true field needs its bits
+        xs.set(ev[0], true)
+        const [m, s] = ev[0].split('\0')
+        notes.push(`${m} ${s}: to its ${scopeOf.get(ev[0])} extension record, for the bits an "inline": true field needs; older items are converted at load`)
+        continue
+      }
+      throw e
+    }
+    // new fields inline must not repack a scope the lockfile already had: they go to the extension instead
+    const rep = SCOPES.filter(s => bumped(res, s) && fresh_.some(k => !xs.get(k) && scopeOf.get(k) === s))
+    if (!rep.length) break
+    const trial = new Map(xs)
+    for (const k of fresh_) if (rep.includes(scopeOf.get(k)!)) trial.set(k, true)
+    try {
+      const res2 = alloc(build(trial))[0]
+      if (!rep.some(s => bumped(res2, s))) xs = trial
+    } catch (e) {
+      if (!(e instanceof ModError)) throw e
+    }
+    break
+  }
+  for (const k of fresh_)
+    if (xs.get(k)) {
+      const [m, s] = k.split('\0')
+      notes.push(`${m} ${s}: ${bitsOf.get(k)} bits in its ${scopeOf.get(k)} extension record (the item's spare bits have no room)`)
+    }
+  return [build(xs), notes]
+}
+
+function cmpKey(a: string, b: string): number {
+  const [am, as] = a.split('\0'), [bm, bs] = b.split('\0')
+  return am < bm ? -1 : am > bm ? 1 : as < bs ? -1 : as > bs ? 1 : 0
+}
+
 export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core: string | null = null,
   locks: [string, string][] = [], ccs: [string, string][] = [], inits: [string, string, number][] = [],
-  cvs: [string, string][] = [], drive: Drive | false | null = null, pins0: [string, string, number][] = []): [Lock, string[]] {
+  cvs: [string, string][] = [], drive: Drive | false | null = null, pins0: [string, string, number][] = [],
+  moves = false, counts: [string, string, number][] = [], blobs: [string, string, number][] = []): [Lock, string[]] {
   const notes: string[] = []
   const initOf = new Map(inits.filter(([, , v]) => v).map(([m, sy, v]) => [m + '\0' + sy, v]))
+  const countOf = new Map(counts.filter(([, , v]) => v).map(([m, sy, v]) => [m + '\0' + sy, v]))
+  const blobOf = new Map(blobs.filter(([, , v]) => v).map(([m, sy, v]) => [m + '\0' + sy, v]))
   let lock: Lock
   let isNew: boolean
   if (lock0 === null) {
@@ -782,19 +1084,32 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
     lock.drive = structuredClone(drive)
   }
   const dr = lock.drive
+  if (decls.some(d => XSCOPES.includes(d[2])) && !Object.hasOwn(lock.generation, 'xsound')) {
+    if (!spec(devKey).ext) throw new ModError(`the ${devKey} keeps no extension storage`)
+    for (const s of XSCOPES) { lock.generation[s] = 1; lock.next[s] = 0 }   // the first extension field: its scopes start fresh
+  }
   const gen0 = { ...lock.generation }, next0 = { ...lock.next }
-  const want = new Map<string, [string, number, number]>()
+  const split0 = { ...lock.split }, was = new Map(lock.fields.map(f => [f.mod + ' ' + f.sym, { ...f }]))
+  const want = new Map<string, Shape>()
   const keyOf = (mid: string, sym: string) => mid + '\0' + sym
   for (const [mid, sym, scope, bits] of decls) {
     if ([...want.keys()].some(k => k.split('\0')[1] === sym)) throw new ModError(`the storage field ${sym} is declared by two mods`)
-    want.set(keyOf(mid, sym), [scope, bits, initOf.get(keyOf(mid, sym)) ?? 0])
+    if (countOf.get(keyOf(mid, sym)) && !XSCOPES.includes(scope))
+      throw new ModError(`the storage field ${sym} is an array, which only an extension scope keeps`)
+    if (blobOf.get(keyOf(mid, sym)) && !XSCOPES.includes(scope))
+      throw new ModError(`the storage field ${sym} is a byte blob, which only an extension scope keeps`)
+    const pin = pins0.find(([m, sy]) => m === mid && sy === sym)
+    if (blobOf.get(keyOf(mid, sym)) && pin && pin[2] % 8)
+      throw new ModError(`the storage field ${sym} is a byte blob: its offset is on a byte`)
+    want.set(keyOf(mid, sym), [scope, bits, initOf.get(keyOf(mid, sym)) ?? 0, countOf.get(keyOf(mid, sym)) ?? 0,
+      blobOf.get(keyOf(mid, sym)) ?? 0])
   }
   const pins = new Map(pins0.map(([m, sy, v]) => [keyOf(m, sy), v] as [string, number]).filter(([k]) => want.has(k)))
   const pinKeys = [...pins.keys()].map(k => { const [mod, sym] = k.split('\0'); return { mod, sym } }).sort(byModSym)
     .map(({ mod, sym }) => keyOf(mod, sym))
   // pinned fields of a scope must lie apart: nothing the allocator does can move one off the other
-  for (const s of SCOPES) {
-    const ps = pinKeys.filter(k => want.get(k)![0] === s).map(k => [pins.get(k)!, pins.get(k)! + want.get(k)![1], k] as [number, number, string])
+  for (const s of scopesOf(lock)) {
+    const ps = pinKeys.filter(k => want.get(k)![0] === s).map(k => [pins.get(k)!, pins.get(k)! + wantSpan(want.get(k)!), k] as [number, number, string])
       .sort((a, b) => a[0] - b[0] || a[1] - b[1] || (a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : 0))
     for (let i = 1; i < ps.length; i++) {
       const [a0, a1, ka] = ps[i - 1], [b0, b1, kb] = ps[i]
@@ -808,7 +1123,7 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
   const kept: Field[] = [], gone: Field[] = []
   for (const f of lock.fields) {
     const w = want.get(keyOf(f.mod, f.sym))
-    if (w && w[0] === f.scope && w[1] === f.bits && w[2] === (f.init ?? 0) && pinOk(f)) kept.push(f)
+    if (w && sameShape(w, shape(f)) && pinOk(f)) kept.push(f)
     else gone.push(f)
   }
   const have = new Set(kept.map(f => keyOf(f.mod, f.sym)))
@@ -817,15 +1132,14 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
     .sort(byModSym)
     .filter(({ mod, sym }) => !have.has(keyOf(mod, sym)))
     .map(({ mod, sym }) => {
-      const [scope, bits, init] = want.get(keyOf(mod, sym))!
-      return init ? { mod, sym, scope, offset: null, bits, init } : { mod, sym, scope, offset: null, bits }
+      const [scope, bits, init, count, bytes] = want.get(keyOf(mod, sym))!
+      return { mod, sym, scope, offset: null, bits, ...(init ? { init } : {}), ...(count ? { count } : {}), ...(bytes ? { bytes } : {}) }
     })
   // a freed field back with the same scope and width takes its old place: no field was given those bits since, so
   // its values are still there
   const back = new Set<string>()
   for (const f of added) {
-    const same = lock.freed.filter(g => g.mod === f.mod && g.sym === f.sym && g.scope === f.scope && g.bits === f.bits
-      && (g.init ?? 0) === (f.init ?? 0) && pinOk(g))
+    const same = lock.freed.filter(g => g.mod === f.mod && g.sym === f.sym && sameShape(shape(g), shape(f)) && pinOk(g))
     if (same.length) {
       const g = same[same.length - 1]
       f.offset = g.offset
@@ -844,19 +1158,21 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
     lock.generation[scope] = bump(lock.generation[scope])
     lock.freed = lock.freed.filter(f => f.scope !== scope)
     const fs = fields.filter(f => f.scope === scope)
-    const at = pack(fs, pins, cap[scope])   // without pins, need() checked it fits
+    const at = pack(fs, pins, cap[scope], pageOf(scope))   // without pins or pages, need() checked it fits
+    if (at === null && pageOf(scope))
+      throw new ModError(`the mods' ${scope} fields do not fit in the ${cap[scope]} bits of ${scope} storage the ${devKey} has, each inside one sector's ${8 * EXT_PAYLOAD} bits`)
     if (at === null)
       throw new ModError(`the mods' ${scope} fields do not fit in the ${cap[scope]} bits of ${scope} storage the ${devKey} has, their pinned fields at their offsets`)
     for (const f of fs) f.offset = at.get(keyOf(f.mod, f.sym))!
-    lock.next[scope] = Math.max(0, ...fs.map(f => f.offset + f.bits))
+    lock.next[scope] = Math.max(0, ...fs.map(f => f.offset + span(f)))
     notes.push(`${scope} storage repacked (generation ${lock.generation[scope]}): older projects and sounds load it at defaults`)
   }
   // the bits the scope's fields take packed: their sum, or with pins where the packing ends
   const need = (scope: string) => {
     const fs = fields.filter(f => f.scope === scope)
-    if (!fs.some(f => pins.has(keyOf(f.mod, f.sym)))) return fs.reduce((n, f) => n + f.bits, 0)
+    if (!fs.some(f => pins.has(keyOf(f.mod, f.sym)))) return fs.reduce((n, f) => n + span(f), 0)
     const at = pack(fs, pins, 2 ** 30)!
-    return Math.max(0, ...fs.map(f => at.get(keyOf(f.mod, f.sym))! + f.bits))
+    return Math.max(0, ...fs.map(f => at.get(keyOf(f.mod, f.sym))! + span(f)))
   }
   const pending = (scope: string) => added.filter(f => f.scope === scope && f.offset === null)
 
@@ -865,7 +1181,7 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
   for (const k of ['track', 'pattern'] as const) {
     const n = need(k)
     if (n > sp.live[k]) throw new ModError(`the mods need ${n} bits per ${k}; the ${devKey} keeps at most ${sp.live[k]}`)
-    const fits = lock.next[k] + pending(k).reduce((a, f) => a + f.bits, 0) <= 8 * split[k]
+    const fits = lock.next[k] + pending(k).reduce((a, f) => a + span(f), 0) <= 8 * split[k]
     if (!fits && n > 8 * split[k]) split[k] = ceilDiv(n, 8)
   }
   if (split.track !== lock.split.track || split.pattern !== lock.split.pattern) {
@@ -879,7 +1195,7 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
     for (const k of moved) repack(k)
   }
   for (const k of pinKeys) {
-    const [s, bits] = want.get(k)!
+    const s = want.get(k)![0], bits = wantSpan(want.get(k)!)
     const at = pins.get(k)!
     if (at + bits > cap[s]) {
       const more = capacity(devKey, lock.split)[s]
@@ -887,14 +1203,19 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
       throw new ModError(`${m}: storage field ${sy}: offset ${at} with ${bits} bits ends past the ${cap[s]} bits of ${s} storage the ${devKey} keeps for mods${more > cap[s] && at + bits <= more ? ` with core ${core} (${more} with core ${roomCore(devKey, lock.split, s, core as string)})` : ''}`)
     }
   }
-  for (const s of SCOPES) {
-    const sum = fields.filter(f => f.scope === s).reduce((n, f) => n + f.bits, 0)
+  const leave = new Set(gone.filter(f => want.get(keyOf(f.mod, f.sym))?.[0] === 'x' + f.scope).map(f => f.scope))
+  for (const s of scopesOf(lock)) {
+    const sum = fields.filter(f => f.scope === s).reduce((n, f) => n + span(f), 0)
     if (sum > cap[s]) {
       const more = capacity(devKey, lock.split)[s]
       throw new ModError(`the mods need ${sum} bits of ${s} storage; the ${devKey} has ${cap[s]}${more > cap[s] ? ` with core ${core} (${more} with core ${roomCore(devKey, lock.split, s, core as string)})` : ''}`)
     }
-    if (fields.some(f => f.scope === s && f.offset !== null && f.offset + f.bits > cap[s])) {
+    if (fields.some(f => f.scope === s && f.offset !== null && f.offset + span(f) > cap[s])) {
       repack(s)                   // placed by a newer core, past what this one keeps
+      continue
+    }
+    if (leave.has(s) && !repacked.has(s)) {
+      repack(s)                   // (0.28) a field left for its extension: older items are converted
       continue
     }
     const pend = pending(s)
@@ -902,7 +1223,7 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
     // bits a field holds or held (a freed one's values are still there) are taken; the gaps pinned fields leave below
     // the used bits never held anything, so a new field may take them
     const taken: [number, number][] = [...fields.filter(f => f.scope === s && f.offset !== null), ...lock.freed.filter(f => f.scope === s)]
-      .map(f => [f.offset, f.offset + f.bits] as [number, number]).sort(bySpan)
+      .map(f => [f.offset, f.offset + span(f)] as [number, number]).sort(bySpan)
     const placed: [typeof pend[number], number][] = []
     let ok = true
     for (const f of [...pend].sort((a, b) => Number(!pins.has(keyOf(a.mod, a.sym))) - Number(!pins.has(keyOf(b.mod, b.sym))))) {
@@ -910,43 +1231,49 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
       if (pins.has(keyOf(f.mod, f.sym))) {
         at = pins.get(keyOf(f.mod, f.sym))!
         const a0 = at
-        if (taken.some(([a, b]) => a0 < b && a < a0 + f.bits)) { ok = false; break }   // the scope is packed again
+        if (taken.some(([a, b]) => a0 < b && a < a0 + span(f))) { ok = false; break }   // the scope is packed again
       } else {
-        at = firstFit(taken, f.bits, cap[s])
+        at = fit(taken, f, cap[s], pageOf(s))
         if (at === null) { ok = false; break }
       }
       placed.push([f, at])
-      taken.push([at, at + f.bits])
+      taken.push([at, at + span(f)])
     }
     if (ok) {
       for (const [f, at] of placed) {
         f.offset = at
-        lock.next[s] = Math.max(lock.next[s], at + f.bits)
+        lock.next[s] = Math.max(lock.next[s], at + span(f))
       }
     } else repack(s)
   }
   for (const f of gone) {
     const w = want.get(keyOf(f.mod, f.sym))
+    if (moves && w && SCOPES.includes(f.scope) && w[1] === f.bits && w[2] === (f.init ?? 0) && !w[3] && !w[4])
+      continue                           // a move: keepMoves notes it, and the core converts it
     if (w || repacked.has(f.scope))
-      notes.push(`${f.mod} ${f.sym} (${f.scope}): ${!w ? 'no longer in the build' : w[0] === f.scope && w[1] === f.bits && w[2] === (f.init ?? 0) ? 'moved to its offset' : w[0] === f.scope && w[1] === f.bits ? 'changed its init' : 'changed size'}, its data is dropped`)
+      notes.push(`${f.mod} ${f.sym} (${f.scope}): ${!w ? 'no longer in the build' : sameShape(w, shape(f)) ? 'moved to its offset' : w[0] === f.scope && w[1] === f.bits && w[3] === (f.count ?? 0) && w[4] === (f.bytes ?? 0) ? 'changed its init' : 'changed size'}, its data is dropped`)
     else notes.push(`${f.mod} ${f.sym} (${f.scope}): no longer in the build; its bits are kept, so it gets its values back if it returns`)
   }
   for (const f of added) {
     if (back.has(keyOf(f.mod, f.sym)) && !repacked.has(f.scope))
       notes.push(`${f.mod} ${f.sym}: back at bit ${f.offset} of ${f.scope} storage, with the values it had`)
-    else notes.push(`${f.mod} ${f.sym}: ${f.bits} bits of ${f.scope} storage at bit ${f.offset}`)
+    else notes.push(`${f.mod} ${f.sym}: ${f.bytes ? `${f.bytes} bytes` : f.count ? `${f.count} elements of ${f.bits} bits (${span(f)} bits)` : `${f.bits} bits`} of ${f.scope} storage at bit ${f.offset}`)
   }
   lock.fields = fields.sort((a, b) => SCOPE_NUM[a.scope] - SCOPE_NUM[b.scope] || a.offset - b.offset)
+  if (moves) keepMoves(lock, was, gen0, split0, notes)
+  else delete lock.moves
   if (dr) driveBits(lock, dr, gen0, next0, cap, notes)
-  // format 2 from the first init: an older elekloader refuses it rather than reading the inits' fields as 0
-  if (lock.fields.some(f => f.init) || lock.freed.some(f => f.init)) lock.elekloader_store = 2
+  // format 2 from the first init: an older elekloader refuses it rather than reading the inits' fields as 0; 3 from the
+  // first extension field, which an older elekloader would read as no scope
+  if (lock.fields.some(f => f.init) || lock.freed.some(f => f.init)) lock.elekloader_store = Math.max(lock.elekloader_store, 2)
+  if (Object.hasOwn(lock.generation, 'xsound')) lock.elekloader_store = 3
   const scopeOf = new Map(fields.map(f => [keyOf(f.mod, f.sym), f.scope]))
   const cv = new Set(cvs.map(([m, sy]) => keyOf(m, sy)))
   const recoded = setCodes(lock, new Map(locks.map(([m, sy]) => [keyOf(m, sy), kindOf(devKey, scopeOf.get(keyOf(m, sy)), cv.has(keyOf(m, sy)))])),
     new Set(kept.map(f => keyOf(f.mod, f.sym))),
     new Set(added.filter(f => back.has(keyOf(f.mod, f.sym))).map(f => keyOf(f.mod, f.sym))), notes, devKey, dr?.codes ?? [])
   setCcs(lock, new Set(ccs.map(([m, sy]) => keyOf(m, sy))), spec(devKey).ccs ?? [], notes,
-    new Set(fields.filter(f => f.scope === 'kit').map(f => keyOf(f.mod, f.sym))), spec(devKey).fxCcsTaken ?? [], dr?.ccs ?? [])
+    new Set(fields.filter(f => baseScope(f.scope) === 'kit').map(f => keyOf(f.mod, f.sym))), spec(devKey).fxCcsTaken ?? [], dr?.ccs ?? [])
   if (isNew) {
     lock.id = idStr(layoutId(lock))
     notes.unshift(`a new lockfile, layout ID ${lock.id}: projects and sounds saved by builds with other layouts load their mod data at defaults`)
@@ -964,7 +1291,53 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
     lock.ancestors = anc.slice(0, MAX_ANCESTORS)
     notes.push(`layout ID ${lock.id} (from ${old}, whose projects it still reads)`)
   }
+  extGeometry(lock, devKey)                    // (core-ar2 0.28) the scopes share the extension: refuses past 2 MiB
   return [lock, notes]
+}
+
+/** Each field this allocation moved (its scope or offset changed, or its scope was repacked) with its width and init
+ * the same: where it was, under its scope's generation then, into lock.moves, so the core reads it from an item that
+ * generation saved (core-ar2 0.28). The moves an earlier build kept stay while their field still has their width; the
+ * newest MAX_MOVES are kept. store._moves. */
+function keepMoves(lock: Lock, was: Map<string, Field>, gen0: Record<string, number>, split0: Lock['split'], notes: string[]): void {
+  const now = new Map(lock.fields.map(f => [f.mod + ' ' + f.sym, f]))
+  const out: Move[] = []
+  for (const f0 of [...was.values()].sort(byField)) {
+    const f1 = now.get(f0.mod + ' ' + f0.sym)
+    if (f1 === undefined || !SCOPES.includes(f0.scope) || f1.bits !== f0.bits || f1.count || f1.bytes || (f1.init ?? 0) !== (f0.init ?? 0)) continue
+    if (f1.scope === f0.scope && f1.offset === f0.offset && lock.generation[f0.scope] === gen0[f0.scope]) continue
+    out.push({ mod: f0.mod, sym: f0.sym, scope: f0.scope, offset: f0.offset, bits: f0.bits, generation: gen0[f0.scope],
+      split: { ...split0 } })
+    notes.push(`${f0.mod} ${f0.sym}: moved from bit ${f0.offset} of ${f0.scope} storage (generation ${gen0[f0.scope]}) to ${f1.scope}; the core converts it when it loads an item saved before`)
+  }
+  const seen = new Set(out.map(m => [m.mod, m.sym, m.scope, m.generation].join(' ')))
+  for (const m of lock.moves ?? []) {
+    const f1 = now.get(m.mod + ' ' + m.sym), k = [m.mod, m.sym, m.scope, m.generation].join(' ')
+    if (f1 === undefined || f1.bits !== m.bits || seen.has(k) || lock.generation[m.scope] === m.generation) continue
+    seen.add(k)
+    out.push(m)
+  }
+  if (out.length > MAX_MOVES)
+    notes.push(`${out.length - MAX_MOVES} moves from older layouts dropped: items those layouts saved load them at defaults`)
+  if (out.length) lock.moves = out.slice(0, MAX_MOVES)
+  else delete lock.moves
+}
+
+/** -> the table core_ext_moves' entries (core-ar2 0.28), 12 bytes each: where a field was (its scope, width and offset
+ * as a descriptor with no init), its scope's generation then with the split then (bits 24..31, 8..15 and 0..7), and the
+ * field's descriptor now. store.move_entries. */
+export function moveEntries(lock: Lock): Uint8Array[] {
+  const desc = descriptors(lock), out: Uint8Array[] = []
+  for (const m of lock.moves ?? []) {
+    const d = desc.get(m.mod + ' ' + m.sym)
+    if (d === undefined) continue
+    const e = new Uint8Array(12), v = new DataView(e.buffer)
+    v.setUint32(0, ((SCOPE_NUM[m.scope] << 28) | (m.bits << 22) | m.offset) >>> 0)
+    v.setUint32(4, ((m.generation << 24) | (m.split.track << 8) | m.split.pattern) >>> 0)
+    v.setUint32(8, d)
+    out.push(e)
+  }
+  return out
 }
 
 /** Notes for each scope where the build meets the +Drive's bits: it grew past the +Drive's low mark, or repacked a
@@ -1118,12 +1491,41 @@ function inited(lock: Lock): Field[] {
   return out
 }
 
+/** The placed fields a descriptor's 16-bit offset can't reach (an extension field from bit WIDE), in the lockfile's
+ * order: FIELDS_TABLE's entries 0.. (core-ar2 0.28). store._wide. */
+function wideFields(lock: Lock): Lock['fields'] {
+  return lock.fields.filter(f => f.offset >= WIDE || f.count || f.bytes)
+}
+
 /** -> {mod\0sym: descriptor} of the placed fields: scope in bits 28..31, width in 22..27, the init's slot in 16..21
- * (0: none), the offset in 0..15. store.descriptors. */
+ * (0: none), the offset in 0..15; a wide field has scope SC_TABLE and its FIELDS_TABLE index in 0..15.
+ * store.descriptors. */
 export function descriptors(lock: Lock): Map<string, number> {
   const slot = new Map(inited(lock).map((f, i) => [f.mod + '\0' + f.sym, i + 1]))
-  return new Map(lock.fields.map(f => [f.mod + '\0' + f.sym,
-    ((SCOPE_NUM[f.scope] << 28) | (f.bits << 22) | ((slot.get(f.mod + '\0' + f.sym) ?? 0) << 16) | f.offset) >>> 0]))
+  const wide = new Map(wideFields(lock).map((f, i) => [f.mod + '\0' + f.sym, i]))
+  return new Map(lock.fields.map(f => {
+    const k = f.mod + '\0' + f.sym
+    const at = wide.has(k) ? (SC_TABLE << 28) | wide.get(k)! : (SCOPE_NUM[f.scope] << 28) | f.offset
+    return [k, (at | ((f.bytes ? 0 : f.bits) << 22) | ((slot.get(k) ?? 0) << 16)) >>> 0]
+  }))
+}
+
+/** -> the table FIELDS_TABLE's entries (core-ar2 0.28), 12 bytes each, by index: the field's scope in bits 28..31 and
+ * its kind in 24..27, and SCENE_FLAG or PERF_FLAG for a scene- or perf-scope field (scenes: mod + '\0' + sym -> 'scene'
+ * or 'perf') with its element width in bits 0..5; its first bit; an array's elements, a blob's bytes, else 0.
+ * store.field_entries. */
+export const KIND_FIELD = 0, KIND_ARRAY = 1, KIND_BLOB = 2   // FIELDS_TABLE's kinds
+
+export function fieldEntries(lock: Lock, scenes: Map<string, string> = new Map()): Uint8Array[] {
+  return wideFields(lock).map(f => {
+    const e = new Uint8Array(12), v = new DataView(e.buffer)
+    const sc = scenes.get(f.mod + '\0' + f.sym)
+    const per = sc !== undefined && f.count ? SCENE_SCOPES[sc] | f.bits : 0
+    v.setUint32(0, ((SCOPE_NUM[f.scope] << 28) | ((f.bytes ? KIND_BLOB : f.count ? KIND_ARRAY : KIND_FIELD) << 24) | per) >>> 0)
+    v.setUint32(4, f.offset)
+    v.setUint32(8, f.bytes || f.count || 0)
+    return e
+  })
 }
 
 /** -> the table core_field_inits' entries: each init, 4 bytes, by slot. store.init_entries. */
@@ -1140,15 +1542,69 @@ export function handleEntries(lock: Lock, handles: [string, string][] = []): Uin
 }
 
 /** -> [{name: value}, the IDs' table entries] for the linker. store.symbols. */
-export function symbols(lock: Lock): [Map<string, number>, Uint8Array[]] {
+export function symbols(lock: Lock, devKey: string | null = null): [Map<string, number>, Uint8Array[]] {
   const g = lock.generation, sp = lock.split
   const out = new Map<string, number>()
   out.set('__store_gen', ((g.sound << 24) | (g.kit << 16) | (g.global << 8) | g.track) >>> 0)
   out.set('__store_gen2', ((g.pattern << 24) | (g.project << 16) | (sp.track << 8) | sp.pattern) >>> 0)
   const desc = descriptors(lock)
   for (const f of lock.fields) out.set(f.sym, desc.get(f.mod + '\0' + f.sym)!)
+  const geo = devKey === null ? null : extGeometry(lock, devKey)
+  if (geo) {                            // core-ar2 0.28: the extension's record sizes and generations
+    const z = geo.size, xg = lock.generation
+    out.set('__xsz1', ((z.xsound << 16) | z.xkit) >>> 0)
+    out.set('__xszg', z.xglobal)
+    out.set('__xszp', z.xproject)
+    out.set('__xsz3', ((z.xtrack << 16) | z.xpattern) >>> 0)
+    out.set('__xgen1', ((xg.xsound << 24) | (xg.xkit << 16) | (xg.xglobal << 8) | xg.xtrack) >>> 0)
+    out.set('__xgen2', ((xg.xpattern << 24) | (xg.xproject << 16) | geo.sectors) >>> 0)
+  }
   const ids = [idVal(lock.id, 'id'), ...lock.ancestors.map(a => idVal(a, 'ancestor'))]
   return [out, ids.map(i => new Uint8Array([i >>> 24, (i >>> 16) & 255, (i >>> 8) & 255, i & 255]))]
+}
+
+export type ExtGeometry = { size: Record<string, number>; count: Record<string, number>; at: Record<string, number>;
+  record: Record<string, number>; sectors: number; clip: number; packed: number; ram: number }
+
+const EXT_ORDER = ['project', 'global', 'sound', 'kit', 'pattern', 'track']
+
+/** The sectors count records of rec bytes take: as many as fit in a sector's payload each, or a record over several.
+ * store._ext_sectors. */
+function extSectors(rec: number, count: number): number {
+  if (!rec || !count) return 0
+  return rec <= EXT_PAYLOAD ? Math.ceil(count / Math.floor(EXT_PAYLOAD / rec)) : count * Math.ceil(rec / EXT_PAYLOAD)
+}
+
+/** The extension a lockfile's fields need (core-ar2 0.28), or null where it has none. On the card the payload runs
+ * over each sector's first EXT_PAYLOAD bytes from sector 1: the project's record, the 4 global slots', the sounds', the kits',
+ * the patterns' and their tracks' (13 a pattern, under the pattern's handle), each scope from a sector of its own; no
+ * record smaller than a sector's payload crosses one, and a larger one starts a sector, so no field crosses a sector.
+ * In RAM the records run back to back with none of the card's filler: packed, then the sector map (2 bytes a sector),
+ * each rounded to 16, then the clip and the runs' staging (ram). A scope with no field has no records. Throws when it passes 2 MiB. store.ext_geometry. */
+export function extGeometry(lock: { generation?: Record<string, number>; next: Record<string, number> }, devKey: string): ExtGeometry | null {
+  if (!lock.generation || !Object.hasOwn(lock.generation, 'xsound')) return null
+  const x = spec(devKey).ext!
+  const size: Record<string, number> = Object.fromEntries(XSCOPES.map(s => [s, Math.ceil(lock.next[s] / 8)]))
+  if (!Object.values(size).some(v => v)) return null
+  const rec: Record<string, number> = { project: size.xproject, global: size.xglobal, sound: size.xsound, kit: size.xkit,
+    pattern: size.xpattern, track: size.xtrack }
+  const count: Record<string, number> = { project: 1, global: 4 }
+  for (const s of ['sound', 'kit', 'pattern']) count[s] = x.records[s]
+  count.track = count.pattern * x.tracks
+  const at: Record<string, number> = {}
+  let p = 0
+  for (const s of EXT_ORDER) {
+    if (!rec[s]) count[s] = 0
+    at[s] = p
+    p += EXT_PAYLOAD * extSectors(rec[s], count[s])
+  }
+  const sectors = 1 + p / EXT_PAYLOAD
+  if (sectors > EXT_SECTORS)
+    throw new ModError(`the mods' extension fields need ${sectors} sectors of a project's extension; it has ${EXT_SECTORS}`)
+  const clip = Math.max(rec.sound, rec.kit + 12 * rec.sound, rec.pattern + x.tracks * rec.track)
+  const packed = EXT_ORDER.reduce((n, s) => n + rec[s] * count[s], 0)
+  return { size, count, at, record: rec, sectors, clip, packed,
+    ram: ((packed + 15) & ~15) + ((2 * sectors + 15) & ~15) + ((clip + 15) & ~15) + 512 * EXT_RUN }
 }
 
 /** -> the table core_lock_codes' entries: {field descriptor, code}, 8 bytes each, by code; the code of a field in lfos
