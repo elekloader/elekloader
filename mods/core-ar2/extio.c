@@ -346,6 +346,27 @@ static void scan_rest(void)
  * once (a step record's move, which leaves the handle, marks nothing). Copies longer
  * than a pattern (a project's image at save, which the stored image's keep
  * covers) are left out. */
+/* (0.28) whether a copy can carry a live item's handle: not into a stored
+ * image (the stored project's part saves, a whole save's image: the stored
+ * image's keep covers those), and its source or destination within the live
+ * items' span, the patterns' start to the pool's end. rows.s tests the same
+ * before it calls here, so the copies elsewhere (about 15,000 a second at
+ * idle on a unit) and a save's 114,000 into its image go straight to stock's
+ * memcpy: with every copy followed, a save took 7.4 s against 4.0 s and the
+ * idle CPU was 8 points higher (T628). */
+#define STORED ((unsigned)0x405c8f20)
+#define IMAGE_BYTES 0x1f9f32u
+#define SPAN_LO ((unsigned)(LIVE_PATTERN0))
+#define SPAN_HI ((unsigned)(LIVE_POOL + LIVE_SOUND_SIZE * 128))
+unsigned core_follow_img;                       /* st_file_save's image, or 0 (store.c) */
+
+static int core_follow_meets(unsigned dst, unsigned src, unsigned n)
+{
+    if (dst - STORED < IMAGE_BYTES || (core_follow_img && dst - core_follow_img < IMAGE_BYTES))
+        return 0;
+    return (src < SPAN_HI && src + n > SPAN_LO) || (dst < SPAN_HI && dst + n > SPAN_LO);
+}
+
 static void copied_in(unsigned a, unsigned n, unsigned char *base, unsigned size, unsigned count,
                       unsigned field, unsigned xs, int kit)
 {
@@ -381,7 +402,7 @@ static void copied_at(unsigned a, unsigned n)
 void core_ext_copied(unsigned dst, unsigned src, unsigned n)
 {
     unsigned short sr;
-    if (!core_ext_follow || dst == src || n > LIVE_PATTERN_SIZE)
+    if (!core_ext_follow || dst == src || n > LIVE_PATTERN_SIZE || !core_follow_meets(dst, src, n))
         return;
     sr = irq_mask();
     copied_at(src, n);
