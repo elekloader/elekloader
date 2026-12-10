@@ -190,22 +190,8 @@ static void t_refuse(void)
     check(!writes && !live, "no sample field: nothing", "wrote");
 }
 
-/* a load under way: no slot checked until its sync */
-static void t_unsync(void)
-{
-    reset();
-    core_sample_sync();
-    core_sample_unsync();
-    pool_table[16 * 7] ^= 1;
-    writes = 0;
-    check(core_sample_check() == 0 && !writes && slot_state(7) == 1, "no check during a load", "cleared");
-    core_sample_sync();
-    check(slot_state(7) == 0 && others_kept(7), "the load's sync clears it", "not cleared");
-}
-
 int main(void)
 {
-    t_unsync();
     t_adopt();
     t_load_mismatch();
     t_check();

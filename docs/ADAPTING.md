@@ -2241,13 +2241,10 @@ entry in `core_ext_fields` carries bit 23, and an array's its element width
 in bits 0..5. The core keeps `core_sample_ids`, a project blob of 2,048
 bytes that the linker places when any mod has a sample-scope field: a
 header, then the identity each slot's fields belong to, the slot's 16-byte
-reference in the project's pool table (its data + 0x58). Right after each
-of stock's slot functions returns (the slot load 0x400b719a, the slot
-clear 0x400b730c, the reload of every slot 0x400b739c), and after every
+reference in the project's pool table (its data + 0x58). After every
 project load, a slot whose reference differs from its identity has every
 sample-scope field's element and part back at its default, and the
-reference becomes its identity. The clear runs in the task that called
-stock's function, before it returns to its caller. A project whose blob has no header yet
+reference becomes its identity. A project whose blob has no header yet
 (saved before 0.29, or before its first sample-scope field) takes the
 slots' references as they are and clears nothing. A mod with sample-scope
 fields is refused with a core that does not import `core_sample_ids`, and

@@ -17,16 +17,11 @@
  *     (saved before 0.29, or before its first sample-scope field) takes the
  *     slots' references as they are and clears nothing, so data a mod kept
  *     in the same fields declared as project arrays reads unchanged;
- *   - core_sample_check, every slot against the pool table, right after each
- *     of stock's slot functions returns: the load 0x400b719a (proj, ref,
- *     slot or -1: drive.c's core_drive_load), the clear 0x400b730c (proj,
- *     slot) and the reload of every slot's audio 0x400b739c (proj) (slots.s).
+ *   - core_sample_check, any time after: every slot against the pool table.
  *     -> the slots cleared.
- * They run in the task that called stock's function, never during a load
- * (core_sample_unsync at its start: nothing is checked until the loaded
- * project's sync) and never in the audio interrupt: a cold part is cleared
- * on the card under core's mutex. Nothing is cleared while the live
- * project's blob can't be read whole.
+ * Both run in a task, never during a load, and never in the audio interrupt:
+ * a cold part is cleared on the card under core's mutex. Nothing is cleared
+ * while the live project's blob can't be read whole.
  */
 
 #define SLOTS 128                        /* the pool table's entries; slot 0 is no sample, here the header */
@@ -65,9 +60,6 @@ static const unsigned char *pool(void)
     d = (unsigned char *)data(proj);     /* stock answers in %d0 only */
     return d ? d + POOL : 0;
 }
-
-void core_sample_clear_stock(void *proj, int slot);     /* slots.s */
-void core_sample_reload_stock(void *proj);
 #else
 const unsigned char *pool(void);
 #endif
@@ -140,28 +132,6 @@ int core_sample_check(void)
         }
     return n;
 }
-
-/* core_ext_load_begin: the pool table is the loading project's from here */
-void core_sample_unsync(void)
-{
-    live = 0;
-}
-
-#ifndef CORE_HOST
-/* 0x400b730c(proj, slot), slots.s */
-void core_sample_clear(void *proj, int slot)
-{
-    core_sample_clear_stock(proj, slot);
-    core_sample_check();
-}
-
-/* 0x400b739c(proj), slots.s */
-void core_sample_reload(void *proj)
-{
-    core_sample_reload_stock(proj);
-    core_sample_check();
-}
-#endif
 
 void core_sample_sync(void)
 {

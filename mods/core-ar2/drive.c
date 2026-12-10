@@ -246,7 +246,6 @@ int32_t core_drive_exists_stock(uint32_t);
 int32_t core_drive_size_stock(uint32_t);
 int32_t core_drive_count_stock(uint32_t);
 int32_t core_drive_load_stock(void *, uint32_t *, int32_t);
-int core_sample_check(void);                     /* (0.29) slots.c */
 int32_t core_drive_check_stock(uint32_t *, void *);
 int32_t core_drive_mkdir_stock(const char *);
 
@@ -335,14 +334,11 @@ int32_t core_drive_check(uint32_t *ref, void *out)
  * mod reference fails before stock copies it into the slot */
 int32_t core_drive_load(void *mgr, uint32_t *ref, int32_t slot)
 {
-    int32_t r;
     if (ref && ref[0] == TAKEN)
         return 1;
     if (ref && IS_MOD(ref[0]))
         return 0;
-    r = core_drive_load_stock(mgr, ref, slot);
-    core_sample_check();                 /* (0.29) slots.c: a slot given another file has its fields cleared */
-    return r;
+    return core_drive_load_stock(mgr, ref, slot);
 }
 
 /* a new entry in the root (drive.s, core_drive_link: mkdir, file create,
