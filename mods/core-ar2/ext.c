@@ -75,8 +75,34 @@ static void put16(unsigned char *p, unsigned v) { p[0] = v >> 8; p[1] = v; }
 static void put32(unsigned char *p, unsigned v) { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
 static unsigned get16(const unsigned char *p) { return p[0] << 8 | p[1]; }
 static unsigned get32(const unsigned char *p) { return (unsigned)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
-static void zero(unsigned char *p, unsigned n) { while (n--) *p++ = 0; }
-static void copy(unsigned char *d, const unsigned char *s, unsigned n) { while (n--) *d++ = *s++; }
+/* zero, copy and the all-zero test a long at a time (the ColdFire V4e takes
+ * misaligned long accesses), then the tail by byte: a full extension's save
+ * runs them over every sector of the 2 MiB */
+typedef unsigned __attribute__((may_alias)) ulong_a;
+static void zero(unsigned char *p, unsigned n)
+{
+    for (; n >= 4; n -= 4, p += 4)
+        *(ulong_a *)p = 0;
+    while (n--)
+        *p++ = 0;
+}
+static void copy(unsigned char *d, const unsigned char *s, unsigned n)
+{
+    for (; n >= 4; n -= 4, d += 4, s += 4)
+        *(ulong_a *)d = *(const ulong_a *)s;
+    while (n--)
+        *d++ = *s++;
+}
+static int any(const unsigned char *p, unsigned n)
+{
+    for (; n >= 4; n -= 4, p += 4)
+        if (*(const ulong_a *)p)
+            return 1;
+    while (n--)
+        if (*p++)
+            return 1;
+    return 0;
+}
 static int bit(const unsigned char *m, unsigned b) { return m[b >> 3] >> (b & 7) & 1; }
 static void set(unsigned char *m, unsigned b) { m[b >> 3] |= 1 << (b & 7); }
 static void clr(unsigned char *m, unsigned b) { m[b >> 3] &= ~(1 << (b & 7)); }
@@ -562,11 +588,8 @@ static int mapped(const unsigned char *map, unsigned s)
 /* whether payload sector s holds anything but zeros */
 static int holds(const struct ext *x, unsigned s)
 {
-    unsigned lo = 0, n = sec_ram(&x->g, s, &lo), i;
-    for (i = 0; i < n; i++)
-        if (x->pay[lo + i])
-            return 1;
-    return 0;
+    unsigned lo = 0, n = sec_ram(&x->g, s, &lo);
+    return any(x->pay + lo, n);
 }
 
 /* a read working header's map into x->lmap (all set for formats 1 and 2) */
