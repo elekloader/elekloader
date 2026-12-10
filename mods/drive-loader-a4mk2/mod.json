@@ -1,11 +1,11 @@
 {
  "id": "drive-loader",
- "version": "0.4",
+ "version": "0.5",
  "title": "Drive Loader",
  "category": "Framework",
  "license": "GPL-2.0-or-later",
  "author": "Iced-Cream",
- "description": "The +Drive mods loader's flashed part for the Analog Four MKII (core-a4mk2 0.12 and newer, OS 1.56). The A4's +Drive has no file system, so the loader keeps its own store in sectors stock never addresses (0x3000..0x7a000): a directory in two copies and each file one run of sectors, with folders, mkdir and move. The boot linker, run in core's ev_boot_drive, links the mods chosen in /mods/active into the +Drive mods' area at boot (skip with [NO] held; a crash guard skips once after a start that didn't get 10 s in). The /mods route is a top-level /mods in the unit's Data root listing, whose uploads go straight to sectors and reads straight from them; /mods/.build is the build descriptor (core_desc), /mods/.status the loader's status in plain text. FORMAT +DRIVE empties the store. Every mod is stored once in the hidden library /mods/.lib, the folders holding pointers to it and /mods/active naming its entries (the boot moves older files in). A mod's .payload stays on the +Drive: the boot stages each file without its hex and keeps a table of the loaded mods' payloads for sidecar-core (analog-four-mk2/drivepay.h); such a file is not deleted or moved until the next boot, which puts an upload over it in place. The MODS page in SETTINGS > GLOBAL picks the mods /mods/active names, and moves and deletes their pointers. And TELOS's SysEx transfer (telos.c): INFO, ENTRY, BEGIN, DATA, END, SET, DELETE, RESTART, ABORT and FORMAT over USB MIDI, through std1's ev_sysex_in (core's std_sysex_in table), mapped onto /mods, so tools/telos.py and TELOS's web view list, send, switch and remove mods as on the other boxes. Per-project mods (PROJECTS.md): a project saved with mods keeps its mod list and layout in /mods/.projects; loading it offers to load its mods and restart (a stock confirm window), and the unit-wide CCs and knob runs live in /mods/.units.",
+ "description": "The +Drive mods loader's flashed part for the Analog Four MKII (core-a4mk2 0.12 and newer, OS 1.56). The A4's +Drive has no file system, so the loader keeps its own store in sectors stock never addresses (0x3000..0x7a000): a directory in two copies and each file one run of sectors, with folders, mkdir and move. The boot linker, run in core's ev_boot_drive, links the mods chosen in /mods/active into the +Drive mods' area at boot (skip with [NO] held; a crash guard skips once after a start that didn't get 10 s in). The /mods route is a top-level /mods in the unit's Data root listing, whose uploads go straight to sectors and reads straight from them; /mods/.build is the build descriptor (core_desc), /mods/.status the loader's status in plain text. FORMAT +DRIVE leaves the store alone (TELOS FORMAT empties it). Every mod is stored once in the hidden library /mods/.lib, the folders holding pointers to it and /mods/active naming its entries (the boot moves older files in). A mod's .payload stays on the +Drive: the boot stages each file without its hex and keeps a table of the loaded mods' payloads for sidecar-core (analog-four-mk2/drivepay.h); such a file is not deleted or moved until the next boot, which puts an upload over it in place. The MODS page in SETTINGS > GLOBAL picks the mods /mods/active names, and moves and deletes their pointers. And TELOS's SysEx transfer (telos.c): INFO, ENTRY, BEGIN, DATA, END, SET, DELETE, RESTART, ABORT and FORMAT over USB MIDI, through std1's ev_sysex_in (core's std_sysex_in table), mapped onto /mods, so tools/telos.py and TELOS's web view list, send, switch and remove mods as on the other boxes. Per-project mods (PROJECTS.md): a project saved with mods keeps its mod list and layout in /mods/.projects; loading it offers to load its mods and restart (a stock confirm window), and the unit-wide CCs and knob runs live in /mods/.units. And (0.5, with core-a4mk2 0.14) extension storage for +Drive mods: a field goes inline or into its item's extension record as it would flashed (\"inline\" true, false or \"prefer\"; arrays and blobs in the extension), the extension RAM grown from __ext_ram up into the +Drive area, core_ext_layout and core_ext_fields written at boot, and perf- and step-scope fields flagged for the core's moves; /mods/.store format 7 (docs/DRIVE.md, \"Extension storage on the +Drive\", \"Perf and step fields on the +Drive\").",
  "device": "analog-four-mk2",
  "os": "1.56",
  "sources": [
@@ -50,11 +50,6 @@
   {
    "event": "ev_boot_drive",
    "fn": "dl_boot",
-   "order": 0
-  },
-  {
-   "event": "ev_drive_format",
-   "fn": "dl_format",
    "order": 0
   },
   {

@@ -9,8 +9,9 @@ import { crc32 } from './zip.ts'
 import { ModError } from './elemod.ts'
 
 export const SYM = 'core_desc'
-export const ABI: [number, number] = [1, 3]
-export const HEADER = 0x64
+export const ABI: [number, number] = [1, 4]
+export const HEADER = 0x68
+export const HEADER_13 = 0x64                // an ABI 1.0..1.3 block's header (no extension record)
 export const SPARE = 16                     // a table's spare entries, unless its collection says
 export const F_MORE = 1, F_RENDER = 2, F_DSP = 4, F_LOADER = 8   // F_LOADER (ABI 1.2): the loader's entries only
 export const LINKER_ORDER = 0x7fffffff      // the order of an entry the linker makes itself
@@ -39,7 +40,7 @@ export const STOCK_SHADOW = 'drive_stock_shadow'   // a loader's export: the bui
 export const F_STOCK_SHADOW = 64             // flags bit 6: the shadow serves stock parts only (no TELOS sites)
 export const KNOBS = 'drive_knobs'           // a loader's export (on a device with driveKnobs): sets F_KNOBS
 export const F_KNOBS = 128                   // flags bit 7: +Drive mods' "knobs" (claims of kind 4 name the flashed ids)
-const MODULE = 16, EXPORT = 8, TABLE = 24, CLAIM = 8, AREA = 20, SCOPE = 16, RANGE = 12
+const MODULE = 16, EXPORT = 8, TABLE = 24, CLAIM = 8, AREA = 20, SCOPE = 16, RANGE = 12, EXT = 16
 // a site map range's kind (ABI 1.2)
 export const SITE_SITE = 1, SITE_COPIED = 2, SITE_DEVICE = 3, SITE_BOOT = 4, SITE_RUN = 5, SITE_TRAILER = 6, SITE_CLAIM = 7
 export const PRE_CODE = 1, PRE_DATA = 2      // a pre-link range's kind (ABI 1.2)
@@ -57,6 +58,9 @@ export type DescFields = {
   prelink?: [number, number, number][]          // ABI 1.2: [lo, hi, kind]
   shadow?: [number, Uint8Array][]             // ABI 1.2 (drive_shadow): the stock bytes of each range the build writes
   flags?: number                                // ABI 1.3: F_STAGE_TOP, F_PAYLOAD_SKIP, F_ABS16, F_STD_MAP, F_COLLECTIONS, F_CLAIMS, F_STOCK_SHADOW, F_KNOBS
+  // ABI 1.4 (core-ar2 0.28): the extension's RAM, the flashed layout's bytes there, a project's sectors, and each extension
+  // scope's [name, bits used, generation]; null with no extension storage
+  ext?: { ram: number; bytes: number; sectors: number; scopes: [string, number, number][] } | null
 }
 
 const utf8 = new TextEncoder()
@@ -86,7 +90,9 @@ export function encode(d: DescFields): Uint8Array {
   const oClm = oTab + TABLE * d.tables.length, oKey = oClm + CLAIM * d.claims.length, oArea = oKey + 4 * nkeys
   const sites = d.sites ?? [], pre = d.prelink ?? [], shadow = d.shadow ?? []
   const oSto = oArea + AREA, oOrd = oSto + 12 + SCOPE * d.storage.scopes.length, oMap = oOrd + 4 * nkeys
-  const oPre = oMap + RANGE * sites.length, oShadow = oPre + RANGE * pre.length
+  const ext = d.ext ?? null
+  const oPre = oMap + RANGE * sites.length, oExt = oPre + RANGE * pre.length
+  const oShadow = oExt + (ext ? EXT + SCOPE * ext.scopes.length : 0)
   const oPool = oShadow + shadow.reduce((n, [, x]) => n + 8 + x.length + ((4 - (x.length % 4)) % 4), 0)
   // names first, so the pool's size is known before the block is laid out (as desc.py adds them while it packs)
   d.modules.forEach(m => { str(m.name); str(m.version) })
@@ -94,6 +100,7 @@ export function encode(d: DescFields): Uint8Array {
   for (const t of d.tables) str(t.name)
   for (const [, , nm] of d.claims) str(nm)
   for (const [nm] of d.storage.scopes) str(nm)
+  for (const [nm] of ext?.scopes ?? []) str(nm)
   const poolLen = pool.length, size = oPool + poolLen + ((4 - (poolLen % 4)) % 4)
   const b = new Uint8Array(size), v = new DataView(b.buffer)
   const u32 = (o: number, x: number) => v.setUint32(o, ((x % 2 ** 32) + 2 ** 32) % 2 ** 32)
@@ -108,6 +115,7 @@ export function encode(d: DescFields): Uint8Array {
   u32(0x4c, oMap); v.setUint16(0x50, sites.length); v.setUint16(0x52, pre.length); u32(0x54, oPre)
   if (shadow.length) { u32(0x58, oShadow); u32(0x5c, shadow.length) }   // clear of the site map's words
   u32(0x60, d.flags ?? 0)
+  if (ext) u32(0x64, oExt)                                // ABI 1.4
   let o = oMod, first = 0
   d.modules.forEach((m, i) => {
     u32(o, str(m.name)); u32(o + 4, str(m.version)); b[o + 8] = m.kind; b[o + 9] = m.flags
@@ -132,6 +140,11 @@ export function encode(d: DescFields): Uint8Array {
   for (const t of d.tables) for (const [ord] of t.entries) { v.setInt32(o, ord); o += 4 }
   for (const [lo, hi, kind, mi] of sites) { u32(o, lo); u32(o + 4, hi); v.setUint16(o + 8, kind); v.setUint16(o + 10, mi); o += RANGE }
   for (const [lo, hi, kind] of pre) { u32(o, lo); u32(o + 4, hi); v.setUint16(o + 8, kind); o += RANGE }
+  if (ext) {
+    u32(o, ext.ram); u32(o + 4, ext.bytes); u32(o + 8, ext.sectors); v.setUint16(o + 12, ext.scopes.length)
+    o += EXT
+    for (const [nm, used, gen] of ext.scopes) { u32(o, str(nm)); u32(o + 8, used); u32(o + 12, gen); o += SCOPE }
+  }
   for (const [a, x] of shadow) { u32(o, a); u32(o + 4, x.length); b.set(x, o + 8); o += 8 + x.length + ((4 - (x.length % 4)) % 4) }
   b.set(pool, oPool)
   u32(0x0c, crc32(b))
@@ -169,7 +182,7 @@ export function decode(blk: Uint8Array, at = 0): Decoded {
   const major = v0.getUint16(4), minor = v0.getUint16(6), size = v0.getUint32(8), crc = v0.getUint32(12)
   if (major !== ABI[0]) throw new ModError(`build descriptor ABI ${major}, this reader reads ${ABI[0]}`)
   const b = blk.slice(at, at + size)
-  if (b.length !== size || size < HEADER) throw new ModError('the build descriptor is cut short')
+  if (b.length !== size || size < (minor >= 4 ? HEADER : HEADER_13)) throw new ModError('the build descriptor is cut short')
   const z = b.slice()
   z.fill(0, 0x0c, 0x10)
   if (crc32(z) !== crc) throw new ModError('the build descriptor\'s CRC does not match')
@@ -216,6 +229,17 @@ export function decode(blk: Uint8Array, at = 0): Decoded {
     const o = oSto + 12 + SCOPE * i
     return [name(u32(o)), u32(o + 4), u32(o + 8), u32(o + 12)]
   })
+  let ext: DescFields['ext'] = null
+  const oExt = minor >= 4 ? u32(0x64) : 0       // ABI 1.4
+  if (oExt) {
+    const nx = u16(oExt + 12)
+    if (oExt + EXT + SCOPE * nx > b.length) throw new ModError('the build descriptor is cut short')
+    ext = { ram: u32(oExt), bytes: u32(oExt + 4), sectors: u32(oExt + 8),
+      scopes: Array.from({ length: nx }, (_, i): [string, number, number] => {
+        const o = oExt + EXT + SCOPE * i
+        return [name(u32(o)), u32(o + 8), u32(o + 12)]
+      }) }
+  }
   const shadow: [number, Uint8Array][] = []
   for (let i = 0, o = u32(0x58), n = o ? u32(0x5c) : 0; i < n; i++) {
     const len = u32(o + 4)
@@ -226,5 +250,5 @@ export function decode(blk: Uint8Array, at = 0): Decoded {
     deviceKey: name(u32(0x44)), os: name(u32(0x48)), modules, tables, claims,
     area: Array.from({ length: 5 }, (_, i) => u32(oArea + 4 * i)) as [number, number, number, number, number],
     storage: { trailer: [u32(oSto), u32(oSto + 4)], scopes }, sites, prelink, shadow,
-    flags: minor >= 3 ? u32(0x60) : 0 }     // ABI 1.3
+    flags: minor >= 3 ? u32(0x60) : 0, ext }     // ABI 1.3, 1.4
 }

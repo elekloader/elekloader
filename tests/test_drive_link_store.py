@@ -42,8 +42,9 @@ def storage_mod(B, doc, version='1'):
 
 
 class Built:
-    def __init__(self, B):
-        out = link.link([link.Mod2(d, d['id']) for d in TD.flashed(B, store=True)], B.img)
+    def __init__(self, B, ext=False, stage_top=False):
+        out = link.link([link.Mod2(d, d['id']) for d in TD.flashed(B, store=True, ext=ext, stage_top=stage_top)],
+                        B.img)
         self.B, self.out = B, out
         self.build = drive.load_build(out.image)
         ddr_base, run_end = out.layout['ddr']
@@ -53,8 +54,9 @@ class Built:
         self.desc_at = out.map['core_desc']
 
 
-def boot(exe, F, mods, prev, work):
-    """One boot of the C linker: (summary, RAM after, .store after)."""
+def boot(exe, F, mods, prev, work, check=False):
+    """One boot of the C linker: (summary, RAM after, .store after). With check, the MODS page's check of
+    the set instead (dl_check, reading prev as the boot's .store): (summary, None, None)."""
     d = tempfile.mkdtemp(dir=work)
     lines = []
     for m in mods:
@@ -73,10 +75,19 @@ def boot(exe, F, mods, prev, work):
         fh.write(F.ram)
     with open(stockf, 'wb') as fh:
         fh.write(F.B.img)
+    env = dict(os.environ)
+    env.pop('DL_HOST_TOP', None)
+    env.pop('DL_HOST_CHECK', None)
+    if F.build.stage_top:
+        env['DL_HOST_TOP'] = '1'
+    if check:
+        env['DL_HOST_CHECK'] = '1'
     r = subprocess.run([exe, ramf, '0x%x' % F.ram_base, stockf, '0x%x' % F.B.dev.main_load, '0x%x' % F.desc_at,
-                        d, outf], capture_output=True, text=True)
+                        d, outf], capture_output=True, text=True, env=env)
     if r.returncode:
         raise AssertionError('host linker failed: %s %s' % (r.stdout, r.stderr))
+    if check:
+        return json.loads(r.stdout), None, None
     with open(outf, 'rb') as fh:
         ram = fh.read()
     st = None
@@ -115,6 +126,12 @@ def compare(F, sm, ram, st, r):
             d = r.placed.lfo_dsts.get(s, 0)
             if at(F.build.dsts_at + 4 * i, 4) != d.to_bytes(4, 'big'):
                 bad.append('core_lfo_dsts %s' % s)
+    if F.build.ext is not None:                 # core-ar2 0.28: the extension's layout and its grown RAM
+        if r.ext_layout is None or at(F.build.ext_at, 24) != r.ext_layout:
+            bad.append('core_ext_layout %s, twin %s' % (at(F.build.ext_at, 24).hex(),
+                                                        r.ext_layout and r.ext_layout.hex()))
+        if r.ext_grown and at(*r.ext_grown) != bytes(r.ext_grown[1]):
+            bad.append('the grown extension RAM is not zero')
     return bad
 
 
@@ -198,6 +215,65 @@ def main():
         sm, ram, st = boot(exe, F, [mods['lfo']], b'DLST' + bytes(80), work)
         r = twin(F, [mods['lfo']], b'DLST' + bytes(80))
         check('a bad .store is a fresh placement', not compare(F, sm, ram, st, r))
+    # core-ar2 0.28: a core with extension storage; the +Drive mods' extension fields grow its RAM into the area
+    # (only for a Rytm loader that keeps extension storage: drive-loader-ar2 0.16 keeps none)
+    from test_drive_store_host import SRC, caps
+    for top in (False, True) if caps(SRC)['ext'] else ():   # staged in the staging buffer, then in the area
+      with Bench('analog-rytm-mk2') as B:
+        F = Built(B, ext=True, stage_top=top)
+        tag = ' (staged in the area)' if top else ''
+        check('the made-up build keeps extension storage%s' % tag, F.build.ext is not None
+              and F.build.base.ext is not None and F.build.stage_top == top
+              and F.build.ram_end == F.build.ext['ram'] + F.build.ext['bytes'])
+        xa = storage_mod(B, {'id': 'xa', 'storage': [
+            {'sym': 'xa_blob', 'scope': 'sound', 'bytes': 300},
+            {'sym': 'xa_arr', 'scope': 'kit', 'bits': 7, 'count': 10},
+            {'sym': 'xa_p', 'scope': 'sound', 'bits': 4}]})
+        xb = storage_mod(B, {'id': 'xb', 'storage': [
+            {'sym': 'xb_out', 'scope': 'pattern', 'bits': 12, 'inline': False, 'init': 5},
+            {'sym': 'xb_in', 'scope': 'global', 'bits': 3, 'inline': True}]})
+        xbig = storage_mod(B, {'id': 'xz', 'storage': [{'sym': 'xz_b', 'scope': 'project', 'bytes': 1 << 21}]})
+        xfat = B.other('xy')
+        xfat['sections']['.bss'] = {'size': 34 << 17}   # 4.25 MiB: fits the area, not past the grown RAM
+        prev = None
+        for name, chosen in (('extension fields placed, the RAM grown', [xa, xb]),
+                             ('xa out: its extension fields park', [xb]),
+                             ('xa back to its places', [xa, xb]),
+                             ('a 2 MiB project blob on top', [xa, xb, xbig]),
+                             ('a 4.25 MiB .bss after the grown RAM: refused for room', [xa, xb, xfat]),
+                             ('nothing chosen: every field parks', [])):
+            sm, ram, st = boot(exe, F, chosen, prev, work)
+            r = twin(F, chosen, prev)
+            bad = compare(F, sm, ram, st, r)
+            check(name + tag + ': C and twin agree', not bad, '; '.join(bad))
+            # the MODS page's check of the same set from the same .store: the boot's verdicts
+            cm, _r, _s = boot(exe, F, chosen, prev, work, check=True)
+            rc = drive.check(F.build, [(m['id'] + '.elemod', (json.dumps(m, indent=1) + chr(10)).encode())
+                                       for m in chosen], store=prev)
+            got = [(x['code'], x['detail']) for x in cm['status']]
+            check(name + tag + ': the MODS page check agrees with the boot and the twin',
+                  got == [(c.code, drive._cut(c.detail, drive.DETAIL).decode('utf-8', 'replace')) for c in rc.choices]
+                  == [(c.code, drive._cut(c.detail, drive.DETAIL).decode('utf-8', 'replace')) for c in r.choices],
+                  (got, [(c.code, c.detail) for c in rc.choices]))
+            if name.startswith('extension fields'):
+                p = r.placed
+                check('extension fields: the blob and the array outside their items, table entries for them',
+                      p.ext_ram > 0 and len(p.field_entries) == 2 and r.end > F.build.lo
+                      and min(v for k, v in r.base.items()) >= F.build.ext['ram'] + p.ext_ram,
+                      (p.ext_ram, len(p.field_entries)))
+                d = p.descriptors[('xb', 'xb_out')]
+                check('extension fields: "inline": false in xpattern', d >> 28 == 11, hex(d))
+            if name.startswith('a 4.25 MiB'):
+                why = {c.id: drive.CODES[c.code][0] for c in r.choices}
+                check('4.25 MiB .bss: xy refused for room, the extension mods load',
+                      why == {'xa': 'ok', 'xb': 'ok', 'xy': 'room'}, why)
+                r2 = twin(F, [xfat], None)
+                check('4.25 MiB .bss alone: it loads (the room it lost went to the extension RAM)',
+                      [c.id for c in r2.live] == ['xy'], [(c.id, c.why()) for c in r2.choices])
+            print('    %s: ext_ram %d, loads %s, codes %s' % (name, r.placed.ext_ram if r.placed else -1,
+                                                           [c.id for c in r.live],
+                                                           [(c.id, drive.CODES[c.code][0], c.detail) for c in r.choices]))
+            prev = st
     # a build without +Drive storage still refuses it as a feature
     with Bench('analog-rytm-mk2') as B:
         out = link.link([link.Mod2(d, d['id']) for d in TD.flashed(B)], B.img)

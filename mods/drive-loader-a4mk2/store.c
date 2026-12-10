@@ -380,19 +380,6 @@ int ds_mount(void)
     return r;
 }
 
-void ds_format(void)
-{
-    LOCK(ds_mutex);
-    ds_ready = 0;
-    if (mount() == 0) {
-        count = 0;
-        mzero(res, sizeof res);
-        if (write_dir() == 0)             /* both copies: an older one can't come back */
-            write_dir();
-    }
-    UNLOCK(ds_mutex);
-}
-
 int ds_clear(void)
 {
     int r = -1;
