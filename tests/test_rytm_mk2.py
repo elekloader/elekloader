@@ -228,13 +228,13 @@ def test_core_ar2_sites():
     # project manager's COPY and LOAD PROJECT's slot load (0.24), and the track copy's and
     # paste's entries (0.28, extio.s), the trig page's two lock clears (0.28, rows.s), and the
     # scene and performance lists' fourteen (0.28, scenekeep.s: copy, cut, paste, undo, clear
-    # and clear all of each, and the host's two list writes), the slot clear's and the slots' reload's (0.30, slots.s), and the
-    # library's get and put (0.30, libkeep.s)
+    # and clear all of each, and the host's two list writes), and the slot clear's and the slots'
+    # reload's (0.30, slots.s) and the library's get and put (0.30, libkeep.s)
     assert len(mod['sites']) == 219
     # (0.17) the UI, MIDI and voice events' sites give "len" and "stock_sha256", no stock bytes,
-    # the knob flags' and the sender's entry's too
+    # the knob flags' and the sender's entry's too, and 0.30's libkeep.s
     ui = [x for x in mod['sites'] if 'stock_sha256' in x]
-    assert len(ui) == 41 and all('stock' not in x for x in ui)
+    assert len(ui) == 43 and all('stock' not in x for x in ui)
     # (0.17) the knob flags' sites (flags.s), their stock bytes checked by sha256 above
     fl = {x['addr']: (x['len'], x['target']) for x in mod['sites'] if x.get('target', '').startswith('core_flags_')}
     assert fl == {'0x40007234': (10, 'core_flags_hook'), '0x40039fbe': (10, 'core_flags_turn_site'),
