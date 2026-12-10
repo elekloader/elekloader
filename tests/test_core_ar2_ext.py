@@ -4,7 +4,10 @@ fields back after ticks, a save and a power cycle; a power cut at any write of a
 the new values, the old ones or defaults and never a mix; a torn tick write costing its own sector; a field
 set while its sector is written; records grown or a scope added between builds; a generation's repack; stamps;
 handles shared, held and foreign; loads and pastes read in runs, with and without the run calls; and
-ext_geo_from's layout against store.ext_geometry.
+ext_geo_from's layout against store.ext_geometry. And the cold blobs
+(mods/core-ar2/cold.c, 0.29) with tests/core_ar2_cold_host.c: the overlay, saves, SAVE AS, pastes, the boot's
+carry, and a power cut at any write of each, torn or not. And the sample scope (mods/core-ar2/slots.c, 0.30) with
+tests/core_ar2_slots_host.c: identities taken, a changed slot's fields cleared and no other's.
 
     python tests/test_core_ar2_ext.py
 
@@ -27,6 +30,19 @@ def build(work):
     exe = os.path.join(work, 'core_ar2_ext_host')
     subprocess.run(['cc', '-O1', '-Wall', '-Werror', '-o', exe, os.path.join(HERE, 'core_ar2_ext_host.c'), SRC],
                    check=True)
+    return exe
+
+
+def build_cold(work):
+    exe = os.path.join(work, 'core_ar2_cold_host')
+    subprocess.run(['cc', '-O1', '-Wall', '-Werror', '-o', exe, os.path.join(HERE, 'core_ar2_cold_host.c'),
+                    os.path.join(ROOT, 'mods', 'core-ar2', 'cold.c'), SRC], check=True)
+    return exe
+
+
+def build_slots(work):
+    exe = os.path.join(work, 'core_ar2_slots_host')
+    subprocess.run(['cc', '-O1', '-Wall', '-Werror', '-o', exe, os.path.join(HERE, 'core_ar2_slots_host.c')], check=True)
     return exe
 
 
@@ -65,6 +81,12 @@ def main():
         print(r.stdout, end='')
         bad = r.stdout.count('FAIL') + (r.returncode != 0 and 'FAIL' not in r.stdout)
         bad += check_geometry(exe)
+        r = subprocess.run([build_cold(work)], capture_output=True, text=True)
+        print(r.stdout, end='')
+        bad += r.stdout.count('FAIL') + (r.returncode != 0 and 'FAIL' not in r.stdout)
+        r = subprocess.run([build_slots(work)], capture_output=True, text=True)
+        print(r.stdout, end='')
+        bad += r.stdout.count('FAIL') + (r.returncode != 0 and 'FAIL' not in r.stdout)
         print('%s' % ('all passed' if not bad else '%d failed' % bad))
         return 1 if bad else 0
 

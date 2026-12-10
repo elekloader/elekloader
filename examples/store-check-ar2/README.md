@@ -16,6 +16,7 @@ It declares a field in every scope and does nothing until asked:
 | `sc_array` | project, extension | 300 elements of 20 bits (`"count"`), across two sector payloads |
 | `sc_blob` | project, extension | 1,000 bytes (`"bytes"`), across sectors |
 | `sc_wide` | project, extension | 32, pinned at bit 70,000 (past the descriptor's 16-bit offset) |
+| `sc_sound_x` | sound, extension | 32 (`"inline": false`), from 1.6: counted in the kit and pool sound columns |
 
 Selecting STORE CHECK in SETTINGS writes a marker into every field of every
 item, through `core_store_set`: the 13 tracks and the pattern of each of the
@@ -66,6 +67,8 @@ extension:
 | 64..99, 10..12 | the same for the working pattern; junk block at x 102 |
 | 108, 113 at 14..16 | the last load: left block, records loaded; right block, none (no extension, or another project's stamp); both, failed (`core_ext_last`) |
 | 108, 10..12 | the last load found a bad sector (`core_ext_bad`) |
+| 108..110, 0..2 | (1.6) the working kit's track 1 sound reads its markers in `sc_sound` and `sc_sound_b` (inline) |
+| 113..115, 0..2 | (1.6) the same for `sc_sound_x` (its extension record) |
 | 118..123, 0..16 | the extension column: a pixel for each array element, blob byte or wide field whose marker reads back wrong, up to 16 |
 
 An item whose handle names no record here (garbage, or a paste that
