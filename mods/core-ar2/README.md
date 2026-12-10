@@ -952,6 +952,13 @@ as mod p-locks do; steps outside the live patterns keep theirs in a 16 KB
 side store; a whole pattern object's go with its handle.
 ADAPTING.md, "Extension storage", has the `"steps"` key.
 
+For them rows.s sends a copy or clear of 88 bytes or more, or an
+allocation, to rows.c only when the block meets the live patterns or the
+span of the side store's keys (`core_stepx_slo`, `core_stepx_shi`); every
+other block goes straight to stock's routine. Sending them all costs about
+10 points of idle CPU on the unit and makes CREATE NEW several times
+slower; the emulator does not show it.
+
 ## Moments (0.11)
 
 `moments.c` and `moments.s`, and `core_handle_fields` in `store.c`: stock
