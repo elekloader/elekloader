@@ -283,13 +283,13 @@ EXT_SECTORS = 4061                               # a slot's 2 MiB less its 2 hea
 SCENE_ELEMS = 12                                 # (0.28) a scene- or perf-scope field's elements: one a scene or performance
 SCENE_FLAG = 1 << 22                             # (0.28) in a FIELDS_TABLE entry: an array of a kit keyed by scene,
 PERF_FLAG = 1 << 21                              # or by performance; the element width in bits 0..5
-STEP_ELEMS = 64                                  # (core-a4mk2 0.15) a step-scope field's elements: one a step of its track
-STEP_FLAG = 1 << 20                              # (core-a4mk2 0.15) in a FIELDS_TABLE entry: an array of a track keyed by step
+STEP_ELEMS = 64                                  # (core-a4mk2 0.14) a step-scope field's elements: one a step of its track
+STEP_FLAG = 1 << 20                              # (core-a4mk2 0.14) in a FIELDS_TABLE entry: an array of a track keyed by step
 SCENE_SCOPES = {'scene': SCENE_FLAG, 'perf': PERF_FLAG, 'step': STEP_FLAG}
 MAX_SCENE_FIELDS = 32                            # (0.28) scene- and perf-scope fields a build keeps, each (scenekeep.c SK_MAX)
 SCENE_SYM = 'core_scene_moved'                   # (0.28) a core that keeps scene- and perf-scope fields exports it
-PERF_SYM = 'core_perf_moved'                     # (core-a4mk2 0.15) a core that keeps perf-scope fields only exports it
-STEP_SYM = 'core_step_moved'                     # (core-a4mk2 0.15) a core that keeps step-scope fields exports it
+PERF_SYM = 'core_perf_moved'                     # (core-a4mk2 0.14) a core that keeps perf-scope fields only exports it
+STEP_SYM = 'core_step_moved'                     # (core-a4mk2 0.14) a core that keeps step-scope fields exports it
 MAX_ANCESTORS = 15
 MAX_BITS = 32
 MAX_COUNT = 1 << 16                             # an array's elements at most (core-ar2 0.28)
@@ -572,7 +572,7 @@ def _steps_alias(f):
 
 def expand_scenes(m):
     """A mod document -> (a copy whose "storage" has each scene-, perf- or step-scope field ("scope": "scene" or
-    "perf", core-ar2 0.28; "step", core-a4mk2 0.15) as the array it is laid out as: a kit array of 12, scene or
+    "perf", core-ar2 0.28; "step", core-a4mk2 0.14) as the array it is laid out as: a kit array of 12, scene or
     performance n's element at n, or a track array of 64, step n's element at n; {sym: 'scene', 'perf' or
     'step'} of those fields). The document itself when it has none. Raises ModError."""
     st = m.get('storage') if isinstance(m, dict) else None
