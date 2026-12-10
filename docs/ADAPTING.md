@@ -2163,6 +2163,19 @@ perf fields is refused with a core that does not export `core_scene_moved`
 (the moves made, for stats), and by the +Drive storage (`drive_store.Want`):
 such a mod is for a flashed build.
 
+**Step scope.** A field with `"scope": "step"` keeps one value per step of
+a pattern track: the linker lays it out as a track array of 64 (step n's
+element is n), read and written with `core_store_get_at` and
+`core_store_set_at` on the track. `"steps": true` on a track field is the
+same field, laid out the same. It takes `bits` (1 to 63) and `init`, as a
+scene field does. Its entry in `core_ext_fields` carries bit 20 and its
+element width in bits 0..5. Core-ar2 moves the element with its step
+through stock's step moves (trig shift, trig copy and paste, page copy and
+paste, clears and their undo), keeps it through the trig page's lock
+clear, and keeps the steps of patterns outside the live set in a side store
+(mods/core-ar2/README.md, "Per-step fields"). A mod with step fields is
+refused with a core that does not export `core_step_moved`.
+
 **What is checked.** Sounds and kits carry the layout ID and their
 generation in their own spare bytes and are checked on every load. Pattern
 tracks, patterns, the project and globals are checked against the header of

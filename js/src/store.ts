@@ -361,8 +361,19 @@ export function parseBlobs(m: Record<string, any>): Map<string, number> {
  * core-ar2 0.28; "step", core-a4mk2 0.15) as the array it is laid out as: a kit array of 12, scene or performance n's
  * element at n, or a track array of 64, step n's element at n; {sym: 'scene', 'perf' or 'step'} of those fields]. The
  * document itself when it has none. store.expand_scenes. */
+/** A storage field with "steps": true (a track field, or one with no scope) -> the same field as "scope": "step",
+ * which it is an alias of; any other field unchanged. store._steps_alias. */
+function stepsAlias(f: unknown): unknown {
+  if (!isDict(f) || !Object.hasOwn(f, 'steps')) return f
+  if (f.steps !== true || !['track', 'step'].includes(f.scope ?? 'track'))
+    throw new ModError(`storage field ${repr(f.sym ?? null)}: "steps": true is "scope": "step" (a track field, one element a step)`)
+  const { steps: _, ...rest } = f
+  return { ...rest, scope: 'step' }
+}
+
 export function expandScenes(m: Record<string, any>): [Record<string, any>, Map<string, string>] {
-  const st = isDict(m) && Object.hasOwn(m, 'storage') ? m.storage : null
+  const raw = isDict(m) && Object.hasOwn(m, 'storage') ? m.storage : null
+  const st = Array.isArray(raw) ? raw.map(stepsAlias) : raw
   const per = (f: unknown) => isDict(f) && typeof f.scope === 'string' && Object.hasOwn(SCENE_SCOPES, f.scope)
   if (!Array.isArray(st) || !st.some(per)) return [m, new Map()]
   const out: unknown[] = [], syms = new Map<string, string>()

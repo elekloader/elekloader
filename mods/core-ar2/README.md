@@ -946,11 +946,13 @@ audio interrupt) skips the tag codes.
 
 ## Per-step fields
 
-`stepx.c` and `stepxio.c` (details in their headers): an xtrack
+`stepx.c` and `stepxio.c` (details in their headers): a step-scope
 field's 64 entries, one a step, follow their steps through rows.c's sites
 as mod p-locks do; steps outside the live patterns keep theirs in a 16 KB
-side store; a whole pattern object's go with its handle.
-ADAPTING.md, "Extension storage", has the `"steps"` key.
+side store; a whole pattern object's go with its handle. Core finds the
+fields by walking `core_ext_fields` to its zero entry, so fields the Drive
+Loader adds at boot count; `core_step_moved` counts the moves followed.
+ADAPTING.md, "Extension storage", has `"scope": "step"`.
 
 For them rows.s sends a copy or clear of 88 bytes or more, or an
 allocation, to rows.c only when the block meets the live patterns or the

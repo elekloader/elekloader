@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * stepx-check: a test for core-ar2's per-step fields ("steps": true). Two
+ * stepx-check: a test for core-ar2's per-step fields ("scope": "step"). Two
  * of them, xc_a (8 bits) and xc_b (5 bits). STEPX CHECK in SETTINGS writes
  * track 1 (BD) of the pattern playing (core_pattern_now): step s gets
  * xc_a = s + 1 and xc_b = 31 - s % 16, through core_store_set_at.

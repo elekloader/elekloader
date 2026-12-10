@@ -12,7 +12,7 @@
  "cflags": ["-DFILLRECT_AT=0x40070726"],
  "defsym": {"STRING_CTOR": "0x401bcff0"},
  "storage": [
-  {"sym": "xc_a", "scope": "track", "bits": 8, "steps": true},
+  {"sym": "xc_a", "scope": "step", "bits": 8},
   {"sym": "xc_b", "scope": "track", "bits": 5, "steps": true}
  ],
  "subscribe": [

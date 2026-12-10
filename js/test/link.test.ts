@@ -530,10 +530,16 @@ test('extension fields (core-ar2 0.28): each field in its item\'s extension unle
     const g4 = link(mods(a4Core, ps), image).store!
     assert.deepEqual(g4.fields.filter(f => f.scope[0] === 'x').map(f => [f.sym, f.scope, f.count, f.bits]),
       [['st_p', 'xkit', 12, 5], ['st_t', 'xtrack', 64, 9]])
-    const e4 = fieldEntries(g4, [], new Map([['m\0st_p', 'perf'], ['m\0st_t', 'step']])).map(e => [...e.slice(0, 4)].map(b => b.toString(16).padStart(2, '0')).join(''))
+    const e4 = fieldEntries(g4, new Map([['m\0st_p', 'perf'], ['m\0st_t', 'step']])).map(e => [...e.slice(0, 4)].map(b => b.toString(16).padStart(2, '0')).join(''))
     assert.deepEqual(e4, ['81200005', 'a1100009'])   // xtrack is scope 10
     assert.throws(() => link(mods(a4Core, sc), image),
       { message: 'm declares scene- or perf-scope storage ("scope": "scene" or "perf"), which core 1 does not keep (core-ar2 0.28 does)' })
+    // "steps": true is "scope": "step" (test_link_refusals.py, test_steps_true_is_the_step_scope_field_laid_out_and_flagged_the_same)
+    const st1 = { ...mod, storage: [{ sym: 'st_t', scope: 'step', bits: 9 }] }
+    const st2 = { ...mod, storage: [{ sym: 'st_t', scope: 'track', bits: 9, steps: true }] }
+    assert.deepEqual(link(mods(a4Core, st2), image).store, link(mods(a4Core, st1), image).store)
+    assert.throws(() => new Mod2(structuredClone({ ...mod, storage: [{ sym: 'st_x', scope: 'kit', bits: 4, steps: true }] }), 'm'),
+      { message: "m: storage field 'st_x': \"steps\": true is \"scope\": \"step\" (a track field, one element a step)" })
   } finally {
     ar.releases.splice(ar.releases.indexOf(rel), 1)
   }

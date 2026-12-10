@@ -1,8 +1,9 @@
 # stepx-check (Analog Rytm MKII)
 
-A test for [core-ar2](../../mods/core-ar2)'s per-step fields (`"steps": true`,
+A test for [core-ar2](../../mods/core-ar2)'s per-step fields (`"scope": "step"`,
 core 0.28; docs/ADAPTING.md, "Extension storage"). It declares two, `xc_a`
-(8 bits) and `xc_b` (5 bits), and does nothing until asked.
+(8 bits, `"scope": "step"`) and `xc_b` (5 bits, the alias `"steps": true`),
+and does nothing until asked.
 
 STEPX CHECK in SETTINGS writes track 1 (BD) of the pattern playing: step s
 gets `xc_a` = s + 1 and `xc_b` = 31 - s % 16.

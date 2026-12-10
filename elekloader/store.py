@@ -559,12 +559,25 @@ def parse_blobs(m):
     return {f['sym']: f['bytes'] for f in m.get('storage', []) if isinstance(f, dict) and 'bytes' in f}
 
 
+def _steps_alias(f):
+    """A storage field with "steps": true (a track field, or one with no scope) -> the same field as
+    "scope": "step", which it is an alias of; any other field unchanged. Raises ModError."""
+    if not isinstance(f, dict) or 'steps' not in f:
+        return f
+    if f['steps'] is not True or f.get('scope', 'track') not in ('track', 'step'):
+        raise ModError('storage field %r: "steps": true is "scope": "step" (a track field, one element a step)'
+                       % f.get('sym'))
+    return dict({k: v for k, v in f.items() if k != 'steps'}, scope='step')
+
+
 def expand_scenes(m):
     """A mod document -> (a copy whose "storage" has each scene-, perf- or step-scope field ("scope": "scene" or
     "perf", core-ar2 0.28; "step", core-a4mk2 0.15) as the array it is laid out as: a kit array of 12, scene or
     performance n's element at n, or a track array of 64, step n's element at n; {sym: 'scene', 'perf' or
     'step'} of those fields). The document itself when it has none. Raises ModError."""
     st = m.get('storage') if isinstance(m, dict) else None
+    if isinstance(st, list):
+        st = [_steps_alias(f) for f in st]
     if not isinstance(st, list) or not any(isinstance(f, dict) and f.get('scope') in SCENE_SCOPES for f in st):
         return m, {}
     out, syms = [], {}

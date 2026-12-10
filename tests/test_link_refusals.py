@@ -1896,6 +1896,33 @@ def test_perf_and_step_scope_fields_with_a_core_that_keeps_no_scenes():
             raise AssertionError('step with count')
 
 
+def test_steps_true_is_the_step_scope_field_laid_out_and_flagged_the_same():
+    """core-ar2: "steps": true on a track field is an alias of "scope": "step": the same lockfile, the same
+    core_ext_fields entry; on another scope, or not true, it is refused (js/test/link.test.ts)."""
+    with Bench('analog-rytm-mk2') as B:
+        core = keeper(B)
+        core['imports'] = core['imports'] + ['__ext_ram']
+        core['collections']['core_ext_fields'] = {'entry': 12}
+        core['sections']['.bss'] = {'align': 4, 'size': 4}
+        core['symbols']['core_step_moved'] = ['.bss', 0]
+        core['exports'] = core['exports'] + ['core_step_moved']
+        scoped = B.other('m', storage=[{'sym': 'st_t', 'scope': 'step', 'bits': 9}])
+        alias = B.other('m', storage=[{'sym': 'st_t', 'scope': 'track', 'bits': 9, 'steps': True}])
+        a = link.link([link.Mod2(d, d['id']) for d in (core, scoped)], B.img).store
+        b = link.link([link.Mod2(d, d['id']) for d in (core, alias)], B.img).store
+        assert a == b, (a, b)
+        ma, mb = link.Mod2(scoped, 'm'), link.Mod2(alias, 'm')
+        assert getattr(ma, 'scenes', None) == getattr(mb, 'scenes', None) == {'st_t': 'step'},             (getattr(ma, 'scenes', None), getattr(mb, 'scenes', None))
+        for bad in ({'sym': 'st_x', 'scope': 'kit', 'bits': 4, 'steps': True},
+                    {'sym': 'st_x', 'scope': 'track', 'bits': 4, 'steps': 1}):
+            try:
+                link.Mod2(B.other('m', storage=[bad]), 'm')
+            except ModError as e:
+                assert '"steps": true is "scope": "step"' in str(e), e
+            else:
+                raise AssertionError('steps alias %r' % bad)
+
+
 def test_knob_ids_on_the_analog_four_mk2_start_at_0x200_and_stay_below_the_drive_range():
     """The A4's flashed "knobs" runs come from 0x200 up, past fixed ids (the AE mods' 0x300..), and
     never reach 0x4000..0x7fff, the +Drive mods' (decided 2026-11-16)."""

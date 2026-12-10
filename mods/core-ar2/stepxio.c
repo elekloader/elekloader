@@ -54,8 +54,9 @@
 #define STEPX_CODE 136                          /* rows.c's: after the 8 owners' tags */
 #define STEPX_ITEMS ((STEPX_MAX + 1) / 2)
 
-extern const unsigned core_ext_fields[];        /* extio.c's table (12 bytes an entry, ended by 0): a per-step
-                                                 * field's word 0 has bit 0 set and its width in bits 8..13 */
+extern const unsigned core_ext_fields[];        /* extio.c's table (12 bytes an entry, ended by 0): a step-scope
+                                                 * field's word 0 has STEP_FLAG and its width in bits 0..5 */
+#define STEP_FLAG (1u << 20)
 #define SC_XTRACK 10
 #define KIND_ARRAY 1
 #define STEPX_FIELDS 160                        /* at most one a bit of STEPX_MAX */
@@ -94,9 +95,9 @@ static int setup(void)
     const unsigned *e;
     unsigned n = 0;
     for (e = core_ext_fields; e[0] && n < STEPX_FIELDS; e += 3)
-        if ((e[0] & 1) && e[0] >> 28 == SC_XTRACK && (e[0] >> 24 & 15) == KIND_ARRAY && e[2] == STEPX_STEPS
-                && (e[0] >> 8 & 63)) {
-            steps[2 * n] = e[0] >> 8 & 63;
+        if ((e[0] & STEP_FLAG) && e[0] >> 28 == SC_XTRACK && (e[0] >> 24 & 15) == KIND_ARRAY && e[2] == STEPX_STEPS
+                && (e[0] & 63)) {
+            steps[2 * n] = e[0] & 63;
             steps[2 * n + 1] = e[1];
             n++;
         }
@@ -206,11 +207,16 @@ static const struct stepx_env ENV = {
     STEP_LOCKS, STEPS, LIVE_PATTERNS, LIVE_END,
 };
 
+/* step operations followed (stats); its export is also the mark the
+ * linker asks of a core for step-scope fields ("scope": "step") */
+unsigned core_step_moved;
+
 /* memcpy (dst, src, n), after the copy (rows.c, before its own work) */
 void core_stepx_copy(unsigned dst, unsigned src, unsigned n)
 {
     if (!on())
         return;
+    core_step_moved++;
     none_obj = -1;
     stepx_copy(&X, &ENV, dst, src, n);
     core_stepx_dropped = X.dropped;
@@ -235,6 +241,7 @@ void core_stepx_drop(unsigned a, unsigned n)
         unmask(was);
         return;
     }
+    core_step_moved++;
     none_obj = -1;
     stepx_drop(&X, &ENV, a, n);
     core_stepx_dropped = X.dropped;
