@@ -86,16 +86,21 @@ LINKER_SYMS = {'__run_load', '__run_start', '__run_words', '__bss_start', '__bss
                '__bss_words', '__run_hash', desc.SYM}
 STD_SETS = ('std1',)              # what a mod's "events" names (ADAPTING.md, "Standard events (std1)")
 MAX_SPARE = 4096                  # a table's spare entries (a collection's "spare")
-# the tables a build descriptor gives no spare entries: the linker fills them, from storage and payloads
-NO_SPARE = (PAYLOADS, store.MOVES_TABLE)
+# the tables a build descriptor gives no spare entries: the linker fills them, from payloads
+NO_SPARE = (PAYLOADS,)
 # the tables the linker fills from storage that a build descriptor opens to the loader alone (desc.F_LOADER):
 # spare entries for the +Drive mods' fields, which a mod's own contributions may not take
-LOADER_ONLY = (store.IDS_TABLE, store.CODES_TABLE, store.CCS_TABLE, store.INITS_TABLE, store.HANDLES_TABLE)
+LOADER_ONLY = (store.IDS_TABLE, store.CODES_TABLE, store.CCS_TABLE, store.INITS_TABLE, store.HANDLES_TABLE,
+               store.MOVES_TABLE, store.FIELDS_TABLE)
 # a table's spare entries in a build descriptor where its collection gives no "spare" (else desc.SPARE)
 DRIVE_SPARE = {'core_lock_params': 32, store.CODES_TABLE: 32, store.CCS_TABLE: 32, store.INITS_TABLE: 32,
-               store.HANDLES_TABLE: 32, store.IDS_TABLE: 1 + store.MAX_ANCESTORS}
+               store.HANDLES_TABLE: 32, store.IDS_TABLE: 1 + store.MAX_ANCESTORS,
+               store.MOVES_TABLE: store.MAX_MOVES}     # core-ar2 0.28: the +Drive mods' moves (the loader's)
 # a table's most entries, flashed and spare, where its collection gives no "max"
 DRIVE_MAX = {store.INITS_TABLE: store.MAX_INITS}
+# a core that exports it lets the Drive Loader grow its extension (core_ext_relayout, core-a4mk2 0.14): the
+# descriptor carries the extension record and the build keeps the extension's place even at size 0
+EXT_LAYOUT = 'core_ext_layout'
 HASH_SEED, HASH_MUL = 5381, 33    # __run_hash: h = seed; h = h * 33 + word (mod 2^32), per word
 
 
@@ -1327,6 +1332,21 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     # the loader gives +Drive mods knob ids (F_KNOBS): the flashed ids go into claims of kind 4
     drive_knobs = bool(dev.drive_knobs and dev.param_ids and any(desc.KNOBS in m.exports for m in order))
 
+    # core-ar2 0.28: the descriptor's extension record (ABI 1.4): where the extension's RAM is, what the flashed
+    # layout takes there, and each extension scope's used bits and generation, for the Drive Loader to grow it
+    ext_core = store.EXT_SYM in core.imports and store.ext_spec(dev.key, core.version) is not None \
+        and EXT_LAYOUT in core.exports            # a core the Drive Loader can grow (core_ext_relayout)
+    geo_x = store.ext_geometry(new_lock, dev.key) if ext_core and new_lock is not None else None
+    ext_bytes = geo_x['ram'] if geo_x is not None else 0      # the layout's geo['ram'] (below)
+
+    def ext_record(w):
+        if not ext_core:
+            return None
+        lk = new_lock or {}
+        return {'ram': w('glob', store.EXT_SYM), 'bytes': ext_bytes, 'sectors': store.EXT_SECTORS,
+                'scopes': [(x, lk.get('next', {}).get(x, 0), lk.get('generation', {}).get(x, 0))
+                           for x in store.XSCOPES]}
+
     def desc_fields(where):
         """The descriptor's fields; `where` (a function of the layout) gives the addresses, or None:
         all 0, to size the block."""
@@ -1384,6 +1404,7 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
                 'area': (w('bss_end'),) + area
                          + (w('glob', desc.STAGING[0]), w('glob', desc.STAGING[1])),
                 'storage': {'trailer': (w('trailer'), trailer_len), 'scopes': scopes},
+                'ext': ext_record(w),
                 'flags': (desc.F_STAGE_TOP if w('glob', desc.STAGE_TOP) else 0)
                          | (desc.F_PAYLOAD_SKIP if w('glob', desc.PAYLOAD_SKIP) else 0)
                          | (desc.F_ABS16 if w('glob', desc.ABS16) else 0)
@@ -1449,9 +1470,11 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     geo = store.ext_geometry(new_lock, dev.key) if new_lock is not None and store.EXT_SYM in core.imports \
         else None
     ext_ram = 0
-    if geo is not None:
+    if geo is not None or ext_core:
+        # a build with no extension field still gets the extension's place, at size 0: the Drive Loader
+        # grows it there, up into the +Drive area, when its mods have extension fields
         ext_ram = _align(bss_end, 16)
-        bss_end = ext_ram + geo['ram']
+        bss_end = ext_ram + (geo['ram'] if geo is not None else 0)
     if pay_mods and bss_end > ddr_end:
         raise ModError('the payloads (%d bytes) and the mods need RAM to 0x%08x, past 0x%08x (%d bytes over): '
                        'the area has room for %d bytes of payload'
@@ -1508,7 +1531,7 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
             dspsym.add((None, c))
     glob.update(store_syms)
     if store.EXT_SYM in core.imports:
-        glob[store.EXT_SYM] = ext_ram if geo is not None else 0
+        glob[store.EXT_SYM] = ext_ram
     if with_desc:
         glob[desc.SYM] = desc_at
     glob.update({'__run_load': run_load, '__run_start': ddr_base,

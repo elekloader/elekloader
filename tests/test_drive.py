@@ -38,7 +38,7 @@ STD = {'ev_boot': 'ev_x', 'ev_tick': 'ev_tick', 'ev_closed': 'core_handles'}
 
 
 def flashed(B, pad=0, store=False, stage_top=False, payload_skip=False, abs16=False, std_map=False,
-            collections=False, claims=False, stock_shadow=False):
+            collections=False, claims=False, stock_shadow=False, ext=False, keyed=False):
     core = B.core(collections={'ev_tick': {'entry': 4}, 'ev_draw': {'entry': 4},
                                'ev_x': {'entry': 4, 'spare': 1}, 'core_handles': {'entry': 4}})
     core['symbols']['core_zero'] = ['.boot', 0]
@@ -51,6 +51,16 @@ def flashed(B, pad=0, store=False, stage_top=False, payload_skip=False, abs16=Fa
         core['symbols']['core_store_gens'] = ['.bss', 0]
         core['symbols']['core_lfo_dsts'] = ['.bss', 8]
         core['exports'] += ['core_store_gens', 'core_lfo_dsts']
+        if ext:                                 # and core-ar2 0.28's extension storage
+            core['imports'].append('__ext_ram')
+            core['collections'].update({'core_ext_moves': {'entry': 12}, 'core_ext_fields': {'entry': 12, 'spare': 8}})
+            core['sections']['.bss']['size'] = 40
+            core['symbols']['core_ext_layout'] = ['.bss', 16]
+            core['exports'].append('core_ext_layout')
+            if keyed == 'a4':                   # core-a4mk2 0.14's: perf and step fields, no scenes
+                core['sections']['.bss']['size'] = 48
+                core['symbols'].update({'core_perf_moved': ['.bss', 40], 'core_step_moved': ['.bss', 44]})
+                core['exports'] += ['core_perf_moved', 'core_step_moved']
     loader = B.other('drive-loader', imports=['core_desc'],
                      relocs=[['.run', 4, 'abs32', 'sym:core_desc', 0]])
     loader['sections']['.bss'] = {'size': STAGING + pad}   # pad: a bigger build, a smaller area
@@ -1129,7 +1139,7 @@ def test_a_loader_that_stages_at_the_top_says_so_in_the_descriptor():
     but within the area passes; one over the area is too big."""
     with Bench('analog-rytm-mk2') as B:
         out, b = built(B, 'top')
-        assert b.d['abi'] == desc.ABI == (1, 3) and b.d['flags'] == desc.F_STAGE_TOP and b.stage_top
+        assert b.d['abi'] == desc.ABI == (1, 4) and b.d['flags'] == desc.F_STAGE_TOP and b.stage_top
         assert 'files staged at the area\'s top' in desc.dump(b.d)
         _o, plain = built(B)
         assert plain.d['flags'] == 0 and not plain.stage_top

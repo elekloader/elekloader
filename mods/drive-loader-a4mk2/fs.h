@@ -56,8 +56,6 @@ extern unsigned char ds_ready;
  * SD init failed. A card whose sectors hold no valid copy reads as an empty store, written fresh at
  * the first change. */
 int ds_mount(void);
-/* FORMAT +DRIVE (ev_drive_format): the store emptied, both copies written. */
-void ds_format(void);
 /* TELOS's FORMAT (telos.c): every entry removed, folders and files, in one directory write (the
  * reservations stay). -> 0, or -1 */
 int ds_clear(void);

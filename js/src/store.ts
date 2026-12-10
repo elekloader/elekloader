@@ -123,7 +123,7 @@ export type Code = { mod: string; sym: string; code: number; kind?: string }
 export type Cc = { mod: string; sym: string; cc: number }
 export type Decl = [string, string, string, number]          // mod id, sym, scope, bits
 
-type Ext = { from: string; tracks: number; room: Record<string, number>; handleBits: Record<string, number>; records: Record<string, number> }
+type Ext = { from: string; tracks: number; kitSounds: number; trackCopies: number; room: Record<string, number>; handleBits: Record<string, number>; records: Record<string, number> }
 type Spec = { fixed: Record<string, number>; coreFixed: [string, Record<string, number>][]; live: Record<string, number>; store: number; items: Record<string, number>; split: { track: number; pattern: number }; ccs?: number[]; lockDst?: number; fxLockDst?: number; fxCcsTaken?: number[]; codes?: [number, number]; kinds?: string[]; noLfo?: boolean; ext?: Ext }
 const range = (a: number, b: number) => Array.from({ length: b - a }, (_, i) => a + i)
 const DEVICES: Record<string, Spec> = {
@@ -146,7 +146,7 @@ const DEVICES: Record<string, Spec> = {
     // offset is a wide one, FIELDS_TABLE). The handle's width per scope that has one: 2**bits - 1
     // records
     ext: {
-      from: '0.28', tracks: 13,
+      from: '0.28', tracks: 13, kitSounds: 12, trackCopies: 0,
       room: { xsound: X_ROOM, xkit: X_ROOM, xglobal: X_ROOM, xtrack: X_ROOM, xpattern: X_ROOM, xproject: X_ROOM },
       handleBits: { sound: 12, kit: 9, pattern: 8 },
       // the records each keeps: as many as a project's items can name at once (store.py's 'records')
@@ -171,6 +171,16 @@ const DEVICES: Record<string, Spec> = {
     ccs: [12, 13, 14, 15, 28, 29, 30, 31, 35, 36, 37, 39, 40, 41, 42, 43, 44, 45, 46, 47, 60, 61, 62, 63, 96, 97, 100, 101],
     // of the pool, the CCs the FX (12..14, 28..31) or CV (12..15) tables map: a kit field gets none of them
     fxCcsTaken: [12, 13, 14, 15, 28, 29, 30, 31],
+    // core-a4mk2 0.14: the extension (its own ext.c, built with 6 tracks a pattern and an 11-bit sound handle: the
+    // sound keeps 32 inline bits), each project slot's at 20000000 + n x 2 MiB; the scopes share it as on the Rytm,
+    // and keep the records a project's items name at once: 4 sounds a kit. Its RAM keeps 2 track records more: a
+    // copied track's and the record its paste replaced (extio.c's track copy and paste)
+    ext: {
+      from: '0.14', tracks: 6, kitSounds: 4, trackCopies: 2,
+      room: { xsound: X_ROOM, xkit: X_ROOM, xglobal: X_ROOM, xtrack: X_ROOM, xpattern: X_ROOM, xproject: X_ROOM },
+      handleBits: { sound: 11, kit: 9, pattern: 8 },
+      records: { sound: 2 * 128 * 4 + 128 + 2 * 4, kit: 2 * 128 + 2, pattern: 1 + 128 + 2 },
+    },
   },
 }
 
@@ -889,7 +899,7 @@ export function spanOf(bits: number, count = 0): number {
   return Math.floor((count - 1) / per) * 8 * EXT_PAYLOAD + ((count - 1) % per + 1) * bits
 }
 
-const span = (f: { bits: number; count?: number; bytes?: number }) => f.bytes ? 8 * f.bytes : spanOf(f.bits, f.count ?? 0)
+export const span = (f: { bits: number; count?: number; bytes?: number }) => f.bytes ? 8 * f.bytes : spanOf(f.bits, f.count ?? 0)
 type Shape = [string, number, number, number, number]          // scope, bits, init, count, bytes: allocate's want
 const shape = (f: Field | { scope: string; bits: number; init?: number; count?: number; bytes?: number }): Shape =>
   [f.scope, f.bits, f.init ?? 0, f.count ?? 0, f.bytes ?? 0]
@@ -898,7 +908,7 @@ const wantSpan = (w: Shape) => w[4] ? 8 * w[4] : spanOf(w[1], w[3])
 
 /** firstFit for a field: a byte blob (core-ar2 0.28) on a byte and across sectors, anything else inside page.
  * store._fit. */
-function fit(taken: [number, number][], f: { bits: number; count?: number; bytes?: number }, cap: number, page: number | null): number | null {
+export function fitField(taken: [number, number][], f: { bits: number; count?: number; bytes?: number }, cap: number, page: number | null): number | null {
   return f.bytes ? firstFit(taken, span(f), cap, null, 8) : firstFit(taken, span(f), cap, page)
 }
 
@@ -925,7 +935,7 @@ function firstFit(taken: [number, number][], bits: number, cap: number, page: nu
  * lowest bits clear of those placed; where that leaves one out, the others widest first. -> {mod id \0 sym: offset},
  * or null where they don't fit in cap bits. store._pack. */
 /** The bits an extension scope's field stays inside: a sector's payload (core-ar2 0.28). store._page. */
-const pageOf = (scope: string) => XSCOPES.includes(scope) ? 8 * EXT_PAYLOAD : null
+export const pageOf = (scope: string) => XSCOPES.includes(scope) ? 8 * EXT_PAYLOAD : null
 
 function pack(fs: { mod: string; sym: string; bits: number; count?: number; bytes?: number }[], pins: Map<string, number>, cap: number, page: number | null = null): Map<string, number> | null {
   const free = fs.filter(f => !pins.has(f.mod + '\0' + f.sym))
@@ -941,7 +951,7 @@ function pack(fs: { mod: string; sym: string; bits: number; count?: number; byte
     }
     let ok = true
     for (const f of [...free].sort(order)) {
-      const at = fit(taken, f, cap, page)
+      const at = fitField(taken, f, cap, page)
       if (at === null) { ok = false; break }
       out.set(f.mod + '\0' + f.sym, at)
       taken.push([at, at + span(f)])
@@ -1233,7 +1243,7 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
         const a0 = at
         if (taken.some(([a, b]) => a0 < b && a < a0 + span(f))) { ok = false; break }   // the scope is packed again
       } else {
-        at = fit(taken, f, cap[s], pageOf(s))
+        at = fitField(taken, f, cap[s], pageOf(s))
         if (at === null) { ok = false; break }
       }
       placed.push([f, at])
@@ -1577,11 +1587,11 @@ function extSectors(rec: number, count: number): number {
 
 /** The extension a lockfile's fields need (core-ar2 0.28), or null where it has none. On the card the payload runs
  * over each sector's first EXT_PAYLOAD bytes from sector 1: the project's record, the 4 global slots', the sounds', the kits',
- * the patterns' and their tracks' (13 a pattern, under the pattern's handle), each scope from a sector of its own; no
+ * the patterns' and their tracks' (the device's tracks a pattern, under the pattern's handle), each scope from a sector of its own; no
  * record smaller than a sector's payload crosses one, and a larger one starts a sector, so no field crosses a sector.
  * In RAM the records run back to back with none of the card's filler: packed, then the sector map (2 bytes a sector),
- * each rounded to 16, then the clip and the runs' staging (ram). A scope with no field has no records. Throws when it passes 2 MiB. store.ext_geometry. */
-export function extGeometry(lock: { generation?: Record<string, number>; next: Record<string, number> }, devKey: string): ExtGeometry | null {
+ * each rounded to 16, then the clip and the device's track copies, each rounded to 16, and the runs' staging (ram). A scope with no field has no records. Throws when it passes 2 MiB. store.ext_geometry. */
+export function extGeometry(lock: { generation?: Record<string, number>; next: Record<string, number> }, devKey: string, limit = true): ExtGeometry | null {
   if (!lock.generation || !Object.hasOwn(lock.generation, 'xsound')) return null
   const x = spec(devKey).ext!
   const size: Record<string, number> = Object.fromEntries(XSCOPES.map(s => [s, Math.ceil(lock.next[s] / 8)]))
@@ -1599,12 +1609,12 @@ export function extGeometry(lock: { generation?: Record<string, number>; next: R
     p += EXT_PAYLOAD * extSectors(rec[s], count[s])
   }
   const sectors = 1 + p / EXT_PAYLOAD
-  if (sectors > EXT_SECTORS)
+  if (sectors > EXT_SECTORS && limit)         // limit false: the geometry all the same (the boot allocator's fit)
     throw new ModError(`the mods' extension fields need ${sectors} sectors of a project's extension; it has ${EXT_SECTORS}`)
-  const clip = Math.max(rec.sound, rec.kit + 12 * rec.sound, rec.pattern + x.tracks * rec.track)
+  const clip = Math.max(rec.sound, rec.kit + x.kitSounds * rec.sound, rec.pattern + x.tracks * rec.track)
   const packed = EXT_ORDER.reduce((n, s) => n + rec[s] * count[s], 0)
   return { size, count, at, record: rec, sectors, clip, packed,
-    ram: ((packed + 15) & ~15) + ((2 * sectors + 15) & ~15) + ((clip + 15) & ~15) + 512 * EXT_RUN }
+    ram: ((packed + 15) & ~15) + ((2 * sectors + 15) & ~15) + ((clip + 15) & ~15) + x.trackCopies * ((rec.track + 15) & ~15) + 512 * EXT_RUN }
 }
 
 /** -> the table core_lock_codes' entries: {field descriptor, code}, 8 bytes each, by code; the code of a field in lfos

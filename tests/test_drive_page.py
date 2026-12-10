@@ -19,6 +19,7 @@ LIB = os.path.join(os.path.dirname(HERE), 'mods', 'drive-loader-ar2', 'lib.c')  
 SDK = os.path.join(os.path.dirname(HERE), 'elekloader', 'sdk', 'include')
 sys.path.insert(0, os.path.dirname(HERE))
 from elekloader import drive_store as ds   # noqa: E402
+from elekloader import store            # noqa: E402
 LABEL = 48                                         # page.c's label buffer
 
 
@@ -219,9 +220,13 @@ class Parked(unittest.TestCase):
         with open(os.path.join(HERE, '..', 'js', 'test', 'drivestore-vectors.json'), encoding='utf-8') as fh:
             runs = json.load(fh)['runs']
         cls.stores = []
+        # the formats the Rytm loader's park.c reads (1 and 4; drive-loader-ar2 0.16 keeps no extension, format 5)
+        with open(os.path.join(HERE, '..', 'mods', 'drive-loader-ar2', 'park.c'), encoding='utf-8') as fh:
+            ext = '#define FORMAT_EXT ' in fh.read()
         for run in runs:
             for res in run['results']:
-                if isinstance(res, dict) and res.get('store') and res['store'] not in cls.stores:
+                if isinstance(res, dict) and res.get('store') and res['store'] not in cls.stores \
+                        and (ext or bytes.fromhex(res['store'])[4:6] != b'\x00\x05'):
                     cls.stores.append(res['store'])
 
     @classmethod
@@ -268,9 +273,10 @@ class Parked(unittest.TestCase):
                 info = self.lines(['store ' + h, 'parkinfo %d' % i], 'PARKINFO')[0].split('~')
                 self.assertEqual(info[0], 'PARKED DATA')
                 bits = {}
-                for f in st['parked']:
+                for f in st['parked']:          # an extension field's in its item's scope (core-ar2 0.28)
                     if f['mod'] == m:
-                        bits[f['scope']] = bits.get(f['scope'], 0) + f['bits']
+                        sc = store.base_scope(f['scope'])
+                        bits[sc] = bits.get(sc, 0) + store._span(f)
                 text = ', '.join(info[1:])
                 for scope, b in bits.items():
                     self.assertIn('%s: %d bits' % (scope, b), text)

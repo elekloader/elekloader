@@ -14,7 +14,7 @@ const V0 = JSON.parse(readFileSync(new URL('./drivestore-vectors.json', import.m
 const A4 = JSON.parse(readFileSync(new URL('./drivestore-a4-vectors.json', import.meta.url), 'utf8'))
 
 const base = (j: any) => new ds.Base(j.device, j.scopes, j.flashed_id, j.ancestors, j.codes, j.ccs, j.inits, j.room, 0,
-  j.live_dst ?? false)
+  j.live_dst ?? false, 'core', j.ext ?? null, j.nfields ?? 0, j.keeps ?? [])
 
 test('the allocator: drive_store.py\'s placements, bytes and notes, step by step', () => {
   for (const [V, run] of [...V0.runs.map((r: any) => [V0, r]), ...A4.runs.map((r: any) => [A4, r])]) {
@@ -83,11 +83,14 @@ test('a .units of the other device\'s format merges as none', () => {
   assert.equal(toHex(ds.mergeUnits(lay, units)!), toHex(ds.encode(ds.decode(lay)!)))
 })
 
-test('a scene- or perf-scope field (core-ar2 0.28) is refused, as drive_store.Want refuses it', () => {
-  for (const scope of ['scene', 'perf']) {
-    const m = { id: 'm', storage: [{ sym: 's', scope, bits: 4 }] }
-    assert.throws(() => new ds.Want([m]), (e: Error) => e instanceof ModError
-      && e.message === `m: storage field 's': +Drive storage keeps no scene- or perf-scope fields ("scope": "scene" or "perf")`)
-  }
+test('a keyed field the core does not keep is refused, as drive_store._no_cv refuses it', () => {
+  const ext = { used: { xsound: 0, xkit: 0, xglobal: 0, xtrack: 0, xpattern: 0, xproject: 0 },
+    gen: { xsound: 1, xkit: 1, xglobal: 1, xtrack: 1, xpattern: 1, xproject: 1 }, ram: 0x47b00000, bytes: 0, sectors: 4061 }
+  const room = { sound: 32, kit: 128, global: 64, track: 16, pattern: 32, project: 18224 } as Record<string, number>
+  const b = new ds.Base('analog-four-mk2', Object.fromEntries(Object.entries(room).map(([s, r]) => [s, [r, 0, 1]])) as any,
+    0x5a17c0de, [0x1234], [], [], 0, null, 0, false, 'core', ext, 0, ['perf'])
+  const m = { id: 'm', storage: [{ sym: 's', scope: 'step', bits: 4 }] }
+  assert.throws(() => ds.allocate(b, null, new ds.Want([m])), (e: Error) => e instanceof ModError
+    && e.message === `m: storage field 's': a step-scope field ("scope": "step") needs a flashed core that keeps them for loaded mods (core_step_moved), which this build's does not`)
 })
 

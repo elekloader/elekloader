@@ -172,7 +172,8 @@ room in the area. The `.elemod` stays one JSON file.
   over a file in use (`In use: restart first`). On the Rytm, stock's
   SAMPLES browser and Transfer can still change such a file:
   `dl_payload_read`'s -2 is the backstop; on the A4 nothing else reaches the
-  store, so -2 follows only a FORMAT +DRIVE while mods run. `.status` lists `payloads: N
+  store, not even FORMAT +DRIVE (drive-loader-a4mk2 0.5), so -2 is only a
+  backstop there. `.status` lists `payloads: N
   kept`, `updates at boot: N applied, M failed` after a boot that
   had any, a `payload ID LEN PATH` line per entry and a `pending PATH` line
   per waiting update.
@@ -454,35 +455,61 @@ Bits can't be kept so, as the loader reads the used bits as one mark: a build th
 +Drive keeps bits in, is placed as before, and a note names the scope the
 loader repacks at its next boot.
 
-**/mods/.store** (format 1, big-endian, records 4-aligned; format 2 or 3 on
-the A4), rewritten only when its bytes change; a missing, short or bad file
-(magic, format, size, CRC) reads as none, a fresh placement:
+**/mods/.store**, the loader's state (each scope's marks, the layout IDs,
+the fields, parked fields, codes and CCs, the knob runs), is rewritten only
+when its bytes change; a missing, short or bad file reads as none, a fresh
+placement. Its formats: [DRIVE-BYTES.md](DRIVE-BYTES.md), "/mods/.store".
 
-| offset | |
-|---|---|
-| +0x00 | `DLST`, u16 format, u16 0, u32 size, u32 CRC-32 of the file with this word 0 |
-| +0x10 | u32 the flashed layout ID it was written for, u32 the live layout ID |
-| +0x18 | u8 next code, u8 ID count, u16 counts: fields, parked fields, codes, freed codes, CCs, freed CCs; u16 0 |
-| +0x28 | per scope (sound, kit, global, track, pattern, project): u8 flashed generation, u8 live generation, u16 0, u32 low mark |
-| then | the IDs, u32 each, newest first |
-| then | fields (by scope, offset), then parked fields (oldest first): u8 scope, u8 bits, u16 offset, u32 init, u8 and u8 the names' lengths, u16 0, the names, zeros to 4 |
-| then | codes (by code), freed codes (oldest first), CCs (by CC), freed CCs: u8 code or CC, u8 and u8 the names' lengths, u8 0, the names, zeros to 4 |
+### Extension storage on the +Drive
 
-Format 2 (the A4, codes per track kind) is format 1 with: +0x18 the synth
-tracks' next code, +0x26 the FX track's and +0x27 the CV track's (format 1's
-u16 0); each code and freed code record's last header byte its kind (1 synth,
-2 FX, 3 CV); codes by kind, then code.
+With core-ar2 0.28 (core-a4mk2 0.14 on the A4) a +Drive mod's field goes where it would go flashed
+(FORMAT.md, "Mod storage"; decided 2026-12-09): `"inline": true` in its
+item's spare bits (refused without room there), `false` in its item's
+extension record, and `"prefer"` (the default) in the spare bits while they
+have room, else the extension. An array (`"count"`) or a blob (`"bytes"`) is
+always the extension's. Nothing in a mod's JSON is particular to the +Drive.
 
-Format 3 (the A4 with +Drive knob ids, written only when there are any) is
-format 2 with, after the CC records: u16 runs, u16 freed runs, u32 the next
-knob id, then each run and freed run (oldest first): u32 first id, u16
-count, u8 the mod's name length, u8 0, the name, zeros to 4. Not part of the
-layout ID.
+The build keeps extension storage for the +Drive when its descriptor has
+the extension record (ABI 1.4), the core exports `core_ext_layout`, and the
+table `core_ext_fields` is there; else every field is inline, and an array,
+a blob or `"inline": false` is a `store` refusal (`extension`). The
+allocator places the extension fields as the linker does: each extension
+scope from its used bits, a field kept while its mod declares it alike, a
+parked one keeping its place, a scope repacked (new generation) when it runs
+out. A field that is not one plain field of at most 32 bits in an extension
+scope (an array, a blob, a wider one) takes an entry in `core_ext_fields`
+after the flashed build's, parked ones too; past the table's spare entries
+the oldest parked ones are dropped, with a note, and a live set that still
+doesn't fit is refused (`core_ext_fields`). A set needing more than a
+project's sectors (4061) is refused (`extension NEED 4061`).
 
-Format 4 (the Rytm with +Drive knob ids, drive-loader-ar2 0.8; written only
-when there are any) is format 1 with the same runs after the CC records. A
-loader before 0.8 reads a format 4 file as none: going back to one after a
-boot that gave knob ids places +Drive storage afresh.
+At boot the loader writes the six layout words into `core_ext_layout` and the
+entries into `core_ext_fields`; core's `core_boot_drive` sets the extension up
+again under that layout before the boot's project load reads it
+(`core_ext_relayout`). The records stay at `__ext_ram`, last in the flashed
+build's .bss: the loader grows them in place, up into the +Drive area
+(decided 2026-12-09), zeroing the part past the flashed layout's bytes. The
+mods' code then starts past the grown RAM, on a 4 KB step, so a set that no
+longer fits refuses its last mod in id order (`room`), as any set past the
+area does. A parked extension field keeps its RAM until FORGET DATA or a
+repack.
+
+### Perf and step fields on the +Drive
+
+On the A4 (drive-loader-a4mk2 0.5, core-a4mk2 0.14) a loaded mod's field of
+scope `"perf"` or `"step"` (ADAPTING.md) goes where it would go flashed: the
+loader expands it as the linker does (a kit array of 12, a track array of
+64), places it in the extension, and flags its `core_ext_fields` entry (bit
+21 perf, 20 step, with the element width in bits 0..5), so the core moves it
+with stock's performance and step operations as it moves a flashed one. The
+build keeps them when it keeps extension storage and its core exports
+`core_perf_moved` (perfs) or `core_step_moved` (steps); else the field is a
+`store` refusal (`perf-fields 1 0`, `step-fields 1 0`), the others loading.
+A `"scope": "scene"` field is refused the same way (`scene-fields 1 0`): the
+A4 has no scenes. A core keeps at most 32 perf and 32 step fields, flashed
+ones included (`perf-fields NEED HAVE`). A keyed field parks and comes back
+like any other, its entry unflagged while parked; `.store` keeps its key
+(format 7, above).
 
 `js/tools/drivestore_vectors.py` writes the runs in
 `js/test/drivestore-vectors.json` and, for the A4,
@@ -562,38 +589,4 @@ image>` prints it.
   order must be -2,147,483,648 to 2,147,483,646; the linker's own entries
   (storage, payloads, `.fast` copies) have 2,147,483,647.
 
-Its bytes (ABI 1.3) are below, "The descriptor's bytes".
-
-## The descriptor's bytes
-
-The build descriptor ("The build descriptor" above), ABI 1.3, is big-endian, its records 4-byte aligned, and its
-names offsets into its string pool (UTF-8, NUL-terminated):
-
-| offset | field |
-|---|---|
-| +0x00 | `'ELKD'`, u16 ABI major, u16 minor, u32 size, u32 CRC-32 of the block with this word zeroed |
-| +0x10 | u16 data family, u16 data device id, u32 OS release: the data container's (0 where the profile does not know them) |
-| +0x18 | u32 string pool offset, u32 its size |
-| +0x20 | u16 counts: modules, exports, tables, claims |
-| +0x28 | u32 offsets: modules, exports, tables, claims, key arrays, area record, storage record |
-| +0x44 | u32 the device key, u32 the OS version (names) |
-| +0x4c | ABI 1.2: u32 offset of the site map, u16 its count, u16 the pre-link count, u32 offset of the pre-link ranges |
-| +0x58 | u32 the shadow's offset, u32 its range count (ABI 1.2; 0 without one) |
-| +0x60 | ABI 1.3: u32 flags, bit 0 `F_STAGE_TOP`: the loader reads each file into the +Drive area itself at boot (a module's export `drive_stage_top`, nonzero); bit 1 `F_PAYLOAD_SKIP`: it stages each file without its `.payload`'s hex ("Payloads on the +Drive"; the export `drive_payload_skip`); bit 2 `F_ABS16`: its boot linker takes `abs16` relocations (the export `drive_abs16`); bit 3 `F_STD_MAP`: it maps std1 subscriptions through the core's `std` map, which the claims of kind 3 carry (the export `drive_std_map`); bit 4 `F_COLLECTIONS`: +Drive mods may declare tables ("+Drive collections"; the export `drive_collections`); bit 5 `F_CLAIMS`: its boot linker takes contributions' `claims`, and the site map lists the flashed ones ("Claims"; the export `drive_claims`); bit 6 `F_STOCK_SHADOW`: the descriptor carries the shadow for the loader's stock parts alone, not as TELOS's (the export `drive_stock_shadow`; "The stock shadow" above); bit 7 `F_KNOBS`: +Drive mods get knob ids, and the claims of kind 4 carry the flashed ones ("Knob ids on the +Drive"; the export `drive_knobs`); zero to +0x64 |
-
-| record | bytes | fields |
-|---|---|---|
-| module | 16 | name, version, u8 kind (0 core, 1 flashed mod, 2 a mod that imports `core_desc`), u8 flags (bit 0: has sites), u16 index, u16 first export, u16 export count. Index 0 is the core, then the mods by id |
-| export | 8 | name, u32 address. Grouped by module in module order, by name within a module |
-| table | 24 | name, u32 address, u16 entry size, u16 count, u16 capacity (count + spare), u16 flags (bit 0: more entries may be added; bit 1: a render table, the collection's `"render": true`; bit 2: a DSP table; bit 3: the loader may add entries of its own, a mod's may not), u32 offset of its keys, u32 offset of its orders (0 in ABI 1.0) |
-| keys | 4 an entry | `order << 16 \| module index`, in table order, the order held to 0..65,534 (the linker's own entries 65,535) for an ABI 1.0 reader |
-| claim | 8 | u16 kind (1: a resource name; 2: a region, `"<lo> <hi> <name>"` in hex; 3, with `F_STD_MAP`: the core's `std` map, `"<event> <table>"`, one a standard event, by the core, in event order; 4, with `F_KNOBS`: the knob ids a module's entries take, `"<first> <last>"` in hex), u16 module index, u32 the name |
-| area | 20 | the flashed build's RAM end, the +Drive area's start and end, the staging buffer's address and size (the exports `drive_staging` and `drive_staging_size`, else 0) |
-| storage | 12 + 16 a scope | u32 address and u32 length of the lockfile's trailer in the main OS image (for the host: nothing on the unit reads it), u16 scope count, u16 0; per scope: name, u32 room in bits, u32 bits used, u32 generation |
-| shadow | 8 + bytes a range | u32 address, u32 length, the stock bytes padded to 4; by address, before the string pool (ABI 1.2, where the profile asks; a block without one is ABI 1.1) |
-| orders | 4 an entry | s32: each entry's order, in table order; after the storage record (ABI 1.1). An ABI 1.0 block has none, and its keys' orders stand |
-| site map | 12 a range | u32 start, u32 end (exclusive), u16 kind (1 site, 2 copied block, 3 the device's protected or kept range, 4 boot copier, 5 the RAM image's copy, 6 lockfile trailer, 7 a contribution's claim, with `F_CLAIMS`), u16 module index (0xFFFF: none); sorted by start, end, kind, module, and ranges may overlap; after the orders (ABI 1.2) |
-| pre-link | 12 a range | u32 start, u32 end, u16 kind (1 code, 2 data), u16 0; after the site map (ABI 1.2) |
-
-A loader accepts any minor of its major; a minor adds fields in reserved
-space or records at the end, a major changes a record.
+Its bytes (ABI 1.4): [DRIVE-BYTES.md](DRIVE-BYTES.md), "The descriptor's bytes".

@@ -167,6 +167,8 @@ int dl_link(u32 desc, const struct dl_choice *choice, int n, u8 *buf, u32 max);
 extern u32 *dl_inits;                    /* dl_status_n of them, from the heap */
 extern u32 dl_inits_n;
 extern u32 dl_used_lo, dl_used_hi;
+extern u32 dl_ext_lo;                    /* core-ar2 0.28: where the extension RAM the link grew starts (zeroed,
+                                          * up to dl_used_lo), 0 when it grew none */
 
 /* Top-staging (decided 2026-11-11; dl_boot sets it, the host tests choose): with it set,
  * dl_link given no buffer reads each file into the +Drive area itself, pass 1 from its

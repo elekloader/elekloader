@@ -60,16 +60,21 @@ const MAX_ALIGN = 4096                      // a section's alignment: a power of
 const LINKER_SYMS = new Set(['__run_load', '__run_start', '__run_words', '__bss_start', '__bss_end', '__bss_words', '__run_hash', desc.SYM])
 export const STD_SETS = ['std1']             // what a mod's "events" names (ADAPTING.md, "Standard events (std1)")
 const MAX_SPARE = 4096                      // a table's spare entries (a collection's "spare")
-// the tables a build descriptor gives no spare entries: the linker fills them, from storage and payloads
-const NO_SPARE = [PAYLOADS, store.MOVES_TABLE]
+// the tables a build descriptor gives no spare entries: the linker fills them, from payloads
+const NO_SPARE = [PAYLOADS]
 // the tables the linker fills from storage that a build descriptor opens to the loader alone (desc.F_LOADER):
 // spare entries for the +Drive mods' fields, which a mod's own contributions may not take
-const LOADER_ONLY = new Set([store.IDS_TABLE, store.CODES_TABLE, store.CCS_TABLE, store.INITS_TABLE, store.HANDLES_TABLE])
+const LOADER_ONLY = new Set([store.IDS_TABLE, store.CODES_TABLE, store.CCS_TABLE, store.INITS_TABLE, store.HANDLES_TABLE,
+  store.MOVES_TABLE, store.FIELDS_TABLE])
 // a table's spare entries in a build descriptor where its collection gives no "spare" (else desc.SPARE)
 const DRIVE_SPARE = new Map<string, number>([['core_lock_params', 32], [store.CODES_TABLE, 32], [store.CCS_TABLE, 32],
-  [store.INITS_TABLE, 32], [store.HANDLES_TABLE, 32], [store.IDS_TABLE, 1 + store.MAX_ANCESTORS]])
+  [store.INITS_TABLE, 32], [store.HANDLES_TABLE, 32], [store.IDS_TABLE, 1 + store.MAX_ANCESTORS],
+  [store.MOVES_TABLE, store.MAX_MOVES]])      // core-ar2 0.28: the +Drive mods' moves (the loader's)
 // a table's most entries, flashed and spare, where its collection gives no "max"
 const DRIVE_MAX = new Map<string, number>([[store.INITS_TABLE, store.MAX_INITS]])
+// a core that exports it lets the Drive Loader grow its extension (core_ext_relayout, core-a4mk2 0.14): the
+// descriptor carries the extension record and the build keeps the extension's place even at size 0
+export const EXT_LAYOUT = 'core_ext_layout'
 export const HASH_SEED = 5381, HASH_MUL = 33       // __run_hash: h = seed; h = h * 33 + word (mod 2^32), per word
 
 const align = (v: number, a: number) => Math.ceil(v / a) * a
@@ -1306,6 +1311,15 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     return [...set.values()].sort((x, y) => x[0] - y[0] || x[1] - y[1])
       .map(([a, b]) => [desc.CLAIM_KNOBS, index.get(m.id)!, `0x${a.toString(16)} 0x${b.toString(16)}`] as [number, number, string])
   })
+  // core-ar2 0.28: the descriptor's extension record (ABI 1.4): where the extension's RAM is, what the flashed layout takes
+  // there, and each extension scope's used bits and generation, for the Drive Loader to grow it
+  const extCore = core.imports.includes(store.EXT_SYM) && store.extSpec(dev.key, core.version) !== null
+    && core.exports.includes(EXT_LAYOUT)   // a core the Drive Loader can grow (core_ext_relayout)
+  const geoX = extCore && newLock ? store.extGeometry(newLock, dev.key) : null
+  const extBytes = geoX ? geoX.ram : 0          // the layout's geo.ram (below)
+  const extRecord = (w: Where): desc.DescFields['ext'] => !extCore ? null : {
+    ram: w('glob', store.EXT_SYM), bytes: extBytes, sectors: store.EXT_SECTORS,
+    scopes: store.XSCOPES.map(x => [x, newLock?.next[x] ?? 0, newLock?.generation[x] ?? 0] as [string, number, number]) }
   const descFields = (where: Where | null): desc.DescFields => {
     const w: Where = where ?? (() => 0)
     const modules = order.map(m => ({
@@ -1351,6 +1365,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
         ...knobClaims()],
       area: [w('bss_end'), ...area, w('glob', desc.STAGING[0]), w('glob', desc.STAGING[1])],
       storage: { trailer: [w('trailer'), trailerLen], scopes },
+      ext: extRecord(w),
       flags: (w('glob', desc.STAGE_TOP) ? desc.F_STAGE_TOP : 0) | (w('glob', desc.PAYLOAD_SKIP) ? desc.F_PAYLOAD_SKIP : 0)
         | (w('glob', desc.ABS16) ? desc.F_ABS16 : 0) | (stdMap ? desc.F_STD_MAP : 0)
         | (w('glob', desc.COLLECTIONS) ? desc.F_COLLECTIONS : 0)
@@ -1423,9 +1438,11 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
   // it); none without an extension field
   const geo = newLock !== null && core.imports.includes(store.EXT_SYM) ? store.extGeometry(newLock, dev.key) : null
   let extRam = 0
-  if (geo) {
+  if (geo || extCore) {
+    // a build with no extension field still gets the extension's place, at size 0: the Drive Loader grows it there, up
+    // into the +Drive area, when its mods have extension fields
     extRam = align(bssEnd, 16)
-    bssEnd = extRam + geo.ram
+    bssEnd = extRam + (geo ? geo.ram : 0)
   }
   if (payMods.length && bssEnd > ddrEnd)
     throw new ModError(`the payloads (${payEnd - payAt} bytes) and the mods need RAM to ${hex8(bssEnd)}, past ${hex8(ddrEnd)} `
@@ -1494,7 +1511,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     if (dspTables.has(c)) dspSym.add('\0' + c)
   }
   for (const [k, v] of storeSyms) glob.set(k, v)
-  if (core.imports.includes(store.EXT_SYM)) glob.set(store.EXT_SYM, geo ? extRam : 0)
+  if (core.imports.includes(store.EXT_SYM)) glob.set(store.EXT_SYM, extRam)
   if (withDesc) glob.set(desc.SYM, descAt)
   for (const [k, v] of [['__run_load', runLoad], ['__run_start', ddrBase], ['__run_words', Math.floor((runEnd - ddrBase) / 4)],
     ['__bss_start', runEnd], ['__bss_end', bssEnd], ['__bss_words', Math.floor((bssEnd - runEnd) / 4)]] as [string, number][]) glob.set(k, v)

@@ -78,6 +78,10 @@ length, u8 0, its bytes, zeros to 4. Not part of the layout ID: the ids are not 
 Format 4, format 1 with those knob runs after the CC records, as format 3 has them (the Analog Rytm MKII
 with +Drive knob ids; written only when the state holds any).
 
+Format 7, format 5's extension scopes and field records with format 3's codes per track kind and knob runs
+(the Analog Four MKII with core-a4mk2 0.16's extension; written when the build keeps extension storage). Format 6
+is the Rytm's cold scopes (core-ar2 0.29).
+
 A file that is missing, cut short, of another format (or of the other one of 1 and 2 than the device
 takes) or with a wrong CRC reads as none: a fresh placement, and the items then load those scopes at
 defaults.
@@ -94,6 +98,11 @@ FORMAT = 1
 FORMAT_KINDS = 2                                # lock codes per track kind (the Analog Four MKII)
 FORMAT_KNOBS = 3                                # format 2 and the +Drive mods' knob ids
 FORMAT_ONE_KNOBS = 4                            # format 1 and the +Drive mods' knob ids (the Rytm)
+FORMAT_EXT = 5                                  # format 4 with the extension scopes (core-ar2 0.28)
+FORMAT_EXT_KINDS = 7                            # format 3 with the extension scopes (core-a4mk2 0.16)
+XSCOPES = store.XSCOPES
+EXT_ROOM = (store.EXT_SECTORS - 1) * store.EXT_PAYLOAD * 8   # an extension scope's room in bits (store.py's)
+SCOPE_COLD = (13, 14)                           # format 5's scope numbers held for cold blobs (cproject, cglobal)
 MAX_KNOB_RUNS = 512                             # knob runs, and again freed runs, a .store keeps (dstore.h)
 KINDS = ('synth', 'fx', 'cv')                   # format 2's kind numbers 1..3
 HEAD = 0x28
@@ -127,8 +136,20 @@ class Base:
     one at boot; core: the core's id, whose fields those are."""
 
     def __init__(self, device, scopes, flashed_id, ancestors=(), codes=(), ccs=(), inits=0, room=None, ncodes=0,
-                 live_dst=False, core='core'):
+                 live_dst=False, core='core', ext=None, nfields=0, keeps=(), flashed_keys=None):
         self.device = device
+        # the keyed scopes (KEYS) whose fields the core keeps for loaded mods too, from its exports (core_scene_moved,
+        # core_perf_moved, core_step_moved), and how many flashed core_ext_fields entries carry each key's flag
+        # ({key: n}; None where the build's entries are not known, a descriptor alone)
+        self.keeps = frozenset(keeps) if ext is not None else frozenset()
+        self.flashed_keys = None if flashed_keys is None else dict(flashed_keys)
+        # core-ar2 0.28: the descriptor's extension record, {'used': {xscope: bits}, 'gen': {xscope: generation},
+        # 'ram', 'bytes', 'sectors'}; None for a build without extension storage. nfields: core_ext_fields'
+        # flashed entries (the loader's are indices nfields..)
+        self.ext = None if ext is None else {'used': dict(ext['used']), 'gen': dict(ext['gen']),
+                                             'ram': ext.get('ram', 0), 'bytes': ext.get('bytes', 0),
+                                             'sectors': ext.get('sectors', store.EXT_SECTORS)}
+        self.nfields = nfields
         self.live_dst, self.core = live_dst, core
         self.scopes = {s: tuple(scopes[s]) for s in store.SCOPES}
         self.flashed_id, self.ancestors = flashed_id, list(ancestors)
@@ -141,6 +162,15 @@ class Base:
         self.first_code, self.last_code = first, last
         self.pool, self.fx_taken = store.cc_pool(device)
         self.kinds = store.kinds(device)        # () where one range serves every track
+
+    def info(self, s):
+        """(room, used, generation) of a scope, an extension scope's from the extension record."""
+        if s in XSCOPES:
+            return EXT_ROOM, self.ext['used'][s], self.ext['gen'][s]
+        return self.scopes[s]
+
+    def all_scopes(self):
+        return store.SCOPES + (XSCOPES if self.ext is not None else ())
 
     def code_set(self):
         return {c & 0xFF for _d, c in self.codes or ()}
@@ -218,16 +248,40 @@ class Base:
         i = build.table.get(store.CODES_TABLE)
         ncodes = 0 if i is None else build.tables[i]['count']
         core = build.modules[0]['name'] if build.modules else 'core'
+        x = getattr(build, 'ext', d.get('ext'))   # drive.Build: None without core_ext_layout and core_ext_fields
+        ext = None if not x else {'used': {n: u for n, u, _g in x['scopes']}, 'gen': {n: g for n, _u, g in x['scopes']},
+                                  'ram': x['ram'], 'bytes': x['bytes'], 'sectors': x['sectors']}
+        j = build.table.get(store.FIELDS_TABLE)
+        nfields = 0 if j is None else build.tables[j]['count']
+        fe = entries(store.FIELDS_TABLE, 1)
+        flashed_keys = None if fe is None else {k: sum(1 for (e,) in fe if _entry_key(e) == k) for k in KEYS}
+        ex = build.flashed_exports
+        keeps = {k for k, syms in KEEP_SYMS.items() if any(x in ex for x in syms)}
         return cls(build.device_key, sc, fid, [a[0] for a in (ids or [])[1:]],
                    [] if codes is None and i is None else codes,
                    [] if ccs is None and build.table.get(store.CCS_TABLE) is None else ccs, inits, room, ncodes,
-                   live_dst=LFO_DSTS in build.flashed_exports, core=core)
+                   live_dst=LFO_DSTS in ex, core=core, ext=ext, nfields=nfields, keeps=keeps,
+                   flashed_keys=flashed_keys)
 
 
 LFO_DSTS = 'core_lfo_dsts'                      # core-ar2 0.14: the LFO destinations' fields, live (sound, kit)
+# a keyed field: one value per scene, performance or step, laid out as the array it stands for
+# (store.expand_scenes); its key in a .store field record's fourth byte (formats 5 and 7: 0 none), its flag in its
+# core_ext_fields entry (store.py's), and the exports of a core that keeps such fields for loaded mods too. Key 3
+# is kept for the Rytm's sample fields (core-ar2 0.30), which this twin does not place
+KEYS = ('scene', 'perf', 'sample', 'step')
+KEY_NUM = {k: i + 1 for i, k in enumerate(KEYS)}
+KEY_FLAG = {'scene': store.SCENE_FLAG, 'perf': store.PERF_FLAG, 'step': store.STEP_FLAG}
+KEEP_SYMS = {'scene': (store.SCENE_SYM,), 'perf': (store.SCENE_SYM, store.PERF_SYM), 'step': (store.STEP_SYM,)}
+KEY_SCOPE = {'scene': ('xkit',), 'perf': ('xkit',), 'step': ('xtrack',)}
 
 
-TABLES = (store.CODES_TABLE, store.CCS_TABLE, store.INITS_TABLE, store.HANDLES_TABLE)
+def _entry_key(e):
+    """A core_ext_fields entry's first word -> its key, or None."""
+    return next((k for k, fl in KEY_FLAG.items() if e & fl), None) if e >> 24 & 15 else None
+
+
+TABLES = (store.CODES_TABLE, store.CCS_TABLE, store.INITS_TABLE, store.HANDLES_TABLE, store.FIELDS_TABLE)
 
 
 # ---- the chosen mods ---------------------------------------------------------------------------
@@ -240,13 +294,19 @@ class Want:
         self.mods = sorted((m['id'] for m in mods), key=_b)
         self.decls, self.locks, self.ccs, self.inits = [], set(), set(), {}
         self.lfos, self.rough, self.routes, self.handles, self.cvs = set(), set(), set(), set(), set()
+        # core-ar2 0.28: each field's "inline" (True, False or store.PREFER), and arrays' counts and blobs' bytes
+        self.inline, self.counts, self.blobs = {}, {}, {}
+        self.keys = {}                          # the keyed fields: {(mod, sym): 'scene', 'perf' or 'step'}
         for m in sorted(mods, key=lambda m: _b(m['id'])):
             mid = m['id']
-            for sym in store.expand_scenes(m)[1]:   # core-ar2 0.28's scene and perf scopes: a flashed build's only
-                raise ModError('%s: storage field %r: +Drive storage keeps no scene- or perf-scope fields '
-                               '("scope": "scene" or "perf")' % (mid, sym))
+            # scene, perf and step fields, as the arrays the flashed linker lays them out as
+            m, per = store.expand_scenes(m)
+            self.keys.update({(mid, s): v for s, v in per.items()})
             for sym, scope, bits in store.parse_decls(m):
                 self.decls.append((mid, sym, scope, bits))
+            self.inline.update({(mid, s): v for s, v in store.parse_inline(m).items()})
+            self.counts.update({(mid, s): v for s, v in store.parse_counts(m).items()})
+            self.blobs.update({(mid, s): v for s, v in store.parse_blobs(m).items()})
             for name, out in (('locks', self.locks), ('ccs', self.ccs), ('lfos', self.lfos),
                               ('rough', self.rough), ('routes', self.routes), ('handles', self.handles)):
                 out.update((mid, s) for s in getattr(store, 'parse_' + name)(m))
@@ -262,7 +322,30 @@ class Want:
         for name in ('locks', 'ccs', 'lfos', 'rough', 'routes', 'handles', 'cvs'):
             setattr(w, name, {k for k in getattr(self, name) if k[0] in keep})
         w.inits = {k: v for k, v in self.inits.items() if k[0] in keep}
+        for name in ('inline', 'counts', 'blobs', 'keys'):
+            setattr(w, name, {k: v for k, v in getattr(self, name).items() if k[0] in keep})
         return w
+
+    def mode(self, k, ext=True):
+        """Where a field may go: True inline, False its extension record, store.PREFER either; an array or a blob
+        is the extension's. Without extension storage (ext False) every field is inline."""
+        if not ext:
+            return True
+        if k in self.counts or k in self.blobs:
+            return False
+        v = self.inline.get(k, store.PREFER)
+        return v if isinstance(v, bool) else store.PREFER
+
+    def shape(self, k, bits):
+        """A field's dict without scope or offset: bits, and count or bytes where it has them."""
+        f = {'bits': bits}
+        if k in self.counts:
+            f['count'] = self.counts[k]
+        if k in self.blobs:
+            f['bytes'] = self.blobs[k]
+        if k in self.keys:
+            f['key'] = self.keys[k]
+        return f
 
     def kind(self, k):
         """A lockable field's track kind ('synth', 'fx' or 'cv'), on a device with kinds."""
@@ -274,6 +357,100 @@ def _no_cv(base, want):
     if want.cvs and 'cv' not in base.kinds:
         mid, s = min(want.cvs, key=lambda k: (_b(k[0]), _b(k[1])))
         raise ModError('%s: storage field %r: +Drive storage has no CV track' % (mid, s))
+    if base.ext is None and (want.counts or want.blobs):
+        mid, s = min(list(want.counts) + list(want.blobs), key=lambda k: (_b(k[0]), _b(k[1])))
+        raise ModError('%s: storage field %r: an array or a byte blob needs extension storage, which the flashed '
+                       'build keeps none of (core-ar2 0.28)' % (mid, s))
+
+
+def _no_key(base, want):
+    """A keyed field the flashed core keeps none of (allocate's message; fit refuses its mod instead)."""
+    for k, key in sorted(want.keys.items(), key=lambda kv: (_b(kv[0][0]), _b(kv[0][1]))):
+        if key not in base.keeps:
+            raise ModError('%s: storage field %r: a %s-scope field ("scope": "%s") needs a flashed core that keeps '
+                           'them for loaded mods (%s), which this build\'s does not'
+                           % (k[0], k[1], key, key, ' or '.join(KEEP_SYMS[key])))
+
+
+# ---- where each field goes (core-ar2 0.28) -----------------------------------------------------
+
+def _x(s):
+    return 'x' + s
+
+
+def _wide(f):
+    """Does a placed field need a core_ext_fields entry: an extension field from bit store.WIDE, an array or a
+    byte blob (store._wide's rule)?"""
+    return f['scope'] in XSCOPES and (f['offset'] >= store.WIDE or bool(f.get('count')) or bool(f.get('bytes')))
+
+
+def _xpack(base, xs, fs, held=()):
+    """Place fields of an extension scope above the flashed build's used bits, clear of held (placed fields), each
+    at the lowest bits that take it inside a sector's payload (store._fit), in the order given. Changes each f's
+    offset; -> the scope's end bit."""
+    used = base.ext['used'][xs]
+    taken = [(0, used)] + store._spans(held)
+    end = max([used] + [b for _a, b in taken])
+    for f in fs:
+        at = store._fit(taken, f, EXT_ROOM, store._page(xs))
+        if at is None:
+            raise ModError("the +Drive mods need more %s storage than a project's extension has" % xs)
+        f['offset'] = at
+        taken.append((at, at + store._span(f)))
+        end = max(end, at + store._span(f))
+    return end
+
+
+def ext_geo(base, ends):
+    """The extension a set of extension scopes' end bits ({xscope: bits}, at least the flashed build's) needs:
+    store.ext_geometry's, its sectors past the budget too; None where no scope has a field."""
+    lock = {'generation': dict(base.ext['gen']), 'next': {xs: max(ends.get(xs, 0), base.ext['used'][xs])
+                                                          for xs in XSCOPES}}
+    return store.ext_geometry(lock, base.device, limit=False)
+
+
+def _fresh_scopes(base, w):
+    """Each field's scope in a fresh placement of w: an "inline": true field its scope; an "inline": false
+    field, an array or a blob its extension scope; a "prefer" field its scope while the bits the build leaves
+    take it after the "inline": true fields (in (mod id, symbol) order), else its extension scope.
+    -> {(mod, sym): scope}."""
+    ext = base.ext is not None
+    out, free = {}, {}
+    extra = base.dst_fields(w.decls, w.lfos)
+    for s in store.SCOPES:
+        room, used, _g = base.scopes[s]
+        free[s] = room - used - sum(d[3] for d in extra if d[2] == s)             - sum(d[3] for d in w.decls if d[2] == s and w.mode((d[0], d[1]), ext) is True)
+    for mid, sym, scope, bits in sorted(w.decls, key=lambda d: (_b(d[0]), _b(d[1]))):
+        k, m = (mid, sym), w.mode((mid, sym), ext)
+        if m is True:
+            out[k] = scope
+        elif m is False:
+            out[k] = _x(scope)
+        elif bits <= free[scope]:
+            out[k] = scope
+            free[scope] -= bits
+        else:
+            out[k] = _x(scope)
+    return out
+
+
+def _ext_need(base, w):
+    """(sectors a fresh placement of w's extension fields needs, core_ext_fields entries they take)."""
+    if base.ext is None:
+        return 0, 0
+    sc = _fresh_scopes(base, w)
+    fs = {xs: [] for xs in XSCOPES}
+    for mid, sym, scope, bits in sorted(w.decls, key=lambda d: (_b(d[0]), _b(d[1]))):
+        if sc[(mid, sym)] in XSCOPES:
+            f = dict(w.shape((mid, sym), bits), mod=mid, sym=sym, scope=sc[(mid, sym)])
+            fs[f['scope']].append(f)
+    wide = sum(1 for xs in XSCOPES for f in fs[xs] if f.get('count') or f.get('bytes'))
+    try:
+        ends = {xs: _xpack(base, xs, fs[xs]) for xs in XSCOPES}
+    except ModError:                            # a field past an extension scope's room: past the budget too
+        return base.ext['sectors'] + 1, wide
+    g = ext_geo(base, ends)
+    return (g['sectors'] if g else 0), sum(1 for xs in XSCOPES for f in fs[xs] if _wide(f))
 
 
 # ---- the room ----------------------------------------------------------------------------------
@@ -282,11 +459,22 @@ def _needs(base, w):
     """[(what, needed, there is, uses(field))] in the order fit() checks them."""
     out = []
     extra = base.dst_fields(w.decls, w.lfos)
+    sc = _fresh_scopes(base, w)
     for s in store.SCOPES:
         room, used, _g = base.scopes[s]
-        mine = {(d[0], d[1]) for d in w.decls if d[2] == s}
+        mine = {(d[0], d[1]) for d in w.decls if sc[(d[0], d[1])] == s}
         more = sum(d[3] for d in extra if d[2] == s)     # the core's LFO field, for the scope's "lfo" fields
-        out.append((s, sum(d[3] for d in w.decls if d[2] == s) + more, room - used, mine.__contains__))
+        out.append((s, sum(d[3] for d in w.decls if (d[0], d[1]) in mine) + more, room - used, mine.__contains__))
+    if base.ext is not None:                    # core-ar2 0.28: a project's extension, then its table's entries
+        xmine = {k for k, v in sc.items() if v in XSCOPES}
+        sectors, wide = _ext_need(base, w)
+        out.append(('extension', sectors, base.ext['sectors'], xmine.__contains__))
+        have = base.room.get(store.FIELDS_TABLE)
+        out.append((store.FIELDS_TABLE, wide, 0 if have is None else have, xmine.__contains__))
+        for key in ('scene', 'perf', 'step'):   # the fields of each key a core keeps (its moves' SK_MAX)
+            kmine = {k for k, v in w.keys.items() if v == key}
+            out.append((key + '-fields', len(kmine), store.MAX_SCENE_FIELDS - (base.flashed_keys or {}).get(key, 0),
+                        kmine.__contains__))
     span = base.last_code - base.first_code + 1
     if base.kinds:                              # one range a track kind: 'codes-synth', 'codes-fx', 'codes-cv'
         for kd in base.kinds:
@@ -309,11 +497,22 @@ def fit(base, want):
     core_field_inits and core_handles), the last mod in id order that needs them is refused, and the check
     runs again. Parked fields never refuse a mod: a repack drops them. A full core_lock_ccs refuses nothing:
     a field then has no CC. -> [(mod id, what, short by)], in refusal order; what is a scope, 'codes' (on
-    a device with kinds 'codes-synth', 'codes-fx' and 'codes-cv', in that order) or a table's name."""
+    a device with kinds 'codes-synth', 'codes-fx' and 'codes-cv', in that order) or a table's name. With
+    extension storage (core-ar2 0.28) a field goes where _fresh_scopes puts it: a scope then counts only the
+    fields that stay in it, and after the scopes come 'extension' (a project's sectors) and core_ext_fields
+    (the wide fields', arrays' and blobs' entries)."""
     _no_cv(base, want)
     alive, out = list(want.mods), []
     while True:
         w = want.of(alive)
+        # a keyed field the core keeps none of (dstore.c ds_fit_one): its last mod, before any room
+        no = [k[0] for k, key in w.keys.items() if key not in base.keeps]
+        if no:
+            last = [m for m in alive if m in no][-1]
+            key = [key for k, key in w.keys.items() if k[0] == last and key not in base.keeps][-1]
+            alive.remove(last)
+            out.append((last, key + '-fields', 1))
+            continue
         short = next(((what, n - have, uses) for what, n, have, uses in _needs(base, w) if n > have), None)
         if short is None:
             return out
@@ -327,9 +526,14 @@ def fit(base, want):
 # ---- the state: /mods/.store -------------------------------------------------------------------
 
 def fresh(base):
+    """An empty state. An extension scope's mark ('low') is its end: the highest bit the +Drive has given out,
+    from the flashed build's used bits up (extension records grow up, not down)."""
+    sc = {s: {'fgen': base.scopes[s][2], 'gen': base.scopes[s][2], 'low': base.scopes[s][0]} for s in store.SCOPES}
+    if base.ext is not None:
+        sc.update({xs: {'fgen': base.ext['gen'][xs], 'gen': base.ext['gen'][xs], 'low': base.ext['used'][xs]}
+                   for xs in XSCOPES})
     return {'flashed_id': base.flashed_id, 'id': base.flashed_id, 'ids': [],
-            'scopes': {s: {'fgen': base.scopes[s][2], 'gen': base.scopes[s][2], 'low': base.scopes[s][0]}
-                       for s in store.SCOPES},
+            'scopes': sc,
             'next_code': {k: base.last_code for k in base.kinds} if base.kinds else base.last_code,
             'fields': [], 'parked': [], 'codes': [], 'freed_codes': [],
             'ccs': [], 'freed_ccs': []}
@@ -358,25 +562,44 @@ def _has_knobs(st):
     return bool(st.get('knobs') or st.get('freed_knobs') or st.get('next_knob'))
 
 
+def _set_key(f, key):
+    if key:
+        f['key'] = key
+    else:
+        f.pop('key', None)
+
+
+def _has_ext(st):
+    """Does the state keep the extension scopes (format 5)?"""
+    return 'xsound' in st['scopes']
+
+
 def encode(st):
     """The state -> /mods/.store's bytes (format 2 for a state with codes per track kind)."""
     kinded = _kinded(st)
+    ext = _has_ext(st)
     body = bytearray()
-    for s in store.SCOPES:
+    for s in store.SCOPES + (XSCOPES if ext else ()):
         sc = st['scopes'][s]
         body += struct.pack('>BBHI', sc['fgen'], sc['gen'], 0, sc['low'])
     for i in st['ids']:
         body += struct.pack('>I', i)
     for f in st['fields'] + st['parked']:
         m, s = _names(f['mod'], f['sym'])
-        body += _pad(struct.pack('>BBHIBBH', store.SCOPE_NUM[f['scope']], f['bits'], f['offset'],
-                                 f.get('init', 0), len(m), len(s), 0) + m + s)
+        if ext:                                 # format 5: a 32-bit offset, the kind and its count or bytes
+            kind = store.KIND_BLOB if f.get('bytes') else store.KIND_ARRAY if f.get('count') else store.KIND_FIELD
+            body += _pad(struct.pack('>BBBBIIIBBH', store.SCOPE_NUM[f['scope']], f['bits'], kind,
+                                     KEY_NUM.get(f.get('key'), 0), f['offset'],
+                                     f.get('init', 0), f.get('bytes') or f.get('count', 0), len(m), len(s), 0) + m + s)
+        else:
+            body += _pad(struct.pack('>BBHIBBH', store.SCOPE_NUM[f['scope']], f['bits'], f['offset'],
+                                     f.get('init', 0), len(m), len(s), 0) + m + s)
     for k, v in (('codes', 'code'), ('freed_codes', 'code'), ('ccs', 'cc'), ('freed_ccs', 'cc')):
         for c in st[k]:
             m, s = _names(c['mod'], c['sym'])
             kn = KINDS.index(c['kind']) + 1 if kinded and v == 'code' else 0
             body += _pad(struct.pack('>BBBB', c[v], len(m), len(s), kn) + m + s)
-    knobbed = _has_knobs(st)
+    knobbed = _has_knobs(st) or ext
     if knobbed:
         body += struct.pack('>HHI', len(st.get('knobs', [])), len(st.get('freed_knobs', [])), st.get('next_knob', 0))
         for r in st.get('knobs', []) + st.get('freed_knobs', []):
@@ -385,7 +608,8 @@ def encode(st):
                 raise ModError('.store: a name of 1 to %d bytes' % NAME_MAX)
             body += _pad(struct.pack('>IHBB', r['first'], r['count'], len(m), 0) + m)
     nc = st['next_code']
-    fmt = (FORMAT_KNOBS if kinded else FORMAT_ONE_KNOBS) if knobbed else FORMAT_KINDS if kinded else FORMAT
+    fmt = (FORMAT_EXT_KINDS if kinded else FORMAT_EXT) if ext else (FORMAT_KNOBS if kinded else FORMAT_ONE_KNOBS) if knobbed \
+        else FORMAT_KINDS if kinded else FORMAT
     head = struct.pack('>4sHHII II BB 6H BB', MAGIC, fmt, 0, HEAD + len(body), 0,
                        st['flashed_id'], st['id'], nc['synth'] if kinded else nc, len(st['ids']),
                        len(st['fields']), len(st['parked']), len(st['codes']), len(st['freed_codes']),
@@ -403,17 +627,19 @@ def decode(raw):
     raw = bytes(raw)
     try:
         magic, fmt, _z, size, crc = struct.unpack_from('>4sHHII', raw, 0)
-        if magic != MAGIC or fmt not in (FORMAT, FORMAT_KINDS, FORMAT_KNOBS, FORMAT_ONE_KNOBS) or size != len(raw) \
-                or size < HEAD + SCOPE_REC * 6:
+        if magic != MAGIC or fmt not in (FORMAT, FORMAT_KINDS, FORMAT_KNOBS, FORMAT_ONE_KNOBS, FORMAT_EXT,
+                                         FORMAT_EXT_KINDS) \
+                or size != len(raw) or size < HEAD + SCOPE_REC * 6:
             return None
         if zlib.crc32(raw[:0x0c] + bytes(4) + raw[0x10:]) & 0xFFFFFFFF != crc:
             return None
-        kinded = fmt in (FORMAT_KINDS, FORMAT_KNOBS)
+        kinded = fmt in (FORMAT_KINDS, FORMAT_KNOBS, FORMAT_EXT_KINDS)
         fid, lid, nc, nids, nf, npk, ncd, nfc, ncc, nfcc, nfx, ncv = struct.unpack_from('>II BB 6H BB', raw, 0x10)
         at = HEAD
         st = {'flashed_id': fid, 'id': lid, 'next_code': {'synth': nc, 'fx': nfx, 'cv': ncv} if kinded else nc,
               'scopes': {}}
-        for s in store.SCOPES:
+        ext = fmt in (FORMAT_EXT, FORMAT_EXT_KINDS)
+        for s in store.SCOPES + (XSCOPES if ext else ()):
             fg, g, _z3, low = struct.unpack_from('>BBHI', raw, at)
             st['scopes'][s] = {'fgen': fg, 'gen': g, 'low': low}
             at += SCOPE_REC
@@ -428,13 +654,34 @@ def decode(raw):
         for k, n in (('fields', nf), ('parked', npk)):
             st[k] = []
             for _i in range(n):
-                sn, bits, off, init, lm, ls, _z4 = struct.unpack_from('>BBHIBBH', raw, at)
-                mod, sym, at = names(at + 12, lm, ls)
-                if not 1 <= sn <= len(store.SCOPES) or not 1 <= bits <= store.MAX_BITS or init >= 1 << bits:
+                kind = more = kn = 0
+                if ext:
+                    sn, bits, kind, kn, off, init, more, lm, ls, _z4 = struct.unpack_from('>BBBBIIIBBH', raw, at)
+                    mod, sym, at = names(at + 20, lm, ls)
+                else:
+                    sn, bits, off, init, lm, ls, _z4 = struct.unpack_from('>BBHIBBH', raw, at)
+                    mod, sym, at = names(at + 12, lm, ls)
+                nsc = len(store.SCOPES) * (2 if ext else 1)     # 13 and 14 (SCOPE_COLD): not yet
+                if not 1 <= sn <= nsc or not 1 <= bits <= store.MAX_BITS or init >= 1 << bits or kind > 2 \
+                        or (kind != 0) != (more != 0) or kind and (sn <= len(store.SCOPES) or init) \
+                        or kind == store.KIND_BLOB and (bits != 8 or more > store.MAX_BLOB) \
+                        or kind == store.KIND_ARRAY and more > store.MAX_COUNT:
                     return None
-                f = {'mod': mod, 'sym': sym, 'scope': store.SCOPES[sn - 1], 'offset': off, 'bits': bits}
+                scope = (store.SCOPES + XSCOPES)[sn - 1]
+                key = KEYS[kn - 1] if 1 <= kn <= len(KEYS) else None
+                if kn and (key not in KEY_SCOPE or scope not in KEY_SCOPE[key] or kind != store.KIND_ARRAY):
+                    return None                 # a key needs the array of its scope (3, a sample's, is not placed here)
+                f = {'mod': mod, 'sym': sym, 'scope': scope, 'offset': off, 'bits': bits}
+                if key:
+                    f['key'] = key
                 if init:
                     f['init'] = init
+                if kind == store.KIND_ARRAY:
+                    f['count'] = more
+                elif kind == store.KIND_BLOB:
+                    f['bytes'] = more
+                if off + store._span(f) > (EXT_ROOM if sn > len(store.SCOPES) else 1 << 16):
+                    return None                 # past any room: the loader's offsets stay in 32 bits
                 st[k].append(f)
         for k, v, n in (('codes', 'code', ncd), ('freed_codes', 'code', nfc), ('ccs', 'cc', ncc),
                         ('freed_ccs', 'cc', nfcc)):
@@ -448,7 +695,7 @@ def decode(raw):
                         return None
                     e['kind'] = KINDS[kn - 1]
                 st[k].append(e)
-        if fmt in (FORMAT_KNOBS, FORMAT_ONE_KNOBS):
+        if fmt in (FORMAT_KNOBS, FORMAT_ONE_KNOBS, FORMAT_EXT, FORMAT_EXT_KINDS):
             nk, nfk, nxt = struct.unpack_from('>HHI', raw, at)
             at += 8
             if nk > MAX_KNOB_RUNS or nfk > MAX_KNOB_RUNS:
@@ -464,7 +711,10 @@ def decode(raw):
                     at += 8 + -(-lm // 4) * 4
             if nxt > store.KNOB_TOP + 1:
                 return None
-            st['next_knob'] = nxt
+            if nk or nfk or nxt or not ext:
+                st['next_knob'] = nxt
+            elif not st['knobs'] and not st['freed_knobs']:
+                del st['knobs'], st['freed_knobs']
         if at != size:
             return None
     except (struct.error, ValueError, UnicodeDecodeError):
@@ -546,13 +796,23 @@ def layout_id(st, base):
     two names; by kind, then code, each after its kind's number 1..3, where codes have kinds), other than 0.
     Parked or live is not hashed: a park changes no bit."""
     empty = not (st['fields'] or st['parked'] or st['codes'] or st['freed_codes'])
-    if empty and all(st['scopes'][s]['gen'] == base.scopes[s][2] for s in store.SCOPES):
+    xs_ = [xs for xs in XSCOPES if xs in st['scopes']]
+    xmoved = any(st['scopes'][xs]['gen'] != base.ext['gen'][xs] for xs in xs_) if base.ext else False
+    if empty and all(st['scopes'][s]['gen'] == base.scopes[s][2] for s in store.SCOPES) and not xmoved:
         return base.flashed_id
     h = bytearray(ID_HASH) + struct.pack('>I', base.flashed_id)
     h += bytes(st['scopes'][s]['gen'] for s in store.SCOPES)
+    # the extension scopes' generations, only where an extension field or a moved generation is there, so a
+    # state without them keeps the ID it had
+    if xmoved or any(f['scope'] in XSCOPES for f in st['fields'] + st['parked']):
+        h += b'X' + bytes(st['scopes'][xs]['gen'] for xs in xs_)
     for f in sorted(st['fields'] + st['parked'], key=lambda f: (store.SCOPE_NUM[f['scope']], f['offset'])):
         m, s = _names(f['mod'], f['sym'])
-        h += struct.pack('>BBHI', store.SCOPE_NUM[f['scope']], f['bits'], f['offset'], f.get('init', 0))
+        if f['scope'] in XSCOPES:
+            h += struct.pack('>BBBBII', store.SCOPE_NUM[f['scope']], f['bits'], 0, 0, f['offset'], f.get('init', 0))
+            h += struct.pack('>I', f.get('bytes') or f.get('count', 0))
+        else:
+            h += struct.pack('>BBHI', store.SCOPE_NUM[f['scope']], f['bits'], f['offset'], f.get('init', 0))
         h += bytes([len(m)]) + m + bytes([len(s)]) + s
     for c in sorted(st['codes'] + st['freed_codes'], key=_code_order):
         m, s = _names(c['mod'], c['sym'])
@@ -576,20 +836,39 @@ class Placed:
                 seen.add(a)
                 anc.append(a)
         self.ancestors = anc[:store.MAX_ANCESTORS]
-        self.generations = {s: st['scopes'][s]['gen'] for s in store.SCOPES}
+        self.generations = {s: st['scopes'][s]['gen'] for s in store.SCOPES + (XSCOPES if _has_ext(st) else ())}
         inited = [f for f in st['fields'] if f.get('init')]
         slot = {(f['mod'], f['sym']): base.inits + i + 1 for i, f in enumerate(inited)}
+        # core-ar2 0.28: a wide extension field, an array or a blob takes a core_ext_fields entry after the flashed
+        # build's (index nfields..), live and parked alike (a parked one keeps its bits owned)
+        wide = [f for f in st['fields'] + st['parked'] if _wide(f)]
+        # by the record, not its key: a field and a parked one of the same name are two
+        windex = {id(f): base.nfields + i for i, f in enumerate(wide)}
+        live = {id(f) for f in st['fields']}
+
+        # a live keyed field's entry carries its key's flag and the array's element width (store.field_entries);
+        # a parked one's none, so the core moves and clears only the loaded mods' data
+        def flag(f):
+            k = f.get('key') if id(f) in live else None
+            return KEY_FLAG[k] | f['bits'] if k else 0
+        self.field_entries = [
+            (store.SCOPE_NUM[f['scope']] << 28 | (store.KIND_BLOB if f.get('bytes') else store.KIND_ARRAY
+                                                  if f.get('count') else store.KIND_FIELD) << 24
+             | flag(f)).to_bytes(4, 'big')
+            + f['offset'].to_bytes(4, 'big') + (f.get('bytes') or f.get('count', 0)).to_bytes(4, 'big') for f in wide]
 
         def dsc(f, live=True):
-            return (store.SCOPE_NUM[f['scope']] << 28 | f['bits'] << 22
-                    | (slot.get((f['mod'], f['sym']), 0) if live else 0) << 16 | f['offset'])
+            k = (f['mod'], f['sym'])
+            where = store.SC_TABLE << 28 | windex[id(f)] if id(f) in windex else store.SCOPE_NUM[f['scope']] << 28 | f['offset']
+            return (where | (0 if f.get('bytes') else f['bits']) << 22
+                    | (slot.get(k, 0) if live else 0) << 16)
         self.descriptors = {(f['mod'], f['sym']): dsc(f) for f in st['fields']}
         # parked fields: the core counts them as owned; no slot, as nothing reads their value
         self.parked = [((f['mod'], f['sym']), dsc(f, False)) for f in st['parked']]
         self.init_entries = [f['init'].to_bytes(4, 'big') for f in inited]
         self.handle_entries = [self.descriptors[(f['mod'], f['sym'])].to_bytes(4, 'big') for f in st['fields']
                                if (f['mod'], f['sym']) in want.handles]
-        scope_of = {(f['mod'], f['sym']): f['scope'] for f in st['fields']}
+        scope_of = {(f['mod'], f['sym']): store.base_scope(f['scope']) for f in st['fields']}   # x scopes too
         # the core's LFO destination fields the +Drive placed: the loader writes their descriptors into
         # core_lfo_dsts ([0] sound, [1] kit); a scope with none keeps the flashed build's
         self.lfo_dsts = {s: self.descriptors.get((base.core, _dst_sym(s))) for s in ('sound', 'kit')}
@@ -604,6 +883,25 @@ class Placed:
             self.code_entries.append(self.descriptors[k].to_bytes(4, 'big') + (c['code'] | flags).to_bytes(4, 'big'))
         self.cc_entries = [self.descriptors[(c['mod'], c['sym'])].to_bytes(4, 'big') + c['cc'].to_bytes(4, 'big')
                            for c in st['ccs']]
+        # the extension's layout words (core_ext_layout: __xsz1, __xszg, __xszp, __xsz3, __xgen1, __xgen2) and the
+        # RAM it takes from __ext_ram; None without extension storage
+        self.ext_layout, self.ext_ram = None, 0
+        if base.ext is not None:
+            ends = {xs: max([base.ext['used'][xs]] + [f['offset'] + store._span(f) for f in st['fields'] + st['parked']
+                                                       if f['scope'] == xs]) for xs in XSCOPES}
+            gens = {xs: st['scopes'][xs]['gen'] for xs in XSCOPES}
+            lock = {'generation': gens, 'next': ends}
+            g = store.ext_geometry(lock, base.device)
+            if g is None:
+                self.ext_layout = [0, 0, 0, 0, gens['xsound'] << 24 | gens['xkit'] << 16 | gens['xglobal'] << 8
+                                   | gens['xtrack'], gens['xpattern'] << 24 | gens['xproject'] << 16]
+            else:
+                z = g['size']
+                self.ext_layout = [z['xsound'] << 16 | z['xkit'], z['xglobal'], z['xproject'],
+                                   z['xtrack'] << 16 | z['xpattern'],
+                                   gens['xsound'] << 24 | gens['xkit'] << 16 | gens['xglobal'] << 8 | gens['xtrack'],
+                                   gens['xpattern'] << 24 | gens['xproject'] << 16 | g['sectors']]
+                self.ext_ram = g['ram']
         self.bytes = encode(st)
 
     def summary(self):
@@ -616,7 +914,10 @@ class Placed:
                 'lfo_dsts': {s: '0x%08x' % d for s, d in sorted(self.lfo_dsts.items())},
                 'codes': [e.hex() for e in self.code_entries], 'ccs': [e.hex() for e in self.cc_entries],
                 'inits': [e.hex() for e in self.init_entries], 'handles': [e.hex() for e in self.handle_entries],
-                'notes': self.notes, 'store': self.bytes.hex()}
+                'notes': self.notes, 'store': self.bytes.hex(),
+                **({} if self.ext_layout is None else {
+                    'ext_layout': ['0x%08x' % w for w in self.ext_layout], 'ext_ram': self.ext_ram,
+                    'ext_fields': [e.hex() for e in self.field_entries]})}
 
 
 DST_SYMS = (store.LOCK_DST, store.FX_LOCK_DST)
@@ -644,71 +945,131 @@ def allocate(base, prev, want):
     if base.codes is None or base.ccs is None or base.flashed_id is None:
         raise ModError('placing +Drive storage needs the build\'s tables: give a built .syx or main OS image, '
                        'not the descriptor alone')
+    _no_key(base, want)
     short = fit(base, want)
     if short:
         m, what, by = short[0]
         raise ModError('%s does not fit: %s is %d short' % (m, what, by))
     notes = []
+    dropped = set()               # parked wide fields dropped for core_ext_fields room
     if prev is not None and _kinded(prev) != bool(base.kinds):
         prev = None                             # the other format's file: a fresh placement, as the loader's
     st = fresh(base) if prev is None else decode(encode(prev))     # a copy, through the same checks
     if st is None:
         raise ModError('.store: a bad state')
     old_id = st['id']
+    ext = base.ext is not None
+    if ext:                                     # a state from before the extension: its scopes start empty
+        for xs in XSCOPES:
+            st['scopes'].setdefault(xs, {'fgen': base.ext['gen'][xs], 'gen': base.ext['gen'][xs],
+                                         'low': base.ext['used'][xs]})
+    elif _has_ext(st):                          # a flashed build without the extension under a state with one
+        for f in st['fields'] + st['parked']:
+            if f['scope'] in XSCOPES:
+                notes.append('%s %s (%s): the flashed build keeps no extension storage, its data is dropped'
+                             % (f['mod'], f['sym'], f['scope']))
+        st['fields'] = [f for f in st['fields'] if f['scope'] not in XSCOPES]
+        st['parked'] = [f for f in st['parked'] if f['scope'] not in XSCOPES]
+        for xs in XSCOPES:
+            del st['scopes'][xs]
     want_f = {}
-    for mid, sym, scope, bits in want.decls + base.dst_fields(want.decls, want.lfos):
+    dst = base.dst_fields(want.decls, want.lfos)
+    for mid, sym, scope, bits in want.decls + dst:
         if any(k[1] == sym for k in want_f):
             raise ModError('the storage field %s is declared by two mods' % sym)
-        want_f[(mid, sym)] = (scope, bits, want.inits.get((mid, sym), 0))
+        k = (mid, sym)
+        w = dict(want.shape(k, bits), scope=scope, init=want.inits.get(k, 0),
+                 mode=True if (mid, sym, scope, bits) in dst else want.mode(k, ext))
+        want_f[k] = w
+
+    def shape_of(f):
+        return (store.base_scope(f['scope']), f['bits'], f.get('init', 0), f.get('count', 0), f.get('bytes', 0))
+
+    def same(f, w):
+        """Is a placed field (its scope where it is) what w declares, and may it stay in that scope?"""
+        if w is None or shape_of(f) != (w['scope'], w['bits'], w['init'], w.get('count', 0), w.get('bytes', 0)):
+            return False
+        return w['mode'] == store.PREFER or w['mode'] == (f['scope'] in store.SCOPES)
     # what the flashed build changed under the +Drive: a scope it repacked has a new generation already,
     # one it grew into (or a core with less room, or a bad record) needs one
     gen_to, why = {}, {}
-    for s in store.SCOPES:
-        room, used, gen = base.scopes[s]
+    for s in base.all_scopes():
+        room, used, gen = base.info(s)
         sc = st['scopes'][s]
         held = [f for f in st['fields'] + st['parked'] if f['scope'] == s]
+        if s in XSCOPES:
+            spans = store._spans(held)
+            ok = all(used <= a and b <= room for a, b in spans) and all(q[0] >= p[1] for p, q in zip(spans, spans[1:]))
+        else:
+            ok = _held_ok(held, sc['low'], room, used) and used <= sc['low'] <= room
         if sc['fgen'] != gen:
             gen_to[s] = gen if sc['gen'] == sc['fgen'] else _bump(sc['gen'])
             why[s] = 'the flashed build repacked it'
-        elif not _held_ok(held, sc['low'], room, used) or not used <= sc['low'] <= room:
+        elif not ok:
             gen_to[s] = _bump(sc['gen'])
             why[s] = 'the flashed build took its bits'
         sc['fgen'] = gen
     kept, gone = [], []
     for f in st['fields']:
-        if want_f.get((f['mod'], f['sym'])) == (f['scope'], f['bits'], f.get('init', 0)):
-            kept.append(f)
-        else:
-            gone.append(f)
+        (kept if same(f, want_f.get((f['mod'], f['sym']))) else gone).append(f)
+    for f in kept:                              # a key is not part of the shape: the field keeps its bits and data
+        _set_key(f, want_f[(f['mod'], f['sym'])].get('key'))
     have = {(f['mod'], f['sym']) for f in kept}
     added = []
     for mid, sym in sorted((k for k in want_f if k not in have), key=lambda k: (_b(k[0]), _b(k[1]))):
-        scope, bits, init = want_f[(mid, sym)]
-        f = {'mod': mid, 'sym': sym, 'scope': scope, 'offset': None, 'bits': bits}
-        if init:
-            f['init'] = init
+        w = want_f[(mid, sym)]
+        f = dict(want.shape((mid, sym), w['bits']), mod=mid, sym=sym, scope=None, offset=None)
+        if w['init']:
+            f['init'] = w['init']
         added.append(f)
-    # a parked field back with the same scope, width and init takes its old place, with its values
+    # a parked field back with the same shape, where it may stay, takes its old place, with its values
     back = set()
     for f in added:
-        same = [g for g in st['parked'] if (g['mod'], g['sym'], g['scope'], g['bits'], g.get('init', 0))
-                == (f['mod'], f['sym'], f['scope'], f['bits'], f.get('init', 0))]
-        if same and f['scope'] not in gen_to:
-            f['offset'] = same[-1]['offset']
-            st['parked'].remove(same[-1])
+        w = want_f[(f['mod'], f['sym'])]
+        same_ = [g for g in st['parked'] if (g['mod'], g['sym']) == (f['mod'], f['sym']) and same(g, w)]
+        if same_ and same_[-1]['scope'] not in gen_to:
+            g = same_[-1]
+            f['scope'], f['offset'] = g['scope'], g['offset']
+            _set_key(f, w.get('key'))
+            st['parked'].remove(g)
             back.add((f['mod'], f['sym']))
     # a field no chosen mod declares as it was is parked: its bits keep their values
     for f in gone:
         st['parked'] = [g for g in st['parked'] if (g['mod'], g['sym']) != (f['mod'], f['sym'])]
         st['parked'].append(dict(f))
     fields = kept + added
+    for f in added:                             # where a new field goes, but for "prefer" ones (below)
+        if f['scope'] is None:
+            w = want_f[(f['mod'], f['sym'])]
+            if w['mode'] is True:
+                f['scope'] = w['scope']
+            elif w['mode'] is False:
+                f['scope'] = _x(w['scope'])
     repacked = set()
 
     def repack(s, gen):
-        room = base.scopes[s][0]
+        room, used, _g = base.scopes[s]
         sc = st['scopes'][s]
         sc['gen'] = gen
         st['parked'] = [f for f in st['parked'] if f['scope'] != s]
+        # the "inline": true fields first; then each "prefer" field of the scope, in (mod id, symbol) order,
+        # while the scope's bits take it; the others go to the extension (a repack drops their values anyway)
+        must = [f for f in fields if f['scope'] == s and want_f[(f['mod'], f['sym'])]['mode'] is True]
+        free = room - used - sum(f['bits'] for f in must)
+        if free < 0:
+            raise ModError('the +Drive mods need more %s storage than the build leaves' % s)
+        pref = sorted((f for f in fields if store.base_scope(f['scope'] or _x(want_f[(f['mod'], f['sym'])]['scope']))
+                       == s and want_f[(f['mod'], f['sym'])]['mode'] == store.PREFER
+                       and f['scope'] in (s, None)), key=_key)
+        for f in pref:
+            if f['bits'] <= free:
+                f['scope'] = s
+                free -= f['bits']
+            else:
+                if f['offset'] is not None:     # a "prefer" field that was inline
+                    notes.append('%s %s: to its %s extension record, for the bits "inline": true fields need; its '
+                                 'values are dropped with the repack' % (f['mod'], f['sym'], s))
+                f['scope'], f['offset'] = _x(s), None
         at = room
         for f in sorted((f for f in fields if f['scope'] == s), key=_key):
             at -= f['bits']
@@ -721,25 +1082,82 @@ def allocate(base, prev, want):
     for s in store.SCOPES:
         room, used, _gen = base.scopes[s]
         sc = st['scopes'][s]
-        if sum(f['bits'] for f in fields if f['scope'] == s) > room - used:
-            raise ModError('the +Drive mods need more %s storage than the build leaves' % s)
         if s in gen_to:
             repack(s, gen_to[s])
             continue
-        pend = [f for f in added if f['scope'] == s and f['offset'] is None]
-        if not pend:
-            continue
-        if sc['low'] - sum(f['bits'] for f in pend) >= used:
-            for f in pend:
-                sc['low'] -= f['bits']
-                f['offset'] = sc['low']
-        else:
+        must = [f for f in added if f['scope'] == s and f['offset'] is None]
+        pref = [f for f in added if f['scope'] is None and want_f[(f['mod'], f['sym'])]['scope'] == s]
+        avail = sc['low'] - used - sum(f['bits'] for f in must)
+        if avail < 0:
             why[s] = 'its never-used bits ran out'
             repack(s, _bump(sc['gen']))
+            continue
+        for f in pref:                          # (mod id, symbol) order: inline while the never-used bits last
+            if f['bits'] <= avail:
+                f['scope'] = s
+                avail -= f['bits']
+            else:
+                f['scope'] = _x(s)
+        for f in added:
+            if f['scope'] == s and f['offset'] is None:
+                sc['low'] -= f['bits']
+                f['offset'] = sc['low']
+    for f in fields:                            # "prefer" without extension storage: inline (mode() says True)
+        assert f['scope'] is not None
+
+    def xrepack(xs, gen):
+        sc = st['scopes'][xs]
+        sc['gen'] = gen
+        st['parked'] = [f for f in st['parked'] if f['scope'] != xs]
+        fs = sorted((f for f in fields if f['scope'] == xs), key=_key)
+        sc['low'] = _xpack(base, xs, fs)
+        repacked.add(xs)
+        if fs or gen != base.ext['gen'][xs]:
+            notes.append('+Drive %s storage repacked (generation %d), as %s: projects saved before load it at '
+                         'defaults' % (xs, gen, why[xs]))
+    if ext:
+        for xs in XSCOPES:
+            sc = st['scopes'][xs]
+            if xs in gen_to:
+                xrepack(xs, gen_to[xs])
+                continue
+            pend = sorted((f for f in fields if f['scope'] == xs and f['offset'] is None), key=_key)
+            held = [f for f in fields + st['parked'] if f['scope'] == xs and f['offset'] is not None]
+            end = _xpack(base, xs, pend, held)
+            sc['low'] = max(sc['low'], end)
+
+        def ends():
+            return {xs: max([base.ext['used'][xs]] + [f['offset'] + store._span(f) for f in fields + st['parked']
+                                                       if f['scope'] == xs]) for xs in XSCOPES}
+        g = ext_geo(base, ends())
+        if g is not None and g['sectors'] > base.ext['sectors']:
+            # parked fields and gaps: pack each extension scope that has them again
+            for xs in XSCOPES:
+                if xs not in repacked and any(f['scope'] == xs for f in st['parked'] + fields):
+                    why[xs] = 'the records outgrew a project\'s extension'
+                    xrepack(xs, _bump(st['scopes'][xs]['gen']))
+            g = ext_geo(base, ends())
+            if g is not None and g['sectors'] > base.ext['sectors']:
+                raise ModError('the +Drive mods need %d sectors of a project\'s extension; it has %d'
+                               % (g['sectors'], base.ext['sectors']))
+        room = base.room.get(store.FIELDS_TABLE) or 0
+        wide = sum(1 for f in fields if _wide(f))
+        if wide > room:
+            raise ModError("the +Drive mods' wide fields, arrays and blobs need %d entries of %s; it has %d spare"
+                           % (wide, store.FIELDS_TABLE, room))
+        # parked wide fields keep an entry too (Placed): past the room, the oldest parked go
+        pw = [f for f in st['parked'] if _wide(f)]
+        for f in pw[:max(0, wide + len(pw) - room)]:
+            st['parked'].remove(f)
+            dropped.add((f['mod'], f['sym']))
+            notes.append('%s %s (%s): parked, then dropped, as %s has no entry left for it: its data is dropped'
+                         % (f['mod'], f['sym'], f['scope'], store.FIELDS_TABLE))
     back = {(f['mod'], f['sym']) for f in added if (f['mod'], f['sym']) in back and f['scope'] not in repacked}
     parked = {(f['mod'], f['sym']) for f in st['parked']}
     for f in gone:
         k = (f['mod'], f['sym'])
+        if k in dropped:
+            continue
         w = want_f.get(k)
         if k in parked:
             notes.append('%s %s (%s): parked; its bits and values are kept for when it comes back'
@@ -748,11 +1166,19 @@ def allocate(base, prev, want):
             notes.append('%s %s (%s): %s, its data is dropped'
                          % (f['mod'], f['sym'], f['scope'],
                             'parked, and its scope repacked' if w is None
-                            else 'changed its init' if w[:2] == (f['scope'], f['bits']) else 'changed size'))
+                            else 'changed its init' if (w['scope'], w['bits']) == shape_of(f)[:2]
+                            and w.get('count', 0) == f.get('count', 0) and w.get('bytes', 0) == f.get('bytes', 0)
+                            and w['init'] != f.get('init', 0)
+                            else 'moved by its "inline"' if (w['scope'], w['bits']) == shape_of(f)[:2]
+                            and w.get('count', 0) == f.get('count', 0) and w.get('bytes', 0) == f.get('bytes', 0)
+                            else 'changed size'))
     for f in added:
         if (f['mod'], f['sym']) in back:
             notes.append('%s %s: back at bit %d of %s storage, with the values it had'
                          % (f['mod'], f['sym'], f['offset'], f['scope']))
+        elif f['scope'] in XSCOPES:
+            notes.append('%s %s: %d bits in its %s extension record at bit %d'
+                         % (f['mod'], f['sym'], store._span(f), store.base_scope(f['scope']), f['offset']))
         else:
             notes.append('%s %s: %d bits of %s storage at bit %d'
                          % (f['mod'], f['sym'], f['bits'], f['scope'], f['offset']))
@@ -761,8 +1187,8 @@ def allocate(base, prev, want):
         _kind_codes(st, base, want, {(f['mod'], f['sym']) for f in kept}, back, notes)
     else:
         _codes(st, base, want.locks, {(f['mod'], f['sym']) for f in kept}, back, notes)
-    _ccs(st, base, want.ccs, {(f['mod'], f['sym']) for f in fields if f['scope'] == 'kit'}, notes)
-    scope_of = {(f['mod'], f['sym']): f['scope'] for f in fields}
+    _ccs(st, base, want.ccs, {(f['mod'], f['sym']) for f in fields if store.base_scope(f['scope']) == 'kit'}, notes)
+    scope_of = {(f['mod'], f['sym']): store.base_scope(f['scope']) for f in fields}
     placed = {f['sym'] for f in fields if f['mod'] == base.core}
     for k in sorted(want.lfos, key=lambda k: (_b(k[0]), _b(k[1]))):
         if not base.lfo_dst(scope_of[k]) and _dst_sym(scope_of[k]) not in placed:
