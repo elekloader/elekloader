@@ -1249,3 +1249,52 @@ void core_ext_set(unsigned field, void *item, int index, unsigned value)
 {
     core_ext_set_at(field, item, index, 0, value);
 }
+
+/* ---- (0.30) a sound's record for the +Drive library (libkeep.c) ---- */
+
+/* the bytes of sound's record into out (zeros for none), at most max; ->
+ * the record's size, 0 with no sound records or during a project load */
+unsigned core_ext_sound_get(void *sound, unsigned char *out, unsigned max)
+{
+    unsigned char *r;
+    unsigned n, i;
+    unsigned short sr;
+    if (!ready || !live || loading || !sound || !(n = X.g.rec[XS_SOUND]))
+        return 0;
+    sr = irq_mask();
+    r = record(SC_XSOUND, sound, 0, 0);
+    for (i = 0; i < n && i < max; i++)
+        out[i] = r ? r[i] : 0;
+    irq_restore(sr);
+    return n;
+}
+
+/* sound (a live sound that names no record of this project: a library sound
+ * just loaded) gets a record of its own holding in's n bytes (the rest
+ * zeros); none is made for all zeros. -> 1 when it has one */
+int core_ext_sound_give(void *sound, const unsigned char *in, unsigned n)
+{
+    unsigned char *r;
+    unsigned h, i, size, any = 0;
+    unsigned short sr;
+    if (!ready || !live || loading || !sound || !(size = X.g.rec[XS_SOUND]) || !(unsigned)core_xh_sound)
+        return 0;
+    for (i = 0; i < n && i < size; i++)
+        any |= in[i];
+    sr = irq_mask();
+    core_store_set((unsigned)core_xh_sound, sound, 0, 0);
+    if (!any) {
+        irq_restore(sr);
+        return 0;
+    }
+    h = ext_alloc(&X, XS_SOUND);
+    if (h) {
+        core_store_set((unsigned)core_xh_sound, sound, 0, h);
+        r = ext_rec(&X, XS_SOUND, h);
+        for (i = 0; i < size; i++)
+            r[i] = i < n ? in[i] : 0;
+        ext_touch(&X, r, size);
+    }
+    irq_restore(sr);
+    return h != 0;
+}
