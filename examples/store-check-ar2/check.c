@@ -56,7 +56,7 @@ STORE_FIELD(sc_project_b);
 STORE_FIELD(sc_array);
 STORE_FIELD(sc_blob);
 STORE_FIELD(sc_wide);
-/* (1.5) a sound field in the sound's extension record ("inline": false),
+/* (1.6) a sound field in the sound's extension record ("inline": false),
  * which a +Drive library sound keeps only with core-ar2 0.30's libkeep.c */
 STORE_FIELD(sc_sound_x);
 #define SC_ARRAY_N 300
@@ -73,7 +73,7 @@ static volatile unsigned char sc_lost;
 /* (1.4) core-ar2 0.28's stats */
 extern volatile unsigned core_ext_junk, core_ext_bad, core_ext_last, core_ext_hf[3], core_ext_hn[3];
 static volatile unsigned sc_junk, sc_last, sc_bad_sectors, sc_hkit, sc_hpat;
-/* (1.5) the working kit's track 1 sound: its inline fields (bit 0) and its
+/* (1.6) the working kit's track 1 sound: its inline fields (bit 0) and its
  * extension field (bit 1) read the markers STORE CHECK gave it */
 static volatile unsigned sc_t1;
 volatile unsigned sc_proj_n, sc_proj_how, sc_proj_dropped;
@@ -315,7 +315,7 @@ void sc_draw(void *bmp, void *ctrl)
         FILLRECT(bmp, 113, 14, 115, 16, 1);
     if (sc_bad_sectors)
         FILLRECT(bmp, 108, 10, 110, 12, 1);
-    /* (1.5) the working kit's track 1 sound reads its markers: x 108..110
+    /* (1.6) the working kit's track 1 sound reads its markers: x 108..110
      * its inline fields, x 113..115 its extension field (y 0..2) */
     if (sc_t1 & 1)
         FILLRECT(bmp, 108, 0, 110, 2, 1);
