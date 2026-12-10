@@ -984,6 +984,25 @@ def _(B):
              '(core-ar2 0.28 does)', [ext, sc])], [both, sc]
 
 
+@row('link', '<> declare<> step-scope storage ("scope": "step"), which <> does not keep (core-a4mk2 0.15 does)',
+     device='analog-rytm-mk2')
+def _(B):
+    # core-a4mk2 0.15: a step-scope field needs a core that keeps extension storage and exports core_step_moved
+    # (it moves the elements with stock's step edits)
+    st = B.other('m', storage=[{'sym': 'st_t', 'scope': 'step', 'bits': 4}])
+    ext = keeper(B)
+    ext['imports'] = ext['imports'] + ['__ext_ram']
+    ext['collections']['core_ext_fields'] = {'entry': 12}
+    ext['sections'].setdefault('.bss', {'align': 4, 'size': 8})
+    ext['symbols']['core_scene_moved'] = ['.bss', 0]
+    ext['exports'] = ext['exports'] + ['core_scene_moved']
+    both = copy.deepcopy(ext)
+    both['symbols']['core_step_moved'] = ['.bss', 4]
+    both['exports'] = both['exports'] + ['core_step_moved']
+    return [('m declares step-scope storage ("scope": "step"), which core 1 does not keep (core-a4mk2 0.15 does)',
+             [ext, st])], [both, st]
+
+
 @row('link', 'the mods declare <> <>-scope storage fields; <> keeps at most <>', device='analog-rytm-mk2')
 def _(B):
     # core-ar2 0.28: core shadows one element of each scene- and perf-scope field (scenekeep.c SK_MAX)
@@ -1450,7 +1469,7 @@ def test_digitakt_fixtures():
 
 
 def test_analog_rytm_fixtures():
-    assert run_rows('analog-rytm-mk2') == 27
+    assert run_rows('analog-rytm-mk2') == 28
 
 
 def test_analog_rytm_mk1_fixtures():
@@ -1834,6 +1853,47 @@ def test_scene_and_perf_scope_fields_are_the_kit_arrays_they_lay_out_as_flagged(
                 assert 'has one element a' in str(e), e
             else:
                 raise AssertionError(bad)
+
+
+def test_perf_and_step_scope_fields_with_a_core_that_keeps_no_scenes():
+    """core-a4mk2 0.15 exports core_perf_moved and core_step_moved, not core_scene_moved: perf- and step-scope
+    fields link, a step field as a track array of 64 flagged STEP_FLAG, and a scene-scope field is refused
+    (js/test/link.test.ts)."""
+    with Bench('analog-rytm-mk2') as B:
+        core = keeper(B)
+        core['imports'] = core['imports'] + ['__ext_ram']
+        core['collections']['core_ext_fields'] = {'entry': 12}
+        core['sections']['.bss'] = {'align': 4, 'size': 8}
+        core['symbols']['core_perf_moved'] = ['.bss', 0]
+        core['symbols']['core_step_moved'] = ['.bss', 4]
+        core['exports'] = core['exports'] + ['core_perf_moved', 'core_step_moved']
+        m = B.other('m', storage=[{'sym': 'st_p', 'scope': 'perf', 'bits': 5},
+                                  {'sym': 'st_t', 'scope': 'step', 'bits': 9}])
+        out = link.link([link.Mod2(d, d['id']) for d in (core, m)], B.img)
+        got = {f['sym']: (f['scope'], f.get('count'), f['bits']) for f in out.store['fields']}
+        assert got['st_p'] == ('xkit', 12, 5) and got['st_t'] == ('xtrack', 64, 9), got
+        per = {('m', 'st_p'): 'perf', ('m', 'st_t'): 'step'}
+        ents = dict(zip([f['sym'] for f in out.store['fields'] if f['scope'][0] == 'x'],
+                        store.field_entries(out.store, scenes=per)))
+        assert ents['st_p'][:4] == bytes.fromhex('81200005'), ents
+        assert ents['st_t'][:4] == bytes([store.SCOPE_NUM['xtrack'] << 4 | 1, 0x10, 0, 9]), ents
+        hand = B.other('m', storage=[{'sym': 'st_p', 'scope': 'kit', 'bits': 5, 'count': 12},
+                                     {'sym': 'st_t', 'scope': 'track', 'bits': 9, 'count': 64}])
+        old = link.link([link.Mod2(d, d['id']) for d in (core, hand)], B.img).store
+        assert link.link([link.Mod2(d, d['id']) for d in (core, m)], B.img, lock=old).store == old
+        sc = B.other('m', storage=[{'sym': 'st_s', 'scope': 'scene', 'bits': 4}])
+        try:
+            link.link([link.Mod2(d, d['id']) for d in (core, sc)], B.img)
+        except ModError as e:
+            assert 'scene- or perf-scope storage' in str(e), e
+        else:
+            raise AssertionError('scene on a core with no scenes')
+        try:
+            link.Mod2(B.other('m', storage=[{'sym': 'st_x', 'scope': 'step', 'bits': 4, 'count': 3}]), 'm')
+        except ModError as e:
+            assert 'has one element a step' in str(e), e
+        else:
+            raise AssertionError('step with count')
 
 
 def test_knob_ids_on_the_analog_four_mk2_start_at_0x200_and_stay_below_the_drive_range():

@@ -283,9 +283,13 @@ EXT_SECTORS = 4061                               # a slot's 2 MiB less its 2 hea
 SCENE_ELEMS = 12                                 # (0.28) a scene- or perf-scope field's elements: one a scene or performance
 SCENE_FLAG = 1 << 22                             # (0.28) in a FIELDS_TABLE entry: an array of a kit keyed by scene,
 PERF_FLAG = 1 << 21                              # or by performance; the element width in bits 0..5
-SCENE_SCOPES = {'scene': SCENE_FLAG, 'perf': PERF_FLAG}
+STEP_ELEMS = 64                                  # (core-a4mk2 0.15) a step-scope field's elements: one a step of its track
+STEP_FLAG = 1 << 20                              # (core-a4mk2 0.15) in a FIELDS_TABLE entry: an array of a track keyed by step
+SCENE_SCOPES = {'scene': SCENE_FLAG, 'perf': PERF_FLAG, 'step': STEP_FLAG}
 MAX_SCENE_FIELDS = 32                            # (0.28) scene- and perf-scope fields a build keeps, each (scenekeep.c SK_MAX)
 SCENE_SYM = 'core_scene_moved'                   # (0.28) a core that keeps scene- and perf-scope fields exports it
+PERF_SYM = 'core_perf_moved'                     # (core-a4mk2 0.15) a core that keeps perf-scope fields only exports it
+STEP_SYM = 'core_step_moved'                     # (core-a4mk2 0.15) a core that keeps step-scope fields exports it
 MAX_ANCESTORS = 15
 MAX_BITS = 32
 MAX_COUNT = 1 << 16                             # an array's elements at most (core-ar2 0.28)
@@ -556,9 +560,10 @@ def parse_blobs(m):
 
 
 def expand_scenes(m):
-    """A mod document -> (a copy whose "storage" has each scene- or perf-scope field ("scope": "scene" or
-    "perf", core-ar2 0.28) as the kit array of 12 it is laid out as, scene or performance n's element at n;
-    {sym: 'scene' or 'perf'} of those fields). The document itself when it has none. Raises ModError."""
+    """A mod document -> (a copy whose "storage" has each scene-, perf- or step-scope field ("scope": "scene" or
+    "perf", core-ar2 0.28; "step", core-a4mk2 0.15) as the array it is laid out as: a kit array of 12, scene or
+    performance n's element at n, or a track array of 64, step n's element at n; {sym: 'scene', 'perf' or
+    'step'} of those fields). The document itself when it has none. Raises ModError."""
     st = m.get('storage') if isinstance(m, dict) else None
     if not isinstance(st, list) or not any(isinstance(f, dict) and f.get('scope') in SCENE_SCOPES for f in st):
         return m, {}
@@ -570,8 +575,12 @@ def expand_scenes(m):
         if any(k in f for k in ('count', 'bytes', 'lock', 'handle', 'offset')) or f.get('inline') is True:
             raise ModError('storage field %r: a %s-scope field ("scope": "%s") has one element a %s: no "count", '
                            '"bytes" or "offset", not lockable, a handle or inline'
-                           % (f.get('sym'), f['scope'], f['scope'], 'scene' if f['scope'] == 'scene' else 'performance'))
-        out.append(dict(f, scope='kit', count=SCENE_ELEMS))
+                           % (f.get('sym'), f['scope'], f['scope'],
+                              {'scene': 'scene', 'perf': 'performance', 'step': 'step'}[f['scope']]))
+        if f['scope'] == 'step':
+            out.append(dict(f, scope='track', count=STEP_ELEMS))
+        else:
+            out.append(dict(f, scope='kit', count=SCENE_ELEMS))
         syms[f.get('sym')] = f['scope']
     return dict(m, storage=out), syms
 

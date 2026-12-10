@@ -60,9 +60,13 @@ export const EXT_GEO_SYMS = ['__xsz1', '__xszg', '__xszp', '__xsz3', '__xgen1', 
 export const SCENE_ELEMS = 12                  // (0.28) a scene- or perf-scope field's elements: one a scene or performance
 export const SCENE_FLAG = 1 << 22             // (0.28) in a FIELDS_TABLE entry: an array of a kit keyed by scene,
 export const PERF_FLAG = 1 << 21              // or by performance; the element width in bits 0..5
-export const SCENE_SCOPES: Record<string, number> = { scene: SCENE_FLAG, perf: PERF_FLAG }
+export const STEP_ELEMS = 64                   // (core-a4mk2 0.15) a step-scope field's elements: one a step of its track
+export const STEP_FLAG = 1 << 20              // (core-a4mk2 0.15) in a FIELDS_TABLE entry: an array of a track keyed by step
+export const SCENE_SCOPES: Record<string, number> = { scene: SCENE_FLAG, perf: PERF_FLAG, step: STEP_FLAG }
 export const MAX_SCENE_FIELDS = 32            // (0.28) scene- and perf-scope fields a build keeps, each (scenekeep.c SK_MAX)
 export const SCENE_SYM = 'core_scene_moved'   // (0.28) a core that keeps scene- and perf-scope fields exports it
+export const PERF_SYM = 'core_perf_moved'     // (core-a4mk2 0.15) a core that keeps perf-scope fields only exports it
+export const STEP_SYM = 'core_step_moved'     // (core-a4mk2 0.15) a core that keeps step-scope fields exports it
 export const MAX_ANCESTORS = 15
 const MAX_BITS = 32
 export const MAX_COUNT = 1 << 16                // an array's elements at most (core-ar2 0.28)
@@ -353,9 +357,10 @@ export function parseBlobs(m: Record<string, any>): Map<string, number> {
   return new Map(st.filter((f: unknown) => isDict(f) && Object.hasOwn(f, 'bytes')).map((f: Record<string, any>) => [f.sym, f.bytes] as [string, number]))
 }
 
-/** A mod document -> [a copy whose "storage" has each scene- or perf-scope field ("scope": "scene" or "perf", core-ar2
- * 0.28) as the kit array of 12 it is laid out as, scene or performance n's element at n; {sym: 'scene' or 'perf'} of
- * those fields]. The document itself when it has none. store.expand_scenes. */
+/** A mod document -> [a copy whose "storage" has each scene-, perf- or step-scope field ("scope": "scene" or "perf",
+ * core-ar2 0.28; "step", core-a4mk2 0.15) as the array it is laid out as: a kit array of 12, scene or performance n's
+ * element at n, or a track array of 64, step n's element at n; {sym: 'scene', 'perf' or 'step'} of those fields]. The
+ * document itself when it has none. store.expand_scenes. */
 export function expandScenes(m: Record<string, any>): [Record<string, any>, Map<string, string>] {
   const st = isDict(m) && Object.hasOwn(m, 'storage') ? m.storage : null
   const per = (f: unknown) => isDict(f) && typeof f.scope === 'string' && Object.hasOwn(SCENE_SCOPES, f.scope)
@@ -364,8 +369,8 @@ export function expandScenes(m: Record<string, any>): [Record<string, any>, Map<
   for (const f of st) {
     if (!per(f)) { out.push(f); continue }
     if (['count', 'bytes', 'lock', 'handle', 'offset'].some(k => Object.hasOwn(f, k)) || f.inline === true)
-      throw new ModError(`storage field ${repr(f.sym ?? null)}: a ${f.scope}-scope field ("scope": "${f.scope}") has one element a ${f.scope === 'scene' ? 'scene' : 'performance'}: no "count", "bytes" or "offset", not lockable, a handle or inline`)
-    out.push({ ...f, scope: 'kit', count: SCENE_ELEMS })
+      throw new ModError(`storage field ${repr(f.sym ?? null)}: a ${f.scope}-scope field ("scope": "${f.scope}") has one element a ${f.scope === 'perf' ? 'performance' : f.scope}: no "count", "bytes" or "offset", not lockable, a handle or inline`)
+    out.push(f.scope === 'step' ? { ...f, scope: 'track', count: STEP_ELEMS } : { ...f, scope: 'kit', count: SCENE_ELEMS })
     syms.set(f.sym, f.scope)
   }
   return [{ ...m, storage: out }, syms]

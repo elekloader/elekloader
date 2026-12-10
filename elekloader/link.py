@@ -1100,12 +1100,19 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     decls = [(m.id, sym, scope, bits) for m in order for sym, scope, bits in m.storage]
     scenes = {(m.id, sym): per for m in order for sym, per in (getattr(m, 'scenes', None) or {}).items()}
     if scenes:                                  # core-ar2 0.28: the core moves their elements with stock's
-        if store.SCENE_SYM not in core.exports or not ext:
-            users = sorted({k[0] for k in scenes})
+        per = set(scenes.values())                # core-a4mk2 0.15 keeps perf (core_perf_moved) and step, no scenes
+        kept = ('scene' not in per or store.SCENE_SYM in core.exports) and \
+            ('perf' not in per or store.SCENE_SYM in core.exports or store.PERF_SYM in core.exports)
+        if per - {'step'} and (not kept or not ext):
+            users = sorted({k[0] for k, v in scenes.items() if v != 'step'})
             raise ModError('%s declare%s scene- or perf-scope storage ("scope": "scene" or "perf"), which %s does '
                            'not keep (core-ar2 0.28 does)' % (', '.join(users), 's' if len(users) == 1 else '',
                                                               core.label()))
-        for per in ('scene', 'perf'):
+        if 'step' in scenes.values() and (store.STEP_SYM not in core.exports or not ext):
+            users = sorted({k[0] for k, v in scenes.items() if v == 'step'})
+            raise ModError('%s declare%s step-scope storage ("scope": "step"), which %s does not keep '
+                           '(core-a4mk2 0.15 does)' % (', '.join(users), 's' if len(users) == 1 else '', core.label()))
+        for per in ('scene', 'perf', 'step'):
             n = sum(1 for v in scenes.values() if v == per)
             if n > store.MAX_SCENE_FIELDS:
                 raise ModError('the mods declare %d %s-scope storage fields; %s keeps at most %d'

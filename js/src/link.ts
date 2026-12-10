@@ -1075,11 +1075,18 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
   let decls: store.Decl[] = order.flatMap(m => m.storage.map(([sym, scope, bits]) => [m.id, sym, scope, bits] as store.Decl))
   const scenes = new Map(order.flatMap(m => [...m.scenes].map(([sym, per]) => [m.id + '\0' + sym, per] as [string, string])))
   if (scenes.size) {                            // core-ar2 0.28: the core moves their elements with stock's
-    if (!core.exports.includes(store.SCENE_SYM) || !ext) {
-      const users = [...new Set([...scenes.keys()].map(k => k.split('\0')[0]))].sort(cmp)
+    const per = new Set(scenes.values())       // core-a4mk2 0.15 keeps perf (core_perf_moved) and step, no scenes
+    const kept = (!per.has('scene') || core.exports.includes(store.SCENE_SYM))
+      && (!per.has('perf') || core.exports.includes(store.SCENE_SYM) || core.exports.includes(store.PERF_SYM))
+    if ([...per].some(v => v !== 'step') && (!kept || !ext)) {
+      const users = [...new Set([...scenes].filter(([, v]) => v !== 'step').map(([k]) => k.split('\0')[0]))].sort(cmp)
       throw new ModError(`${users.join(', ')} declare${users.length === 1 ? 's' : ''} scene- or perf-scope storage ("scope": "scene" or "perf"), which ${core.label()} does not keep (core-ar2 0.28 does)`)
     }
-    for (const per of ['scene', 'perf']) {
+    if (per.has('step') && (!core.exports.includes(store.STEP_SYM) || !ext)) {
+      const users = [...new Set([...scenes].filter(([, v]) => v === 'step').map(([k]) => k.split('\0')[0]))].sort(cmp)
+      throw new ModError(`${users.join(', ')} declare${users.length === 1 ? 's' : ''} step-scope storage ("scope": "step"), which ${core.label()} does not keep (core-a4mk2 0.15 does)`)
+    }
+    for (const per of ['scene', 'perf', 'step']) {
       const n = [...scenes.values()].filter(v => v === per).length
       if (n > store.MAX_SCENE_FIELDS)
         throw new ModError(`the mods declare ${n} ${per}-scope storage fields; ${core.label()} keeps at most ${store.MAX_SCENE_FIELDS}`)
