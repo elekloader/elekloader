@@ -163,6 +163,7 @@ export class Mod2 implements AnyMod {
   counts = new Map<string, number>()
   scenes = new Map<string, string>()
   blobs = new Map<string, number>()
+  cold: string[] = []
   regions: Region[]
   names: string[]
   needsCore: string | null
@@ -325,7 +326,7 @@ export class Mod2 implements AnyMod {
       }
     })
     try {
-      ;[doc, this.scenes] = store.expandScenes(doc)   // core-ar2 0.28: as the kit arrays they are
+      [doc, this.scenes] = store.expandScenes(doc)   // core-ar2 0.28: as the kit arrays they are
       this.storage = store.parseDecls(doc)
       this.locks = store.parseLocks(doc)
       this.ccs = store.parseCcs(doc)
@@ -339,6 +340,7 @@ export class Mod2 implements AnyMod {
       this.inline = store.parseInline(doc)
       this.counts = store.parseCounts(doc)
       this.blobs = store.parseBlobs(doc)
+      this.cold = store.parseCold(doc)
     } catch (e) {
       if (e instanceof ModError) throw new ModError(`${name}: ${e.message}`)
       throw e
@@ -765,7 +767,7 @@ export function check(mods: Mod2[], image: Uint8Array): string[] {
   if (tables.has(store.IDS_TABLE)) {
     for (const x of [...store.GEN_SYMS, store.LOCK_DST, store.FX_LOCK_DST]) fields.set(x, null)
     // core-ar2 0.28: the extension's RAM, sizes, generations, handles and stamp (0 where none)
-    for (const x of [store.EXT_SYM, ...store.EXT_GEO_SYMS, ...Object.values(store.EXT_HANDLES), ...store.EXT_STAMP.map(([nm]) => nm)])
+    for (const x of [store.EXT_SYM, ...store.EXT_GEO_SYMS, ...store.COLD_GEO_SYMS, ...Object.values(store.EXT_HANDLES), ...store.EXT_STAMP.map(([nm]) => nm)])
       fields.set(x, null)
   }
   for (const m of mods) {
@@ -1067,6 +1069,11 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
   const counts = order.flatMap(m => [...m.counts].map(([sym, n]) => [m.id, sym, n] as [string, string, number]))
   const blobs = order.flatMap(m => [...m.blobs].map(([sym, n]) => [m.id, sym, n] as [string, string, number]))
   for (const [mid, sym] of [...counts, ...blobs]) where.set(mid + '\0' + sym, false)   // arrays and blobs live in the extension
+  const cold = order.flatMap(m => m.cold.map(sym => [m.id, sym] as [string, string]))
+  if (cold.length && (!core.imports.includes(store.COLD_GEO_SYMS[0]) || store.coldSpec(dev.key, core.version) === null)) {
+    const users = [...new Set(cold.map(k => k[0]))].sort(cmp)
+    throw new ModError(`${users.join(', ')} declare${users.length === 1 ? 's' : ''} cold blobs ("cold": true), which ${core.label()} does not keep (core-a4mk2 0.15 does)`)
+  }
   for (const [w, what] of [[true, 'inline'], [false, 'extension']] as const) {
     const users = [...new Set([...where].filter(([, v]) => v === w).map(([k]) => k.split('\0')[0]))].sort(cmp)
     if (users.length && !ext)
@@ -1136,7 +1143,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     let placeNotes: string[] = []
     if (ext) {                                   // each field inline or in its extension record (store.place)
       ;[decls, placeNotes] = store.place(lock, decls, where, dev.key, core.id, core.version,
-        { locks, ccs, inits, cvs, drive, pins, moves: tables.has(store.MOVES_TABLE), counts, blobs })
+        { locks, ccs, inits, cvs, drive, pins, moves: tables.has(store.MOVES_TABLE), counts, blobs, cold })
       pins = store.extPins(decls, pins, core.id)
     }
     ;[newLock, storeNotes] = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive, pins,
@@ -1149,7 +1156,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     if (!storeSyms.has(store.LOCK_DST)) storeSyms.set(store.LOCK_DST, 0)    // not placed: no LFO field
     if (!storeSyms.has(store.FX_LOCK_DST)) storeSyms.set(store.FX_LOCK_DST, 0)
     if (ext)                                 // no extension field: no handle, no stamp, no RAM
-      for (const nm of [...Object.values(store.EXT_HANDLES), ...store.EXT_STAMP.map(([n]) => n), ...store.EXT_GEO_SYMS])
+      for (const nm of [...Object.values(store.EXT_HANDLES), ...store.EXT_STAMP.map(([n]) => n), ...store.EXT_GEO_SYMS, ...store.COLD_GEO_SYMS])
         if (!storeSyms.has(nm)) storeSyms.set(nm, 0)
     for (const [table, made] of [[store.CODES_TABLE, (l: store.Lock) => store.codeEntries(l, lfos, rough, routes)], [store.CCS_TABLE, store.ccEntries], [store.INITS_TABLE, store.initEntries], [store.HANDLES_TABLE, (l: store.Lock) => store.handleEntries(l, handles)], [store.MOVES_TABLE, store.moveEntries], [store.FIELDS_TABLE, (l: store.Lock) => store.fieldEntries(l, scenes)]] as const)
       if (tables.has(table))

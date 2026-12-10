@@ -116,6 +116,51 @@ extern void core_store_guard_auto(int on);
 unsigned core_store_get(unsigned field, void *item, int index);
 void core_store_set(unsigned field, void *item, int index, unsigned value);
 
+/* core-a4mk2 0.14 (core-ar2 0.28's): an array field ("count": n in the
+ * mod's "storage"; n elements of "bits" each, kept in the item's extension
+ * record) is read and written an element at a time, index as for
+ * core_store_get. An element past n reads the field's default and takes no
+ * write. */
+unsigned core_store_get_at(unsigned field, void *item, int index, unsigned element);
+void core_store_set_at(unsigned field, void *item, int index, unsigned element, unsigned value);
+
+/* core-a4mk2 0.14: a byte blob ("bytes": n in the mod's "storage", no
+ * "bits") is copied out of its item's extension record or into it, n bytes
+ * from byte at. Returns the bytes copied: 0 past the blob's end or while a
+ * project loads; a read of an item that keeps no record gives zeros. Not
+ * for an interrupt or the audio path. */
+int core_store_read(unsigned field, void *item, int index, void *buf, unsigned at, unsigned n);
+int core_store_write(unsigned field, void *item, int index, const void *buf, unsigned at, unsigned n);
+
+/* core-a4mk2 0.14 stats, as core-ar2 0.28's (analog-rytm-mk2/store.h; weak
+ * imports read 0 on an older core): core_ext_junk, core_ext_bad,
+ * core_ext_last, core_ext_hf[3] and core_ext_hn[3].
+ * core_ext_busy, set each UI tick, is 1 while changed sectors still wait
+ * for the working copy and 0 once it is up to date. */
+extern volatile unsigned core_ext_junk, core_ext_bad, core_ext_last, core_ext_hf[3], core_ext_hn[3];
+extern volatile unsigned core_ext_busy;
+/* core-a4mk2 0.14 save timers (stats): the last slot save's extension part
+ * in ms and the data sectors it wrote, and the last whole-image serialize
+ * (stock's project save into an image) in ms. */
+extern volatile unsigned core_ext_save_ms, core_ext_wrote, core_ser_ms;
+
+/* core-a4mk2 0.15 (cold blobs): a cold blob ("cold": true on
+ * a project or global byte blob) goes through core_store_read and
+ * core_store_write too, index naming the global slot; the copy goes to the
+ * eMMC and waits for it: call them for a cold blob only from a task (ev_tick,
+ * a mod's own). Stats (weak imports read 0 on an older core):
+ * core_ext_cold_bad, the cold sectors whose footer failed;
+ * core_ext_cold_last, 1 + the last load's cold result, as core_ext_last;
+ * core_ext_cold_copied and core_ext_cold_ms, the data sectors the last save
+ * wrote and how long that took (ms, to 32 s). */
+extern volatile unsigned core_ext_cold_bad, core_ext_cold_last, core_ext_cold_copied, core_ext_cold_ms;
+
+/* core-a4mk2 0.15, for a test's cleanup: cold area a (0..127 the slots',
+ * 128 and 129 beside the working states) zeroed; 0 done, -1 not (a load
+ * running, or a past 129). From a task; the live project's area cleared
+ * keeps no cold data until the next load. */
+int core_ext_cold_clear(unsigned a);
+
 /* core-a4mk2 0.6: after a mod's own keys, encoders or settings change a field
  * of the live project, so that a project load asks first, as after a stock
  * edit. Any context; the mark is made on the next UI tick. Core calls it

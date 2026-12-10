@@ -288,7 +288,14 @@ the one a mod that uses it names in `resources.core`.
   MKII)"). Core-ar2 0.10..0.13's foundations (0.6): field defaults, the
   modified mark, `ev_project_save`, payloads in a 37.7 MB mods' area, knob
   looks and the screen calls (the core's README). Its render events
-  cover the effects, not the analog voices.
+  cover the effects, not the analog voices. Fields past the spare bytes,
+  in each item's extension record on the eMMC beside its project slot,
+  core-ar2 0.28's, with fields kept per performance entry and per step
+  that follow stock's copy, paste, clear and moves, and library sounds
+  that keep their extension record (0.14; ADAPTING.md, "Extension
+  storage"). Byte blobs kept only on the eMMC, in an area of their own per
+  project slot, with the project and its global slots (0.15; ADAPTING.md,
+  "Cold blobs (core-a4mk2 0.15)").
 - **Octatrack** ([mods/core-ot](../mods/core-ot)): a source of its own. It
   takes the mods' RAM from the sample and recorder memory, only what they
   use and at most 10 MB, and has a hook bus of the Octatrack's own: the UI,

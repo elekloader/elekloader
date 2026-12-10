@@ -352,6 +352,7 @@ class Mod2:
             self.inline = store.parse_inline(doc)
             self.counts = store.parse_counts(doc)
             self.blobs = store.parse_blobs(doc)
+            self.cold = store.parse_cold(doc)
         except ModError as e:
             raise ModError('%s: %s' % (name, e))
         self.copied = [(_int(c['lo'], name), _int(c['hi'], name), _int(c['to'], name))
@@ -813,7 +814,7 @@ def check(mods, image):
     if store.IDS_TABLE in tables:
         fields.update({x: None for x in store.GEN_SYMS + (store.LOCK_DST, store.FX_LOCK_DST)})
         # core-ar2 0.28: the extension's RAM, sizes, generations, handles and stamp (0 where none)
-        fields.update({x: None for x in (store.EXT_SYM,) + store.EXT_GEO_SYMS
+        fields.update({x: None for x in (store.EXT_SYM,) + store.EXT_GEO_SYMS + store.COLD_GEO_SYMS
                        + tuple(store.EXT_HANDLES.values()) + tuple(nm for nm, _b in store.EXT_STAMP)})
     for m in mods:
         for x in m.imports:
@@ -1092,6 +1093,11 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     counts = {(m.id, sym): n for m in order for sym, n in (getattr(m, 'counts', None) or {}).items()}
     blobs = {(m.id, sym): n for m in order for sym, n in (getattr(m, 'blobs', None) or {}).items()}
     where.update({k: False for k in list(counts) + list(blobs)})    # arrays and blobs live in the extension
+    cold = [(m.id, sym) for m in order for sym in (getattr(m, 'cold', None) or ())]
+    if cold and (store.COLD_GEO_SYMS[0] not in core.imports or store.cold_spec(dev.key, core.version) is None):
+        users = sorted({k[0] for k in cold})
+        raise ModError('%s declare%s cold blobs ("cold": true), which %s does not keep (core-a4mk2 0.15 does)'
+                       % (', '.join(users), 's' if len(users) == 1 else '', core.label()))
     for w, what in ((True, 'inline'), (False, 'extension')):
         users = sorted({k[0] for k, v in where.items() if v is w})
         if users and not ext:
@@ -1166,7 +1172,8 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
         if ext:                                     # each field inline or in its extension record (store.place)
             decls, place_notes = store.place(lock, decls, where, dev.key, core.id, core.version, locks=locks,
                                              ccs=ccs, inits=inits, cvs=cvs, drive=drive, pins=pins,
-                                             moves=store.MOVES_TABLE in tables, counts=counts, blobs=blobs)
+                                             moves=store.MOVES_TABLE in tables, counts=counts, blobs=blobs,
+                                             cold=cold)
             pins = store.ext_pins(decls, pins, core.id)
         new_lock, store_notes = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive,
                                                pins, store.MOVES_TABLE in tables, counts, blobs)
@@ -1182,7 +1189,7 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
         if ext:                                     # no extension field: no handle, no stamp, no RAM
             for nm in list(store.EXT_HANDLES.values()) + [nm for nm, _b in store.EXT_STAMP]:
                 store_syms.setdefault(nm, 0)
-            for nm in store.EXT_GEO_SYMS:
+            for nm in store.EXT_GEO_SYMS + store.COLD_GEO_SYMS:
                 store_syms.setdefault(nm, 0)
         for table, made in ((store.CODES_TABLE, lambda l: store.code_entries(l, lfos, rough, routes)),
                             (store.CCS_TABLE, store.cc_entries), (store.INITS_TABLE, store.init_entries),

@@ -1997,8 +1997,8 @@ repacks the scope (its generation goes up). A field whose `offset` changes
 moves there, and its data is dropped. +Drive mods can't pin fields: the
 Drive Loader places them itself, and refuses `offset` as a format error.
 
-**Extension storage (core-ar2 0.28).** With core-ar2 0.28 a field goes in its
-item's spare bits while they have room, else in its item's record in the
+**Extension storage (core-ar2 0.28, core-a4mk2 0.14).** With core-ar2 0.28
+or core-a4mk2 0.14 a field goes in its item's spare bits while they have room, else in its item's record in the
 project's extension, raw eMMC beside the project's slot that the stock OS
 never touches. The scopes share its 2 MiB: each
 scope's record is as long as its fields, a scope with no extension fields takes
@@ -2008,10 +2008,10 @@ times the scope's records:
 
 | scope | records |
 |---|---|
-| `sound` | 3224: 12 in each kit of the two kit sets (edited and saved), the 128 pool sounds, and a kit's 12 in each of the copy and undo |
+| `sound` | 3224: 12 in each kit of the two kit sets (edited and saved), the 128 pool sounds, and a kit's 12 in each of the copy and undo (Analog Four MKII: 1160, 4 a kit) |
 | `kit` | 258: the two kit sets', the copy's and undo's |
 | `global` | the 4 slots |
-| `track` | 13 under each pattern's handle |
+| `track` | 13 (Analog Four MKII: 6) under each pattern's handle |
 | `pattern` | 131: the working pattern, the 128, the copy's and undo's |
 | `project` | 1 |
 
@@ -2036,7 +2036,9 @@ an extension whose stamp differs from the project's (the project was saved
 by stock or by another unit, or the extension by another project) loads at
 defaults. A save into another slot than the records were last saved to
 (SAVE PROJECT AS, a pasted project's first save) gives the project a new
-ID, so two slots share a stamp only while they hold the same pasted copy.
+ID, so two slots share a stamp only while they hold the same pasted copy;
+on the Analog Four MKII a pasted project and its extension take a new ID at
+the paste, so no two slots share one.
 A field the build moves (into its extension, or to other bits when its
 scope is repacked, as the handle's pin at bit 0 does) keeps its value:
 the lockfile's `moves` list where it was, under which generation and
@@ -2089,8 +2091,8 @@ working copy with its new value or its old one.
 The lockfile keeps these scopes as `xsound`, `xkit`, `xglobal`, `xtrack`,
 `xpattern` and `xproject` (format 3, all six from the first such field; the
 layout ID counts them only then). Core's own inline fields come with them:
-`core_xh_sound`, `core_xh_kit` and `core_xh_pattern` (12, 9 and 8 bits, at
-bit 0 of their scope) and `core_x_id` and `core_x_count` (the project's
+`core_xh_sound`, `core_xh_kit` and `core_xh_pattern` (12, 9 and 8 bits, the
+Analog Four MKII's sound handle 11, at bit 0 of their scope) and `core_x_id` and `core_x_count` (the project's
 bits 0..63), in every build whose core keeps extension storage. A
 repack of an item scope zeroes its handles with its fields, so its items'
 records load at defaults too. `moves` is not part of the layout: each
@@ -2176,6 +2178,113 @@ clear, and keeps the steps of patterns outside the live set in a side store
 (mods/core-ar2/README.md, "Per-step fields"). A mod with step fields is
 refused with a core that does not export `core_step_moved`.
 
+**Perf scope on the Analog Four MKII (core-a4mk2 0.14).** The A4 has no
+scenes, so core-a4mk2 refuses `"scope": "scene"` and keeps `"perf"` fields:
+element n is performance entry n of the kit, macros A..J (0..9) then
+CONTROL IN 1 and 2 MOD (10, 11). The A4 keeps them as a fixed array of the
+kit, and stock never moves an entry to another index. Core follows PERF
+SETUP's copy, paste and clear of all 12, and the PERF menu's copy, paste
+and clear of one entry, from another kit too (perfkeep.c); stock's two perf
+undo routines have no caller in OS 1.56, so there is no undo to follow. A
+host's write of one entry (Overbridge's item 0x10) sets the entry's
+elements to their defaults only when its targets or bipolar flag change: a
+new name or macro value keeps them. Such a core exports `core_perf_moved`,
+not `core_scene_moved`.
+
+**Step scope (core-a4mk2 0.14).** A field with `"scope": "step"` keeps one
+value per step of a pattern track. The linker lays it out as the track
+field it stands for, an array of 64 (`"count": 64`) in the track's
+extension record: step n's element is n, read and written with
+`core_store_get_at` and `core_store_set_at` on the pattern and track
+index. As with scene and perf fields, this is the hand-declared layout, it
+takes `bits` and `init` but no `count`, `bytes`, `offset`, lock, handle or
+inline, its `core_ext_fields` entry carries bit 20 and the element width,
+and a build keeps at most 32. Whole-pattern moves and the grid record's
+track copy and paste carry the track's record. Core follows stock's moves
+of steps inside and between tracks (stepkeep.c): track copy, paste, clear
+and undo; page copy, paste, clear and undo, and page to page (which the
+length change's page fill uses too); trig copy and paste, with stock's wrap
+at the target's length; SHIFT's rotation; and FREEZE TRACK, which takes
+each step from the euclid map. A paste or an undo writes the elements only
+while the clipboard still holds the record core saw. Live record, the
+arpeggiator and MIDI in write steps in place and move none. A core that
+keeps them exports `core_step_moved`.
+
+**The sound library (core-a4mk2 0.14).** A sound's inline fields go into
+the +Drive sound library with it, and so does its extension record: core
+keeps a copy for each of the library's 4,096 slots in a device store
+in raw eMMC 0fc00000..10000000, outside every project (libkeep.c): one
+512-byte sector a slot in each of two copies, the newer valid one used,
+each with a magic, its slot, the layout ID, a key and a CRC. The key is the
+slot plus a checksum of the stored sound without its name, tags and core's
+spare bytes: stock never moves a library sound, and a sound written into
+the slot any other way (Transfer, SysEx, a delete and another sound) no
+longer matches, so its record is not used. A library put keeps the record,
+a library get or copy gives the new sound a record holding it. A record
+from a layout the build does not read is not used, and the extension's
+moves table does not convert library records.
+
+**The A4's track home.** core-a4mk2 keeps a pattern track's inline fields
+at live track +0x371..+0x3b0, the one run of a track no stock code reads or
+writes by offset; before 0.14 they were at +0x2ea, which is stock's LOOP
+PAGES step list (+0x2e9 its count), whose bytes the sequencer plays as step
+numbers while a loop is on. The tagged store is unchanged, so saved track
+fields keep their values. The sites of perfkeep.c, stepkeep.c and libkeep.c
+are listed in each file's comments.
+
+**Cold blobs (core-a4mk2 0.15).** A byte blob with `"cold": true`, in
+project or global scope, is kept only on the eMMC, outside the 2 MiB
+extension and outside RAM: in an area of its own per project slot, from
+30000000 to 351c2000, above the slots' extensions. There are 130 areas of
+1,288 sectors: the 128 slots', then one beside each working-state slot. Each area has two header copies, a map of
+6 sectors (each with two homes) and a pool of 1,274 sectors of 500 bytes
+for 1,256 data sectors; the project's blobs share the first 1,000 data
+sectors (500,000 bytes), and each of the 4 global slots has 64 of the rest
+(32,000 bytes). The build refuses a layout past either.
+`core_store_read` and `core_store_write` copy a cold blob as they do any
+blob, `index` naming the global slot, and return 0 past its end, while a
+project loads, and when the core keeps no cold blobs; a cold blob is never
+inline, and its entry in `core_ext_fields` has kind 3, its x scope's
+number, its first bit in the area's part of that scope, and its bytes.
+The copy goes to the eMMC and waits for it, under the extension's mutex:
+call them only from a task (`ev_tick`, a mod's own), never from an
+interrupt, the audio path or a handler that must stay short.
+
+The live project's blobs are an overlay. A load copies nothing: reads come
+from the loaded slot's area, and each written sector goes to the working
+area, a bit in the working header's map recording it. A save into the slot
+the project was loaded from writes only the mapped sectors, into sectors
+the slot's last save does not use, then the map sectors that changed into
+their other homes, then a header copy under the new stamp beside the old
+one; a load takes the copy carrying the project's stamp, which stock writes
+with the project. (A change bigger than the slot's free sectors, only
+possible near a full layout, rewrites the whole slot as SAVE PROJECT AS
+does.) SAVE PROJECT AS
+and the first save of a new project write every sector. PASTE PROJECT
+copies the source's sectors to the target under the stamp the A4 gives the
+copy (a new ID), and FORMAT +DRIVE first moves the live project's sectors
+into the working area, then empties the slots' areas. At boot the working area of the
+last power-on is copied into this one's (each power-on alternates, with
+the stock working state), so blobs written and not saved come back as the
+rest of the working project does. Each area carries the project's stamp;
+an area whose stamp differs from the project's, or written under another
+layout of that scope (its cold generation), reads as zeros, and so does a
+sector whose footer fails (counted in `core_ext_cold_bad`;
+`core_ext_cold_last` is 1 + the last load's result, as `core_ext_last`;
+`core_ext_cold_copied` and `core_ext_cold_ms` the last save's sectors and
+time; `core_ext_cold_clear(area)` zeroes an area, for a test's cleanup).
+A power cut during a write loses at most the sector being written. A cut
+during a save into the same slot leaves the slot whole at the save before,
+the save stock's project has, unless the save rewrites the whole slot;
+during SAVE PROJECT AS or such a rewrite it reads as zeros until a save
+completes, and a failed one leaves that slot with no cold blobs. The linker defines
+`__xcold1` (the project part's bytes) and `__xcold2` (the cproject and
+cglobal generations in bits 24..31 and 16..23, a global slot's bytes
+below). A mod with cold blobs is refused with a core older than core-a4mk2 0.15,
+and on a device whose core keeps none. The
++Drive storage refuses them (`drive_store.Want`): a mod with cold blobs is
+for a flashed build.
+
 **What is checked.** Sounds and kits carry the layout ID and their
 generation in their own spare bytes and are checked on every load. Pattern
 tracks, patterns, the project and globals are checked against the header of
@@ -2252,6 +2361,11 @@ differs:
 | `track` | the live pattern | the track, 0-5 (four synth tracks, FX, CV) | 8 x T bits | the project's tagged store (129 x 6 pattern tracks) |
 | `pattern` | the live pattern | unused | 8 x P bits | the project's tagged store |
 | `project` | unused | unused | what is left | the project's tagged store |
+
+With core-a4mk2 0.14 core's own fields come out of that room first: an
+11-bit record handle at bit 0 of every sound, a 9-bit one in every kit, an
+8-bit one in every pattern and the project's 64-bit ID and save counter,
+so a sound leaves 21 bits and a kit 119 for mods' inline fields.
 
 - The A4 writes each parameter edit of the current kit straight into the
   stored project's copy of that kit, so `core_store_set` writes a field of

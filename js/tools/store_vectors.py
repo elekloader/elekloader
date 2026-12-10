@@ -83,7 +83,13 @@ DEV_RUNS = {
     'a4: room': ('analog-four-mk2', [[F('a', 's', 'sound', 32), F('a', 'k%d' % i, 'kit', 32)] for i in range(1)]
                  + [[F('a', 's', 'sound', 32)] + [F('a', 'k%d' % i, 'kit', 32) for i in range(4)]]
                  + [[F('a', 's', 'sound', 32)] + [F('a', 'k%d' % i, 'kit', 32) for i in range(5)]]),
-    'a4: no extension': ('analog-four-mk2', [[F('a', 's', 'xsound', 8)]]),
+    # core-a4mk2 0.14: the A4's extension (6 tracks a pattern, an 11-bit sound handle)
+    'a4: extension fields': ('analog-four-mk2', [
+        [F('a', 's', 'xsound', 8), F('core', 'core_xh_sound', 'sound', 11),
+         F('core', 'core_x_id', 'project', 32), F('core', 'core_x_count', 'project', 32)],
+        [F('a', 's', 'xsound', 8), F('b', 't', 'xtrack', 20), F('core', 'core_xh_sound', 'sound', 11),
+         F('core', 'core_xh_pattern', 'pattern', 8), F('core', 'core_x_id', 'project', 32),
+         F('core', 'core_x_count', 'project', 32)]]),
     'a4: the split grows': ('analog-four-mk2', [[F('a', 't1', 'track', 16)],
                                                 [F('a', 't1', 'track', 16), F('a', 't2', 'track', 9)],
                                                 [F('a', 't1', 'track', 16), F('a', 't2', 'track', 9),
@@ -278,6 +284,18 @@ KIND_LOCKS = {
                                   next_code={'synth': 112, 'fx': 113, 'cv': 112}),
     'a4 rytm code': dict(KL, codes=[{'mod': 'a', 'sym': 'x', 'code': 42, 'kind': 'fx'}], freed_codes=[],
                          next_code={'synth': 112, 'fx': 113, 'cv': 112}),
+    # core-a4mk2 0.15: cold scopes need format 4, and a cold field is a byte blob
+    'cold scopes in format 3': dict(store.fresh(A4), elekloader_store=3,
+                                    generation=dict(store.fresh(A4)['generation'], cproject=1, cglobal=1),
+                                    next=dict(store.fresh(A4)['next'], cproject=0, cglobal=0)),
+    'cold scopes': dict(store.fresh(A4), elekloader_store=4,
+                        generation=dict(store.fresh(A4)['generation'], cproject=1, cglobal=1),
+                        next=dict(store.fresh(A4)['next'], cproject=64, cglobal=0),
+                        fields=[{'mod': 'a', 'sym': 'b', 'scope': 'cproject', 'offset': 0, 'bits': 8, 'bytes': 8}]),
+    'cold field not a blob': dict(store.fresh(A4), elekloader_store=4,
+                                  generation=dict(store.fresh(A4)['generation'], cproject=1, cglobal=1),
+                                  next=dict(store.fresh(A4)['next'], cproject=8, cglobal=0),
+                                  fields=[{'mod': 'a', 'sym': 'b', 'scope': 'cproject', 'offset': 0, 'bits': 8}]),
 }
 # the device checks of a build's lockable fields' flags: (device, {mod\0sym: scope}, lfos, routes, cvs, ccs)
 FLAGS = {
@@ -381,6 +399,12 @@ DECLS = {
     'bytes and bits': {'storage': [{'sym': 'a', 'scope': 'project', 'bytes': 30, 'bits': 8}]},
     'bytes lockable': {'storage': [{'sym': 'a', 'scope': 'sound', 'bytes': 30, 'lock': True}]},
     'bytes offset': {'storage': [{'sym': 'a', 'scope': 'project', 'bytes': 30, 'offset': 12}]},
+    'cold': {'storage': [{'sym': 'a', 'scope': 'project', 'bytes': 3000, 'cold': True},
+                         {'sym': 'g', 'scope': 'global', 'bytes': 40, 'cold': True},
+                         {'sym': 'h', 'scope': 'project', 'bytes': 40, 'cold': False}]},
+    'cold without bytes': {'storage': [{'sym': 'a', 'scope': 'project', 'bits': 8, 'cold': True}]},
+    'cold in a sound': {'storage': [{'sym': 'a', 'scope': 'sound', 'bytes': 8, 'cold': True}]},
+    'cold type': {'storage': [{'sym': 'a', 'scope': 'project', 'bytes': 8, 'cold': 1}]},
 }
 
 # pinned fields ("offset"): each run is steps of [decls, pins ([mod, sym, offset]), core]
@@ -406,8 +430,26 @@ ARRAY_RUNS = {
         [[F('a', 'x', 'xproject', 3), F('a', 'blob', 'xproject', 8), F('a', 'y', 'xproject', 7),
           F('a', 'b2', 'xkit', 8)], [], [['a', 'blob', 1000], ['a', 'b2', 7]]]],
     'a byte blob only in an extension scope': [[[F('a', 'b', 'kit', 8)], [], [['a', 'b', 3]]]],
+    # core-a4mk2 0.15: cold blobs, beside an extension field, then a global one; then one no longer cold
+    'cold blobs: the project part, then a global slot': [
+        [[F('a', 'x', 'xproject', 3), F('a', 'big', 'cproject', 8)], [], [['a', 'big', 3000]]],
+        [[F('a', 'x', 'xproject', 3), F('a', 'big', 'cproject', 8), F('a', 'g', 'cglobal', 8)], [],
+         [['a', 'big', 3000], ['a', 'g', 1200]]],
+        [[F('a', 'big', 'cproject', 8), F('a', 'g', 'cglobal', 8)], [], [['a', 'big', 3000], ['a', 'g', 1200]]]],
+    'a cold field is a byte blob': [[[F('a', 'b', 'cproject', 8)], [], []]],
+    'a cold blob past its room': [[[F('a', 'b', 'cglobal', 8)], [], [['a', 'b', 32001]]]],
+    'a cold blob on a device that keeps none': [[[F('a', 'b', 'cproject', 8)], [], [['a', 'b', 8]]]],
 }
+# runs on another device than DEV, with the core version they are linked for
+RUN_ON = {'cold blobs: the project part, then a global slot': (A4, '0.15'),
+          'a cold field is a byte blob': (A4, '0.15'), 'a cold blob past its room': (A4, '0.15'),
+          'a cold field takes its cold scope': (A4, '0.15'),
+          'a cold blob on a device that keeps none': (DEV, '0.28')}
 PLACE_RUNS = {
+    # core-a4mk2 0.15: a cold field goes to its cold scope whatever "inline" says (allocate, given no bytes, says so)
+    'a cold field takes its cold scope': [
+        [[F('a', 's1', 'sound', 20), F('a', 'big', 'project', 8), F('a', 'g', 'global', 8)], [['a', 'big', False]],
+         [['a', 'big'], ['a', 'g']]]],
     'prefer fills the spare bits, then the extension; true evicts a prefer field': [
         [[F('a', 's1', 'sound', 20), F('a', 's2', 'sound', 20), F('a', 's3', 'sound', 20), F('a', 'k', 'kit', 8),
           F('a', 'x', 'kit', 4)], [['a', 'x', False]]],
@@ -631,29 +673,33 @@ def main():
         out['move_runs'][name] = {'steps': [list(st) for st in steps], 'results': res}
     for name, steps in ARRAY_RUNS.items():
         lock, res = None, []
+        dev, core = RUN_ON.get(name, (DEV, '0.28'))
         for decls, counts, *blobs in steps:
             try:
-                lock, notes = store.allocate(lock, [tuple(d) for d in decls], DEV, '0.28',
+                lock, notes = store.allocate(lock, [tuple(d) for d in decls], dev, core,
                                              counts={(m, s): n for m, s, n in counts},
                                              blobs={(m, s): n for m, s, n in (blobs[0] if blobs else [])})
-                syms, _tab = store.symbols(lock, DEV)
+                syms, _tab = store.symbols(lock, dev)
                 res.append({'lock': lock, 'notes': notes, 'symbols': syms,
                             'fields_table': [t.hex() for t in store.field_entries(lock)],
                             'layout_id': store.layout_id(lock)})
             except ModError as e:
                 res.append({'error': str(e)})
-        out['array_runs'][name] = {'steps': steps, 'results': res}
+        out['array_runs'][name] = dict({'steps': steps, 'results': res},
+                                       **({'device': dev, 'core': core} if name in RUN_ON else {}))
     for name, steps in PLACE_RUNS.items():
         lock, res = None, []
-        for decls, where in steps:
+        dev, core = RUN_ON.get(name, (DEV, '0.28'))
+        for decls, where, *cold in steps:
             try:
-                d, pnotes = store.place(lock, [tuple(x) for x in decls], {(m, s): w for m, s, w in where}, DEV,
-                                        'core', '0.28', moves=True)
-                lock, notes = store.allocate(lock, d, DEV, '0.28', pins=store.ext_pins(d, {}, 'core'), moves=True)
+                d, pnotes = store.place(lock, [tuple(x) for x in decls], {(m, s): w for m, s, w in where}, dev,
+                                        'core', core, moves=True, cold=[tuple(x) for x in (cold[0] if cold else [])])
+                lock, notes = store.allocate(lock, d, dev, core, pins=store.ext_pins(d, {}, 'core'), moves=True)
                 res.append({'decls': [list(x) for x in d], 'place_notes': pnotes, 'lock': lock, 'notes': notes})
             except ModError as e:
                 res.append({'error': str(e)})
-        out['place_runs'][name] = {'steps': [[list(x) for x in st] for st in steps], 'results': res}
+        out['place_runs'][name] = dict({'steps': [[list(x) for x in st] for st in steps], 'results': res},
+                                       **({'device': dev, 'core': core} if name in RUN_ON else {}))
     for name, (decls, handles) in HANDLE_RUNS.items():
         lock, notes = store.allocate(None, [tuple(d) for d in decls], DEV)
         out['handle_runs'][name] = {'decls': decls, 'handles': handles, 'lock': lock,
@@ -702,7 +748,7 @@ def main():
                                   'rough': store.parse_rough(doc), 'routes': store.parse_routes(doc),
                                   'cvs': store.parse_cvs(doc), 'inits': store.parse_inits(doc), 'handles': store.parse_handles(doc),
                                   'inline': store.parse_inline(doc), 'counts': store.parse_counts(doc),
-                                  'blobs': store.parse_blobs(doc),
+                                  'blobs': store.parse_blobs(doc), 'cold': store.parse_cold(doc),
                                   'offsets': store.parse_offsets(doc)}
         except ModError as e:
             out['decls'][name] = {'doc': doc, 'error': str(e)}

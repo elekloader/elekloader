@@ -19,9 +19,9 @@ def where(lock):
     return {f['sym']: (f['scope'], f['offset'], f['bits']) for f in lock['fields']}
 
 
-def refused(fn, *args):
+def refused(fn, *args, **kw):
     try:
-        fn(*args)
+        fn(*args, **kw)
     except ModError as e:
         return str(e)
     raise AssertionError('not refused')
@@ -168,7 +168,8 @@ def test_the_analog_four_mk2s_room():
     assert store.supports(a4)
     assert store.capacity(a4, {'track': 2, 'pattern': 4}) == {
         'sound': 32, 'kit': 128, 'global': 64, 'track': 16, 'pattern': 32,
-        'project': 8 * (4342 - 774 * 2 - 129 * 4)}
+        'project': 8 * (4342 - 774 * 2 - 129 * 4), **store.ext_spec(a4)['room'],
+        **store.cold_spec(a4)['room']}                  # core-a4mk2 0.15's cold blobs
     assert 'sound' in refused(store.allocate, None, [('a', 'x', 'sound', 33)], a4)
     assert 'kit' in refused(store.allocate, None, [('a', 'x', 'kit', 32), ('a', 'y', 'kit', 32),
                                                    ('a', 'z', 'kit', 32), ('a', 'w', 'kit', 32),
@@ -211,9 +212,37 @@ def test_a_mods_storage_declarations():
 
 def test_lockfiles_it_refuses():
     good, _ = store.allocate(None, [], DEV)
-    for k, v in (('elekloader_store', 4), ('device', 'digitakt'), ('id', '0x0'), ('fields', {})):
+    for k, v in (('elekloader_store', store.FORMAT + 1), ('device', 'digitakt'), ('id', '0x0'), ('fields', {})):
         bad = dict(good, **{k: v})
         refused(store.allocate, bad, [], DEV)
+
+
+def test_cold_blobs_take_the_cold_scopes():
+    """core-a4mk2 0.15: "cold": true on a project or global byte blob; the cold scopes start at the first one, the
+    lockfile turns format 4, an area's room is the limit, and a cold scope in an older lockfile is refused."""
+    R = 'analog-four-mk2'
+    assert store.parse_decls({'storage': [{'sym': 'c', 'scope': 'global', 'bytes': 9, 'cold': True}]}) == [('c', 'global', 8)]
+    for bad in ({'sym': 'c', 'scope': 'sound', 'bytes': 9, 'cold': True},
+                {'sym': 'c', 'scope': 'project', 'bits': 8, 'cold': True},
+                {'sym': 'c', 'scope': 'project', 'bytes': 9, 'cold': 1}):
+        refused(store.parse_decls, {'storage': [bad]})
+    lock, notes = store.allocate(None, [('m', 'c', 'cproject', 8), ('m', 'g', 'cglobal', 8)], R, '0.15',
+                                 blobs={('m', 'c'): 1000, ('m', 'g'): 3})
+    assert lock['elekloader_store'] == 4 and 'xsound' not in lock['generation']
+    assert store.cold_geometry(lock) == {'cproject': 1000, 'cglobal': 3}
+    store.check_lock(lock, R)
+    refused(store.check_lock, dict(lock, elekloader_store=3), R)
+    refused(store.allocate, None, [('m', 'c', 'cproject', 8)], R, '0.15')            # not a blob
+    refused(store.allocate, None, [('m', 'c', 'cproject', 8)], R, '0.15', blobs={('m', 'c'): 1000 * 500 + 1})
+    store.allocate(None, [('m', 'c', 'cproject', 8)], R, '0.15', blobs={('m', 'c'): 1000 * 500})
+    refused(store.allocate, None, [('m', 'g', 'cglobal', 8)], R, '0.15', blobs={('m', 'g'): 64 * 500 + 1})
+    refused(store.allocate, None, [('m', 'c', 'cproject', 8)], 'analog-rytm-mk2', blobs={('m', 'c'): 4})
+    assert store.cold_spec(R, '0.14') is None and store.cold_spec(R, '0.15') is not None
+    # a second cold blob is added after the first, which keeps its place
+    two, _ = store.allocate(lock, [('m', 'c', 'cproject', 8), ('m', 'g', 'cglobal', 8), ('m', 'd', 'cproject', 8)],
+                            R, '0.15', blobs={('m', 'c'): 1000, ('m', 'g'): 3, ('m', 'd'): 5})
+    at = {f['sym']: (f['scope'], f['offset']) for f in two['fields']}
+    assert at['c'] == ('cproject', 0) and at['d'] == ('cproject', 8000) and two['generation']['cproject'] == 1
 
 
 def test_the_build_carries_the_lockfile():
@@ -560,9 +589,22 @@ def test_extension_fields_get_their_own_scopes_and_a_format_3_lockfile():
     syms, _t = store.symbols(lock, DEV)
     assert syms['big'] >> 28 == 7 and syms['__xsz1'] == 4 << 16 and syms['__xsz3'] == 2 << 16
     assert syms['__xgen2'] & 0xffff == geo['sectors']
-    # the A4 keeps no extension
-    assert 'no extension' in refused(store.allocate, None, [('a', 'big', 'xsound', 8)], 'analog-four-mk2')
     assert store.ext_spec(DEV, '0.26') is None and store.ext_spec(DEV, '0.28') is not None
+    # core-a4mk2 0.14: the A4's, 6 tracks a pattern, an 11-bit sound handle in its 32 sound bits, and the records
+    # its items name at once: 1160 sounds (4 a kit), 258 kits, 131 patterns
+    a4 = 'analog-four-mk2'
+    assert store.ext_spec(a4, '0.13') is None and store.ext_spec(a4, '0.14') is not None
+    lock4, _ = store.allocate(None, [('a', 'big', 'xsound', 32), ('a', 'p', 'xtrack', 9),
+                                     ('core', 'core_xh_sound', 'sound', 11), ('core', 'core_xh_pattern', 'pattern', 8)],
+                              a4, '0.14')
+    geo4 = store.ext_geometry(lock4, a4)
+    assert geo4['count']['sound'] == 2 * 128 * 4 + 128 + 2 * 4 and geo4['count']['track'] == 131 * 6
+    assert geo4['count']['pattern'] == 0 and geo4['at']['kit'] == 10 * 504 and geo4['sectors'] == 1 + 10 + 4
+    assert geo4['clip'] == 4 * 4                # a kit's 4 sounds
+    # (core-a4mk2 0.14) in RAM the records packed (1160 x 4 + 786 x 2 bytes), the sector map (2 bytes a sector), the
+    # clip, then a copied track's record and the one its paste replaced, then the write runs' staging
+    assert geo4['packed'] == 1160 * 4 + 786 * 2
+    assert geo4['ram'] == 6224 + 32 + 16 + 2 * 16 + 512 * store.EXT_RUN
     assert store.parse_inline({'storage': [{'sym': 'a', 'scope': 'sound', 'bits': 3, 'inline': True},
                                            {'sym': 'b', 'scope': 'sound', 'bits': 3},
                                            {'sym': 'c', 'scope': 'sound', 'bits': 3, 'inline': False},
