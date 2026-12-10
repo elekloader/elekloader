@@ -327,7 +327,7 @@ export class Mod2 implements AnyMod {
       }
     })
     try {
-      [doc, this.samples] = store.expandSamples(doc)   // core-ar2 0.29: as the project arrays they are
+      [doc, this.samples] = store.expandSamples(doc)   // core-ar2 0.30: as the project arrays they are
       ;[doc, this.scenes] = store.expandScenes(doc)   // core-ar2 0.28: as the kit arrays they are
       this.storage = store.parseDecls(doc)
       this.locks = store.parseLocks(doc)
@@ -1083,10 +1083,10 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
   }
   let decls: store.Decl[] = order.flatMap(m => m.storage.map(([sym, scope, bits]) => [m.id, sym, scope, bits] as store.Decl))
   const samples = order.flatMap(m => m.samples.map(sym => [m.id, sym] as [string, string]))
-  if (samples.length) {                         // core-ar2 0.29: the core keeps each slot's identity in a blob
+  if (samples.length) {                         // core-ar2 0.30: the core keeps each slot's identity in a blob
     if (!core.imports.includes(store.SAMPLE_IDS) || store.extSpec(dev.key, core.version) === null) {
       const users = [...new Set(samples.map(k => k[0]))].sort(cmp)
-      throw new ModError(`${users.join(', ')} declare${users.length === 1 ? 's' : ''} sample-scope storage ("scope": "sample"), which ${core.label()} does not keep (core-ar2 0.29 does)`)
+      throw new ModError(`${users.join(', ')} declare${users.length === 1 ? 's' : ''} sample-scope storage ("scope": "sample"), which ${core.label()} does not keep (core-ar2 0.30 does)`)
     }
     decls.push([core.id, store.SAMPLE_IDS, 'project', 8])
     blobs.push([core.id, store.SAMPLE_IDS, store.SAMPLE_IDS_BYTES])

@@ -967,7 +967,7 @@ def _(B):
              [keeper(B), out])], [ext, inl, out, pre]
 
 
-@row('link', '<> declare<> cold blobs ("cold": true), which <> does not keep (core-ar2 0.30 does)',
+@row('link', '<> declare<> cold blobs ("cold": true), which <> does not keep (core-ar2 0.29 does)',
      device='analog-rytm-mk2')
 def _(B):
     # core-ar2 0.29: a cold blob needs a core that imports the cold layout's symbols
@@ -977,7 +977,7 @@ def _(B):
     ext['collections']['core_ext_fields'] = {'entry': 12}
     both = copy.deepcopy(ext)
     both['imports'] = both['imports'] + ['__xcold1', '__xcold2']
-    return [('m declares cold blobs ("cold": true), which core 1 does not keep (core-ar2 0.30 does)',
+    return [('m declares cold blobs ("cold": true), which core 1 does not keep (core-ar2 0.29 does)',
              [ext, cold])], [both, cold]
 
 

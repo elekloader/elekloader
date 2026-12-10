@@ -66,10 +66,10 @@ const X_ROOM = (EXT_SECTORS - 1) * EXT_PAYLOAD * 8   // an extension record's ro
 export const EXT_GEO_SYMS = ['__xsz1', '__xszg', '__xszp', '__xsz3', '__xgen1', '__xgen2']
 export const COLD_PAYLOAD = 500                // (0.29) a cold data sector's bytes before its 12 B footer
 export const COLD_GEO_SYMS = ['__xcold1', '__xcold2']   // (0.29) the cold layout (symbols)
-export const SAMPLE_SLOTS = 127                // (0.29) a sample-scope field's elements: one a project sample slot
-export const SAMPLE_FLAG = 1 << 23             // (0.29) in a FIELDS_TABLE entry: the field is keyed by sample slot,
+export const SAMPLE_SLOTS = 127                // (0.30) a sample-scope field's elements: one a project sample slot
+export const SAMPLE_FLAG = 1 << 23             // (0.30) in a FIELDS_TABLE entry: the field is keyed by sample slot,
                                                // an array's element width in bits 0..5
-export const SAMPLE_IDS = 'core_sample_ids'    // (0.29) the core's blob: a header, then each slot's 16-byte identity
+export const SAMPLE_IDS = 'core_sample_ids'    // (0.30) the core's blob: a header, then each slot's 16-byte identity
 export const SAMPLE_IDS_BYTES = 16 * (SAMPLE_SLOTS + 1)
 export const SCENE_ELEMS = 12                  // (0.28) a scene- or perf-scope field's elements: one a scene or performance
 export const SCENE_FLAG = 1 << 22             // (0.28) in a FIELDS_TABLE entry: an array of a kit keyed by scene,
