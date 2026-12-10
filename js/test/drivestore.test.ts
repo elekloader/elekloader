@@ -83,6 +83,12 @@ test('a .units of the other device\'s format merges as none', () => {
   assert.equal(toHex(ds.mergeUnits(lay, units)!), toHex(ds.encode(ds.decode(lay)!)))
 })
 
+test('a cold blob (core-a4mk2 0.15) is refused, as drive_store.Want refuses it', () => {
+  const m = { id: 'm', storage: [{ sym: 'c', scope: 'project', bytes: 64, cold: true }] }
+  assert.throws(() => new ds.Want([m]), (e: Error) => e instanceof ModError
+    && e.message === 'm: storage field \'c\': +Drive storage keeps no cold blobs ("cold": true)')
+})
+
 test('a scene- or perf-scope field (core-ar2 0.28) is refused, as drive_store.Want refuses it', () => {
   for (const scope of ['scene', 'perf']) {
     const m = { id: 'm', storage: [{ sym: 's', scope, bits: 4 }] }

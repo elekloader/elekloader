@@ -144,6 +144,23 @@ extern volatile unsigned core_ext_busy;
  * (stock's project save into an image) in ms. */
 extern volatile unsigned core_ext_save_ms, core_ext_wrote, core_ser_ms;
 
+/* core-a4mk2 0.15 (cold blobs): a cold blob ("cold": true on
+ * a project or global byte blob) goes through core_store_read and
+ * core_store_write too, index naming the global slot; the copy goes to the
+ * eMMC and waits for it: call them for a cold blob only from a task (ev_tick,
+ * a mod's own). Stats (weak imports read 0 on an older core):
+ * core_ext_cold_bad, the cold sectors whose footer failed;
+ * core_ext_cold_last, 1 + the last load's cold result, as core_ext_last;
+ * core_ext_cold_copied and core_ext_cold_ms, the data sectors the last save
+ * wrote and how long that took (ms, to 32 s). */
+extern volatile unsigned core_ext_cold_bad, core_ext_cold_last, core_ext_cold_copied, core_ext_cold_ms;
+
+/* core-a4mk2 0.15, for a test's cleanup: cold area a (0..127 the slots',
+ * 128 and 129 beside the working states) zeroed; 0 done, -1 not (a load
+ * running, or a past 129). From a task; the live project's area cleared
+ * keeps no cold data until the next load. */
+int core_ext_cold_clear(unsigned a);
+
 /* core-a4mk2 0.6: after a mod's own keys, encoders or settings change a field
  * of the live project, so that a project load asks first, as after a stock
  * edit. Any context; the mark is made on the next UI tick. Core calls it
