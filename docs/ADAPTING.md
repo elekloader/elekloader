@@ -1997,8 +1997,8 @@ repacks the scope (its generation goes up). A field whose `offset` changes
 moves there, and its data is dropped. +Drive mods can't pin fields: the
 Drive Loader places them itself, and refuses `offset` as a format error.
 
-**Extension storage (core-ar2 0.28).** With core-ar2 0.28 a field goes in its
-item's spare bits while they have room, else in its item's record in the
+**Extension storage (core-ar2 0.28, core-a4mk2 0.14).** With core-ar2 0.28
+or core-a4mk2 0.14 a field goes in its item's spare bits while they have room, else in its item's record in the
 project's extension, raw eMMC beside the project's slot that the stock OS
 never touches. The scopes share its 2 MiB: each
 scope's record is as long as its fields, a scope with no extension fields takes
@@ -2008,10 +2008,10 @@ times the scope's records:
 
 | scope | records |
 |---|---|
-| `sound` | 3224: 12 in each kit of the two kit sets (edited and saved), the 128 pool sounds, and a kit's 12 in each of the copy and undo |
+| `sound` | 3224: 12 in each kit of the two kit sets (edited and saved), the 128 pool sounds, and a kit's 12 in each of the copy and undo (Analog Four MKII: 1160, 4 a kit) |
 | `kit` | 258: the two kit sets', the copy's and undo's |
 | `global` | the 4 slots |
-| `track` | 13 under each pattern's handle |
+| `track` | 13 (Analog Four MKII: 6) under each pattern's handle |
 | `pattern` | 131: the working pattern, the 128, the copy's and undo's |
 | `project` | 1 |
 
@@ -2036,7 +2036,9 @@ an extension whose stamp differs from the project's (the project was saved
 by stock or by another unit, or the extension by another project) loads at
 defaults. A save into another slot than the records were last saved to
 (SAVE PROJECT AS, a pasted project's first save) gives the project a new
-ID, so two slots share a stamp only while they hold the same pasted copy.
+ID, so two slots share a stamp only while they hold the same pasted copy;
+on the Analog Four MKII a pasted project and its extension take a new ID at
+the paste, so no two slots share one.
 A field the build moves (into its extension, or to other bits when its
 scope is repacked, as the handle's pin at bit 0 does) keeps its value:
 the lockfile's `moves` list where it was, under which generation and
@@ -2089,8 +2091,8 @@ working copy with its new value or its old one.
 The lockfile keeps these scopes as `xsound`, `xkit`, `xglobal`, `xtrack`,
 `xpattern` and `xproject` (format 3, all six from the first such field; the
 layout ID counts them only then). Core's own inline fields come with them:
-`core_xh_sound`, `core_xh_kit` and `core_xh_pattern` (12, 9 and 8 bits, at
-bit 0 of their scope) and `core_x_id` and `core_x_count` (the project's
+`core_xh_sound`, `core_xh_kit` and `core_xh_pattern` (12, 9 and 8 bits, the
+Analog Four MKII's sound handle 11, at bit 0 of their scope) and `core_x_id` and `core_x_count` (the project's
 bits 0..63), in every build whose core keeps extension storage. A
 repack of an item scope zeroes its handles with its fields, so its items'
 records load at defaults too. `moves` is not part of the layout: each
@@ -2176,6 +2178,60 @@ clear, and keeps the steps of patterns outside the live set in a side store
 (mods/core-ar2/README.md, "Per-step fields"). A mod with step fields is
 refused with a core that does not export `core_step_moved`.
 
+**Perf scope on the Analog Four MKII (core-a4mk2 0.14).** The A4 has no
+scenes, so core-a4mk2 refuses `"scope": "scene"` and keeps `"perf"` fields:
+element n is performance entry n of the kit, macros A..J (0..9) then
+CONTROL IN 1 and 2 MOD (10, 11). The A4 keeps them as a fixed array of the
+kit, and stock never moves an entry to another index. Core follows PERF
+SETUP's copy, paste and clear of all 12, and the PERF menu's copy, paste
+and clear of one entry, from another kit too (perfkeep.c); stock's two perf
+undo routines have no caller in OS 1.56, so there is no undo to follow. A
+host's write of one entry (Overbridge's item 0x10) sets the entry's
+elements to their defaults only when its targets or bipolar flag change: a
+new name or macro value keeps them. Such a core exports `core_perf_moved`,
+not `core_scene_moved`.
+
+**Step scope (core-a4mk2 0.14).** A field with `"scope": "step"` keeps one
+value per step of a pattern track. The linker lays it out as the track
+field it stands for, an array of 64 (`"count": 64`) in the track's
+extension record: step n's element is n, read and written with
+`core_store_get_at` and `core_store_set_at` on the pattern and track
+index. As with scene and perf fields, this is the hand-declared layout, it
+takes `bits` and `init` but no `count`, `bytes`, `offset`, lock, handle or
+inline, its `core_ext_fields` entry carries bit 20 and the element width,
+and a build keeps at most 32. Whole-pattern moves and the grid record's
+track copy and paste carry the track's record. Core follows stock's moves
+of steps inside and between tracks (stepkeep.c): track copy, paste, clear
+and undo; page copy, paste, clear and undo, and page to page (which the
+length change's page fill uses too); trig copy and paste, with stock's wrap
+at the target's length; SHIFT's rotation; and FREEZE TRACK, which takes
+each step from the euclid map. A paste or an undo writes the elements only
+while the clipboard still holds the record core saw. Live record, the
+arpeggiator and MIDI in write steps in place and move none. A core that
+keeps them exports `core_step_moved`.
+
+**The sound library (core-a4mk2 0.14).** A sound's inline fields go into
+the +Drive sound library with it, and so does its extension record: core
+keeps a copy for each of the library's 4,096 slots in a device store
+in raw eMMC 0fc00000..10000000, outside every project (libkeep.c): one
+512-byte sector a slot in each of two copies, the newer valid one used,
+each with a magic, its slot, the layout ID, a key and a CRC. The key is the
+slot plus a checksum of the stored sound without its name, tags and core's
+spare bytes: stock never moves a library sound, and a sound written into
+the slot any other way (Transfer, SysEx, a delete and another sound) no
+longer matches, so its record is not used. A library put keeps the record,
+a library get or copy gives the new sound a record holding it. A record
+from a layout the build does not read is not used, and the extension's
+moves table does not convert library records.
+
+**The A4's track home.** core-a4mk2 keeps a pattern track's inline fields
+at live track +0x371..+0x3b0, the one run of a track no stock code reads or
+writes by offset; before 0.14 they were at +0x2ea, which is stock's LOOP
+PAGES step list (+0x2e9 its count), whose bytes the sequencer plays as step
+numbers while a loop is on. The tagged store is unchanged, so saved track
+fields keep their values. The sites of perfkeep.c, stepkeep.c and libkeep.c
+are listed in each file's comments.
+
 **What is checked.** Sounds and kits carry the layout ID and their
 generation in their own spare bytes and are checked on every load. Pattern
 tracks, patterns, the project and globals are checked against the header of
@@ -2252,6 +2308,11 @@ differs:
 | `track` | the live pattern | the track, 0-5 (four synth tracks, FX, CV) | 8 x T bits | the project's tagged store (129 x 6 pattern tracks) |
 | `pattern` | the live pattern | unused | 8 x P bits | the project's tagged store |
 | `project` | unused | unused | what is left | the project's tagged store |
+
+With core-a4mk2 0.14 core's own fields come out of that room first: an
+11-bit record handle at bit 0 of every sound, a 9-bit one in every kit, an
+8-bit one in every pattern and the project's 64-bit ID and save counter,
+so a sound leaves 21 bits and a kit 119 for mods' inline fields.
 
 - The A4 writes each parameter edit of the current kit straight into the
   stored project's copy of that kit, so `core_store_set` writes a field of
