@@ -60,7 +60,8 @@ export const EXT_STAMP: [string, number][] = [['core_x_id', 32], ['core_x_count'
 /** Where the core's own extension fields sit: each handle at bit 0 of its scope, the stamp at the project's bits 0..63. */
 export const EXT_PINS: Record<string, number> = { core_xh_sound: 0, core_xh_kit: 0, core_xh_pattern: 0, core_x_id: 0, core_x_count: 32 }
 export const EXT_PAYLOAD = 504                 // each 512 B sector's bytes before its 8 B footer
-export const EXT_SECTORS = 4096                // 2 MiB a project's extension
+export const EXT_RUN = 128                     // sectors core-ar2 writes in one call (ext.h EXT_RUN): their staging after the clip
+export const EXT_SECTORS = 4061                // a slot's 2 MiB less its 2 header copies and 34 map sectors (ext.h EXT_SLOTSEC)
 const X_ROOM = (EXT_SECTORS - 1) * EXT_PAYLOAD * 8   // an extension record's room: the shared budget's
 export const EXT_GEO_SYMS = ['__xsz1', '__xszg', '__xszp', '__xsz3', '__xgen1', '__xgen2']
 export const COLD_PAYLOAD = 500                // (0.29) a cold data sector's bytes before its 12 B footer
@@ -70,6 +71,16 @@ export const SAMPLE_FLAG = 1 << 23             // (0.29) in a FIELDS_TABLE entry
                                                // an array's element width in bits 0..5
 export const SAMPLE_IDS = 'core_sample_ids'    // (0.29) the core's blob: a header, then each slot's 16-byte identity
 export const SAMPLE_IDS_BYTES = 16 * (SAMPLE_SLOTS + 1)
+export const SCENE_ELEMS = 12                  // (0.28) a scene- or perf-scope field's elements: one a scene or performance
+export const SCENE_FLAG = 1 << 22             // (0.28) in a FIELDS_TABLE entry: an array of a kit keyed by scene,
+export const PERF_FLAG = 1 << 21              // or by performance; the element width in bits 0..5
+export const STEP_ELEMS = 64                   // (core-a4mk2 0.15) a step-scope field's elements: one a step of its track
+export const STEP_FLAG = 1 << 20              // (core-a4mk2 0.15) in a FIELDS_TABLE entry: an array of a track keyed by step
+export const SCENE_SCOPES: Record<string, number> = { scene: SCENE_FLAG, perf: PERF_FLAG, step: STEP_FLAG }
+export const MAX_SCENE_FIELDS = 32            // (0.28) scene- and perf-scope fields a build keeps, each (scenekeep.c SK_MAX)
+export const SCENE_SYM = 'core_scene_moved'   // (0.28) a core that keeps scene- and perf-scope fields exports it
+export const PERF_SYM = 'core_perf_moved'     // (core-a4mk2 0.15) a core that keeps perf-scope fields only exports it
+export const STEP_SYM = 'core_step_moved'     // (core-a4mk2 0.15) a core that keeps step-scope fields exports it
 export const MAX_ANCESTORS = 15
 const MAX_BITS = 32
 export const MAX_COUNT = 1 << 16                // an array's elements at most (core-ar2 0.28)
@@ -384,6 +395,36 @@ export function parseBlobs(m: Record<string, any>): Map<string, number> {
 export function parseCold(m: Record<string, any>): string[] {
   const st = Object.hasOwn(m, 'storage') && Array.isArray(m.storage) ? m.storage : []
   return st.filter((f: unknown) => isDict(f) && f.cold === true).map((f: Record<string, any>) => f.sym)
+}
+
+/** A mod document -> [a copy whose "storage" has each scene-, perf- or step-scope field ("scope": "scene" or "perf",
+ * core-ar2 0.28; "step", core-a4mk2 0.15) as the array it is laid out as: a kit array of 12, scene or performance n's
+ * element at n, or a track array of 64, step n's element at n; {sym: 'scene', 'perf' or 'step'} of those fields]. The
+ * document itself when it has none. store.expand_scenes. */
+/** A storage field with "steps": true (a track field, or one with no scope) -> the same field as "scope": "step",
+ * which it is an alias of; any other field unchanged. store._steps_alias. */
+function stepsAlias(f: unknown): unknown {
+  if (!isDict(f) || !Object.hasOwn(f, 'steps')) return f
+  if (f.steps !== true || !['track', 'step'].includes(f.scope ?? 'track'))
+    throw new ModError(`storage field ${repr(f.sym ?? null)}: "steps": true is "scope": "step" (a track field, one element a step)`)
+  const { steps: _, ...rest } = f
+  return { ...rest, scope: 'step' }
+}
+
+export function expandScenes(m: Record<string, any>): [Record<string, any>, Map<string, string>] {
+  const raw = isDict(m) && Object.hasOwn(m, 'storage') ? m.storage : null
+  const st = Array.isArray(raw) ? raw.map(stepsAlias) : raw
+  const per = (f: unknown) => isDict(f) && typeof f.scope === 'string' && Object.hasOwn(SCENE_SCOPES, f.scope)
+  if (!Array.isArray(st) || !st.some(per)) return [m, new Map()]
+  const out: unknown[] = [], syms = new Map<string, string>()
+  for (const f of st) {
+    if (!per(f)) { out.push(f); continue }
+    if (['count', 'bytes', 'lock', 'handle', 'offset'].some(k => Object.hasOwn(f, k)) || f.inline === true)
+      throw new ModError(`storage field ${repr(f.sym ?? null)}: a ${f.scope}-scope field ("scope": "${f.scope}") has one element a ${f.scope === 'perf' ? 'performance' : f.scope}: no "count", "bytes" or "offset", not lockable, a handle or inline`)
+    out.push(f.scope === 'step' ? { ...f, scope: 'track', count: STEP_ELEMS } : { ...f, scope: 'kit', count: SCENE_ELEMS })
+    syms.set(f.sym, f.scope)
+  }
+  return [{ ...m, storage: out }, syms]
 }
 
 /** A mod document's "storage" -> {sym: elements} of its arrays ("count", core-ar2 0.28). store.parse_counts. */
@@ -1547,19 +1588,23 @@ export function descriptors(lock: Lock): Map<string, number> {
 }
 
 /** -> the table FIELDS_TABLE's entries (core-ar2 0.28), 12 bytes each, by index: the field's scope in bits 28..31 and
- * its kind (KIND_FIELD, KIND_ARRAY, KIND_BLOB, KIND_COLD) in 24..27; its first bit; an array's elements, a blob's bytes,
- * else 0. A cold blob's scope is its x scope's number, its first bit in the cold area's part of that scope.
+ * its kind (KIND_FIELD, KIND_ARRAY, KIND_BLOB, KIND_COLD) in 24..27, and SAMPLE_FLAG for a sample-scope field, or
+ * SCENE_FLAG, PERF_FLAG or STEP_FLAG for a scene-, perf- or step-scope field (scenes: mod + '\0' + sym -> 'scene', 'perf'
+ * or 'step'), with an array's element width in bits 0..5; its first bit; an array's elements, a blob's bytes, else 0.
+ * A cold blob's scope is its x scope's number, its first bit in the cold area's part of that scope.
  * store.field_entries. */
 export const KIND_FIELD = 0, KIND_ARRAY = 1, KIND_BLOB = 2, KIND_COLD = 3   // FIELDS_TABLE's kinds (KIND_COLD: core-ar2 0.29)
 
-export function fieldEntries(lock: Lock, samples: [string, string][] = []): Uint8Array[] {
+export function fieldEntries(lock: Lock, samples: [string, string][] = [], scenes: Map<string, string> = new Map()): Uint8Array[] {
   const smp = new Set(samples.map(([m, s]) => m + ' ' + s))
   return wideFields(lock).map(f => {
     const e = new Uint8Array(12), v = new DataView(e.buffer)
     const c = CSCOPES.includes(f.scope)
+    const sc = scenes.get(f.mod + '\0' + f.sym)
+    const per = sc !== undefined && f.count ? SCENE_SCOPES[sc] | f.bits : 0
     v.setUint32(0, ((SCOPE_NUM[c ? 'x' + baseScope(f.scope) : f.scope] << 28)
       | ((c ? KIND_COLD : f.bytes ? KIND_BLOB : f.count ? KIND_ARRAY : KIND_FIELD) << 24)
-      | (smp.has(f.mod + ' ' + f.sym) ? SAMPLE_FLAG | (f.count ? f.bits : 0) : 0)) >>> 0)
+      | (smp.has(f.mod + ' ' + f.sym) ? SAMPLE_FLAG | (f.count ? f.bits : 0) : 0) | per) >>> 0)
     v.setUint32(4, f.offset)
     v.setUint32(8, f.bytes || f.count || 0)
     return e
@@ -1607,7 +1652,7 @@ export function symbols(lock: Lock, devKey: string | null = null): [Map<string, 
 }
 
 export type ExtGeometry = { size: Record<string, number>; count: Record<string, number>; at: Record<string, number>;
-  record: Record<string, number>; sectors: number; clip: number; ram: number }
+  record: Record<string, number>; sectors: number; clip: number; packed: number; ram: number }
 
 const EXT_ORDER = ['project', 'global', 'sound', 'kit', 'pattern', 'track']
 
@@ -1618,11 +1663,12 @@ function extSectors(rec: number, count: number): number {
   return rec <= EXT_PAYLOAD ? Math.ceil(count / Math.floor(EXT_PAYLOAD / rec)) : count * Math.ceil(rec / EXT_PAYLOAD)
 }
 
-/** The extension a lockfile's fields need (core-ar2 0.28), or null where it has none. The payload runs over each
- * sector's first EXT_PAYLOAD bytes from sector 1: the project's record, the 4 global slots', the sounds', the kits',
+/** The extension a lockfile's fields need (core-ar2 0.28), or null where it has none. On the card the payload runs
+ * over each sector's first EXT_PAYLOAD bytes from sector 1: the project's record, the 4 global slots', the sounds', the kits',
  * the patterns' and their tracks' (13 a pattern, under the pattern's handle), each scope from a sector of its own; no
  * record smaller than a sector's payload crosses one, and a larger one starts a sector, so no field crosses a sector.
- * A scope with no field has no records. Throws when it passes 2 MiB. store.ext_geometry. */
+ * In RAM the records run back to back with none of the card's filler: packed, then the sector map (2 bytes a sector),
+ * each rounded to 16, then the clip and the runs' staging (ram). A scope with no field has no records. Throws when it passes 2 MiB. store.ext_geometry. */
 export function extGeometry(lock: { generation?: Record<string, number>; next: Record<string, number> }, devKey: string): ExtGeometry | null {
   if (!lock.generation || !Object.hasOwn(lock.generation, 'xsound')) return null
   const x = spec(devKey).ext!
@@ -1644,7 +1690,9 @@ export function extGeometry(lock: { generation?: Record<string, number>; next: R
   if (sectors > EXT_SECTORS)
     throw new ModError(`the mods' extension fields need ${sectors} sectors of a project's extension; it has ${EXT_SECTORS}`)
   const clip = Math.max(rec.sound, rec.kit + 12 * rec.sound, rec.pattern + x.tracks * rec.track)
-  return { size, count, at, record: rec, sectors, clip, ram: 512 * sectors + ((clip + 15) & ~15) }
+  const packed = EXT_ORDER.reduce((n, s) => n + rec[s] * count[s], 0)
+  return { size, count, at, record: rec, sectors, clip, packed,
+    ram: ((packed + 15) & ~15) + ((2 * sectors + 15) & ~15) + ((clip + 15) & ~15) + 512 * EXT_RUN }
 }
 
 /** The cold blobs a lockfile's fields need (core-ar2 0.29): {cproject: bytes of the project's part of a cold area,

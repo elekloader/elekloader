@@ -11,7 +11,8 @@
 
 #define CARD 24000                      /* sectors */
 #define WORK 100                        /* the working-state mirror */
-#define SLOT 12000                      /* a project slot's mirror */
+#define SLOT 12000                      /* project slot 0's mirror */
+#define SLOT2 (SLOT + 5000)             /* project slot 1's */
 
 static unsigned char card[CARD][EXT_SECTOR];
 static long limit = -1;                 /* writes left before the power goes; -1: no cut */
@@ -19,11 +20,15 @@ static int tear;                        /* the write the power goes in lands hal
 static long writes;
 static void (*on_write)(unsigned sector);
 
+static long rcalls, rsectors;           /* read calls (a run is one), sectors read */
+static unsigned badread = ~0u;          /* a sector the card fails to read */
+
 static int rd(void *ctx, unsigned s, unsigned char *buf)
 {
     (void)ctx;
-    if (s >= CARD)
+    if (s >= CARD || s == badread)
         return -1;
+    rsectors++;
     memcpy(buf, card[s], EXT_SECTOR);
     return 0;
 }
@@ -49,7 +54,45 @@ static int wr(void *ctx, unsigned s, const unsigned char *buf)
 
 static unsigned mask(void *ctx) { (void)ctx; return 0; }
 static void unmask(void *ctx, unsigned was) { (void)ctx; (void)was; }
-static const struct ext_io io = {rd, wr, mask, unmask, 0};
+static unsigned slotfn(void *ctx, unsigned n) { (void)ctx; return n == 0 ? SLOT : n == 1 ? SLOT2 : 0; }
+static long calls;                      /* write calls (a run is one) */
+
+/* n sectors in one call: the card takes them in order, so a cut lands a part */
+static int wrn(void *ctx, unsigned s, unsigned n, const unsigned char *buf)
+{
+    unsigned i;
+    calls++;
+    for (i = 0; i < n; i++)
+        if (wr(ctx, s + i, buf + EXT_SECTOR * i))
+            return -1;
+    return 0;
+}
+
+static int wr1(void *ctx, unsigned s, const unsigned char *buf)
+{
+    calls++;
+    return wr(ctx, s, buf);
+}
+
+static int rd1(void *ctx, unsigned s, unsigned char *buf)
+{
+    rcalls++;
+    return rd(ctx, s, buf);
+}
+
+/* n sectors in one call: one the card fails fails the call */
+static int rdn(void *ctx, unsigned s, unsigned n, unsigned char *buf)
+{
+    unsigned i;
+    rcalls++;
+    for (i = 0; i < n; i++)
+        if (rd(ctx, s + i, buf + EXT_SECTOR * i))
+            return -1;
+    return 0;
+}
+
+/* the second pass runs every scenario without the run calls (read_n and write_n 0) */
+static struct ext_io io = {rd1, wr1, mask, unmask, 0, slotfn, wrn, rdn};
 
 static void factory(void)
 {
@@ -62,6 +105,7 @@ static void factory(void)
     limit = -1;
     tear = 0;
     on_write = 0;
+    badread = ~0u;
 }
 
 static int fails;
@@ -83,12 +127,14 @@ static void geo(struct ext_geo *g, unsigned snd, unsigned kit, unsigned gsound, 
 static struct ext *fresh(const struct ext_geo *g)
 {
     struct ext *x = calloc(1, sizeof *x);
-    ext_setup(x, calloc(g->sectors ? g->sectors : 1, EXT_SECTOR), g);
+    ext_setup(x, calloc(1, g->sectors ? ext_ram_bytes(g) : 1), g);   /* exactly the RAM the linker gives */
+    x->run = malloc(EXT_SECTOR * EXT_RUN);
     return x;
 }
 
 static void gone(struct ext *x)
 {
+    free(x->run);
     free(x->pay);
     free(x);
 }
@@ -125,9 +171,13 @@ static int working(struct ext *x, unsigned id, unsigned count)
  * new stamp (which stock writes with the project) */
 static int save(struct ext *x, unsigned id, unsigned count)
 {
+    int r, home = x->home == 0;
     ext_scan_end(x);
     ext_cleanup(x);
-    if (ext_write_all(x, &io, SLOT, id, count) || ext_flush(x, &io, WORK) || ext_write_header(x, &io, WORK, id, count))
+    x->home = 0;
+    r = home && x->mbase == SLOT && x->mid == id ? ext_save(x, &io, SLOT, id, x->mcount, id, count)
+                                                 : ext_write_all(x, &io, SLOT, id, count);
+    if (r || ext_rebase(x, &io, WORK, id, count))
         return -1;
     return 0;
 }
@@ -442,10 +492,10 @@ static void t_copy(void)
     ext_write_all(x, &io, SLOT, 7, 2);
     y = fresh(&g);
     CHECK(ext_load(y, &io, SLOT, 7, 2) == EXT_LOADED && y->home == 5, "home read back");
-    CHECK(ext_copy(y, &io, SLOT, SLOT + 5000, 7, 2) == 0, "copy");
-    CHECK(ext_load(y, &io, SLOT + 5000, 7, 2) == EXT_LOADED && holds(y, 10, 3) && y->home == 5, "copied, home the source's");
-    CHECK(ext_copy(y, &io, SLOT, SLOT + 5000, 8, 2) == 0, "another stamp");
-    CHECK(ext_load(y, &io, SLOT + 5000, 7, 2) == EXT_DEFAULTS && blank(y, 10) && y->home == EXT_NOHOME, "none copied");
+    CHECK(ext_copy(y, &io, SLOT, SLOT2, 7, 2) == 0, "copy");
+    CHECK(ext_load(y, &io, SLOT2, 7, 2) == EXT_LOADED && holds(y, 10, 3) && y->home == 5, "copied, home the source's");
+    CHECK(ext_copy(y, &io, SLOT, SLOT2, 8, 2) == 0, "another stamp");
+    CHECK(ext_load(y, &io, SLOT2, 7, 2) == EXT_DEFAULTS && blank(y, 10) && y->home == EXT_NOHOME, "none copied");
     CHECK(ext_load(y, &io, SLOT, 7, 2) == EXT_LOADED && holds(y, 10, 3), "source kept");
     gone(x);
     gone(y);
@@ -549,6 +599,11 @@ static void t_fewer_records(void)
             p += EXT_PAY * (o.per[k] ? (o.count[k] + o.per[k] - 1) / o.per[k] : o.count[k] * o.span[k]);
     }
     o.sectors = 1 + p / EXT_PAY;
+    for (k = 0, p = 0; k < XS_N; k++) {   /* in RAM back to back (ext.c's place) */
+        o.ram[k] = p;
+        p += o.rec[k] * o.count[k];
+    }
+    o.bytes = p;
     x = fresh(&o);
     sput(x, XS_SOUND, 3, 0, 32, 333);
     sput(x, XS_SOUND, 3224, 0, 32, 3224);
@@ -590,6 +645,8 @@ static void t_blob(void)
     unsigned i, at = EXT_PAY - 100, n = 1000, ok = 1;
     factory();
     ext_geo_from(&g, 6 << 16 | 3, 2, 4000, 1 << 16 | 2, 1 << 24 | 1 << 16 | 1 << 8 | 1, 1 << 24 | 1 << 16 | EXT_MAXSEC);
+    i = 1 + (g.at[XS_TRACK] + EXT_PAY * ((g.count[XS_TRACK] + g.per[XS_TRACK] - 1) / g.per[XS_TRACK])) / EXT_PAY;
+    ext_geo_from(&g, 6 << 16 | 3, 2, 4000, 1 << 16 | 2, 1 << 24 | 1 << 16 | 1 << 8 | 1, 1 << 24 | 1 << 16 | i);
     x = fresh(&g);
     r = ext_rec(x, XS_PROJECT, 1);
     for (i = 0; i < n; i += 64) {
@@ -659,8 +716,8 @@ static void t_restage(void)
     printf("ok %s\n", name);
 }
 
-/* format 3: only the sectors holding data are written, and a sector the map
- * leaves out loads as defaults whatever an older copy left in it */
+/* only the sectors holding data are written, and a sector the map leaves
+ * out loads as defaults whatever an older copy left in it */
 static void t_map(void)
 {
     const char *name = "only sectors holding data are written; one left out loads as defaults";
@@ -678,17 +735,19 @@ static void t_map(void)
     sput(x, XS_SOUND, 1, 0, 32, 111);
     sput(x, XS_SOUND, 1 + per, 0, 32, 222);   /* the next sector */
     w = writes;
-    CHECK(ext_write_all(x, &io, SLOT, 4, 1) == 0 && writes - w == 4, "a save: two sectors and the header twice (%ld)", writes - w);
+    CHECK(ext_write_all(x, &io, SLOT, 4, 1) == 0 && writes - w == 6,
+          "a save: both header copies zeroed, two sectors, a map sector and the header (%ld)", writes - w);
     sput(x, XS_SOUND, 1 + per, 0, 32, 0);     /* the second sector back to zeros */
     CHECK(ext_write_all(x, &io, SLOT, 4, 2) == 0, "saved again");
     y = fresh(&g);
     CHECK(ext_load(y, &io, SLOT, 4, 2) == EXT_LOADED && sget(y, XS_SOUND, 1, 0, 32) == 111 &&
           sget(y, XS_SOUND, 1 + per, 0, 32) == 0, "the left-out sector's old 222 is not read");
     w = writes;
-    CHECK(ext_copy(y, &io, SLOT, SLOT + g.sectors, 4, 2) == 0 && writes - w == 3, "a copy: the one sector and the header twice (%ld)", writes - w);
+    CHECK(ext_copy(y, &io, SLOT, SLOT2, 4, 2) == 0 && writes - w == 5,
+          "a copy: both header copies zeroed, the map sector, the one sector and the header (%ld)", writes - w);
     gone(y);
     y = fresh(&g);
-    CHECK(ext_load(y, &io, SLOT + g.sectors, 4, 2) == EXT_LOADED && sget(y, XS_SOUND, 1, 0, 32) == 111, "the copy loads");
+    CHECK(ext_load(y, &io, SLOT2, 4, 2) == EXT_LOADED && sget(y, XS_SOUND, 1, 0, 32) == 111, "the copy loads");
     gone(y);
     gone(x);
     printf("ok %s\n", name);
@@ -723,20 +782,20 @@ static void t_wide(void)
     geo(&g, 6, 3, 1, 1);
     x = fresh(&g);
     sput(x, XS_SOUND, 3, 0, 32, 333);
-    CHECK(ext_write_all(x, &io, SLOT, 9, 1) == 0, "written");
-    memcpy(old, card[SLOT], EXT_SECTOR);
+    CHECK(working(x, 9, 1) == 0, "written");   /* a working copy (format 3, sectors in place) */
+    memcpy(old, card[WORK], EXT_SECTOR);
     CHECK(be(old + 4, 2) == 3, "format 3 written");
     tobe(old + 4, 1, 2);
     memset(old + 24, 0, 480);
     for (k = 0; k < XS_N; k++) {
-        tobe(old + 24 + 8 * k, be(card[SLOT] + 24 + 12 * k, 4), 2);
-        tobe(old + 26 + 8 * k, be(card[SLOT] + 28 + 12 * k, 2), 2);
-        tobe(old + 28 + 8 * k, be(card[SLOT] + 32 + 12 * k, 4), 4);
+        tobe(old + 24 + 8 * k, be(card[WORK] + 24 + 12 * k, 4), 2);
+        tobe(old + 26 + 8 * k, be(card[WORK] + 28 + 12 * k, 2), 2);
+        tobe(old + 28 + 8 * k, be(card[WORK] + 32 + 12 * k, 4), 4);
     }
     tobe(old + 508, ext_crc32(old, 508), 4);
-    memcpy(card[SLOT], old, EXT_SECTOR);
+    memcpy(card[WORK], old, EXT_SECTOR);
     y = fresh(&g);
-    CHECK(ext_load(y, &io, SLOT, 9, 1) == EXT_LOADED && sget(y, XS_SOUND, 3, 0, 32) == 333, "format 1 loads");
+    CHECK(ext_load(y, &io, WORK, 9, 1) == EXT_LOADED && sget(y, XS_SOUND, 3, 0, 32) == 333, "format 1 loads");
     gone(x);
     gone(y);
     printf("ok %s\n", name);
@@ -814,7 +873,7 @@ static void t_big_records(void)
     x = fresh(&g);
     for (h = 1; h <= NKIT; h++) {
         unsigned char *r = ext_rec(x, XS_KIT, h);
-        CHECK((unsigned)(r - x->pay) % EXT_PAY == 0, "kit %u starts a sector", h);
+        CHECK((unsigned)(r - x->pay) == g.ram[XS_KIT] + 1000 * (h - 1), "kit %u packed in RAM", h);
         ext_put(r, 0, 32, 0x10000 + h);
         ext_put(r, 8 * 996, 32, 0x20000 + h);
     }
@@ -836,6 +895,556 @@ static void t_crc(void)
     printf("ok %s\n", name);
 }
 
+/* ---- saves to the home slot (format 4's map) and the working copy over it (format 5) ---- */
+
+#define WORK2 6000                      /* the other working-state mirror */
+
+/* a project saved whole to slot 0, then loaded from it as LOAD PROJECT does */
+static struct ext *loaded(const struct ext_geo *g, unsigned id, unsigned count, unsigned n, unsigned seed)
+{
+    struct ext *x = fresh(g), *y;
+    working(x, id, 0);
+    fill(x, n, seed);
+    mark(x, n);
+    save(x, id, count);
+    gone(x);
+    y = fresh(g);
+    if (ext_load(y, &io, SLOT, id, count) != EXT_LOADED)
+        return y;
+    working(y, id, count);
+    mark(y, n);
+    ext_scan_end(y);
+    return y;
+}
+
+static void t_home_save(void)
+{
+    const char *name = "a home save writes the changed sectors, their map sector and one header copy";
+    struct ext_geo g;
+    struct ext *x, *y;
+    long w;
+    unsigned per;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    per = g.per[XS_SOUND];
+    x = loaded(&g, 7, 1, 200, 1);
+    CHECK(x->mbase == SLOT && x->wover, "loaded over the slot (%u %u)", x->mbase, x->wover);
+    sput(x, XS_SOUND, 1, 0, 32, 4242);
+    sput(x, XS_SOUND, 1 + 2 * per, 0, 32, 4343);
+    ext_scan_end(x);
+    ext_cleanup(x);
+    w = writes;
+    CHECK(ext_save(x, &io, SLOT, 7, 1, 7, 2) == 0, "saved");
+    CHECK(writes - w == 4 && x->wrote == 2, "two sectors, a map sector and a header copy (%ld, %u)", writes - w, x->wrote);
+    w = writes;
+    CHECK(ext_save(x, &io, SLOT, 7, 2, 7, 3) == 0 && writes - w == 1, "nothing changed: the header copy alone (%ld)",
+          writes - w);
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, SLOT, 7, 3) == EXT_LOADED && y->bad == 0 && sget(y, XS_SOUND, 1, 0, 32) == 4242 &&
+          sget(y, XS_SOUND, 1 + 2 * per, 0, 32) == 4343 && sget(y, XS_SOUND, 2, 0, 32) == 1002, "new values");
+    CHECK(ext_load(y, &io, SLOT, 7, 2) == EXT_LOADED && sget(y, XS_SOUND, 1, 0, 32) == 4242, "the copy before");
+    CHECK(ext_load(y, &io, SLOT, 7, 1) == EXT_DEFAULTS, "two saves back: its header copy is reused");
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
+/* every write of a home save cut, torn or not, with a sector going back to
+ * zeros and a record released by the cleanup: under the old stamp the slot
+ * holds the old save whole, under the new one the new save (once complete) */
+static void t_cut_home_save(void)
+{
+    const char *name = "a power cut at any write of a home save keeps the old save whole";
+    struct ext_geo g;
+    struct ext *x, *y;
+    long total = 0, k;
+    int t, r;
+    unsigned h, per;
+    geo(&g, 6, 3, 1, 1);
+    per = g.per[XS_SOUND];
+    for (t = 0; t < 2; t++)
+        for (k = 0; k <= total || !total; k++) {
+            factory();
+            x = loaded(&g, 9, 1, 300, 3);
+            for (h = 1; h <= 100; h++)
+                sput(x, XS_SOUND, h, 0, 32, 4000 + h);
+            mark(x, 300 - per);          /* the last sector's sounds named by nobody: released, zeroed */
+            ext_scan_end(x);
+            ext_cleanup(x);
+            writes = 0;
+            limit = total ? k : -1;
+            tear = t;
+            r = ext_save(x, &io, SLOT, 9, 1, 9, 2);
+            limit = -1;
+            if (!total) {
+                total = writes;
+                gone(x);
+                k = -1;
+                continue;
+            }
+            y = fresh(&g);
+            CHECK(ext_load(y, &io, SLOT, 9, 1) == EXT_LOADED && y->bad == 0 && holds(y, 300, 3),
+                  "old stamp after %ld of %ld writes (torn %d): bad %u", k, total, t, y->bad);
+            r = ext_load(y, &io, SLOT, 9, 2);
+            if (k < total || t)                  /* (torn at the last write: the header) */
+                CHECK(r == EXT_DEFAULTS, "no new copy before its header (%ld)", k);
+            else {
+                CHECK(r == EXT_LOADED && y->bad == 0, "the new copy (%d, bad %u, k %ld, torn %d)", r, y->bad, k, t);
+                for (h = 1; h <= 300; h++)
+                    CHECK(sget(y, XS_SOUND, h, 0, 32) == (h <= 100 ? 4000 + h : h <= 300 - per ? 3000 + h : 0),
+                          "sound %u", h);
+            }
+            gone(x);
+            gone(y);
+        }
+    (void)r;
+    printf("ok %s\n", name);
+}
+
+/* a save cut before stock wrote the project, the boot, and the save again:
+ * the retry reuses what the cut one wrote and the old save stays whole */
+static void t_save_again(void)
+{
+    const char *name = "after a cut save, the boot and the save again: old and new saves both whole";
+    struct ext_geo g;
+    struct ext *x, *y;
+    unsigned h;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    x = loaded(&g, 4, 1, 200, 1);
+    for (h = 1; h <= 200; h++)
+        sput(x, XS_SOUND, h, 0, 32, 5000 + h);
+    drain(x);
+    limit = 3;
+    ext_save(x, &io, SLOT, 4, 1, 4, 2);
+    limit = -1;
+    gone(x);
+    y = fresh(&g);                       /* the boot: stock's state still says count 1 */
+    CHECK(ext_load(y, &io, WORK, 4, 1) == EXT_LOADED && y->bad == 0 && holds(y, 200, 5), "the working copy");
+    CHECK(y->mbase == SLOT, "over the slot");
+    ext_restage(y, &io, WORK2, 4, 1);
+    while (ext_tick(y, &io, WORK2) == 1)
+        ;
+    mark(y, 200);
+    CHECK(save(y, 4, 2) == 0, "saved again");
+    x = fresh(&g);
+    CHECK(ext_load(x, &io, SLOT, 4, 2) == EXT_LOADED && x->bad == 0 && holds(x, 200, 5), "the new save");
+    CHECK(ext_load(x, &io, SLOT, 4, 1) == EXT_LOADED && x->bad == 0 && holds(x, 200, 1), "the old save");
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
+static void t_overlay(void)
+{
+    const char *name = "a load writes the working header alone; the boot reads the slot under the edits";
+    struct ext_geo g;
+    struct ext *x, *y;
+    long w;
+    unsigned per, n;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    per = g.per[XS_SOUND];
+    x = fresh(&g);
+    working(x, 6, 0);
+    fill(x, 400, 2);
+    mark(x, 400);
+    save(x, 6, 1);
+    gone(x);
+    x = fresh(&g);
+    CHECK(ext_load(x, &io, SLOT, 6, 1) == EXT_LOADED, "load");
+    w = writes;
+    CHECK(ext_restage(x, &io, WORK, 6, 1) == 0 && writes - w == 1 && ext_tick(x, &io, WORK) == 0,
+          "LOAD PROJECT: the header alone (%ld)", writes - w);
+    sput(x, XS_SOUND, 5, 0, 32, 777);
+    sput(x, XS_SOUND, 5 + 3 * per, 0, 32, 888);
+    n = 0;
+    while (ext_tick(x, &io, WORK) == 1)
+        n++;
+    CHECK(n == 4, "two sectors, each followed by the header with it in the map (%u)", n);
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, WORK, 6, 1) == EXT_LOADED && y->bad == 0 && y->mbase == SLOT, "the boot's load");
+    CHECK(sget(y, XS_SOUND, 5, 0, 32) == 777 && sget(y, XS_SOUND, 5 + 3 * per, 0, 32) == 888 &&
+          sget(y, XS_SOUND, 6, 0, 32) == 2006 && sget(y, XS_SOUND, 400, 0, 32) == 2400, "slot and edits");
+    w = writes;
+    ext_restage(y, &io, WORK2, 6, 1);
+    while (ext_tick(y, &io, WORK2) == 1)
+        ;
+    CHECK(writes - w == 4, "to the other working area: the two edited sectors and the header (%ld)", writes - w);
+    gone(x);
+    x = fresh(&g);
+    CHECK(ext_load(x, &io, WORK2, 6, 1) == EXT_LOADED && sget(x, XS_SOUND, 5, 0, 32) == 777 &&
+          sget(x, XS_SOUND, 7, 0, 32) == 2007, "the next boot");
+    w = writes;
+    mark(y, 400);
+    ext_scan_end(y);
+    ext_cleanup(y);
+    CHECK(ext_save(y, &io, SLOT, 6, 1, 6, 2) == 0 && writes - w == 4, "the save: two sectors, map, header (%ld)",
+          writes - w);
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
+static void t_paste_over_home(void)
+{
+    const char *name = "a paste over the slot the working copy reads: the working copy takes it all first";
+    struct ext_geo g;
+    struct ext *x, *y, *z;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    z = fresh(&g);                       /* another project in slot 1 */
+    fill(z, 50, 8);
+    ext_write_all(z, &io, SLOT2, 99, 1);
+    x = loaded(&g, 3, 1, 100, 6);
+    sput(x, XS_SOUND, 1, 0, 32, 1);
+    drain(x);
+    CHECK(ext_detach(x, &io, WORK, 3, 1) == 0 && ext_copy(x, &io, SLOT2, SLOT, 99, 1) == 0, "paste");
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, WORK, 3, 1) == EXT_LOADED && y->bad == 0 && sget(y, XS_SOUND, 1, 0, 32) == 1 &&
+          sget(y, XS_SOUND, 2, 0, 32) == 6002 && sget(y, XS_SOUND, 100, 0, 32) == 6100, "the live records");
+    CHECK(ext_load(y, &io, SLOT, 99, 1) == EXT_LOADED && holds(y, 50, 8), "the pasted copy");
+    gone(x);
+    gone(y);
+    gone(z);
+    printf("ok %s\n", name);
+}
+
+static void t_many_saves(void)
+{
+    const char *name = "a hundred home saves: each loads back, each writes only its changes";
+    struct ext_geo g;
+    struct ext *x, *y;
+    unsigned i, h, v[NSOUND + 1];
+    long w;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    x = loaded(&g, 2, 1, NSOUND, 1);
+    for (h = 1; h <= NSOUND; h++)
+        v[h] = 1000 + h;
+    for (i = 2; i < 102; i++) {
+        for (h = 1 + i * 37 % NSOUND; h <= NSOUND && h < 1 + i * 37 % NSOUND + 90; h++)
+            sput(x, XS_SOUND, h, 0, 32, v[h] = i * 100000 + h);
+        mark(x, NSOUND);
+        w = writes;
+        CHECK(save(x, 2, i) == 0, "save %u", i);
+        CHECK(x->wrote <= 3, "save %u wrote %u sectors", i, x->wrote);
+        CHECK(writes - w <= 10, "save %u: %ld writes", i, writes - w);
+    }
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, SLOT, 2, 101) == EXT_LOADED && y->bad == 0, "load");
+    for (h = 1; h <= NSOUND; h++)
+        CHECK(sget(y, XS_SOUND, h, 0, 32) == v[h], "sound %u", h);
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
+static void t_too_big(void)
+{
+    const char *name = "a change larger than the free sectors falls back to a whole save";
+    struct ext_geo g;
+    struct ext *x, *y;
+    unsigned sec, pay, i, ok = 1;
+    unsigned char *r;
+    factory();
+    ext_geo_from(&g, 6 << 16 | 3, 2, 1400000, 1 << 16 | 2, 1 << 24 | 1 << 16 | 1 << 8 | 1, 1 << 24 | 1 << 16 | EXT_MAXSEC);
+    pay = g.at[XS_TRACK] + EXT_PAY * ((g.count[XS_TRACK] + g.per[XS_TRACK] - 1) / g.per[XS_TRACK]);
+    sec = 1 + pay / EXT_PAY;
+    ext_geo_from(&g, 6 << 16 | 3, 2, 1400000, 1 << 16 | 2, 1 << 24 | 1 << 16 | 1 << 8 | 1, 1 << 24 | 1 << 16 | sec);
+    CHECK(g.sectors == sec && sec > EXT_MAXSEC / 2 && sec <= EXT_SLOTSEC, "geometry %u", sec);
+    x = fresh(&g);
+    r = ext_rec(x, XS_PROJECT, 1);
+    for (i = 0; i < 1400000; i += 400)
+        r[i] = 1, ext_touch(x, r + i, 1);
+    calls = 0;
+    CHECK(ext_write_all(x, &io, SLOT, 5, 1) == 0, "first save");
+    CHECK(!io.write_n || calls == (long)(x->wrote + EXT_RUN - 1) / EXT_RUN + 3, "a whole save of %u sectors in %ld calls", x->wrote, calls);
+    for (i = 0; i < 1400000; i += 400)
+        r[i] = 2, ext_touch(x, r + i, 1);
+    CHECK(ext_save(x, &io, SLOT, 5, 1, 5, 2) == 0 && x->wrote > EXT_MAXSEC / 2, "whole (%u)", x->wrote);
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, SLOT, 5, 2) == EXT_LOADED && y->bad == 0, "load");
+    r = ext_rec(y, XS_PROJECT, 1);
+    for (i = 0; i < 1400000; i += 400)
+        ok &= r[i] == 2;
+    CHECK(ok, "values");
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
+static void t_runs(void)
+{
+    const char *name = "consecutive sectors go out in runs of EXT_RUN, one call each";
+    struct ext_geo g;
+    struct ext *x, *y;
+    long c, w;
+    unsigned d;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    x = fresh(&g);
+    fill(x, NSOUND, 4);
+    d = (NSOUND + g.per[XS_SOUND] - 1) / g.per[XS_SOUND];
+    c = calls;
+    w = writes;
+    CHECK(ext_write_all(x, &io, SLOT, 5, 1) == 0, "saved");
+    CHECK(writes - w == (long)d + 4, "sectors %ld: two header copies zeroed, the data, a map sector, a header", writes - w);
+    CHECK(!io.write_n || calls - c == (long)(d + EXT_RUN - 1) / EXT_RUN + 3, "calls %ld for %u data sectors: the header copies, the data runs, the map, the header", calls - c, d);
+    c = calls;
+    CHECK(ext_flush(x, &io, WORK) == 0 && (!io.write_n || calls - c == (long)(d + EXT_RUN - 1) / EXT_RUN), "a flush's calls %ld",
+          calls - c);
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, SLOT, 5, 1) == EXT_LOADED && y->bad == 0 && holds(y, NSOUND, 4), "loads");
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
+/* ext_due says yes exactly while ext_tick has work: the drain task's wake */
+static void t_due(void)
+{
+    const char *name = "ext_due follows ext_tick's work: sectors, the map's header, restage's header";
+    struct ext_geo g;
+    struct ext *x;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    x = fresh(&g);
+    CHECK(!ext_due(x), "a fresh extension: nothing");
+    CHECK(ext_restage(x, &io, WORK, 3, 0) == 0, "restaged");
+    while (ext_due(x))
+        CHECK(ext_tick(x, &io, WORK) == 1, "due: a tick writes");
+    CHECK(ext_tick(x, &io, WORK) == 0, "not due: a tick writes nothing");
+    sput(x, XS_SOUND, 1, 0, 32, 7);
+    CHECK(ext_due(x), "a field set: due");
+    CHECK(ext_tick(x, &io, WORK) == 1, "its sector");
+    CHECK(ext_due(x), "the sector was new to the map: the header still due");
+    CHECK(ext_tick(x, &io, WORK) == 1 && !ext_due(x), "the header, then nothing");
+    sput(x, XS_SOUND, g.count[XS_SOUND], 0, 32, 9);   /* the last record: a high sector */
+    CHECK(ext_due(x), "a high sector: due");
+    drain(x);
+    CHECK(!ext_due(x) && ext_tick(x, &io, WORK) == 0, "drained");
+    gone(x);
+    printf("ok %s\n", name);
+}
+
+/* the drain task's ext_drain: consecutive dirty sectors in one call a run */
+static void t_drain_runs(void)
+{
+    const char *name = "ext_drain writes the working copy a run of EXT_RUN at a time";
+    struct ext_geo g;
+    struct ext *x, *y;
+    long c;
+    unsigned d, runs, n = 0;
+    int r;
+    factory();
+    geo(&g, 200, 3, 1, 1);   /* about 1,300 sound sectors: several runs */
+    x = fresh(&g);
+    CHECK(ext_restage(x, &io, WORK, 3, 0) == 0, "restaged");
+    while (ext_drain(x, &io, WORK) == 1)
+        ;
+    fill(x, NSOUND, 4);
+    d = (NSOUND + g.per[XS_SOUND] - 1) / g.per[XS_SOUND];
+    runs = (d + EXT_RUN - 1) / EXT_RUN;
+    c = calls;
+    while ((r = ext_drain(x, &io, WORK)) == 1)
+        n++;
+    CHECK(r == 0 && !ext_due(x) && runs > 1, "drained (%u runs)", runs);
+    CHECK(!io.write_n || (calls - c == (long)n && n == runs + (runs - 1) / EXT_DRUNS + 1),
+          "%u data sectors in %ld calls: %u runs, a header after each EXT_DRUNS and at the end", d, calls - c, runs);
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, WORK, 3, 0) == EXT_LOADED && holds(y, NSOUND, 4), "the working copy loads");
+    gone(y);
+    gone(x);
+    printf("ok %s\n", name);
+}
+
+/* where record r (from 0) of scope k sits on the card, as the layout before RAM packing had it in RAM too:
+ * the payload sector and the byte in it */
+static unsigned card_at(const struct ext_geo *g, unsigned k, unsigned r, unsigned b, unsigned *byte)
+{
+    unsigned o;
+    if (g->per[k])
+        o = g->at[k] + r / g->per[k] * EXT_PAY + r % g->per[k] * g->rec[k] + b;
+    else
+        o = g->at[k] + r * g->span[k] * EXT_PAY + b;
+    *byte = o % EXT_PAY;
+    return 1 + o / EXT_PAY;
+}
+
+/* RAM packed tight, the card as before: every record's bytes land where the
+ * card layout puts them, the filler stays zeros, a touch marks the sector
+ * the card holds the byte in and no other, and a load brings them back */
+static void t_packed(void)
+{
+    const char *name = "records packed in RAM go to the card's padded layout and back";
+    static const unsigned sz[][4] = {   /* sound, kit, project, track|pattern (track << 16 | pattern) */
+        {300, 3, 5, 1 << 16 | 2}, {6, 1000, 70, 7 << 16 | 33}, {2, 505, 504, 250 << 16 | 1200}, {1, 1, 4000, 0}};
+    unsigned c, k, h, b, s, by, i, v = 777, bad;
+    for (c = 0; c < sizeof sz / sizeof sz[0]; c++) {
+        struct ext_geo g, t;
+        struct ext *x, *y;
+        unsigned char sec[EXT_SECTOR];
+        factory();
+        ext_geo_from(&t, sz[c][0] << 16 | sz[c][1], 9, sz[c][2], sz[c][3], 1 << 24 | 1 << 16 | 1 << 8 | 1,
+                     1 << 24 | 1 << 16 | EXT_MAXSEC);
+        for (k = 0, s = 0; k < XS_N; k++)
+            if (t.count[k])
+                s = t.at[k] / EXT_PAY + (t.per[k] ? (t.count[k] + t.per[k] - 1) / t.per[k] : t.count[k] * t.span[k]);
+        ext_geo_from(&g, sz[c][0] << 16 | sz[c][1], 9, sz[c][2], sz[c][3], 1 << 24 | 1 << 16 | 1 << 8 | 1,
+                     1 << 24 | 1 << 16 | (1 + s));
+        CHECK(g.sectors == 1 + s, "case %u: layout", c);
+        for (k = 0, s = 0; k < XS_N; k++)
+            s += g.rec[k] * g.count[k];
+        CHECK(g.bytes == s && ext_ram_bytes(&g) == ((s + 15) & ~15u) + ((2 * g.sectors + 15) & ~15u),
+              "case %u: RAM %u of %u", c, g.bytes, s);
+        x = fresh(&g);
+        /* a touch of one byte marks its card sector alone */
+        for (k = 0; k < XS_N; k++)
+            for (h = 1; h <= g.count[k]; h += 1 + h / 3) {
+                unsigned char *r = ext_rec(x, k, h);
+                b = (h * 131) % g.rec[k];
+                memset(x->dirty, 0, sizeof x->dirty);
+                ext_touch(x, r + b, 1);
+                s = card_at(&g, k, h - 1, b, &by);
+                for (i = 1, bad = 0; i < g.sectors; i++)
+                    bad += (x->dirty[i >> 3] >> (i & 7) & 1) != (i == s);
+                CHECK(!bad, "case %u: scope %u record %u byte %u marks sector %u alone", c, k, h, b, s);
+            }
+        /* every byte of every record: a value of its own, through ext_touch */
+        for (k = 0; k < XS_N; k++)
+            for (h = 1; h <= g.count[k]; h++) {
+                unsigned char *r = ext_rec(x, k, h);
+                for (b = 0; b < g.rec[k]; b++)
+                    v = v * 1103515245u + 12345u, r[b] = (v >> 16) | 1;
+                ext_touch(x, r, g.rec[k]);
+            }
+        memset(x->dirty, 0, sizeof x->dirty);
+        for (s = 1; s < g.sectors; s++)
+            x->dirty[s >> 3] |= 1 << (s & 7);
+        CHECK(ext_flush(x, &io, WORK) == 0 && ext_write_header(x, &io, WORK, 9, 1) == 0, "case %u: written", c);
+        /* the card: each record's bytes where the padded layout has them, zeros elsewhere in each payload */
+        for (s = 1; s < g.sectors; s++) {
+            static unsigned char want[EXT_PAY];
+            memset(want, 0, sizeof want);
+            for (k = 0; k < XS_N; k++)
+                for (h = 1; h <= g.count[k]; h++)
+                    for (b = 0; b < g.rec[k]; b++)
+                        if (card_at(&g, k, h - 1, b, &by) == s)
+                            want[by] = ext_rec(x, k, h)[b];
+            rd(0, WORK + s, sec);
+            CHECK(!memcmp(sec, want, EXT_PAY), "case %u: sector %u holds the padded layout", c, s);
+        }
+        y = fresh(&g);
+        CHECK(ext_load(y, &io, WORK, 9, 1) == EXT_LOADED && !y->bad, "case %u: loaded", c);
+        CHECK(!memcmp(x->pay, y->pay, g.bytes), "case %u: the records come back", c);
+        gone(y);
+        gone(x);
+    }
+    printf("ok %s\n", name);
+}
+
+/* reads in runs: a load reads a slot's pool and a working copy's sectors a
+ * run at a time, a paste copies them a run at a time, and a sector the card
+ * fails costs that sector alone */
+static void t_read_runs(void)
+{
+    const char *name = "loads and pastes read in runs of EXT_RUN; a failed sector costs itself";
+    struct ext_geo g;
+    struct ext *x, *y;
+    long c, rc, w;
+    unsigned d, runs, maps, e;
+    factory();
+    geo(&g, 200, 3, 1, 1);
+    x = fresh(&g);
+    fill(x, NSOUND, 4);
+    d = (NSOUND + g.per[XS_SOUND] - 1) / g.per[XS_SOUND];
+    runs = (d + EXT_RUN - 1) / EXT_RUN;
+    maps = (g.sectors + EXT_MAPE - 1) / EXT_MAPE;
+    CHECK(runs > 1, "several runs (%u sectors)", d);
+    CHECK(ext_write_all(x, &io, SLOT, 5, 1) == 0, "saved");
+    y = fresh(&g);
+    rc = rcalls;
+    CHECK(ext_load(y, &io, SLOT, 5, 1) == EXT_LOADED && y->bad == 0 && holds(y, NSOUND, 4), "loads");
+    /* two header copies, the map sectors, the data */
+    CHECK(rcalls - rc == (long)(io.read_n ? EXT_HDRS + maps + runs : EXT_HDRS + maps + d),
+          "a slot load's reads %ld: %u data sectors, %u map sectors", rcalls - rc, d, maps);
+    /* the working copy */
+    CHECK(ext_restage(x, &io, WORK, 5, 1) == 0, "restaged");
+    while (ext_tick(x, &io, WORK) == 1)
+        ;
+    gone(y);
+    y = fresh(&g);
+    rc = rcalls;
+    CHECK(ext_load(y, &io, WORK, 5, 1) == EXT_LOADED && y->bad == 0 && holds(y, NSOUND, 4), "the working copy loads");
+    CHECK(!io.read_n || rcalls - rc <= (long)(EXT_HDRS + 1 + EXT_HDRS + maps + 2 * runs),
+          "a working copy's load in %ld reads", rcalls - rc);
+    /* a paste: the map, then the data a run at a time */
+    rc = rcalls;
+    c = calls;
+    w = writes;
+    CHECK(ext_copy(y, &io, SLOT, SLOT2, 5, 1) == 0, "pasted");
+    CHECK(writes - w == (long)d + maps + 3, "a paste's writes %ld: two header copies, the maps, the data, a header",
+          writes - w);
+    CHECK(!io.read_n || calls - c == (long)(2 + maps + runs + 1), "a paste's write calls %ld", calls - c);
+    CHECK(!io.read_n || rcalls - rc == (long)(EXT_HDRS + maps + runs + 1), "a paste's read calls %ld", rcalls - rc);
+    gone(y);
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, SLOT2, 5, 1) == EXT_LOADED && y->bad == 0 && holds(y, NSOUND, 4), "the paste loads");
+    /* a sector the card fails in the middle of a run: the rest of the run still loads */
+    e = SLOT + EXT_POOL + d / 2;
+    badread = e;
+    gone(y);
+    y = fresh(&g);
+    CHECK(ext_load(y, &io, SLOT, 5, 1) == EXT_LOADED && y->bad == 1, "one bad sector (%u)", y->bad);
+    {
+        unsigned h, lost = 0, per = g.per[XS_SOUND];
+        for (h = 1; h <= NSOUND; h++)
+            if (sget(y, XS_SOUND, h, 0, 32) != 4 * 1000 + h)
+                lost++;
+        CHECK(lost == per, "only the failed sector's %u records at defaults (%u)", per, lost);
+    }
+    CHECK(ext_copy(y, &io, SLOT, SLOT2, 5, 1) == -1, "a paste the card can't read fails");
+    badread = ~0u;
+    gone(y);
+    gone(x);
+    printf("ok %s\n", name);
+}
+
+/* a load after many changed-only saves (the pool no longer in order) reads the same as the slot holds */
+static void t_read_fragmented(void)
+{
+    const char *name = "a load and a paste after many changed-only saves read every record back";
+    struct ext_geo g;
+    struct ext *x, *y;
+    unsigned h, i;
+    static unsigned v[NSOUND + 1];
+    factory();
+    geo(&g, 200, 3, 1, 1);
+    x = fresh(&g);
+    for (h = 1; h <= NSOUND; h++)
+        sput(x, XS_SOUND, h, 0, 32, v[h] = 7000 + h);
+    CHECK(ext_write_all(x, &io, SLOT, 3, 1) == 0, "first save");
+    for (i = 2; i < 40; i++) {
+        for (h = 1 + i * 53 % NSOUND; h <= NSOUND && h < 1 + i * 53 % NSOUND + 300; h += 7)
+            sput(x, XS_SOUND, h, 0, 32, v[h] = i * 100000 + h);
+        CHECK(ext_save(x, &io, SLOT, 3, i - 1, 3, i) == 0, "save %u", i);
+    }
+    CHECK(ext_copy(x, &io, SLOT, SLOT2, 3, 39) == 0, "pasted");
+    for (i = 0; i < 2; i++) {
+        long rc = rcalls;
+        y = fresh(&g);
+        CHECK(ext_load(y, &io, i ? SLOT2 : SLOT, 3, 39) == EXT_LOADED && y->bad == 0, "load %u", i);
+        /* the pool in rising order whatever the map's: about a call a window of EXT_RUN, not one a sector */
+        CHECK(!io.read_n || rcalls - rc <= 64, "load %u: %ld reads for %u sectors", i, rcalls - rc, g.sectors);
+        for (h = 1; h <= NSOUND; h++)
+            CHECK(sget(y, XS_SOUND, h, 0, 32) == v[h], "%s: sound %u", i ? "the paste" : "the slot", h);
+        gone(y);
+    }
+    gone(x);
+    printf("ok %s\n", name);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 8 && !strcmp(argv[1], "geo")) {
@@ -846,6 +1455,7 @@ int main(int argc, char **argv)
         for (k = 0; k < XS_N; k++)
             printf("%u %u %u\n", g.rec[k], g.count[k], g.at[k]);
         printf("%u\n", g.sectors);
+        printf("%u\n", g.bytes);
         return 0;
     }
     t_crc();
@@ -863,10 +1473,29 @@ int main(int argc, char **argv)
     t_copy();
     t_patterns();
     t_big_records();
+    t_packed();
     t_wide();
     t_blob();
     t_junk();
     t_restage();
     t_map();
+    t_home_save();
+    t_cut_home_save();
+    t_save_again();
+    t_overlay();
+    t_paste_over_home();
+    t_many_saves();
+    t_too_big();
+    t_runs();
+    t_due();
+    t_drain_runs();
+    t_read_runs();
+    t_read_fragmented();
+    if (argc == 1) {                    /* again, with sector-at-a-time calls */
+        printf("-- without read_n and write_n\n");
+        io.read_n = 0;
+        io.write_n = 0;
+        return main(2, argv) || fails != 0;
+    }
     return fails != 0;
 }

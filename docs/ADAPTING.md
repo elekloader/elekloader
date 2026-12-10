@@ -2059,15 +2059,32 @@ boots may still name one given again. A write with no room is dropped and counte
 projects. An item whose handle stock copies with its memcpy (a pattern to
 the copy or undo) shares its record until the next write to either copy,
 which gives that one a record of its own. The extension's sectors (as many as the build's fields need, at
-most 2 MiB) are held in RAM after the mods' `.bss`, and a changed sector is
-written back on a UI tick. Only sectors holding something other than
-defaults are written: the extension's header maps them, and a sector it
-leaves out loads as defaults, so CREATE NEW writes the header alone and a
-save writes as many sectors as the project's records fill (each is a
-blocking eMMC write of tens of milliseconds). After a load those sectors go
-to the working copy a sector a tick, with its header last; a save writes
-the slot's at once. No field crosses a sector, so a power cut
-leaves each field with its new value, its old one or its default.
+most 4,061: a slot's 2 MiB less its header copies and map) are held in RAM
+after the mods' `.bss`. A slot keeps two header copies, a map saying which
+of its sectors holds each extension sector, and the sectors; a sector
+holding only defaults is left out of the map and loads as defaults. A save
+to the slot the project was loaded from or last saved to writes only the
+sectors that changed since, each into a sector the slot's last save does
+not use, then the map sectors naming them and a header copy under the new
+save count; the project's stamp, which stock writes with the project, says
+which header copy a load uses. So a power cut at any point leaves the
+slot's extension wholly at the old save or wholly at the new one, the one
+that matches the project stock has. A save to another slot, or a change
+larger than the slot's free sectors, writes every sector holding data.
+Consecutive sectors go out 128 to a call (64 KiB, the block write's one transfer, staged after the
+clipboard's stash), since each call is a blocking eMMC write. A load and a
+PASTE PROJECT read the same way: a slot's sectors in the order they sit on
+the card, whatever order its saves left them in, up to 128 to a call (a
+few unneeded ones between two needed are read along), and a paste writes
+them to the target slot in runs too. The working copy
+beside stock's state slot holds only the sectors changed since the last
+load or save, and reads the rest from that slot; so
+a load writes its header alone, and the boot reads the slot under its
+changes. Those writes run in a task of core's own at priority 1, below
+every stock task but the idle loop, which the UI tick wakes while a sector
+waits, so the UI never waits on the card (`core_ext_drained` counts them).
+No field crosses a sector, so a power cut leaves each field of the
+working copy with its new value or its old one.
 
 The lockfile keeps these scopes as `xsound`, `xkit`, `xglobal`, `xtrack`,
 `xpattern` and `xproject` (format 3, all six from the first such field; the
@@ -2111,6 +2128,53 @@ sound's and a kit's record bytes, 16 bits each, high to low), `__xszg` and
 pattern's own), `__xgen1` (the xsound, xkit, xglobal and xtrack
 generations), `__xgen2` (xpattern, xproject, then the sectors in the low 16
 bits) and `__ext_ram`; each is 0 without an extension field.
+
+**Scene and perf scopes (core-ar2 0.28).** A field with `"scope": "scene"`
+keeps one value per scene of a kit, and `"scope": "perf"` one per
+performance. The linker lays it out as the kit field it stands for, an
+array of 12 (`"count": 12`) in the kit's extension record: scene or
+performance n's element is n (0..11), read and written with
+`core_store_get_at` and `core_store_set_at` on the kit. This is the layout
+of such a field declared by hand, so a lockfile that has one keeps its
+place, and its data, when it is declared as a scene or perf field. It takes
+`bits` (1 to 32) and `init`, but no `count`, `bytes`, `offset`, lock, handle
+or inline. Its entry in `core_ext_fields` carries bit 22 (scene) or bit 21
+(perf), and its element width in bits 0..5. A build keeps at most 32 of
+each.
+
+Whole-kit moves (kit copy and paste, RELOAD KIT, LOAD KIT, SAVE KIT, project
+loads, SysEx) carry the kit's record, so these fields go with them as every
+kit field does. Core follows stock's own moves of one scene or performance
+(scenekeep.c): COPY copies the element into a shadow of core's own, PASTE
+writes it into the target (from another kit too, as stock's locks go), CLEAR
+and a clear inside a paste or an undo set it to its default, CLEAR ALL sets
+all 12, and UNDO CLEAR and UNDO PASTE give back what was there. A paste or an
+undo writes the element only while the clipboard still holds the record core
+saw: when another copy replaced it outside core's view, the element stays at
+its default. A host that writes a kit's whole scene or performance list
+(Overbridge's items 0x11 and 0x10) sends no mod data: core compares the
+received locks of each scene or performance (track, parameter and the
+value's high byte, which is all the list's transfer keeps; mod parameters'
+locks too) with the kit's, in any order, and sets only those that changed
+to their default. A performance field moves with a performance where stock's
+quick-performance bit does not, and a paste whose 48-lock pool is full
+drops some of stock's locks but moves the whole element. A mod with scene or
+perf fields is refused with a core that does not export `core_scene_moved`
+(the moves made, for stats), and by the +Drive storage (`drive_store.Want`):
+such a mod is for a flashed build.
+
+**Step scope.** A field with `"scope": "step"` keeps one value per step of
+a pattern track: the linker lays it out as a track array of 64 (step n's
+element is n), read and written with `core_store_get_at` and
+`core_store_set_at` on the track. `"steps": true` on a track field is the
+same field, laid out the same. It takes `bits` (1 to 63) and `init`, as a
+scene field does. Its entry in `core_ext_fields` carries bit 20 and its
+element width in bits 0..5. Core-ar2 moves the element with its step
+through stock's step moves (trig shift, trig copy and paste, page copy and
+paste, clears and their undo), keeps it through the trig page's lock
+clear, and keeps the steps of patterns outside the live set in a side store
+(mods/core-ar2/README.md, "Per-step fields"). A mod with step fields is
+refused with a core that does not export `core_step_moved`.
 
 **Cold blobs (core-ar2 0.29).** A byte blob with `"cold": true`, in
 project or global scope, is kept only on the eMMC, outside the 2 MiB

@@ -8,6 +8,7 @@
         .globl  core_memcpy, core_row_load, core_rebuild, core_trig_locks
         .globl  core_memset, core_new, core_new_array, core_track_clear, core_step_clear
         .globl  core_trig_list, core_euclid_list, core_lock_paste, core_dump_check
+        .globl  core_lockclr_list, core_lockclr_step
         .align  2
 
 | 0x40098bc0, memcpy (dst, src, n): `movea.l 4(%sp),%a1; movea.l 8(%sp),%a0`.
@@ -15,26 +16,58 @@
 core_memcpy:
         moveq   #88,%d0
         cmp.l   12(%sp),%d0
-        bhi.s   0f
+        bhi.w   0f
         tst.l   core_step_owners          | (0.17) step owners: always followed
-        bne.s   1f
-        tst.l   core_rows_ents            | no lock entries: nothing to follow,
-        beq.s   3f                        | stock's copy alone (or the extension's)
+        bne.w   1f
+        tst.l   core_stepx_follow         | (0.28) per-step fields: a copy
+        beq.w   4f                        | whose source or destination meets
+        move.l  8(%sp),%d0                | the live patterns or the side
+        move.l  %d0,%d1                   | store's span
+        add.l   12(%sp),%d1
+        bsr.w   stepx_meets
+        bne.w   1f
+        move.l  4(%sp),%d0
+        move.l  %d0,%d1
+        add.l   12(%sp),%d1
+        bsr.w   stepx_meets
+        bne.w   1f
+4:      tst.l   core_rows_ents            | no lock entries: nothing to follow,
+        beq.w   3f                        | stock's copy alone (or the extension's)
         move.l  8(%sp),%d0                | (0.17) src and dst both outside
         cmp.l   core_rows_hi,%d0          | [core_rows_lo, core_rows_hi), the
-        bcc.s   2f                        | span every entry's address is in:
+        bcc.w   2f                        | span every entry's address is in:
         add.l   12(%sp),%d0               | the same
         cmp.l   core_rows_lo,%d0
-        bhi.s   1f
+        bhi.w   1f
 2:      move.l  4(%sp),%d0
         cmp.l   core_rows_hi,%d0
-        bcc.s   3f
+        bcc.w   3f
         add.l   12(%sp),%d0
         cmp.l   core_rows_lo,%d0
-        bhi.s   1f
+        bhi.w   1f
 3:      tst.b   core_ext_follow           | (0.28) an item's copy carries its
-        beq.s   0f                        | extension handle: core_ext_copied
-        move.l  12(%sp),-(%sp)
+        beq.w   0f                        | extension handle: core_ext_copied
+        move.l  4(%sp),%d0                | (0.28) not into a stored image: the
+        sub.l   #0x405c8f20,%d0           | stored project's (a part save) or
+        cmp.l   #0x1f9f32,%d0             | a whole save's (st_file_save); the
+        bcs.w   0f                        | stored image's keep covers those
+        move.l  4(%sp),%d0
+        sub.l   core_follow_img,%d0
+        cmp.l   #0x1f9f32,%d0
+        bcs.w   0f
+        move.l  8(%sp),%d0                | (0.28) only a copy whose source or
+        cmp.l   #0x41318847,%d0           | destination meets the live items'
+        bcc.w   5f                        | span [0x407c89e3, 0x41318847) (the
+        add.l   12(%sp),%d0               | patterns, kits and pool sounds
+        cmp.l   #0x407c89e3,%d0           | core_ext_copied looks at); the
+        bhi.w   6f                        | rest (about 15,000 a second at
+5:      move.l  4(%sp),%d0                | idle on a unit) go straight to stock's
+        cmp.l   #0x41318847,%d0
+        bcc.w   0f
+        add.l   12(%sp),%d0
+        cmp.l   #0x407c89e3,%d0
+        bls.w   0f
+6:      move.l  12(%sp),-(%sp)
         move.l  12(%sp),-(%sp)
         move.l  12(%sp),-(%sp)
         jsr     memcpy_body
@@ -75,8 +108,15 @@ core_memset:
         cmp.l   12(%sp),%d0
         bhi.s   1f
         tst.l   core_step_owners          | (0.17) nothing to drop: no step
-        bne.s   0f                        | owners and the block outside the
-        tst.l   core_rows_ents            | entries' span (or none)
+        bne.s   0f                        | owners, no per-step fields (0.28)
+        tst.l   core_stepx_follow         | in the live patterns or the side
+        beq.s   4f                        | store's span, and the block outside
+        move.l  4(%sp),%d0                | the entries' span (or none)
+        move.l  %d0,%d1
+        add.l   12(%sp),%d1
+        bsr.w   stepx_meets
+        bne.s   0f
+4:      tst.l   core_rows_ents
         beq.s   1f
         move.l  4(%sp),%d0
         cmp.l   core_rows_hi,%d0
@@ -102,8 +142,17 @@ core_new_array:
         tst.l   %d0
         beq.s   1f
         tst.l   core_step_owners          | (0.17) nothing to drop: no step
-        bne.s   0f                        | owners and the block outside the
-        tst.l   core_rows_ents            | entries' span (or none)
+        bne.s   0f                        | owners, no per-step fields (0.28)
+        tst.l   core_stepx_follow         | in the side store's span (a block
+        beq.s   4f                        | given out is never in the live
+        move.l  %d0,-(%sp)                | patterns), and the block outside
+        move.l  %d0,%d1                   | the entries' span (or none)
+        add.l   8(%sp),%d1
+        bsr.w   stepx_meets
+        move.l  (%sp)+,%d0
+        tst.l   %d1
+        bne.s   0f
+4:      tst.l   core_rows_ents
         beq.s   1f
         cmp.l   core_rows_hi,%d0
         bcc.s   1f
@@ -118,6 +167,23 @@ core_new_array:
         addq.l  #8,%sp
         move.l  (%sp)+,%d0
 1:      move.l  %d0,%a0
+        rts
+
+| (0.28) %d1 non-zero (and the flags so) when the block [%d0, %d1) meets
+| the live patterns [core_stepx_lo, core_stepx_hi) or the side store's
+| span [core_stepx_slo, core_stepx_shi) (empty: both 0); %d0 kept.
+stepx_meets:
+        cmp.l   core_stepx_hi,%d0
+        bcc.s   1f
+        cmp.l   core_stepx_lo,%d1
+        bhi.s   9f
+1:      cmp.l   core_stepx_shi,%d0
+        bcc.s   8f
+        cmp.l   core_stepx_slo,%d1
+        bhi.s   9f
+8:      moveq   #0,%d1
+        rts
+9:      moveq   #1,%d1
         rts
 
 | 0x4001197c, a track's clear (data, locks): `lea -16(%sp),%sp; movem.l
@@ -153,6 +219,28 @@ step_clear_body:
         lea     -28(%sp),%sp
         movem.l %d2-%d7/%a2,(%sp)
         jmp     0x400ac876
+
+| 0x4003dd44 and 0x4003e010 in the trig page's handler (0x4003cc94), the
+| two calls that clear held trigs' locks and nothing else: `jsr 0x400c1d2c`
+| (a list of steps) and `jsr 0x400c0624` (one step). The steps' per-step
+| fields stay (stepxio.c), as their NOTE and VELOCITY do; a trig's or a
+| page's clear still clears them.
+core_lockclr_list:
+        addq.l  #1,core_stepx_keep
+        move.l  8(%sp),-(%sp)
+        move.l  8(%sp),-(%sp)
+        jsr     0x400c1d2c
+        addq.l  #8,%sp
+        subq.l  #1,core_stepx_keep
+        rts
+core_lockclr_step:
+        addq.l  #1,core_stepx_keep
+        move.l  8(%sp),-(%sp)
+        move.l  8(%sp),-(%sp)
+        jsr     0x400c0624
+        addq.l  #8,%sp
+        subq.l  #1,core_stepx_keep
+        rts
 
 | 0x400c4d62 in trig copy, after its loop over a held step's 42 codes
 | (the track record %a3, the step at (%a2), the lock list %d2, the entry

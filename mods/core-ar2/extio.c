@@ -12,9 +12,10 @@
  * the state slot whose header is valid (A first) and keeps which in
  * 0x40291144; every state write of that power-on (the power-fail save, a
  * full write) then goes to the other slot, which the next boot loads. So the
- * boot reads the working extension beside the slot stock loaded, writes it
- * whole beside the other one, and from then on the UI tick writes a changed
- * sector there, one a tick.
+ * boot reads the working extension beside the slot stock loaded (with the
+ * home slot's copy under what it leaves out), writes the sectors it holds
+ * beside the other one, and from then on core's drain task writes the changed
+ * sectors there (0.28: the UI tick only scans and wakes it).
  *
  * The stamp: the project's core_x_id (random, never 0) and core_x_count (its
  * saves), inline in the project's own bytes, so stock saves and loads it with
@@ -23,9 +24,22 @@
  *
  * The block driver (0x40092436 read, 0x40092606 write: sector, bytes, buffer;
  * 0 done) takes the card's mutex itself and waits on the card's interrupt,
- * so it runs from a task. Core's own mutex keeps the UI tick and the jobs
- * (load, save, CREATE NEW) from working on the extension at once; the audio
- * interrupt only sets fields, with interrupts masked. */
+ * so it runs from a task, and blocks only that task. Core's own mutex keeps
+ * the UI tick, the drain task and the jobs (load, save, CREATE NEW) from
+ * working on the extension at once; the audio interrupt only sets fields,
+ * with interrupts masked.
+ *
+ * The drain task (KB rtos-tasks-and-powerfail; decided 2026-12-09): stock
+ * never writes the card from the UI task, and keeps its own working copy
+ * (the RAM image) current from its job worker (prio 2). Core's task runs at
+ * prio 1, below the worker, the UI (6) and every other task but main's idle
+ * spin it shares round robin with; it waits on an event the UI tick sets
+ * while ext_due says there is work, then writes every changed sector, a run
+ * (EXT_RUN sectors) at a time, taking the mutex for each run only, so the
+ * tick's scan and the jobs get in between. The mutex has no priority
+ * inheritance: a save that arrives during a run waits for that one run. A
+ * boot that never reaches ev_boot_done (flag 0x80) has no task, and the tick
+ * writes a run itself as before. */
 #include "ext.h"
 #include "cold.h"
 
@@ -47,6 +61,12 @@ int core_store_field_in(unsigned field, void *item, unsigned a, unsigned n);
 #define BOOT_STATE (*(volatile int *)0x40291144)    /* the state slot the boot loaded: 0 A, 1 B, < 0 none */
 #define CURRENT_TASK (*(volatile unsigned *)0x42f67924)  /* the running task, the mutex's owner word */
 #define DTCN0 (*(volatile unsigned *)0xfc07000c)    /* DMA timer 0's count */
+#define TASK_CREATE ((void (*)(void *, void (*)(void), int, void *, unsigned))0x40000de4) /* tcb, entry, prio, stack base, size */
+#define TASK_START ((void (*)(void *))0x40000e30)   /* ready; no switch until the next tick */
+#define EVENT_WAIT ((void (*)(void *))0x40000f36)   /* {flag, waiter}: one waiter, blocks forever, clears the flag */
+#define EVENT_SET ((void (*)(void *))0x40001078)    /* any task or interrupt; a set with no waiter is kept once */
+#define DRAIN_PRIO 1
+#define DRAIN_STACK 0x4000                      /* the job worker's, which calls the same driver */
 
 #define SLOT_SECTOR(n) (0x100000u + 0x1000u * (n))  /* 20000000 + n x 2 MiB */
 #define STATE_SECTOR(i) (0x7b000u + 0x2000u * (i))  /* 0f600000, 0fa00000 */
@@ -103,6 +123,12 @@ static unsigned char live;                      /* the RAM holds the live projec
 unsigned char core_ext_follow;                  /* ready, live and no load: rows.s calls core_ext_copied */
 static unsigned cur_id, cur_count;              /* the stamp those records are under */
 static unsigned phase;                          /* the UI tick's scan: the step it is at */
+static unsigned drain_tcb[0x54 / 4] __attribute__((aligned(4)));           /* the drain task's TCB (0x54 bytes, zeroed: the switch loads its registers) */
+static unsigned drain_stack[DRAIN_STACK / 4] __attribute__((aligned(4)));
+static unsigned drain_ev[2] __attribute__((aligned(4)));                    /* the event the UI tick sets */
+static unsigned char drain_on;                  /* the task runs: the tick no longer writes */
+unsigned core_ext_drained;                      /* card writes the drain task made (stats) */
+unsigned core_ext_busy;                         /* 1 while changed sectors wait for the working copy (stats) */
 unsigned core_ext_dropped;                      /* writes a full scope dropped (stats) */
 unsigned core_ext_junk;                         /* items the last scan saw naming no record (stats) */
 unsigned core_ext_bad;                          /* sectors the last load found bad (stats) */
@@ -146,6 +172,23 @@ static int io_write(void *c, unsigned s, const unsigned char *b)
     return DRV_WRITE(s, EXT_SECTOR, b) ? -1 : 0;
 }
 
+/* n sectors in one call: stock's write takes up to 64 KiB as one CMD23 and
+ * CMD25 (Ghidra, 2026-12-09) */
+static int io_write_n(void *c, unsigned s, unsigned n, const unsigned char *b)
+{
+    (void)c;
+    return DRV_WRITE(s, EXT_SECTOR * n, b) ? -1 : 0;
+}
+
+/* n sectors in one call: stock's read takes up to 64 KiB as one CMD18 (auto
+ * CMD12) through its bounce buffer, so any buffer at any alignment, and
+ * splits a larger count itself (Ghidra, 2026-12-09; KB emmc-map) */
+static int io_read_n(void *c, unsigned s, unsigned n, unsigned char *b)
+{
+    (void)c;
+    return n && DRV_READ(s, EXT_SECTOR * n, b) ? -1 : 0;
+}
+
 static unsigned io_mask(void *c)
 {
     (void)c;
@@ -158,7 +201,13 @@ static void io_unmask(void *c, unsigned was)
     irq_restore(was);
 }
 
-static const struct ext_io io = {io_read, io_write, io_mask, io_unmask, 0};
+static unsigned io_slot(void *c, unsigned n)
+{
+    (void)c;
+    return n < 128 ? SLOT_SECTOR(n) : 0;
+}
+
+static const struct ext_io io = {io_read, io_write, io_mask, io_unmask, 0, io_slot, io_write_n, io_read_n};
 
 /* (0.29) the cold working area of this power-on: beside the state slot
  * stock writes, as work_sector */
@@ -183,7 +232,7 @@ static unsigned work_sector(void)
     return STATE_SECTOR(b < 0 || b > 1 ? 0 : (b + 1) & 1);
 }
 
-static unsigned char *stash;                     /* after the sectors' RAM: the linker's ext_geometry 'clip' */
+static unsigned char *stash;                     /* after the records' RAM: the linker's ext_geometry 'clip' */
 static unsigned stash_n;
 
 /* the full-scope retry's: the records the stored project's copies name */
@@ -217,13 +266,15 @@ void core_ext_boot_init(void)
     if (ready) {
         ext_setup(&X, __ext_ram, &g);
         X.named = stored_named;
-        /* the clipboard's stash: the linker's 'clip' bytes after the sectors (store.ext_geometry) */
-        stash = __ext_ram + EXT_SECTOR * g.sectors;
+        /* the clipboard's stash: the linker's 'clip' bytes after the records and smap (store.ext_geometry) */
+        stash = __ext_ram + ext_ram_bytes(&g);
         stash_n = g.rec[XS_SOUND];
         if (g.rec[XS_KIT] + 12 * g.rec[XS_SOUND] > stash_n)
             stash_n = g.rec[XS_KIT] + 12 * g.rec[XS_SOUND];
         if (g.rec[XS_PATTERN] + EXT_TRACKS * g.rec[XS_TRACK] > stash_n)
             stash_n = g.rec[XS_PATTERN] + EXT_TRACKS * g.rec[XS_TRACK];
+        /* the write runs' staging after the clip (store.ext_geometry's 'ram') */
+        X.run = stash + ((stash_n + 15) & ~15u);
     }
 }
 
@@ -350,6 +401,27 @@ static void scan_rest(void)
  * once (a step record's move, which leaves the handle, marks nothing). Copies longer
  * than a pattern (a project's image at save, which the stored image's keep
  * covers) are left out. */
+/* (0.28) whether a copy can carry a live item's handle: not into a stored
+ * image (the stored project's part saves, a whole save's image: the stored
+ * image's keep covers those), and its source or destination within the live
+ * items' span, the patterns' start to the pool's end. rows.s tests the same
+ * before it calls here, so the copies elsewhere (about 15,000 a second at
+ * idle on a unit) and a save's 114,000 into its image go straight to stock's
+ * memcpy: with every copy followed, a save took 7.4 s against 4.0 s and the
+ * idle CPU was 8 points higher (T628). */
+#define STORED ((unsigned)0x405c8f20)
+#define IMAGE_BYTES 0x1f9f32u
+#define SPAN_LO ((unsigned)(LIVE_PATTERN0))
+#define SPAN_HI ((unsigned)(LIVE_POOL + LIVE_SOUND_SIZE * 128))
+unsigned core_follow_img;                       /* st_file_save's image, or 0 (store.c) */
+
+static int core_follow_meets(unsigned dst, unsigned src, unsigned n)
+{
+    if (dst - STORED < IMAGE_BYTES || (core_follow_img && dst - core_follow_img < IMAGE_BYTES))
+        return 0;
+    return (src < SPAN_HI && src + n > SPAN_LO) || (dst < SPAN_HI && dst + n > SPAN_LO);
+}
+
 static void copied_in(unsigned a, unsigned n, unsigned char *base, unsigned size, unsigned count,
                       unsigned field, unsigned xs, int kit)
 {
@@ -385,7 +457,7 @@ static void copied_at(unsigned a, unsigned n)
 void core_ext_copied(unsigned dst, unsigned src, unsigned n)
 {
     unsigned short sr;
-    if (!core_ext_follow || dst == src || n > LIVE_PATTERN_SIZE)
+    if (!core_ext_follow || dst == src || n > LIVE_PATTERN_SIZE || !core_follow_meets(dst, src, n))
         return;
     sr = irq_mask();
     copied_at(src, n);
@@ -535,7 +607,7 @@ void core_ext_new(int boot_wait)
         follow();
         scan_all();
         clip_rehome();
-        ext_restage(&X, &io, work_sector(), cur_id, cur_count);   /* drained by the UI ticks */
+        ext_restage(&X, &io, work_sector(), cur_id, cur_count);   /* drained by the drain task (the tick without it) */
         if (cold_ready)
             core_ext_cold_last = 1 + (cold_new(&C, &io, cold_work(), cur_id, cur_count, mint()) ? EXT_FAILED
                                                                                                  : EXT_DEFAULTS);
@@ -643,14 +715,15 @@ void core_ext_finish(int boot, int slot)
     follow();
     log_replay(1);                       /* fields the load wrote (ev_store_adopt) */
     if (r != EXT_FAILED)
-        ext_restage(&X, &io, work_sector(), id, count);   /* drained by the UI ticks, header last */
+        ext_restage(&X, &io, work_sector(), id, count);   /* drained by the drain task, header last */
     unlock();
 }
 
 /* A whole save of the live project (st_proj_save, after ev_project_save's
  * pre handlers, before stock serializes): records no item names back to
- * defaults, the slot's extension written whole under the next count, the
- * working one's changed sectors and then its header under it, and the
+ * defaults, the slot's extension under the next count (to the home slot only
+ * the sectors changed since its last copy, which stays whole until stock
+ * writes the new stamp: ext_save), the working copy over it, and the
  * project's stamp last, so stock writes it with the project. A save into a
  * slot other than the records' home (SAVE PROJECT AS, the first save of a
  * new, pasted or unmatched project) gives the project a new ID, count 1,
@@ -670,9 +743,9 @@ void core_ext_save(int slot)
     else
         id = mint(), n = 1;
     X.home = (unsigned)slot;
-    if (!ext_write_all(&X, &io, SLOT_SECTOR(slot), id, n) && !ext_flush(&X, &io, work_sector()) &&
-        !ext_write_header(&X, &io, work_sector(), id, n)) {
-        X.pending = 0;                   /* the working header is written: no drain's waits */
+    if (!((unsigned)slot == was ? ext_save(&X, &io, SLOT_SECTOR(slot), cur_id, cur_count, id, n)
+                                : ext_write_all(&X, &io, SLOT_SECTOR(slot), id, n)) &&
+        !ext_rebase(&X, &io, work_sector(), id, n)) {
         if (cold_ready) {                /* (0.29) a failed cold save leaves that slot no cold data */
             unsigned t0 = DTCN0;
             cold_save(&C, &io, (unsigned)slot, id, n, mint());
@@ -687,8 +760,36 @@ void core_ext_save(int slot)
     unlock();
 }
 
-/* ev_tick (UI task): a step of the scan of the live items, and a changed
- * sector to the working extension */
+/* The drain task: on each wake, every changed sector to the working
+ * extension, a run under the mutex at a time; a failed write ends the pass
+ * (its sectors stay dirty, and the next tick wakes it again). */
+static void drain_task(void)
+{
+    int r;
+    for (;;) {
+        EVENT_WAIT(drain_ev);
+        do {
+            lock();
+            r = ready && live ? ext_drain(&X, &io, work_sector()) : 0;
+            unlock();
+            if (r == 1)
+                core_ext_drained++;
+        } while (r == 1);
+    }
+}
+
+/* ev_boot_done (ui.c, main's task, the scheduler running): the drain task */
+void core_ext_start(void)
+{
+    if (!ready || drain_on)
+        return;
+    TASK_CREATE(drain_tcb, drain_task, DRAIN_PRIO, drain_stack, sizeof drain_stack);
+    TASK_START(drain_tcb);
+    drain_on = 1;
+}
+
+/* ev_tick (UI task): a step of the scan of the live items; the drain task
+ * woken while a changed sector waits (without it, one written here) */
 #define KITS_A_TICK 16
 
 void core_ext_tick(void *ctrl)
@@ -713,7 +814,11 @@ void core_ext_tick(void *ctrl)
         scan_end();
     }
     phase = phase < 128 / KITS_A_TICK ? phase + 1 : 0;
-    ext_tick(&X, &io, work_sector());
+    if (!drain_on)
+        ext_tick(&X, &io, work_sector());
+    else if (ext_due(&X))
+        EVENT_SET(drain_ev);
+    core_ext_busy = ext_due(&X);
     core_ext_dropped = X.dropped + log_dropped + core_store_stage_dropped;
     core_ext_junk = X.junk;
     unlock();
@@ -807,6 +912,8 @@ void core_ext_paste(int from, int to, int file)
         count = core_store_image_word(rec + 4, (unsigned)core_x_count);
     }
     lock();
+    if (live && X.mbase == SLOT_SECTOR(to))  /* over the slot the working copy reads: take what it holds first */
+        ext_detach(&X, &io, work_sector(), cur_id, cur_count);
     ext_copy(&X, &io, SLOT_SECTOR((unsigned)from < 128 ? from : 0), SLOT_SECTOR(to), id, count);
     if (cold_ready)                      /* (0.29) the cold area alike, the live project's base kept readable */
         cold_paste(&C, &io, (unsigned)from < 128 ? (unsigned)from : COLD_NOBASE, (unsigned)to, id, count);
@@ -859,6 +966,50 @@ static unsigned char *record(unsigned scope, unsigned char *item, int index, int
     if (!h)
         return 0;
     return scope == SC_XTRACK ? ext_track(&X, h, index) : ext_rec(&X, xs, h);
+}
+
+/* per-step fields (stepxio.c): track t's record of the live pattern object
+ * item, made the item's own with make (as a field's set does); and its
+ * bytes changed. Interrupts masked. */
+unsigned char *core_ext_track_rec(unsigned char *item, int t, int make)
+{
+    return record(SC_XTRACK, item, t, make);
+}
+
+/* the live project's records are in RAM, with track parts: none during a
+ * project load (its records are not in yet) or without an extension */
+int core_ext_track_ready(void)
+{
+    return ready && live && !loading && X.g.rec[XS_TRACK] && !core_store_guarded();
+}
+
+/* per-step fields: the live pattern object item has no records of its own
+ * or shared (no handle, or one past this build's), so its steps' entries are
+ * all 0; 1 too when the track records are not in */
+int core_ext_pattern_none(unsigned char *item)
+{
+    unsigned h;
+    if (!core_ext_track_ready() || !(unsigned)core_xh_pattern)
+        return 1;
+    h = core_store_get((unsigned)core_xh_pattern, item, 0);
+    return !h || h > ext_handles(&X, XS_PATTERN);
+}
+
+/* a live pattern object copied whole: its handle is named twice now, so
+ * the next write makes a record of its own (before a scan would see it) */
+void core_ext_pattern_named(unsigned char *item)
+{
+    unsigned h;
+    if (!ready || !live || !(unsigned)core_xh_pattern)
+        return;
+    h = core_store_get((unsigned)core_xh_pattern, item, 0);
+    ext_mark_shared(&X, XS_PATTERN, h);
+}
+
+void core_ext_track_touch(const unsigned char *rec, unsigned len)
+{
+    if (ready && live && rec)
+        ext_touch(&X, rec, len);
 }
 
 /* field: its descriptor (store.py's: scope 28..31, width 22..27, offset 0..15) */

@@ -175,6 +175,7 @@ volatile unsigned char core_store_globals[4][5];
  * hooks set it), else the stored project; 0 while a file of another project
  * version loads */
 static unsigned char *st_image = S;
+extern unsigned core_follow_img;     /* (0.28) extio.c, read by rows.s */
 
 /* (0.14) the live generations, one byte a scope (sound .. project): this
  * build's from .boot, which the Drive Loader may change in ev_boot_drive to
@@ -1500,7 +1501,9 @@ int st_file_save(unsigned char *dst, void *live, int a, int flags, void *progres
 {
     int r;
     st_image = dst;
+    core_follow_img = dst != S ? (unsigned)dst : 0;   /* (0.28) its copies carry no handle (rows.s) */
     r = PROJECT_SAVE(dst, live, a, flags, progress);
+    core_follow_img = 0;
     st_image = S;
     if (r && dst != S && live == LIVE_PROJECT && is_image(dst)) {
         if (guard)

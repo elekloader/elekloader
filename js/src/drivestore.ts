@@ -11,10 +11,10 @@
 // the Analog Four MKII) and CCs from the pool's end. drive_store.py's docstring has the rules and the file's layout.
 import { sha256 } from './bytes.ts'
 import { ModError } from './elemod.ts'
+import { repr } from './py.ts'
 import * as store from './store.ts'
 import type { Build } from './drive.ts'
 import { crc32 } from './zip.ts'
-import { repr } from './py.ts'
 
 export const MAGIC = 'DLST'
 export const FORMAT = 1
@@ -182,6 +182,8 @@ export class Want {
         throw new ModError(`${mid}: storage field ${repr(sym)}: +Drive storage keeps no sample-scope fields ("scope": "sample")`)
       for (const sym of store.parseCold(m))    // core-ar2 0.29's cold blobs: a flashed build's only
         throw new ModError(`${mid}: storage field ${repr(sym)}: +Drive storage keeps no cold blobs ("cold": true)`)
+      for (const sym of store.expandScenes(m)[1].keys())   // core-ar2 0.28's scene and perf scopes: a flashed build's only
+        throw new ModError(`${mid}: storage field ${repr(sym)}: +Drive storage keeps no scene- or perf-scope fields ("scope": "scene" or "perf")`)
       for (const [sym, scope, bits] of store.parseDecls(m)) this.decls.push([mid, sym, scope, bits])
       for (const s of store.parseLocks(m)) this.locks.add(K(mid, s))
       for (const s of store.parseCcs(m)) this.ccs.add(K(mid, s))

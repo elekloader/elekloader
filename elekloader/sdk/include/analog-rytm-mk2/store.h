@@ -128,7 +128,10 @@ void core_store_set(unsigned field, void *item, int index, unsigned value);
 /* core-ar2 0.28: an array field ("count": n in the mod's "storage"; n
  * elements of "bits" each, kept in the item's extension record) is read and
  * written an element at a time, index as for core_store_get. An element
- * past n reads the field's default and takes no write. */
+ * past n reads the field's default and takes no write. A "scope": "scene"
+ * or "perf" field is a kit array of 12 (item the live kit, element the
+ * scene or performance, 0..11) that core moves with stock's scene and
+ * performance copy, paste, clear and undo. */
 unsigned core_store_get_at(unsigned field, void *item, int index, unsigned element);
 void core_store_set_at(unsigned field, void *item, int index, unsigned element, unsigned value);
 
@@ -148,8 +151,11 @@ int core_store_read(unsigned field, void *item, int index, void *buf, unsigned a
  * core_ext_hf[3], the handle fields of a sound, a kit and a pattern
  * (core_store_get(core_ext_hf[k], item, 0) is the record an item names, 0
  * none), and core_ext_hn[3], the records of each: a handle past it is
- * junk. All set from the first project load. */
+ * junk. All set from the first project load. core_ext_busy, set each UI
+ * tick, is 1 while changed sectors still wait for the working copy and 0
+ * once it is up to date. */
 extern volatile unsigned core_ext_junk, core_ext_bad, core_ext_last, core_ext_hf[3], core_ext_hn[3];
+extern volatile unsigned core_ext_busy;
 int core_store_write(unsigned field, void *item, int index, const void *buf, unsigned at, unsigned n);
 
 /* core-ar2 0.29: a cold blob ("cold": true on a project or global byte blob)

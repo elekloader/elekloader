@@ -247,6 +247,9 @@ class Want:
                                % (mid, sym))
             for sym in store.parse_cold(m):     # core-ar2 0.29's cold blobs: a flashed build's only
                 raise ModError('%s: storage field %r: +Drive storage keeps no cold blobs ("cold": true)' % (mid, sym))
+            for sym in store.expand_scenes(m)[1]:   # core-ar2 0.28's scene and perf scopes: a flashed build's only
+                raise ModError('%s: storage field %r: +Drive storage keeps no scene- or perf-scope fields '
+                               '("scope": "scene" or "perf")' % (mid, sym))
             for sym, scope, bits in store.parse_decls(m):
                 self.decls.append((mid, sym, scope, bits))
             for name, out in (('locks', self.locks), ('ccs', self.ccs), ('lfos', self.lfos),

@@ -284,7 +284,18 @@ EXT_STAMP = (('core_x_id', 32), ('core_x_count', 32))
 # where the core's own extension fields sit: each handle at bit 0 of its scope, the stamp at the project's bits 0..63
 EXT_PINS = {'core_xh_sound': 0, 'core_xh_kit': 0, 'core_xh_pattern': 0, 'core_x_id': 0, 'core_x_count': 32}
 EXT_PAYLOAD = 504                                # each 512 B sector's bytes before its 8 B footer
-EXT_SECTORS = 4096                               # 2 MiB a project's extension
+EXT_RUN = 128                                    # sectors core-ar2 writes in one call (ext.h EXT_RUN): their staging after the clip
+EXT_SECTORS = 4061                               # a slot's 2 MiB less its 2 header copies and 34 map sectors (ext.h EXT_SLOTSEC)
+SCENE_ELEMS = 12                                 # (0.28) a scene- or perf-scope field's elements: one a scene or performance
+SCENE_FLAG = 1 << 22                             # (0.28) in a FIELDS_TABLE entry: an array of a kit keyed by scene,
+PERF_FLAG = 1 << 21                              # or by performance; the element width in bits 0..5
+STEP_ELEMS = 64                                  # (core-a4mk2 0.15) a step-scope field's elements: one a step of its track
+STEP_FLAG = 1 << 20                              # (core-a4mk2 0.15) in a FIELDS_TABLE entry: an array of a track keyed by step
+SCENE_SCOPES = {'scene': SCENE_FLAG, 'perf': PERF_FLAG, 'step': STEP_FLAG}
+MAX_SCENE_FIELDS = 32                            # (0.28) scene- and perf-scope fields a build keeps, each (scenekeep.c SK_MAX)
+SCENE_SYM = 'core_scene_moved'                   # (0.28) a core that keeps scene- and perf-scope fields exports it
+PERF_SYM = 'core_perf_moved'                     # (core-a4mk2 0.15) a core that keeps perf-scope fields only exports it
+STEP_SYM = 'core_step_moved'                     # (core-a4mk2 0.15) a core that keeps step-scope fields exports it
 COLD_PAYLOAD = 500                               # (0.29) a cold data sector's bytes before its 12 B footer
 COLD_GEO_SYMS = ('__xcold1', '__xcold2')         # (0.29) the cold layout (symbols)
 SAMPLE_SLOTS = 127                               # (0.29) a sample-scope field's elements: one a project sample slot
@@ -611,6 +622,45 @@ def expand_samples(m):
             g['count'] = SAMPLE_SLOTS
         out.append(g)
         syms.append(f.get('sym'))
+    return dict(m, storage=out), syms
+
+
+def _steps_alias(f):
+    """A storage field with "steps": true (a track field, or one with no scope) -> the same field as
+    "scope": "step", which it is an alias of; any other field unchanged. Raises ModError."""
+    if not isinstance(f, dict) or 'steps' not in f:
+        return f
+    if f['steps'] is not True or f.get('scope', 'track') not in ('track', 'step'):
+        raise ModError('storage field %r: "steps": true is "scope": "step" (a track field, one element a step)'
+                       % f.get('sym'))
+    return dict({k: v for k, v in f.items() if k != 'steps'}, scope='step')
+
+
+def expand_scenes(m):
+    """A mod document -> (a copy whose "storage" has each scene-, perf- or step-scope field ("scope": "scene" or
+    "perf", core-ar2 0.28; "step", core-a4mk2 0.15) as the array it is laid out as: a kit array of 12, scene or
+    performance n's element at n, or a track array of 64, step n's element at n; {sym: 'scene', 'perf' or
+    'step'} of those fields). The document itself when it has none. Raises ModError."""
+    st = m.get('storage') if isinstance(m, dict) else None
+    if isinstance(st, list):
+        st = [_steps_alias(f) for f in st]
+    if not isinstance(st, list) or not any(isinstance(f, dict) and f.get('scope') in SCENE_SCOPES for f in st):
+        return m, {}
+    out, syms = [], {}
+    for f in st:
+        if not isinstance(f, dict) or f.get('scope') not in SCENE_SCOPES:
+            out.append(f)
+            continue
+        if any(k in f for k in ('count', 'bytes', 'lock', 'handle', 'offset')) or f.get('inline') is True:
+            raise ModError('storage field %r: a %s-scope field ("scope": "%s") has one element a %s: no "count", '
+                           '"bytes" or "offset", not lockable, a handle or inline'
+                           % (f.get('sym'), f['scope'], f['scope'],
+                              {'scene': 'scene', 'perf': 'performance', 'step': 'step'}[f['scope']]))
+        if f['scope'] == 'step':
+            out.append(dict(f, scope='track', count=STEP_ELEMS))
+        else:
+            out.append(dict(f, scope='kit', count=SCENE_ELEMS))
+        syms[f.get('sym')] = f['scope']
     return dict(m, storage=out), syms
 
 
@@ -1856,21 +1906,30 @@ def descriptors(lock):
 KIND_FIELD, KIND_ARRAY, KIND_BLOB, KIND_COLD = 0, 1, 2, 3      # FIELDS_TABLE's kinds (KIND_COLD: core-ar2 0.29)
 
 
-def field_entries(lock, samples=()):
+def field_entries(lock, samples=(), scenes=None):
     """-> the table FIELDS_TABLE's entries (core-ar2 0.28), 12 bytes each, by index: the field's scope in
-    bits 28..31 and its kind in 24..27 (KIND_FIELD, KIND_ARRAY, KIND_BLOB, KIND_COLD), and SAMPLE_FLAG for a
-    sample-scope field (samples: [(mod, sym)], core-ar2 0.29) with an array's element width in bits 0..5; its first bit; an array's elements, a blob's
-    bytes, else 0. A cold blob's scope is its x scope's number, its first bit in the cold area's part of that
-    scope."""
+    bits 28..31 and its kind in 24..27 (KIND_FIELD, KIND_ARRAY, KIND_BLOB, KIND_COLD); SAMPLE_FLAG for a
+    sample-scope field (samples: [(mod, sym)], core-ar2 0.29) with an array's element width in bits 0..5, or
+    SCENE_FLAG, PERF_FLAG or STEP_FLAG for a scene-, perf- or step-scope field (scenes: {(mod, sym): 'scene',
+    'perf' or 'step'}) with its element width in bits 0..5; its first bit; an array's elements, a blob's bytes,
+    else 0. A cold blob's scope is its x scope's number, its first bit in the cold area's part of that scope."""
     samples = set(samples)
+    scenes = scenes or {}
+
     def kind(f):
-        return KIND_COLD if f['scope'] in CSCOPES else KIND_BLOB if f.get('bytes') else KIND_ARRAY if f.get('count')             else KIND_FIELD
+        return KIND_COLD if f['scope'] in CSCOPES else KIND_BLOB if f.get('bytes') else KIND_ARRAY if f.get('count') \
+            else KIND_FIELD
 
     def num(f):
         return SCOPE_NUM['x' + base_scope(f['scope']) if f['scope'] in CSCOPES else f['scope']]
+
     def smp(f):
         return SAMPLE_FLAG | (f['bits'] if f.get('count') else 0) if (f['mod'], f['sym']) in samples else 0
-    return [(num(f) << 28 | kind(f) << 24 | smp(f)).to_bytes(4, 'big')
+
+    def per(f):
+        k = (f['mod'], f['sym'])
+        return SCENE_SCOPES[scenes[k]] | f['bits'] if k in scenes and f.get('count') else 0
+    return [(num(f) << 28 | kind(f) << 24 | smp(f) | per(f)).to_bytes(4, 'big')
             + f['offset'].to_bytes(4, 'big')
             + (f.get('bytes') or f.get('count', 0)).to_bytes(4, 'big') for f in _wide(lock)]
 
@@ -1933,12 +1992,14 @@ def ext_geometry(lock, dev_key):
     bytes of an item's record part}, 'count': {scope: records}, 'at': {scope: first payload byte}, 'record':
     {scope: bytes a record}, 'sectors': the header sector and the payload's, 'clip': bytes the core keeps the
     clipboard's records in across a load (its largest item: a sound, a kit and its 12 sounds, or a pattern and its
-    tracks), 'ram': the sectors' bytes and then clip's, rounded to 16}. The payload runs
-    over each sector's first EXT_PAYLOAD bytes from sector 1: the project's record, the 4 global slots', the
-    sounds', the kits', the patterns' and their tracks' (13 a pattern, under the pattern's handle), each scope
-    from a sector of its own. No record smaller than a sector's payload crosses one, and a larger one starts a
-    sector, so no field crosses a sector (_page). Only what the fields need is kept: a scope with no field has
-    no records. Raises ModError when it passes 2 MiB."""
+    tracks), 'packed': the records' bytes in RAM, 'ram': packed and the sector map (2 bytes a sector) each rounded
+    to 16, then clip's rounded to 16, then EXT_RUN sectors' (the write runs')}. On the card the payload runs over
+    each sector's first EXT_PAYLOAD bytes from sector 1: the project's record, the 4 global slots', the sounds',
+    the kits', the patterns' and their tracks' (13 a pattern, under the pattern's handle), each scope from a
+    sector of its own. No record smaller than a sector's payload crosses one, and a larger one starts a sector,
+    so no field crosses a sector (_page). In RAM the records run back to back with none of the card's filler
+    (core-ar2's ext.c, place). Only what the fields need is kept: a scope with no field has no records. Raises
+    ModError when it passes 2 MiB."""
     if 'xsound' not in lock.get('generation', {}):
         return None
     x = _spec(dev_key)['ext']
@@ -1962,8 +2023,10 @@ def ext_geometry(lock, dev_key):
         raise ModError('the mods\' extension fields need %d sectors of a project\'s extension; it has %d'
                        % (sectors, EXT_SECTORS))
     clip = max(rec['sound'], rec['kit'] + 12 * rec['sound'], rec['pattern'] + x['tracks'] * rec['track'])
+    packed = sum(rec[s] * count[s] for s in EXT_ORDER)
     return {'size': size, 'count': count, 'at': at, 'record': rec, 'sectors': sectors, 'clip': clip,
-            'ram': 512 * sectors + (clip + 15 & ~15)}
+            'packed': packed,
+            'ram': (packed + 15 & ~15) + (2 * sectors + 15 & ~15) + (clip + 15 & ~15) + 512 * EXT_RUN}
 
 
 def cold_geometry(lock):

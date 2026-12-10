@@ -906,27 +906,22 @@ record's place there. Tags are RAM only, so they need no lockfile entry.
   the handle + 1, 214,656 bytes an owner, from 0x47938000 (below core's
   area, which RAM canaries found untouched), zeroed at the first `ev_tick`. A tag is
   found from the step record's address. Not on stock's heap: OS 1.74's
-  buddy heap (state 0x40285b90) comes up in the emulator with a bad entry
-  at the head of its 512 KB free list (index 1: a stock decompression at
-  0x40099374 writes into a free block's header during boot), so a 256 KB
-  block taken there leaves stock's next large request (a pattern copy or
-  clear) to split that entry over live data, and the UI hangs on a broken
-  mutex. Whether a unit's heap has it too is not known.
+  buddy heap (0x40285b90) boots in the emulator with a bad head entry on its
+  512 KB free list (0x40099374 writes into a free block's header), which a
+  256 KB block taken there leaves the next large request to split over
+  live data (a hung UI); a unit's heap is unchecked.
 - **Tags outside the live patterns** (the clipboards, the undo buffers, a
   trig shift's temporaries) are entries in the lock ledger with the code
-  128 + owner, which rebuild never writes as rows. The ledger now keeps one
-  array for each live pattern object and one for everything else, so a
-  look at one pattern's steps reads only its own.
+  128 + owner, which rebuild never writes as rows; the ledger has an
+  array per live pattern object and one for the rest.
 - **The moves** are the lock ledger's (Mod p-locks): memcpy, memset,
   operator new, the track and step clears and row load (which clears its
   pattern's tags: RELOAD) carry or clear the tags of the step records they
   copy or clear, and trig copy and paste carry them through the lock list.
   A copy between live objects moves slices of the tables, skipping objects
   with no tags at either end.
-- **Live object 0** is stock's copy of the pattern that plays (a pattern
-  switch copies the pattern there; RELOAD PATTERN copies it back): its tags
-  follow, but no event names it, and `core_step_tags` reports them as
-  copies (pattern -1). Object k + 1 is pattern k.
+- **Live object 0** is the playing copy (steps.c): its tags follow, no
+  event names it, and `core_step_tags` reports them as pattern -1.
 - **`ev_steps`** goes out at `ev_tick` from a queue of 64: MOVED and
   DROPPED with a run of steps (a change that adjoins or overlaps a queued
   one of its kind and owner joins it, unless an event queued after that one
@@ -948,6 +943,23 @@ value):
 
 Nothing runs in an interrupt: the trig's locks site (`core_rows_trig`, the
 audio interrupt) skips the tag codes.
+
+## Per-step fields
+
+`stepx.c` and `stepxio.c` (details in their headers): a step-scope
+field's 64 entries, one a step, follow their steps through rows.c's sites
+as mod p-locks do; steps outside the live patterns keep theirs in a 16 KB
+side store; a whole pattern object's go with its handle. Core finds the
+fields by walking `core_ext_fields` to its zero entry, so fields the Drive
+Loader adds at boot count; `core_step_moved` counts the moves followed.
+ADAPTING.md, "Extension storage", has `"scope": "step"`.
+
+For them rows.s sends a copy or clear of 88 bytes or more, or an
+allocation, to rows.c only when the block meets the live patterns or the
+span of the side store's keys (`core_stepx_slo`, `core_stepx_shi`); every
+other block goes straight to stock's routine. Sending them all costs about
+10 points of idle CPU on the unit and makes CREATE NEW several times
+slower; the emulator does not show it.
 
 ## Moments (0.11)
 

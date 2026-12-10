@@ -6,6 +6,7 @@ import { ANALOG_FOUR_MK2, ANALOG_RYTM_MK2, DIGITONE_MK2, DIGITAKT_MK1, DIGITONE_
 import { sha } from '../src/bytes.ts'
 import { Mod, check as check1, withDevice } from '../src/elemod.ts'
 import { Mod2, check, ddrFor, imageProblems, link, payloadId } from '../src/link.ts'
+import { EXT_RUN, fieldEntries } from '../src/store.ts'
 
 test('a parameter slot claims its sound slot (soundslot:<n>), from its own bytes or the stock image', () => {
   const dn = DIGITONE_MK1, r = dn.releases.find(x => x.version === '1.43')!
@@ -487,16 +488,58 @@ test('extension fields (core-ar2 0.28): each field in its item\'s extension unle
       ['core', 'core_xh_pattern', 'pattern', 0, 8], ['core', 'core_x_id', 'project', 0, 32],
       ['core', 'core_x_count', 'project', 32, 32], ['m', 'st_x', 'xsound', 0, 4]])
     assert.equal(out.store!.elekloader_store, 3)
-    // the extension's RAM after .bss, 16-aligned: 8 sectors (a 1-byte record for each of 3224 sounds, and the header),
-    // then the clipboard's stash (a kit's 12 sounds, rounded to 16)
+    // the extension's RAM after .bss, 16-aligned: the records packed (a 1-byte record for each of 3224 sounds, rounded
+    // to 16), the map of 8 sectors (2 bytes each), the clipboard's stash (a kit's 12 sounds, rounded to 16), then the
+    // write runs'
     const [b0, b1] = out.layout.bss
-    assert.equal(b1, ((b0 + 8 + 15) & ~15) + 8 * 512 + 16)
+    assert.equal(b1, ((b0 + 8 + 15) & ~15) + 3232 + 16 + 16 + EXT_RUN * 512)
     const plain = link(mods(core(true), { ...mod, storage: [mod.storage[1]] }), image)
     // inline fields alone: no extension, but every handle and the stamp all the same (decided 2026-12-09: a +Drive
     // mod's extension fields find them)
     assert.equal(plain.store!.elekloader_store, 1)
     assert.deepEqual(plain.store!.fields.map(f => f.sym), ['core_xh_sound', 'st_i', 'core_xh_kit', 'core_xh_pattern', 'core_x_id', 'core_x_count'])
     assert.equal(plain.layout.bss[1], plain.layout.bss[0] + 8)
+    // core-ar2 0.28: a scene- or perf-scope field is the kit array of 12 it lays out as, flagged in core_ext_fields
+    // (test_link_refusals.py, test_scene_and_perf_scope_fields_are_the_kit_arrays_they_lay_out_as_flagged)
+    const sc = { ...mod, storage: [{ sym: 'st_s', scope: 'scene', bits: 7 }, { sym: 'st_p', scope: 'perf', bits: 16 }] }
+    const keeper = (d: Record<string, any>) => ({ ...d, collections: { ...d.collections, core_ext_fields: { entry: 12 } } })
+    assert.throws(() => link(mods(keeper(core(true)), sc), image),
+      { message: 'm declares scene- or perf-scope storage ("scope": "scene" or "perf"), which core 1 does not keep (core-ar2 0.28 does)' })
+    const scCore = keeper(core(true))
+    scCore.symbols = { ...scCore.symbols, core_scene_moved: ['.bss', 0] }
+    scCore.exports = [...scCore.exports, 'core_scene_moved']
+    const got = link(mods(scCore, sc), image).store!
+    const xs = got.fields.filter(f => f.scope[0] === 'x')
+    assert.deepEqual(xs.map(f => [f.sym, f.scope, f.count, f.bits]), [['st_p', 'xkit', 12, 16], ['st_s', 'xkit', 12, 7]])
+    const per = new Map([['m\0st_s', 'scene'], ['m\0st_p', 'perf']])
+    const ents = fieldEntries(got, [], per).map(e => [...e.slice(0, 4)].map(b => b.toString(16).padStart(2, '0')).join(''))
+    assert.deepEqual(ents, ['81200010', '81400007'])
+    const hand = { ...mod, storage: [{ sym: 'st_s', scope: 'kit', bits: 7, count: 12 }, { sym: 'st_p', scope: 'kit', bits: 16, count: 12 }] }
+    const old = link(mods(scCore, hand), image).store!
+    assert.deepEqual(link(mods(scCore, sc), image, old).store, old)
+    assert.throws(() => new Mod2(structuredClone({ ...mod, storage: [{ sym: 'st_x', scope: 'scene', bits: 4, count: 2 }] }), 'm'),
+      { message: "m: storage field 'st_x': a scene-scope field (\"scope\": \"scene\") has one element a scene: no \"count\", \"bytes\" or \"offset\", not lockable, a handle or inline" })
+    // core-a4mk2 0.15: perf and step with core_perf_moved and core_step_moved, no scenes
+    // (test_link_refusals.py, test_perf_and_step_scope_fields_with_a_core_that_keeps_no_scenes)
+    const a4Core = keeper(core(true))
+    a4Core.symbols = { ...a4Core.symbols, core_perf_moved: ['.bss', 0], core_step_moved: ['.bss', 4] }
+    a4Core.exports = [...a4Core.exports, 'core_perf_moved', 'core_step_moved']
+    const ps = { ...mod, storage: [{ sym: 'st_p', scope: 'perf', bits: 5 }, { sym: 'st_t', scope: 'step', bits: 9 }] }
+    assert.throws(() => link(mods(scCore, ps), image),
+      { message: 'm declares step-scope storage ("scope": "step"), which core 1 does not keep (core-a4mk2 0.15 does)' })
+    const g4 = link(mods(a4Core, ps), image).store!
+    assert.deepEqual(g4.fields.filter(f => f.scope[0] === 'x').map(f => [f.sym, f.scope, f.count, f.bits]),
+      [['st_p', 'xkit', 12, 5], ['st_t', 'xtrack', 64, 9]])
+    const e4 = fieldEntries(g4, [], new Map([['m\0st_p', 'perf'], ['m\0st_t', 'step']])).map(e => [...e.slice(0, 4)].map(b => b.toString(16).padStart(2, '0')).join(''))
+    assert.deepEqual(e4, ['81200005', 'a1100009'])   // xtrack is scope 10
+    assert.throws(() => link(mods(a4Core, sc), image),
+      { message: 'm declares scene- or perf-scope storage ("scope": "scene" or "perf"), which core 1 does not keep (core-ar2 0.28 does)' })
+    // "steps": true is "scope": "step" (test_link_refusals.py, test_steps_true_is_the_step_scope_field_laid_out_and_flagged_the_same)
+    const st1 = { ...mod, storage: [{ sym: 'st_t', scope: 'step', bits: 9 }] }
+    const st2 = { ...mod, storage: [{ sym: 'st_t', scope: 'track', bits: 9, steps: true }] }
+    assert.deepEqual(link(mods(a4Core, st2), image).store, link(mods(a4Core, st1), image).store)
+    assert.throws(() => new Mod2(structuredClone({ ...mod, storage: [{ sym: 'st_x', scope: 'kit', bits: 4, steps: true }] }), 'm'),
+      { message: "m: storage field 'st_x': \"steps\": true is \"scope\": \"step\" (a track field, one element a step)" })
   } finally {
     ar.releases.splice(ar.releases.indexOf(rel), 1)
   }

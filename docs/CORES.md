@@ -267,7 +267,9 @@ the one a mod that uses it names in `resources.core`.
   `analog-rytm-mk2/fx.h`): Modwerk's Rytm base's event, under its name.
   Fields past the spare bytes, in each item's extension record on the eMMC
   beside its project slot, with older projects' fields moved there at load
-  (0.28; ADAPTING.md, "Extension storage").
+  (0.28; ADAPTING.md, "Extension storage"), and fields kept per scene or
+  per performance that follow stock's scene and performance copy, paste,
+  clear and undo (0.28; ADAPTING.md, "Extension storage").
   Byte blobs kept only on the eMMC, in an area of their own per project
   slot, with the project and its global slots (0.29; ADAPTING.md, "Cold
   blobs"). Fields kept per project sample slot, cleared when a slot's
