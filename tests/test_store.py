@@ -168,7 +168,7 @@ def test_the_analog_four_mk2s_room():
     assert store.supports(a4)
     assert store.capacity(a4, {'track': 2, 'pattern': 4}) == {
         'sound': 32, 'kit': 128, 'global': 64, 'track': 16, 'pattern': 32,
-        'project': 8 * (4342 - 774 * 2 - 129 * 4)}
+        'project': 8 * (4342 - 774 * 2 - 129 * 4), **store.ext_spec(a4)['room']}
     assert 'sound' in refused(store.allocate, None, [('a', 'x', 'sound', 33)], a4)
     assert 'kit' in refused(store.allocate, None, [('a', 'x', 'kit', 32), ('a', 'y', 'kit', 32),
                                                    ('a', 'z', 'kit', 32), ('a', 'w', 'kit', 32),
@@ -560,9 +560,22 @@ def test_extension_fields_get_their_own_scopes_and_a_format_3_lockfile():
     syms, _t = store.symbols(lock, DEV)
     assert syms['big'] >> 28 == 7 and syms['__xsz1'] == 4 << 16 and syms['__xsz3'] == 2 << 16
     assert syms['__xgen2'] & 0xffff == geo['sectors']
-    # the A4 keeps no extension
-    assert 'no extension' in refused(store.allocate, None, [('a', 'big', 'xsound', 8)], 'analog-four-mk2')
     assert store.ext_spec(DEV, '0.26') is None and store.ext_spec(DEV, '0.28') is not None
+    # core-a4mk2 0.14: the A4's, 6 tracks a pattern, an 11-bit sound handle in its 32 sound bits, and the records
+    # its items name at once: 1160 sounds (4 a kit), 258 kits, 131 patterns
+    a4 = 'analog-four-mk2'
+    assert store.ext_spec(a4, '0.13') is None and store.ext_spec(a4, '0.14') is not None
+    lock4, _ = store.allocate(None, [('a', 'big', 'xsound', 32), ('a', 'p', 'xtrack', 9),
+                                     ('core', 'core_xh_sound', 'sound', 11), ('core', 'core_xh_pattern', 'pattern', 8)],
+                              a4, '0.14')
+    geo4 = store.ext_geometry(lock4, a4)
+    assert geo4['count']['sound'] == 2 * 128 * 4 + 128 + 2 * 4 and geo4['count']['track'] == 131 * 6
+    assert geo4['count']['pattern'] == 0 and geo4['at']['kit'] == 10 * 504 and geo4['sectors'] == 1 + 10 + 4
+    assert geo4['clip'] == 4 * 4                # a kit's 4 sounds
+    # (core-a4mk2 0.14) in RAM the records packed (1160 x 4 + 786 x 2 bytes), the sector map (2 bytes a sector), the
+    # clip, then a copied track's record and the one its paste replaced, then the write runs' staging
+    assert geo4['packed'] == 1160 * 4 + 786 * 2
+    assert geo4['ram'] == 6224 + 32 + 16 + 2 * 16 + 512 * store.EXT_RUN
     assert store.parse_inline({'storage': [{'sym': 'a', 'scope': 'sound', 'bits': 3, 'inline': True},
                                            {'sym': 'b', 'scope': 'sound', 'bits': 3},
                                            {'sym': 'c', 'scope': 'sound', 'bits': 3, 'inline': False},
