@@ -1560,7 +1560,7 @@ export function descriptors(lock: Lock): Map<string, number> {
 }
 
 /** -> the table FIELDS_TABLE's entries (core-ar2 0.28), 12 bytes each, by index: the field's scope in bits 28..31 and
- * its kind (KIND_FIELD, KIND_ARRAY, KIND_BLOB, KIND_COLD) in 24..27, and SAMPLE_FLAG for a sample-scope field, or
+ * its kind (KIND_FIELD, KIND_ARRAY, KIND_BLOB, KIND_COLD) in 24..27, and
  * SCENE_FLAG, PERF_FLAG or STEP_FLAG for a scene-, perf- or step-scope field (scenes: mod + '\0' + sym -> 'scene', 'perf'
  * or 'step'), with an array's element width in bits 0..5; its first bit; an array's elements, a blob's bytes, else 0.
  * A cold blob's scope is its x scope's number, its first bit in the cold area's part of that scope.
