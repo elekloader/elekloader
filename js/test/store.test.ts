@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { allocate, ccEntries, checkFlags, checkLock, fresh, knobs, machines, poolIds, codeEntries, dumps, fromImage, handleEntries, initEntries, layoutId, moveEntries, parseCcs, parseCvs, parseDecls, parseHandles, parseInline, parseInits, parseLfos, parseOffsets, parseLocks, parseRough, parseRoutes, symbols, trailer, place, fieldEntries, parseCounts, parseBlobs, parseCold, extPins, expandSamples, type Decl, type Lock, type Where } from '../src/store.ts'
+import { allocate, ccEntries, checkFlags, checkLock, fresh, knobs, machines, poolIds, codeEntries, dumps, fromImage, handleEntries, initEntries, layoutId, moveEntries, parseCcs, parseCvs, parseDecls, parseHandles, parseInline, parseInits, parseLfos, parseOffsets, parseLocks, parseRough, parseRoutes, symbols, trailer, place, fieldEntries, parseCounts, parseBlobs, parseCold, extPins, type Decl, type Lock, type Where } from '../src/store.ts'
 
 const V = JSON.parse(readFileSync(new URL('./store-vectors.json', import.meta.url), 'utf8'))
 const DEV = 'analog-rytm-mk2'
@@ -246,12 +246,9 @@ test('the lockfiles it refuses, with the same messages, and the ones it keeps as
 })
 
 test('a mod\'s "storage": what it reads, and what it refuses', () => {
-  for (const [name, c0] of Object.entries<any>(V.decls)) {
-    const read = () => expandSamples(c0.doc)    // core-ar2 0.29: sample-scope fields as their project arrays
-    if (c0.error) assert.throws(() => parseDecls(read()[0]), (e: Error) => e.message === c0.error, `${name}: ${c0.error}`)
+  for (const [name, c] of Object.entries<any>(V.decls)) {
+    if (c.error) assert.throws(() => parseDecls(c.doc), (e: Error) => e.message === c.error, `${name}: ${c.error}`)
     else {
-      const [doc, samples] = read(), c = { ...c0, doc }
-      assert.deepEqual(samples, c0.samples, name)
       assert.deepEqual(parseDecls(c.doc), c.ok, name)
       assert.deepEqual(parseLocks(c.doc), c.locks, name)
       assert.deepEqual(parseCcs(c.doc), c.ccs, name)
@@ -268,11 +265,6 @@ test('a mod\'s "storage": what it reads, and what it refuses', () => {
       assert.deepEqual(Object.fromEntries(parseOffsets(c.doc)), c.offsets, name)
     }
   }
-})
-
-test("a sample-scope field's core_ext_fields entry carries the sample flag (core-ar2 0.29), as store.py writes it", () => {
-  const c = V.sample_fields
-  assert.deepEqual(fieldEntries(c.lock, c.samples).map(hex), c.fields_table)
 })
 
 test('the build carries the lockfile, as store.py writes it', () => {

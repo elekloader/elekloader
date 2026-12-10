@@ -2227,30 +2227,6 @@ below). A mod with cold blobs is refused with a core older than 0.29. The
 +Drive storage refuses them (`drive_store.Want`): a mod with cold blobs is
 for a flashed build.
 
-**Sample-scope fields (core-ar2 0.29).** A field with `"scope": "sample"`
-keeps one value per project sample slot (1 to 127). The linker lays it out
-as the project field it stands for: with `bits`, an array of 127
-(`"count": 127`); with `"bytes": n`, a blob of 127 parts of n bytes (n at
-most 16,513), cold with `"cold": true`. Slot s's element or part is at
-s - 1, read and written with `core_store_get_at`, `core_store_set_at`,
-`core_store_read` and `core_store_write` (at `(s - 1) * n`). This is the
-layout of such a field declared by hand, so a lockfile that has one keeps
-its place, and its data, when it is declared as a sample-scope field. A
-sample-scope field takes no `count`, `offset`, lock, handle or inline. Its
-entry in `core_ext_fields` carries bit 23, and an array's its element width
-in bits 0..5. The core keeps `core_sample_ids`, a project blob of 2,048
-bytes that the linker places when any mod has a sample-scope field: a
-header, then the identity each slot's fields belong to, the slot's 16-byte
-reference in the project's pool table (its data + 0x58). After every
-project load, a slot whose reference differs from its identity has every
-sample-scope field's element and part back at its default, and the
-reference becomes its identity. A project whose blob has no header yet
-(saved before 0.29, or before its first sample-scope field) takes the
-slots' references as they are and clears nothing. A mod with sample-scope
-fields is refused with a core that does not import `core_sample_ids`, and
-by the +Drive storage (`drive_store.Want`): such a mod is for a flashed
-build.
-
 **What is checked.** Sounds and kits carry the layout ID and their
 generation in their own spare bytes and are checked on every load. Pattern
 tracks, patterns, the project and globals are checked against the header of

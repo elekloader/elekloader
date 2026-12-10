@@ -53800,7 +53800,6 @@
      }
     ]
    },
-   "samples": [],
    "ok": [
     [
      "a_b1",
@@ -53922,7 +53921,6 @@
      }
     ]
    },
-   "samples": [],
    "ok": [
     [
      "a",
@@ -53961,7 +53959,6 @@
      }
     ]
    },
-   "samples": [],
    "ok": [
     [
      "a",
@@ -54016,7 +54013,6 @@
      }
     ]
    },
-   "samples": [],
    "ok": [
     [
      "a",
@@ -54063,7 +54059,6 @@
      }
     ]
    },
-   "samples": [],
    "ok": [
     [
      "a",
@@ -54173,7 +54168,6 @@
      }
     ]
    },
-   "samples": [],
    "ok": [
     [
      "a",
@@ -54254,7 +54248,6 @@
      }
     ]
    },
-   "samples": [],
    "ok": [
     [
      "a",
@@ -54341,7 +54334,6 @@
      }
     ]
    },
-   "samples": [],
    "ok": [
     [
      "a",
@@ -54410,7 +54402,6 @@
      }
     ]
    },
-   "samples": [],
    "ok": [
     [
      "a",
@@ -54548,7 +54539,6 @@
      }
     ]
    },
-   "samples": [],
    "ok": [
     [
      "a",
@@ -54648,7 +54638,6 @@
      }
     ]
    },
-   "samples": [],
    "ok": [
     [
      "a",
@@ -54713,7 +54702,6 @@
      }
     ]
    },
-   "samples": [],
    "ok": [
     [
      "a",
@@ -54801,7 +54789,6 @@
      }
     ]
    },
-   "samples": [],
    "ok": [
     [
      "a",
@@ -54895,7 +54882,6 @@
      }
     ]
    },
-   "samples": [],
    "ok": [
     [
      "a",
@@ -54976,110 +54962,6 @@
     ]
    },
    "error": "storage field 'a': \"cold\" is true or false"
-  },
-  "sample scope": {
-   "doc": {
-    "storage": [
-     {
-      "sym": "a",
-      "scope": "sample",
-      "bits": 15
-     },
-     {
-      "sym": "b",
-      "scope": "sample",
-      "bytes": 600,
-      "cold": true
-     },
-     {
-      "sym": "c",
-      "scope": "project",
-      "bits": 4
-     }
-    ]
-   },
-   "samples": [
-    "a",
-    "b"
-   ],
-   "ok": [
-    [
-     "a",
-     "project",
-     15
-    ],
-    [
-     "b",
-     "project",
-     8
-    ],
-    [
-     "c",
-     "project",
-     4
-    ]
-   ],
-   "locks": [],
-   "ccs": [],
-   "lfos": [],
-   "rough": [],
-   "routes": [],
-   "cvs": [],
-   "inits": {},
-   "handles": [],
-   "inline": {
-    "a": "prefer",
-    "b": "prefer",
-    "c": "prefer"
-   },
-   "counts": {
-    "a": 127
-   },
-   "blobs": {
-    "b": 76200
-   },
-   "cold": [
-    "b"
-   ],
-   "offsets": {}
-  },
-  "sample with a count": {
-   "doc": {
-    "storage": [
-     {
-      "sym": "a",
-      "scope": "sample",
-      "bits": 4,
-      "count": 2
-     }
-    ]
-   },
-   "error": "storage field 'a': a sample-scope field (\"scope\": \"sample\") has one element a sample slot: no \"count\" or \"offset\", not lockable, a handle or inline"
-  },
-  "sample lockable": {
-   "doc": {
-    "storage": [
-     {
-      "sym": "a",
-      "scope": "sample",
-      "bits": 4,
-      "lock": true
-     }
-    ]
-   },
-   "error": "storage field 'a': a sample-scope field (\"scope\": \"sample\") has one element a sample slot: no \"count\" or \"offset\", not lockable, a handle or inline"
-  },
-  "sample blob too big": {
-   "doc": {
-    "storage": [
-     {
-      "sym": "a",
-      "scope": "sample",
-      "bytes": 16514
-     }
-    ]
-   },
-   "error": "storage field 'a': a sample-scope blob has \"bytes\" (1 to 16513 a slot)"
   }
  },
  "knob_runs": {
@@ -64119,100 +64001,5 @@
     }
    ]
   }
- },
- "sample_fields": {
-  "lock": {
-   "elekloader_store": 4,
-   "device": "analog-rytm-mk2",
-   "id": "0xfcaa7412",
-   "ancestors": [],
-   "split": {
-    "track": 2,
-    "pattern": 4
-   },
-   "generation": {
-    "sound": 1,
-    "kit": 1,
-    "global": 1,
-    "track": 1,
-    "pattern": 1,
-    "project": 1,
-    "xsound": 1,
-    "xkit": 1,
-    "xglobal": 1,
-    "xtrack": 1,
-    "xpattern": 1,
-    "xproject": 1,
-    "cproject": 1,
-    "cglobal": 1
-   },
-   "next": {
-    "sound": 0,
-    "kit": 0,
-    "global": 0,
-    "track": 0,
-    "pattern": 0,
-    "project": 0,
-    "xsound": 0,
-    "xkit": 0,
-    "xglobal": 0,
-    "xtrack": 0,
-    "xpattern": 0,
-    "xproject": 18301,
-    "cproject": 609600,
-    "cglobal": 0
-   },
-   "fields": [
-    {
-     "mod": "core",
-     "sym": "core_sample_ids",
-     "scope": "xproject",
-     "offset": 0,
-     "bits": 8,
-     "bytes": 2048
-    },
-    {
-     "mod": "m",
-     "sym": "a",
-     "scope": "xproject",
-     "offset": 16384,
-     "bits": 15,
-     "count": 127
-    },
-    {
-     "mod": "m",
-     "sym": "c",
-     "scope": "xproject",
-     "offset": 18289,
-     "bits": 4,
-     "count": 3
-    },
-    {
-     "mod": "m",
-     "sym": "b",
-     "scope": "cproject",
-     "offset": 0,
-     "bits": 8,
-     "bytes": 76200
-    }
-   ],
-   "freed": []
-  },
-  "samples": [
-   [
-    "m",
-    "a"
-   ],
-   [
-    "m",
-    "b"
-   ]
-  ],
-  "fields_table": [
-   "c20000000000000000000800",
-   "c180000f000040000000007f",
-   "c10000000000477100000003",
-   "c380000000000000000129a8"
-  ]
  }
 }

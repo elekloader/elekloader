@@ -178,8 +178,6 @@ export class Want {
     this.mods = sorted.map(m => m.id)
     for (const m of sorted) {
       const mid = m.id as string
-      for (const sym of store.expandSamples(m)[1])   // core-ar2 0.29's sample scope: a flashed build's only
-        throw new ModError(`${mid}: storage field ${repr(sym)}: +Drive storage keeps no sample-scope fields ("scope": "sample")`)
       for (const sym of store.parseCold(m))    // core-ar2 0.29's cold blobs: a flashed build's only
         throw new ModError(`${mid}: storage field ${repr(sym)}: +Drive storage keeps no cold blobs ("cold": true)`)
       for (const sym of store.expandScenes(m)[1].keys())   // core-ar2 0.28's scene and perf scopes: a flashed build's only

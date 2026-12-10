@@ -541,7 +541,6 @@ void core_ext_set_at(unsigned field, void *item, int index, unsigned elem, unsig
 void core_ext_boot_init(void);
 void core_ext_new(int boot_wait);
 void core_ext_finish(int boot, int slot);
-void core_sample_sync(void);             /* (0.29) slots.c */
 void core_ext_load_begin(void);
 int core_ext_loading(void);
 void core_ext_save(int slot);
@@ -1261,7 +1260,6 @@ static void proj_finish(unsigned char *from)
         stored_clear();
     moved_set(pmv, nmv, 0, 0);
     core_ext_finish(ext_boot, proj_slot);    /* (0.28) the loaded project's extension */
-    core_sample_sync();                  /* (0.29) its sample slots' identities: fields of a changed slot cleared */
     boot_done = 1;
     project_event(1, dropped);
 }

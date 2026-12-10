@@ -298,11 +298,6 @@ PERF_SYM = 'core_perf_moved'                     # (core-a4mk2 0.15) a core that
 STEP_SYM = 'core_step_moved'                     # (core-a4mk2 0.15) a core that keeps step-scope fields exports it
 COLD_PAYLOAD = 500                               # (0.29) a cold data sector's bytes before its 12 B footer
 COLD_GEO_SYMS = ('__xcold1', '__xcold2')         # (0.29) the cold layout (symbols)
-SAMPLE_SLOTS = 127                               # (0.29) a sample-scope field's elements: one a project sample slot
-SAMPLE_FLAG = 1 << 23                            # (0.29) in a FIELDS_TABLE entry: the field is keyed by sample slot,
-                                                 # an array's element width in bits 0..5
-SAMPLE_IDS = 'core_sample_ids'                   # (0.29) the core's blob: a header, then each slot's 16-byte identity
-SAMPLE_IDS_BYTES = 16 * (SAMPLE_SLOTS + 1)
 MAX_ANCESTORS = 15
 MAX_BITS = 32
 MAX_COUNT = 1 << 16                             # an array's elements at most (core-ar2 0.28)
@@ -360,8 +355,8 @@ DEVICES = {
                                                                           'xpattern', 'xproject')},
                 'handle_bits': {'sound': 12, 'kit': 9, 'pattern': 8},
                 'records': {'sound': 2 * 128 * 12 + 128 + 2 * 12, 'kit': 2 * 128 + 2, 'pattern': 1 + 128 + 2}},
-        # core-ar2 0.29: cold blobs, in an eMMC area of 1,256 data sectors per slot and working state
-        # (mods/core-ar2/cold.h): the project's part is the first 1,000, each global slot's 64 of the rest
+        # core-ar2 0.29: cold blobs, in an eMMC area of 3,746 data sectors per slot and working state
+        # (mods/core-ar2/cold.h): the project's part is the first 3,490, each global slot's 64 of the rest
         'cold': {'from': '0.29', 'room': {'cproject': 1000 * COLD_PAYLOAD * 8, 'cglobal': 64 * COLD_PAYLOAD * 8}},
     },
     'analog-four-mk2': {                            # core-a4mk2 (mods/core-a4mk2/store.c)
@@ -594,35 +589,6 @@ def parse_blobs(m):
 def parse_cold(m):
     """A mod document's "storage" -> [sym] of its cold blobs ("cold": true, core-ar2 0.29)."""
     return [f['sym'] for f in m.get('storage', []) if isinstance(f, dict) and f.get('cold') is True]
-
-
-def expand_samples(m):
-    """A mod document -> (a copy whose "storage" has each sample-scope field ("scope": "sample", core-ar2 0.29)
-    as the project-scope field it is laid out as: "bits" an array of 127 ("count"), "bytes" a blob of 127 times
-    its bytes, slot n's element or part at n - 1; [sym] of those fields). The document itself when it has none.
-    Raises ModError."""
-    st = m.get('storage') if isinstance(m, dict) else None
-    if not isinstance(st, list) or not any(isinstance(f, dict) and f.get('scope') == 'sample' for f in st):
-        return m, []
-    out, syms = [], []
-    for f in st:
-        if not isinstance(f, dict) or f.get('scope') != 'sample':
-            out.append(f)
-            continue
-        if any(k in f for k in ('count', 'lock', 'handle', 'offset')) or f.get('inline') is True:
-            raise ModError('storage field %r: a sample-scope field ("scope": "sample") has one element a sample slot: '
-                           'no "count" or "offset", not lockable, a handle or inline' % (f.get('sym'),))
-        g = dict(f, scope='project')
-        if 'bytes' in f:
-            if not _whole(f['bytes']) or not 1 <= f['bytes'] <= MAX_BLOB // SAMPLE_SLOTS:
-                raise ModError('storage field %r: a sample-scope blob has "bytes" (1 to %d a slot)'
-                               % (f.get('sym'), MAX_BLOB // SAMPLE_SLOTS))
-            g['bytes'] = f['bytes'] * SAMPLE_SLOTS
-        else:
-            g['count'] = SAMPLE_SLOTS
-        out.append(g)
-        syms.append(f.get('sym'))
-    return dict(m, storage=out), syms
 
 
 def _steps_alias(f):
@@ -1906,14 +1872,12 @@ def descriptors(lock):
 KIND_FIELD, KIND_ARRAY, KIND_BLOB, KIND_COLD = 0, 1, 2, 3      # FIELDS_TABLE's kinds (KIND_COLD: core-ar2 0.29)
 
 
-def field_entries(lock, samples=(), scenes=None):
+def field_entries(lock, scenes=None):
     """-> the table FIELDS_TABLE's entries (core-ar2 0.28), 12 bytes each, by index: the field's scope in
-    bits 28..31 and its kind in 24..27 (KIND_FIELD, KIND_ARRAY, KIND_BLOB, KIND_COLD); SAMPLE_FLAG for a
-    sample-scope field (samples: [(mod, sym)], core-ar2 0.29) with an array's element width in bits 0..5, or
+    bits 28..31 and its kind in 24..27 (KIND_FIELD, KIND_ARRAY, KIND_BLOB, KIND_COLD);
     SCENE_FLAG, PERF_FLAG or STEP_FLAG for a scene-, perf- or step-scope field (scenes: {(mod, sym): 'scene',
     'perf' or 'step'}) with its element width in bits 0..5; its first bit; an array's elements, a blob's bytes,
     else 0. A cold blob's scope is its x scope's number, its first bit in the cold area's part of that scope."""
-    samples = set(samples)
     scenes = scenes or {}
 
     def kind(f):
@@ -1923,13 +1887,10 @@ def field_entries(lock, samples=(), scenes=None):
     def num(f):
         return SCOPE_NUM['x' + base_scope(f['scope']) if f['scope'] in CSCOPES else f['scope']]
 
-    def smp(f):
-        return SAMPLE_FLAG | (f['bits'] if f.get('count') else 0) if (f['mod'], f['sym']) in samples else 0
-
     def per(f):
         k = (f['mod'], f['sym'])
         return SCENE_SCOPES[scenes[k]] | f['bits'] if k in scenes and f.get('count') else 0
-    return [(num(f) << 28 | kind(f) << 24 | smp(f) | per(f)).to_bytes(4, 'big')
+    return [(num(f) << 28 | kind(f) << 24 | per(f)).to_bytes(4, 'big')
             + f['offset'].to_bytes(4, 'big')
             + (f.get('bytes') or f.get('count', 0)).to_bytes(4, 'big') for f in _wide(lock)]
 

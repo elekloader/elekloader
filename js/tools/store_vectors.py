@@ -399,13 +399,6 @@ DECLS = {
     'cold without bytes': {'storage': [{'sym': 'a', 'scope': 'project', 'bits': 8, 'cold': True}]},
     'cold in a sound': {'storage': [{'sym': 'a', 'scope': 'sound', 'bytes': 8, 'cold': True}]},
     'cold type': {'storage': [{'sym': 'a', 'scope': 'project', 'bytes': 8, 'cold': 1}]},
-    # core-ar2 0.29: a sample-scope field is the project array or blob of 127 it lays out as
-    'sample scope': {'storage': [{'sym': 'a', 'scope': 'sample', 'bits': 15},
-                                 {'sym': 'b', 'scope': 'sample', 'bytes': 600, 'cold': True},
-                                 {'sym': 'c', 'scope': 'project', 'bits': 4}]},
-    'sample with a count': {'storage': [{'sym': 'a', 'scope': 'sample', 'bits': 4, 'count': 2}]},
-    'sample lockable': {'storage': [{'sym': 'a', 'scope': 'sample', 'bits': 4, 'lock': True}]},
-    'sample blob too big': {'storage': [{'sym': 'a', 'scope': 'sample', 'bytes': 16514}]},
 }
 
 # pinned fields ("offset"): each run is steps of [decls, pins ([mod, sym, offset]), core]
@@ -732,10 +725,9 @@ def main():
             out['locks'][name] = {'lock': lock, 'error': None, 'result': same}
         except ModError as e:
             out['locks'][name] = {'lock': lock, 'error': str(e)}
-    for name, doc0 in DECLS.items():
+    for name, doc in DECLS.items():
         try:
-            doc, samples = store.expand_samples(doc0)
-            out['decls'][name] = {'doc': doc0, 'samples': samples, 'ok': store.parse_decls(doc), 'locks': store.parse_locks(doc),
+            out['decls'][name] = {'doc': doc, 'ok': store.parse_decls(doc), 'locks': store.parse_locks(doc),
                                   'ccs': store.parse_ccs(doc), 'lfos': store.parse_lfos(doc),
                                   'rough': store.parse_rough(doc), 'routes': store.parse_routes(doc),
                                   'cvs': store.parse_cvs(doc), 'inits': store.parse_inits(doc), 'handles': store.parse_handles(doc),
@@ -743,14 +735,7 @@ def main():
                                   'blobs': store.parse_blobs(doc), 'cold': store.parse_cold(doc),
                                   'offsets': store.parse_offsets(doc)}
         except ModError as e:
-            out['decls'][name] = {'doc': doc0, 'error': str(e)}
-    # core-ar2 0.29: a sample-scope field's core_ext_fields entry carries SAMPLE_FLAG
-    lock, _ = store.allocate(None, [('m', 'a', 'xproject', 15), ('m', 'b', 'cproject', 8), ('m', 'c', 'xproject', 4),
-                                    ('core', store.SAMPLE_IDS, 'xproject', 8)], DEV, '0.29',
-                             counts={('m', 'a'): 127, ('m', 'c'): 3},
-                             blobs={('m', 'b'): 76200, ('core', store.SAMPLE_IDS): store.SAMPLE_IDS_BYTES})
-    out['sample_fields'] = {'lock': lock, 'samples': [['m', 'a'], ['m', 'b']],
-                            'fields_table': [t.hex() for t in store.field_entries(lock, [('m', 'a'), ('m', 'b')])]}
+            out['decls'][name] = {'doc': doc, 'error': str(e)}
     for name, steps in KNOB_RUNS.items():
         for start in ('none', 'fresh'):
             lock, res = ({} if start == 'none' else store.fresh(DEV)), []

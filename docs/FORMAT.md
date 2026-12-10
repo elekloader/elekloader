@@ -435,7 +435,7 @@ lockable one or one with an `init` can take `"handle": true` (core-ar2
 the mark is not in the lockfile or the layout ID, and it is refused with
 a core that has no table `core_handles`. Any field can take `"offset": N`,
 its first bit in the scope: the allocator places it there and nowhere else
-(below); `"inline"`, `"count"`, `"bytes"`, `"cold"`, scope `"sample"`, `"scene"`, `"step"`: ADAPTING.md's sections. Only a core
+(below); `"inline"`, `"count"`, `"bytes"`, `"cold"`, `"scene"`, `"step"`: ADAPTING.md's sections. Only a core
 that imports `__store_gen` takes them (core-ar2 from 0.2, core-a4mk2); with another
 core a mod that declares storage is refused. A scope's room can depend on
 the core's version (docs/ADAPTING.md has each core's). The
