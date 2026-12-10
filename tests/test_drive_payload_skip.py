@@ -43,12 +43,12 @@ def build_hosts(work):
     subprocess.run(['cc', '-O1', '-Wall', '-DDL_HOST', '-o', skip, os.path.join(HERE, 'drive_skip_host.c'),
                     os.path.join(AR2, 'skip.c')], check=True)
     link = os.path.join(work, 'drive_link_host_skip')
-    subprocess.run(['cc', '-O1', '-Wall', '-DDL_HOST', '-DDL_PAYLOAD_SKIP', '-o', link,
+    subprocess.run(['cc', '-O1', '-Wall', '-DDL_HOST', '-DDL_PAYLOAD_SKIP', '-I' + AR2, '-o', link,
                     os.path.join(HERE, 'drive_link_host.c'), os.path.join(AR2, 'dlink.c'),
                     os.path.join(AR2, 'json.c'), os.path.join(AR2, 'dstore.c'), os.path.join(AR2, 'sha256.c'),
                     os.path.join(AR2, 'skip.c')], check=True)
     link_a4 = os.path.join(work, 'drive_link_host_skip_a4')       # the A4's: the payload table's room (33)
-    subprocess.run(['cc', '-O1', '-Wall', '-DDL_HOST', '-DDL_PAYLOAD_SKIP', '-o', link_a4,
+    subprocess.run(['cc', '-O1', '-Wall', '-DDL_HOST', '-DDL_PAYLOAD_SKIP', '-I' + A4, '-o', link_a4,
                     os.path.join(HERE, 'drive_link_host.c'), os.path.join(A4, 'dlink.c'),
                     os.path.join(A4, 'json.c'), os.path.join(A4, 'dstore.c'), os.path.join(A4, 'sha256.c'),
                     os.path.join(A4, 'skip.c')], check=True)

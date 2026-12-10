@@ -70,7 +70,7 @@ test('the build descriptor keeps whole orders (ABI 1.1), and reads a 1.0 block\'
 test('ABI 1.3: the flags say whether the loader stages files at the area\'s top, and a 1.2 block has none', () => {
   const c = V.cases.find((x: { name: string }) => x.name === 'whole orders, -1000000 and 1000000')
   const d = decode(Uint8Array.from(c.desc.match(/../g).map((h: string) => parseInt(h, 16))))
-  assert.deepEqual([d.abi, d.flags], [[1, 3], 0])
+  assert.deepEqual([d.abi, d.flags], [[1, 4], 0])
   const top = encode({ ...d, flags: F_STAGE_TOP })
   assert.equal(decode(top).flags, F_STAGE_TOP)
   const v = new DataView(top.buffer)              // as ABI 1.2 wrote it: the word is not read
@@ -92,4 +92,19 @@ test('ABI 1.2: the lock tables open to the loader alone, the site map, and pre-l
   const pre: [number, number, number][] = [[0x40000500, 0x40000600, PRE_CODE], [0x40100000, 0x40100010, PRE_DATA]]
   const again = decode(encode({ ...d, prelink: pre }))
   assert.deepEqual([again.sites, again.prelink], [d.sites, pre])
+})
+
+test('ABI 1.4: the extension record reads back, and a 1.3 block has none', () => {
+  const c = V.cases.find((x: { name: string }) => x.name === 'whole orders, -1000000 and 1000000')
+  const d = decode(Uint8Array.from(c.desc.match(/../g).map((h: string) => parseInt(h, 16))))
+  assert.equal(d.ext, null)
+  const ext = { ram: 0x47b00000, bytes: 8 * 512 + 16, sectors: 4096,
+    scopes: [['xsound', 4, 1], ['xkit', 0, 1], ['xglobal', 0, 1], ['xtrack', 0, 1], ['xpattern', 0, 1], ['xproject', 0, 1]] as [string, number, number][] }
+  const blk = encode({ ...d, ext })
+  assert.deepEqual(decode(blk).ext, ext)
+  const v = new DataView(blk.buffer)              // as ABI 1.3 wrote it: the word is not read
+  v.setUint16(6, 3)
+  v.setUint32(0x0c, 0)
+  v.setUint32(0x0c, crc32(blk))
+  assert.equal(decode(blk).ext, null)
 })

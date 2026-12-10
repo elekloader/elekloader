@@ -3,7 +3,8 @@
 over a card in RAM (tests/drive_a4_store_host.c): files of every size written and read back in odd
 chunks, a failed write and a cut directory write leaving the store as it was, a torn newer copy
 falling back to the older, folders three deep, moves of files and folders, the route's reservations
-and commits, runs that never share a sector, FORMAT +DRIVE, and no write outside 0x3000..0x7a000.
+and commits, runs that never share a sector, TELOS's FORMAT, and no write outside 0x3000..0x7a000;
+and FORMAT +DRIVE leaving the store alone (0.5: no ev_drive_format handler).
 
     python tests/test_drive_a4_store.py
 
@@ -36,6 +37,19 @@ def test_a4_store_test_folder():
     assert r.returncode == 0 and r.stdout.rstrip().endswith('PASSED'), r.stdout
 
 
+def test_drive_format_keeps_the_store():
+    """FORMAT +DRIVE leaves the store alone (decided 2026-12-09): the loader takes no ev_drive_format,
+    and no call empties the store but TELOS's FORMAT (ds_clear)."""
+    import json
+    with open(os.path.join(SRC, 'mod.json')) as f:
+        mod = json.load(f)
+    assert 'ev_drive_format' not in [s['event'] for s in mod.get('subscribe', [])]
+    for name in os.listdir(SRC):
+        if name.endswith(('.c', '.h')):
+            with open(os.path.join(SRC, name)) as f:
+                assert 'ds_format' not in f.read(), name
+
+
 # drive-loader-ar2's files the A4 loader carries unchanged (decided 2026-11-14: a separate mod, no
 # shared source; later Rytm fixes are ported by hand). A difference here is a fix to port, or a
 # change to make on purpose: then take the file off this list. dstore.c, dstore.h and dlink.c left it
@@ -53,6 +67,7 @@ def test_portable_files_are_the_rytms():
 
 
 if __name__ == '__main__':
-    for t in (test_a4_store, test_a4_store_test_folder, test_portable_files_are_the_rytms):
+    for t in (test_a4_store, test_a4_store_test_folder, test_drive_format_keeps_the_store,
+              test_portable_files_are_the_rytms):
         t()
         print('ok', t.__name__)

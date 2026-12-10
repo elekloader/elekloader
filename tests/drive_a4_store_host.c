@@ -257,11 +257,11 @@ int main(void)
               "... on the card too");
     }
 
-    /* FORMAT +DRIVE */
-    ds_format();
-    CHECK(dl_list_dir("", 0, 0) == 0 && dl_fs_file_size(DL_DIR "/f0.elemod") < 0, "format empties the store");
+    /* TELOS's FORMAT (FORMAT +DRIVE leaves the store alone from 0.5: nothing here empties it) */
+    CHECK(ds_clear() == 0 && dl_list_dir("", 0, 0) == 0 && dl_fs_file_size(DL_DIR "/f0.elemod") < 0,
+          "TELOS's FORMAT empties the store");
     remount();
-    CHECK(dl_list_dir("", 0, 0) == 0, "for good: both copies");
+    CHECK(dl_list_dir("", 0, 0) == 0, "for good: the older copy doesn't come back");
     CHECK(put(DL_DIR "/active", 20, 1, 20) == 0 && same_as(DL_DIR "/active", 20, 1, 20), "and it works after");
     CHECK(min_written >= DS_FIRST && max_written <= DS_END, "still nothing written outside the range");
 

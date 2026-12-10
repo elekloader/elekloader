@@ -1897,7 +1897,7 @@ def _ext_sectors(rec, count):
     return count * -(-rec // EXT_PAYLOAD)
 
 
-def ext_geometry(lock, dev_key):
+def ext_geometry(lock, dev_key, limit=True):
     """The extension a lockfile's fields need (core-ar2 0.28), or None where it has none: {'size': {xscope:
     bytes of an item's record part}, 'count': {scope: records}, 'at': {scope: first payload byte}, 'record':
     {scope: bytes a record}, 'sectors': the header sector and the payload's, 'clip': bytes the core keeps the
@@ -1930,7 +1930,7 @@ def ext_geometry(lock, dev_key):
         at[s] = p
         p += EXT_PAYLOAD * _ext_sectors(rec[s], count[s])
     sectors = 1 + p // EXT_PAYLOAD
-    if sectors > EXT_SECTORS:
+    if sectors > EXT_SECTORS and limit:          # limit False: the geometry all the same (the boot allocator's fit)
         raise ModError('the mods\' extension fields need %d sectors of a project\'s extension; it has %d'
                        % (sectors, EXT_SECTORS))
     clip = max(rec['sound'], rec['kit'] + x['kit_sounds'] * rec['sound'], rec['pattern'] + x['tracks'] * rec['track'])

@@ -428,7 +428,8 @@ def test_drive_loader_a4mk2_site_and_build():
     assert hashlib.sha256(at(img, 0x40095ed0, 4)).hexdigest() == \
         '33d8a59f5abc7a2d24beae63293feee81fe9b16620106a871d5937d16a09ccf8'          # then the getter's movem and return
     subs = {(x['event'], x['fn']) for x in j['subscribe']}
-    assert {('ev_boot_drive', 'dl_boot'), ('ev_drive_format', 'dl_format')} <= subs
+    # from 0.5 FORMAT +DRIVE leaves the loader's store alone: no ev_drive_format
+    assert ('ev_boot_drive', 'dl_boot') in subs and not any(e == 'ev_drive_format' for e, _f in subs)
     cross = os.environ.get('ELEKLOADER_CROSS', DEV.toolchain['prefix'])
     if not shutil.which(cross + 'gcc'):
         raise Skip('no %sgcc' % cross)
