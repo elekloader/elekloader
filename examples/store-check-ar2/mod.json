@@ -1,11 +1,11 @@
 {
  "id": "store-check",
- "version": "1.4.0",
+ "version": "1.5.0",
  "title": "Store check",
  "category": "Examples",
  "license": "GPL-2.0-or-later",
  "author": "Iced-Cream",
- "description": "The smallest user of core-ar2's mod storage: it declares a field in every scope, and STORE CHECK in SETTINGS writes a marker into each of them, in every pattern track, pattern, sound, kit and global slot and in the project. Columns at the bottom of the screen show how many markers no longer read back; from 1.4 a row above shows the extension's junk count, the last load's result and the record handles of the working kit and pattern.",
+ "description": "The smallest user of core-ar2's mod storage: it declares a field in every scope, and STORE CHECK in SETTINGS writes a marker into each of them, in every pattern track, pattern, sound, kit and global slot and in the project. Columns at the bottom of the screen show how many markers no longer read back; from 1.4 a row above shows the extension's junk count, the last load's result and the record handles of the working kit and pattern; from 1.5 two blocks show whether the working kit's track 1 sound reads its inline and its extension markers (a +Drive library sound's check).",
  "device": "analog-rytm-mk2",
  "os": "1.74",
  "sources": ["check.c", "label.s"],
@@ -24,7 +24,8 @@
   {"sym": "sc_project_b", "scope": "project", "bits": 7},
   {"sym": "sc_array", "scope": "project", "bits": 20, "count": 300},
   {"sym": "sc_blob", "scope": "project", "bytes": 1000},
-  {"sym": "sc_wide", "scope": "project", "bits": 32, "inline": false, "offset": 70000}
+  {"sym": "sc_wide", "scope": "project", "bits": 32, "inline": false, "offset": 70000},
+  {"sym": "sc_sound_x", "scope": "sound", "bits": 32, "inline": false}
  ],
  "subscribe": [
   {"event": "ev_tick", "fn": "sc_tick", "order": 60},
