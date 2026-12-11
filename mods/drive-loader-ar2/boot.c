@@ -13,8 +13,15 @@
 #include "lib.h"
 #include "proj.h"
 
+#ifndef DL_HOST_BOOT                    /* tests/drive_boot_skip_host.c: its own drive and key */
 #define EMMC_ERROR (*(volatile u32 *)0x419ae2c0)     /* 0 = the eMMC came up */
 #define EKFS_MOUNT (*(volatile u32 *)0x419ae2bc)     /* 0 = ekFS is mounted */
+#else
+extern u32 host_emmc_error, host_ekfs_mount;
+int host_skip_key(void);
+#define EMMC_ERROR host_emmc_error
+#define EKFS_MOUNT host_ekfs_mount
+#endif
 
 /* The panel link (design-step-3.md, section 5) */
 typedef void (*v_fn)(void);
@@ -366,6 +373,9 @@ static void panel(u8 a, u8 b)
 /* [NO] held, read with the bootstrap's own "report every button group" query (61 01): a
  * key held since power-on was reported to the bootstrap, not to MAIN, so the bitmap needs
  * the query to see it. Then MAIN's own mode (60 00) again. */
+#ifdef DL_HOST_BOOT
+#define skip_key host_skip_key
+#else
 static int skip_key(void)
 {
     int i, held;
@@ -376,6 +386,7 @@ static int skip_key(void)
     panel(0x60, 0x00);
     return held;
 }
+#endif
 
 /* The boot's time in µs: the whole of dl_boot, then its checks (drive, skip key, crash
  * guard), the link (/mods/active, .armed, the linker, the cache flush) and the inits (each
@@ -550,6 +561,19 @@ static void write_store(void)
     dl_store_io = a < 0 || b < 0 ? 3 : a || b ? 2 : 1;
 }
 
+/* A boot that skips the link while the +Drive placed fields before (a .store or .units there):
+ * the flashed layout can't read the loaded project's +Drive fields (their extension and cold
+ * stamp included), so core keeps that project's mod data as saved (core_store_guard_auto, before
+ * the boot's load finishes): a save on this boot drops none of it (decided 2026-12-10). Nothing
+ * is parsed, so a bad .store can't fault here. */
+void core_store_guard_auto(int on);   /* core-ar2 0.24 (analog-rytm-mk2/store.h) */
+
+static void keep_data(void)
+{
+    if (exists(DL_STORE) || exists(DL_UNITS))
+        core_store_guard_auto(1);
+}
+
 static void boot(void)
 {
     s32 len;
@@ -574,12 +598,17 @@ static void boot(void)
                 remove_file(".armed");
             }
             dl_skip_reason = DL_SKIP_KEY;
+        } else {                         /* the guard's flag too: [NO] has already skipped that
+                                          * start, so the next boot links as ever (decided 2026-12-10) */
+            remove_file(".armed");
+            keep_data();
         }
         return;
     }
     if (exists(".armed")) {              /* the last start with mods didn't get 10 s in */
         remove_file(".armed");
         dl_skip_reason = DL_SKIP_ARMED;
+        keep_data();
         return;
     }
     if (dl_list_dir("", 0, 0) > 2) {     /* the library's housekeeping (lib.h), guarded as the link
@@ -599,6 +628,7 @@ static void boot(void)
     dl_free(active);
     if (n < 0) {
         dl_skip_reason = DL_SKIP_COUNT;
+        keep_data();
         return;
     }
     read_store();
@@ -606,6 +636,7 @@ static void boot(void)
         return;                          /* no set chosen, no +Drive fields placed before */
     if (n && !dl_boot_choice) {
         dl_skip_reason = DL_SKIP_MEMORY;
+        keep_data();
         return;
     }
     dl_apply_updates(dl_boot_choice, n); /* before any file is staged */
