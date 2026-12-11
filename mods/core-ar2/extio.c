@@ -41,9 +41,11 @@
  * boot that never reaches ev_boot_done (flag 0x80) has no task, and the tick
  * writes a run itself as before. */
 #include "ext.h"
+#include "cold.h"
 
 extern unsigned char __ext_ram[];
 extern char __xsz1[], __xszg[], __xszp[], __xsz3[], __xgen1[], __xgen2[];
+extern char __xcold1[], __xcold2[];             /* (0.29) the cold layout (cold.c's cold_layout_from) */
 extern const unsigned core_ext_fields[];        /* (wide fields) by index: scope and kind, first bit, count */
 extern char core_xh_sound[], core_xh_kit[], core_xh_pattern[], core_x_id[], core_x_count[];
 
@@ -68,6 +70,11 @@ int core_store_field_in(unsigned field, void *item, unsigned a, unsigned n);
 
 #define SLOT_SECTOR(n) (0x100000u + 0x1000u * (n))  /* 20000000 + n x 2 MiB */
 #define STATE_SECTOR(i) (0x7b000u + 0x2000u * (i))  /* 0f600000, 0fa00000 */
+/* (0.29) cold blobs: 130 areas of COLD_AREA sectors from 0a23e000, the 128
+ * slots' and then one beside each working-state slot; the last ends at
+ * 0f400000. Below them, from 00608000 (past a refused sound upload's worst
+ * overrun, 00607a00), is the Drive Loader's mods store */
+#define COLD_FIRST 0x511f0u
 
 /* the live project (store.c's addresses) */
 #define LIVE_PROJECT ((unsigned char *)0x407c89cb)
@@ -100,6 +107,16 @@ int core_store_field_in(unsigned field, void *item, unsigned a, unsigned n);
 #define SC_TABLE 13                             /* (wide fields) bits 0..15 index core_ext_fields */
 
 static struct ext X;
+static struct cold C;
+static unsigned char cold_ready;                /* (0.29) the layout keeps cold fields */
+unsigned core_ext_cold[2];                      /* (0.29) __xcold1, __xcold2 from .boot; a Drive Loader may
+                                                   raise them in ev_boot_drive (core_ext_cold_relayout) */
+static unsigned built_cold[2];
+unsigned core_ext_cold_bad;                     /* (0.29, stats) cold sectors that failed their footer */
+unsigned core_ext_cold_last;                    /* (0.29, stats) 1 + the last load's cold result, as core_ext_last */
+unsigned core_ext_cold_copied;                  /* (0.29, stats) data sectors the last cold save wrote */
+unsigned core_ext_cold_ms;                      /* (0.29, stats) how long it took, in ms (to 32 s) */
+#define TICKS_MS 132000u                        /* DMA timer 0 a millisecond (rows.c's HELD_TICKS) */
 static unsigned mutex[3];
 static unsigned char ready;                     /* set up, with an extension */
 static unsigned char live;                      /* the RAM holds the live project's records */
@@ -192,6 +209,21 @@ static unsigned io_slot(void *c, unsigned n)
 
 static const struct ext_io io = {io_read, io_write, io_mask, io_unmask, 0, io_slot, io_write_n, io_read_n};
 
+/* (0.29) the cold working area of this power-on: beside the state slot
+ * stock writes, as work_sector */
+static unsigned cold_work(void)
+{
+    int b = BOOT_STATE;
+    return COLD_SLOTS + (b < 0 || b > 1 ? 0 : (b + 1) & 1);
+}
+
+static void cold_init(void)
+{
+    struct cold_layout l;
+    cold_ready = (unsigned char)cold_layout_from(&l, core_ext_cold[0], core_ext_cold[1]);
+    cold_setup(&C, &l, COLD_FIRST);
+}
+
 /* where the working extension goes this power-on: beside the state slot
  * stock writes, the one its boot did not load (A when it loaded none) */
 static unsigned work_sector(void)
@@ -227,7 +259,10 @@ void core_ext_boot_init(void)
     struct ext_geo g;
     ext_geo_from(&g, (unsigned)__xsz1, (unsigned)__xszg, (unsigned)__xszp, (unsigned)__xsz3, (unsigned)__xgen1,
                  (unsigned)__xgen2);
-    ready = g.sectors != 0;
+    core_ext_cold[0] = built_cold[0] = (unsigned)__xcold1;
+    core_ext_cold[1] = built_cold[1] = (unsigned)__xcold2;
+    cold_init();
+    ready = g.sectors != 0 || cold_ready;       /* (0.29) cold fields alone keep the stamp and the hooks too */
     if (ready) {
         ext_setup(&X, __ext_ram, &g);
         X.named = stored_named;
@@ -241,6 +276,26 @@ void core_ext_boot_init(void)
         /* the write runs' staging after the clip (store.ext_geometry's 'ram') */
         X.run = stash + ((stash_n + 15) & ~15u);
     }
+}
+
+/* (0.29) core_boot_drive, after ev_boot_drive: 1 when a Drive Loader changed
+ * core_ext_cold, whose layout then holds. Nothing has read or written a
+ * cold area since .boot: the boot's load waits for ev_boot_drive */
+int core_ext_cold_relayout(void)
+{
+    if (core_ext_cold[0] == built_cold[0] && core_ext_cold[1] == built_cold[1])
+        return 0;
+    built_cold[0] = core_ext_cold[0];
+    built_cold[1] = core_ext_cold[1];
+    cold_init();
+    if (cold_ready && !ready) {          /* the stamp and the hooks, with no hot records */
+        struct ext_geo g;
+        ext_geo_from(&g, 0, 0, 0, 0, 0, 0);
+        ext_setup(&X, __ext_ram, &g);
+        X.named = stored_named;
+        ready = 1;
+    }
+    return 1;
 }
 
 static void lock(void)
@@ -553,8 +608,35 @@ void core_ext_new(int boot_wait)
         scan_all();
         clip_rehome();
         ext_restage(&X, &io, work_sector(), cur_id, cur_count);   /* drained by the drain task (the tick without it) */
+        if (cold_ready)
+            core_ext_cold_last = 1 + (cold_new(&C, &io, cold_work(), cur_id, cur_count, mint()) ? EXT_FAILED
+                                                                                                 : EXT_DEFAULTS);
     }
     unlock();
+}
+
+/* (0.29) the cold side of core_ext_finish, once its stamp is known: the
+ * boot's working area beside the state slot stock loaded, else this
+ * power-on's, else the slot the hot records name as their home (a guess the
+ * slot's stamp confirms); a LOAD PROJECT's slot; a load from elsewhere has
+ * no base. A build with cold fields alone takes the base as the home */
+static void cold_finish(int boot, int slot, unsigned id, unsigned count)
+{
+    int r = EXT_DEFAULTS, b = BOOT_STATE;
+    unsigned w = cold_work();
+    if (boot) {
+        if (b == 0 || b == 1)
+            r = cold_boot(&C, &io, COLD_SLOTS + (unsigned)b, w, id, count);
+        if (r == EXT_DEFAULTS)
+            r = cold_boot(&C, &io, w, w, id, count);
+        if (r == EXT_DEFAULTS)
+            r = cold_load(&C, &io, w, X.home < COLD_SLOTS ? X.home : COLD_NOBASE, id, count, mint());
+    } else
+        r = cold_load(&C, &io, w, slot >= 0 && slot < COLD_SLOTS ? (unsigned)slot : COLD_NOBASE, id, count, mint());
+    if (!X.g.sectors)
+        X.home = C.base < COLD_SLOTS ? C.base : EXT_NOHOME;
+    core_ext_cold_last = (unsigned)r + 1;
+    core_ext_cold_bad = C.bad;
 }
 
 /* After any project load (proj_finish, before ev_project; the stored
@@ -575,6 +657,7 @@ void core_ext_finish(int boot, int slot)
     if (core_store_guarded()) {          /* (0.24) a layout this build can't read: no extension */
         lock();
         ext_clear(&X);
+        C.live = 0;                      /* (0.29) no cold reads or writes either */
         cur_id = cur_count = 0;
         live = 0;
         follow();
@@ -615,6 +698,8 @@ void core_ext_finish(int boot, int slot)
         X.home = EXT_NOHOME;
         r = EXT_DEFAULTS;
     }
+    if (cold_ready)
+        cold_finish(boot, slot, id, count);
     cur_id = id;
     cur_count = count;
     core_ext_last = r + 1;
@@ -661,6 +746,12 @@ void core_ext_save(int slot)
     if (!((unsigned)slot == was ? ext_save(&X, &io, SLOT_SECTOR(slot), cur_id, cur_count, id, n)
                                 : ext_write_all(&X, &io, SLOT_SECTOR(slot), id, n)) &&
         !ext_rebase(&X, &io, work_sector(), id, n)) {
+        if (cold_ready) {                /* (0.29) a failed cold save leaves that slot no cold data */
+            unsigned t0 = DTCN0;
+            cold_save(&C, &io, (unsigned)slot, id, n, mint());
+            core_ext_cold_ms = (DTCN0 - t0) / TICKS_MS;
+            core_ext_cold_copied = C.copied;
+        }
         cur_id = id;
         cur_count = n;
         stamp(id, n);
@@ -824,6 +915,8 @@ void core_ext_paste(int from, int to, int file)
     if (live && X.mbase == SLOT_SECTOR(to))  /* over the slot the working copy reads: take what it holds first */
         ext_detach(&X, &io, work_sector(), cur_id, cur_count);
     ext_copy(&X, &io, SLOT_SECTOR((unsigned)from < 128 ? from : 0), SLOT_SECTOR(to), id, count);
+    if (cold_ready)                      /* (0.29) the cold area alike, the live project's base kept readable */
+        cold_paste(&C, &io, (unsigned)from < 128 ? (unsigned)from : COLD_NOBASE, (unsigned)to, id, count);
     unlock();
 }
 
@@ -1075,6 +1168,43 @@ static void copy_bytes(unsigned char *d, const unsigned char *s, unsigned n)
         *d++ = *s++;
 }
 
+/* (0.29) a cold blob (kind 3: project or global scope, its first bit on a
+ * byte, its bytes): n bytes from byte at, out of the card or into it, under
+ * core's mutex (a load or save in another task is waited for). -> the bytes
+ * copied: none past the blob, during a project load or with no live
+ * project; fewer when the card fails part way */
+static int cold_blob(const unsigned *e, int index, unsigned char *buf, unsigned at, unsigned n, int write)
+{
+    unsigned sc = e[0] >> 28, off;
+    int r = 0;
+    if (!cold_ready || (sc != SC_XPROJECT && sc != SC_XGLOBAL) || e[1] & 7 || at >= e[2] || n > e[2] - at ||
+        loading)
+        return 0;
+    lock();
+    off = cold_where(&C, sc == SC_XPROJECT ? CS_PROJECT : CS_GLOBAL, (unsigned)index, (e[1] >> 3) + at, n);
+    if (live && C.live && !loading && off != ~0u)
+        r = write ? cold_write(&C, &io, off, buf, n) : cold_read(&C, &io, off, buf, n);
+    core_ext_cold_bad = C.bad;
+    unlock();
+    return r;
+}
+
+/* (0.29) a test's cleanup: cold area a (0..127 the slots', 128 and 129
+ * beside the working states) zeroed. From a task, not during a load: 0
+ * done, -1 not done. The live project's area cleared keeps no cold data
+ * until the next load */
+int core_ext_cold_clear(unsigned a)
+{
+    int r = -1;
+    if (loading || a >= COLD_AREAS)
+        return -1;
+    lock();
+    if (!loading)
+        r = cold_clear(&C, &io, a);
+    unlock();
+    return r;
+}
+
 int core_ext_blob(unsigned field, void *item, int index, unsigned char *buf, unsigned at, unsigned n, int write)
 {
     const unsigned *e;
@@ -1084,6 +1214,8 @@ int core_ext_blob(unsigned field, void *item, int index, unsigned char *buf, uns
     if (field >> 28 != SC_TABLE || !n)
         return 0;
     e = core_ext_fields + 3 * (field & 0xffff);
+    if ((e[0] >> 24 & 15) == 3)
+        return cold_blob(e, index, buf, at, n, write);
     if ((e[0] >> 24 & 15) != 2 || at >= e[2] || n > e[2] - at)
         return 0;
     for (i = 0; i < n; i += k) {

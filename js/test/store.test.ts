@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { allocate, ccEntries, checkFlags, checkLock, fresh, knobs, machines, poolIds, codeEntries, dumps, fromImage, handleEntries, initEntries, layoutId, moveEntries, parseCcs, parseCvs, parseDecls, parseHandles, parseInline, parseInits, parseLfos, parseOffsets, parseLocks, parseRough, parseRoutes, symbols, trailer, place, fieldEntries, parseCounts, parseBlobs, extPins, type Decl, type Lock, type Where } from '../src/store.ts'
+import { allocate, ccEntries, checkFlags, checkLock, fresh, knobs, machines, poolIds, codeEntries, dumps, fromImage, handleEntries, initEntries, layoutId, moveEntries, parseCcs, parseCvs, parseDecls, parseHandles, parseInline, parseInits, parseLfos, parseOffsets, parseLocks, parseRough, parseRoutes, symbols, trailer, place, fieldEntries, parseCounts, parseBlobs, parseCold, extPins, type Decl, type Lock, type Where } from '../src/store.ts'
 
 const V = JSON.parse(readFileSync(new URL('./store-vectors.json', import.meta.url), 'utf8'))
 const DEV = 'analog-rytm-mk2'
@@ -184,11 +184,11 @@ test('arrays (core-ar2 0.28): the same lockfiles, notes, symbols and core_ext_fi
 test('"inline" (core-ar2 0.28): store.place gives the same scopes and notes, and the same lockfiles after', () => {
   for (const [name, run] of Object.entries<any>(V.place_runs)) {
     let lock: Lock | null = null
-    run.steps.forEach(([decls, where]: [Decl[], [string, string, boolean | string][]], i: number) => {
+    run.steps.forEach(([decls, where, cold]: [Decl[], [string, string, boolean | string][], [string, string][]?], i: number) => {
       const want = run.results[i]
       const w = new Map(where.map(([m, s, v]) => [m + ' ' + s, v as Where]))
       const go = () => {
-        const [d, pnotes] = place(lock, decls, w, DEV, 'core', '0.28', { moves: true })
+        const [d, pnotes] = place(lock, decls, w, DEV, 'core', '0.28', { moves: true, cold: cold ?? [] })
         return [d, pnotes, ...allocate(lock, d, DEV, '0.28', [], [], [], [], null, extPins(d, [], 'core'), true)] as const
       }
       if (want.error) {
@@ -261,6 +261,7 @@ test('a mod\'s "storage": what it reads, and what it refuses', () => {
       assert.deepEqual(Object.fromEntries(parseInline(c.doc)), c.inline, name)
       assert.deepEqual(Object.fromEntries(parseCounts(c.doc)), c.counts, name)
       assert.deepEqual(Object.fromEntries(parseBlobs(c.doc)), c.blobs, name)
+      assert.deepEqual(parseCold(c.doc), c.cold, name)
       assert.deepEqual(Object.fromEntries(parseOffsets(c.doc)), c.offsets, name)
     }
   }

@@ -158,6 +158,22 @@ extern volatile unsigned core_ext_junk, core_ext_bad, core_ext_last, core_ext_hf
 extern volatile unsigned core_ext_busy;
 int core_store_write(unsigned field, void *item, int index, const void *buf, unsigned at, unsigned n);
 
+/* core-ar2 0.29: a cold blob ("cold": true on a project or global byte blob)
+ * goes through core_store_read and core_store_write too, index naming the
+ * global slot; the copy goes to the eMMC and waits for it: call them for a
+ * cold blob only from a task (ev_tick, a mod's own). Stats (weak imports read
+ * 0 on an older core): core_ext_cold_bad, the cold sectors whose footer
+ * failed; core_ext_cold_last, 1 + the last load's cold result, as
+ * core_ext_last; core_ext_cold_copied and core_ext_cold_ms, the data
+ * sectors the last save wrote and how long that took (ms, to 32 s). */
+extern volatile unsigned core_ext_cold_bad, core_ext_cold_last, core_ext_cold_copied, core_ext_cold_ms;
+
+/* core-ar2 0.29, for a test's cleanup: cold area a (0..127 the slots',
+ * 128 and 129 beside the working states) zeroed; 0 done, -1 not (a load
+ * running, or a past 129). From a task; the live project's area cleared
+ * keeps no cold data until the next load. */
+int core_ext_cold_clear(unsigned a);
+
 /* core-ar2 0.8: after a mod's own keys, encoders or settings change a field
  * of the live project, so that a project load asks first (ANY CHANGES WILL
  * BE LOST), as after a stock edit. Any context; the mark is made on the next

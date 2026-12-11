@@ -52975,6 +52975,171 @@
     "freed": []
    },
    "error": "lockfile: a bad entry in \"fields\""
+  },
+  "cold scopes in format 3": {
+   "lock": {
+    "elekloader_store": 3,
+    "device": "analog-rytm-mk2",
+    "id": "0x828a73b9",
+    "ancestors": [],
+    "split": {
+     "track": 2,
+     "pattern": 4
+    },
+    "generation": {
+     "sound": 1,
+     "kit": 1,
+     "global": 1,
+     "track": 1,
+     "pattern": 1,
+     "project": 1,
+     "cproject": 1,
+     "cglobal": 1
+    },
+    "next": {
+     "sound": 0,
+     "kit": 0,
+     "global": 0,
+     "track": 0,
+     "pattern": 0,
+     "project": 0,
+     "cproject": 0,
+     "cglobal": 0
+    },
+    "fields": [],
+    "freed": []
+   },
+   "error": "lockfile: cold scopes in a lockfile of format 3, or for a device with no cold blobs"
+  },
+  "cold scopes": {
+   "lock": {
+    "elekloader_store": 4,
+    "device": "analog-rytm-mk2",
+    "id": "0x828a73b9",
+    "ancestors": [],
+    "split": {
+     "track": 2,
+     "pattern": 4
+    },
+    "generation": {
+     "sound": 1,
+     "kit": 1,
+     "global": 1,
+     "track": 1,
+     "pattern": 1,
+     "project": 1,
+     "cproject": 1,
+     "cglobal": 1
+    },
+    "next": {
+     "sound": 0,
+     "kit": 0,
+     "global": 0,
+     "track": 0,
+     "pattern": 0,
+     "project": 0,
+     "cproject": 64,
+     "cglobal": 0
+    },
+    "fields": [
+     {
+      "mod": "a",
+      "sym": "b",
+      "scope": "cproject",
+      "offset": 0,
+      "bits": 8,
+      "bytes": 8
+     }
+    ],
+    "freed": []
+   },
+   "error": null,
+   "result": {
+    "elekloader_store": 4,
+    "device": "analog-rytm-mk2",
+    "id": "0xaadf84cf",
+    "ancestors": [
+     "0x828a73b9"
+    ],
+    "split": {
+     "track": 2,
+     "pattern": 4
+    },
+    "generation": {
+     "sound": 1,
+     "kit": 1,
+     "global": 1,
+     "track": 1,
+     "pattern": 1,
+     "project": 1,
+     "cproject": 1,
+     "cglobal": 1
+    },
+    "next": {
+     "sound": 0,
+     "kit": 0,
+     "global": 0,
+     "track": 0,
+     "pattern": 0,
+     "project": 0,
+     "cproject": 64,
+     "cglobal": 0
+    },
+    "fields": [],
+    "freed": [
+     {
+      "mod": "a",
+      "sym": "b",
+      "scope": "cproject",
+      "offset": 0,
+      "bits": 8,
+      "bytes": 8
+     }
+    ]
+   }
+  },
+  "cold field not a blob": {
+   "lock": {
+    "elekloader_store": 4,
+    "device": "analog-rytm-mk2",
+    "id": "0x828a73b9",
+    "ancestors": [],
+    "split": {
+     "track": 2,
+     "pattern": 4
+    },
+    "generation": {
+     "sound": 1,
+     "kit": 1,
+     "global": 1,
+     "track": 1,
+     "pattern": 1,
+     "project": 1,
+     "cproject": 1,
+     "cglobal": 1
+    },
+    "next": {
+     "sound": 0,
+     "kit": 0,
+     "global": 0,
+     "track": 0,
+     "pattern": 0,
+     "project": 0,
+     "cproject": 8,
+     "cglobal": 0
+    },
+    "fields": [
+     {
+      "mod": "a",
+      "sym": "b",
+      "scope": "cproject",
+      "offset": 0,
+      "bits": 8
+     }
+    ],
+    "freed": []
+   },
+   "error": "lockfile: a bad entry in \"fields\""
   }
  },
  "kind_locks": {
@@ -53655,6 +53820,7 @@
    },
    "counts": {},
    "blobs": {},
+   "cold": [],
    "offsets": {}
   },
   "not a list": {
@@ -53777,6 +53943,7 @@
    },
    "counts": {},
    "blobs": {},
+   "cold": [],
    "offsets": {}
   },
   "lock kit": {
@@ -53818,6 +53985,7 @@
    },
    "counts": {},
    "blobs": {},
+   "cold": [],
    "offsets": {}
   },
   "lock global": {
@@ -53869,6 +54037,7 @@
    },
    "counts": {},
    "blobs": {},
+   "cold": [],
    "offsets": {}
   },
   "track cv": {
@@ -53923,6 +54092,7 @@
    },
    "counts": {},
    "blobs": {},
+   "cold": [],
    "offsets": {}
   },
   "track fx": {
@@ -54029,6 +54199,7 @@
    },
    "counts": {},
    "blobs": {},
+   "cold": [],
    "offsets": {}
   },
   "cc without lock": {
@@ -54108,6 +54279,7 @@
    },
    "counts": {},
    "blobs": {},
+   "cold": [],
    "offsets": {}
   },
   "lfo without lock": {
@@ -54200,6 +54372,7 @@
    },
    "counts": {},
    "blobs": {},
+   "cold": [],
    "offsets": {}
   },
   "mod": {
@@ -54270,6 +54443,7 @@
    },
    "counts": {},
    "blobs": {},
+   "cold": [],
    "offsets": {}
   },
   "mod without lock": {
@@ -54397,6 +54571,7 @@
    },
    "counts": {},
    "blobs": {},
+   "cold": [],
    "offsets": {
     "a": 30,
     "b": 0
@@ -54495,6 +54670,7 @@
    },
    "counts": {},
    "blobs": {},
+   "cold": [],
    "offsets": {}
   },
   "inline type": {
@@ -54554,6 +54730,7 @@
     "a": 64
    },
    "blobs": {},
+   "cold": [],
    "offsets": {}
   },
   "count range": {
@@ -54640,6 +54817,7 @@
    "blobs": {
     "a": 300
    },
+   "cold": [],
    "offsets": {}
   },
   "bytes and bits": {
@@ -54680,6 +54858,110 @@
     ]
    },
    "error": "storage field 'a': the offset of a byte blob is on a byte (a multiple of 8)"
+  },
+  "cold": {
+   "doc": {
+    "storage": [
+     {
+      "sym": "a",
+      "scope": "project",
+      "bytes": 3000,
+      "cold": true
+     },
+     {
+      "sym": "g",
+      "scope": "global",
+      "bytes": 40,
+      "cold": true
+     },
+     {
+      "sym": "h",
+      "scope": "project",
+      "bytes": 40,
+      "cold": false
+     }
+    ]
+   },
+   "ok": [
+    [
+     "a",
+     "project",
+     8
+    ],
+    [
+     "g",
+     "global",
+     8
+    ],
+    [
+     "h",
+     "project",
+     8
+    ]
+   ],
+   "locks": [],
+   "ccs": [],
+   "lfos": [],
+   "rough": [],
+   "routes": [],
+   "cvs": [],
+   "inits": {},
+   "handles": [],
+   "inline": {
+    "a": "prefer",
+    "g": "prefer",
+    "h": "prefer"
+   },
+   "counts": {},
+   "blobs": {
+    "a": 3000,
+    "g": 40,
+    "h": 40
+   },
+   "cold": [
+    "a",
+    "g"
+   ],
+   "offsets": {}
+  },
+  "cold without bytes": {
+   "doc": {
+    "storage": [
+     {
+      "sym": "a",
+      "scope": "project",
+      "bits": 8,
+      "cold": true
+     }
+    ]
+   },
+   "error": "storage field 'a': a cold blob (\"cold\": true) is a byte blob (\"bytes\") in project or global scope"
+  },
+  "cold in a sound": {
+   "doc": {
+    "storage": [
+     {
+      "sym": "a",
+      "scope": "sound",
+      "bytes": 8,
+      "cold": true
+     }
+    ]
+   },
+   "error": "storage field 'a': a cold blob (\"cold\": true) is a byte blob (\"bytes\") in project or global scope"
+  },
+  "cold type": {
+   "doc": {
+    "storage": [
+     {
+      "sym": "a",
+      "scope": "project",
+      "bytes": 8,
+      "cold": 1
+     }
+    ]
+   },
+   "error": "storage field 'a': \"cold\" is true or false"
   }
  },
  "knob_runs": {
@@ -61276,6 +61558,54 @@
   }
  },
  "place_runs": {
+  "a cold field takes its cold scope": {
+   "steps": [
+    [
+     [
+      [
+       "a",
+       "s1",
+       "sound",
+       20
+      ],
+      [
+       "a",
+       "big",
+       "project",
+       8
+      ],
+      [
+       "a",
+       "g",
+       "global",
+       8
+      ]
+     ],
+     [
+      [
+       "a",
+       "big",
+       false
+      ]
+     ],
+     [
+      [
+       "a",
+       "big"
+      ],
+      [
+       "a",
+       "g"
+      ]
+     ]
+    ]
+   ],
+   "results": [
+    {
+     "error": "the storage field big: only a byte blob is cold"
+    }
+   ]
+  },
   "prefer fills the spare bits, then the extension; true evicts a prefer field": {
    "steps": [
     [
@@ -63248,6 +63578,426 @@
    "results": [
     {
      "error": "the storage field b is a byte blob, which only an extension scope keeps"
+    }
+   ]
+  },
+  "cold blobs: the project part, then a global slot": {
+   "steps": [
+    [
+     [
+      [
+       "a",
+       "x",
+       "xproject",
+       3
+      ],
+      [
+       "a",
+       "big",
+       "cproject",
+       8
+      ]
+     ],
+     [],
+     [
+      [
+       "a",
+       "big",
+       3000
+      ]
+     ]
+    ],
+    [
+     [
+      [
+       "a",
+       "x",
+       "xproject",
+       3
+      ],
+      [
+       "a",
+       "big",
+       "cproject",
+       8
+      ],
+      [
+       "a",
+       "g",
+       "cglobal",
+       8
+      ]
+     ],
+     [],
+     [
+      [
+       "a",
+       "big",
+       3000
+      ],
+      [
+       "a",
+       "g",
+       1200
+      ]
+     ]
+    ],
+    [
+     [
+      [
+       "a",
+       "big",
+       "cproject",
+       8
+      ],
+      [
+       "a",
+       "g",
+       "cglobal",
+       8
+      ]
+     ],
+     [],
+     [
+      [
+       "a",
+       "big",
+       3000
+      ],
+      [
+       "a",
+       "g",
+       1200
+      ]
+     ]
+    ]
+   ],
+   "results": [
+    {
+     "lock": {
+      "elekloader_store": 4,
+      "device": "analog-rytm-mk2",
+      "id": "0x0ca3e52d",
+      "ancestors": [],
+      "split": {
+       "track": 2,
+       "pattern": 4
+      },
+      "generation": {
+       "sound": 1,
+       "kit": 1,
+       "global": 1,
+       "track": 1,
+       "pattern": 1,
+       "project": 1,
+       "xsound": 1,
+       "xkit": 1,
+       "xglobal": 1,
+       "xtrack": 1,
+       "xpattern": 1,
+       "xproject": 1,
+       "cproject": 1,
+       "cglobal": 1
+      },
+      "next": {
+       "sound": 0,
+       "kit": 0,
+       "global": 0,
+       "track": 0,
+       "pattern": 0,
+       "project": 0,
+       "xsound": 0,
+       "xkit": 0,
+       "xglobal": 0,
+       "xtrack": 0,
+       "xpattern": 0,
+       "xproject": 3,
+       "cproject": 24000,
+       "cglobal": 0
+      },
+      "fields": [
+       {
+        "mod": "a",
+        "sym": "x",
+        "scope": "xproject",
+        "offset": 0,
+        "bits": 3
+       },
+       {
+        "mod": "a",
+        "sym": "big",
+        "scope": "cproject",
+        "offset": 0,
+        "bits": 8,
+        "bytes": 3000
+       }
+      ],
+      "freed": []
+     },
+     "notes": [
+      "a new lockfile, layout ID 0x0ca3e52d: projects and sounds saved by builds with other layouts load their mod data at defaults",
+      "a big: 3000 bytes of cproject storage at bit 0",
+      "a x: 3 bits of xproject storage at bit 0"
+     ],
+     "symbols": {
+      "__store_gen": 16843009,
+      "__store_gen2": 16843268,
+      "x": 3233808384,
+      "big": 3489660928,
+      "__xsz1": 0,
+      "__xszg": 0,
+      "__xszp": 1,
+      "__xsz3": 0,
+      "__xgen1": 16843009,
+      "__xgen2": 16842754,
+      "__xcold1": 3000,
+      "__xcold2": 16842752
+     },
+     "fields_table": [
+      "c30000000000000000000bb8"
+     ],
+     "layout_id": 212067629
+    },
+    {
+     "lock": {
+      "elekloader_store": 4,
+      "device": "analog-rytm-mk2",
+      "id": "0x0f129b40",
+      "ancestors": [
+       "0x0ca3e52d"
+      ],
+      "split": {
+       "track": 2,
+       "pattern": 4
+      },
+      "generation": {
+       "sound": 1,
+       "kit": 1,
+       "global": 1,
+       "track": 1,
+       "pattern": 1,
+       "project": 1,
+       "xsound": 1,
+       "xkit": 1,
+       "xglobal": 1,
+       "xtrack": 1,
+       "xpattern": 1,
+       "xproject": 1,
+       "cproject": 1,
+       "cglobal": 1
+      },
+      "next": {
+       "sound": 0,
+       "kit": 0,
+       "global": 0,
+       "track": 0,
+       "pattern": 0,
+       "project": 0,
+       "xsound": 0,
+       "xkit": 0,
+       "xglobal": 0,
+       "xtrack": 0,
+       "xpattern": 0,
+       "xproject": 3,
+       "cproject": 24000,
+       "cglobal": 9600
+      },
+      "fields": [
+       {
+        "mod": "a",
+        "sym": "x",
+        "scope": "xproject",
+        "offset": 0,
+        "bits": 3
+       },
+       {
+        "mod": "a",
+        "sym": "big",
+        "scope": "cproject",
+        "offset": 0,
+        "bits": 8,
+        "bytes": 3000
+       },
+       {
+        "mod": "a",
+        "sym": "g",
+        "scope": "cglobal",
+        "offset": 0,
+        "bits": 8,
+        "bytes": 1200
+       }
+      ],
+      "freed": []
+     },
+     "notes": [
+      "a g: 1200 bytes of cglobal storage at bit 0",
+      "layout ID 0x0f129b40 (from 0x0ca3e52d, whose projects it still reads)"
+     ],
+     "symbols": {
+      "__store_gen": 16843009,
+      "__store_gen2": 16843268,
+      "x": 3233808384,
+      "big": 3489660928,
+      "g": 3489660929,
+      "__xsz1": 0,
+      "__xszg": 0,
+      "__xszp": 1,
+      "__xsz3": 0,
+      "__xgen1": 16843009,
+      "__xgen2": 16842754,
+      "__xcold1": 3000,
+      "__xcold2": 16843952
+     },
+     "fields_table": [
+      "c30000000000000000000bb8",
+      "9300000000000000000004b0"
+     ],
+     "layout_id": 252877632
+    },
+    {
+     "lock": {
+      "elekloader_store": 4,
+      "device": "analog-rytm-mk2",
+      "id": "0xa49df4e4",
+      "ancestors": [
+       "0x0f129b40",
+       "0x0ca3e52d"
+      ],
+      "split": {
+       "track": 2,
+       "pattern": 4
+      },
+      "generation": {
+       "sound": 1,
+       "kit": 1,
+       "global": 1,
+       "track": 1,
+       "pattern": 1,
+       "project": 1,
+       "xsound": 1,
+       "xkit": 1,
+       "xglobal": 1,
+       "xtrack": 1,
+       "xpattern": 1,
+       "xproject": 1,
+       "cproject": 1,
+       "cglobal": 1
+      },
+      "next": {
+       "sound": 0,
+       "kit": 0,
+       "global": 0,
+       "track": 0,
+       "pattern": 0,
+       "project": 0,
+       "xsound": 0,
+       "xkit": 0,
+       "xglobal": 0,
+       "xtrack": 0,
+       "xpattern": 0,
+       "xproject": 3,
+       "cproject": 24000,
+       "cglobal": 9600
+      },
+      "fields": [
+       {
+        "mod": "a",
+        "sym": "big",
+        "scope": "cproject",
+        "offset": 0,
+        "bits": 8,
+        "bytes": 3000
+       },
+       {
+        "mod": "a",
+        "sym": "g",
+        "scope": "cglobal",
+        "offset": 0,
+        "bits": 8,
+        "bytes": 1200
+       }
+      ],
+      "freed": [
+       {
+        "mod": "a",
+        "sym": "x",
+        "scope": "xproject",
+        "offset": 0,
+        "bits": 3
+       }
+      ]
+     },
+     "notes": [
+      "a x (xproject): no longer in the build; its bits are kept, so it gets its values back if it returns",
+      "layout ID 0xa49df4e4 (from 0x0f129b40, whose projects it still reads)"
+     ],
+     "symbols": {
+      "__store_gen": 16843009,
+      "__store_gen2": 16843268,
+      "big": 3489660928,
+      "g": 3489660929,
+      "__xsz1": 0,
+      "__xszg": 0,
+      "__xszp": 1,
+      "__xsz3": 0,
+      "__xgen1": 16843009,
+      "__xgen2": 16842754,
+      "__xcold1": 3000,
+      "__xcold2": 16843952
+     },
+     "fields_table": [
+      "c30000000000000000000bb8",
+      "9300000000000000000004b0"
+     ],
+     "layout_id": 2761815268
+    }
+   ]
+  },
+  "a cold field is a byte blob": {
+   "steps": [
+    [
+     [
+      [
+       "a",
+       "b",
+       "cproject",
+       8
+      ]
+     ],
+     [],
+     []
+    ]
+   ],
+   "results": [
+    {
+     "error": "the storage field b: only a byte blob is cold"
+    }
+   ]
+  },
+  "a cold blob past its room": {
+   "steps": [
+    [
+     [
+      [
+       "a",
+       "b",
+       "cglobal",
+       8
+      ]
+     ],
+     [],
+     [
+      [
+       "a",
+       "b",
+       32001
+      ]
+     ]
+    ]
+   ],
+   "results": [
+    {
+     "error": "the mods need 256008 bits of cglobal storage; the analog-rytm-mk2 has 256000"
     }
    ]
   }

@@ -38,12 +38,19 @@ import { sha } from './bytes.ts'
 import { ModError, cmpVersions, int } from './elemod.ts'
 import { dumps as pyDumps, repr, str } from './py.ts'
 
-export const FORMAT = 3                        // 2 for a field's init (core-ar2 0.10), 3 for extension fields (0.28)
+export const FORMAT = 4                        // 2 for a field's init (core-ar2 0.10), 3 for extension fields (0.28),
+                                               // 4 for cold blobs (0.29)
 export const SCOPES = ['sound', 'kit', 'global', 'track', 'pattern', 'project'] as const
 export type Scope = typeof SCOPES[number]
 /** core-ar2 0.28: each scope's extension, records in raw eMMC beside the project. */
 export const XSCOPES = SCOPES.map(s => 'x' + s)
 const SCOPE_NUM: Record<string, number> = Object.fromEntries([...SCOPES, ...XSCOPES].map((s, i) => [s, i + 1]))
+/** core-ar2 0.29: cold blobs' scopes, the project's and a global slot's part of a cold area (mods/core-ar2/cold.c).
+ * Their numbers only order the lockfile: a cold field's FIELDS_TABLE entry carries its x scope's (KIND_COLD). */
+export const CSCOPES = ['cproject', 'cglobal']
+export const COLD_OF = ['project', 'global']    // the item scopes a field may be "cold" in
+SCOPE_NUM.cproject = 14
+SCOPE_NUM.cglobal = 15
 export const EXT_SYM = '__ext_ram'             // a core that keeps extension storage imports it (core-ar2 0.28)
 /** The core's own handle fields: the item's record in its scope's extension (a pattern's holds its tracks'). */
 export const EXT_HANDLES: Record<string, string> = { sound: 'core_xh_sound', kit: 'core_xh_kit', pattern: 'core_xh_pattern' }
@@ -57,6 +64,8 @@ export const EXT_RUN = 128                     // sectors core-ar2 writes in one
 export const EXT_SECTORS = 4061                // a slot's 2 MiB less its 2 header copies and 34 map sectors (ext.h EXT_SLOTSEC)
 const X_ROOM = (EXT_SECTORS - 1) * EXT_PAYLOAD * 8   // an extension record's room: the shared budget's
 export const EXT_GEO_SYMS = ['__xsz1', '__xszg', '__xszp', '__xsz3', '__xgen1', '__xgen2']
+export const COLD_PAYLOAD = 500                // (0.29) a cold data sector's bytes before its 12 B footer
+export const COLD_GEO_SYMS = ['__xcold1', '__xcold2']   // (0.29) the cold layout (symbols)
 export const SCENE_ELEMS = 12                  // (0.28) a scene- or perf-scope field's elements: one a scene or performance
 export const SCENE_FLAG = 1 << 22             // (0.28) in a FIELDS_TABLE entry: an array of a kit keyed by scene,
 export const PERF_FLAG = 1 << 21              // or by performance; the element width in bits 0..5
@@ -123,8 +132,9 @@ export type Code = { mod: string; sym: string; code: number; kind?: string }
 export type Cc = { mod: string; sym: string; cc: number }
 export type Decl = [string, string, string, number]          // mod id, sym, scope, bits
 
+type Cold = { from: string; room: Record<string, number> }
 type Ext = { from: string; tracks: number; room: Record<string, number>; handleBits: Record<string, number>; records: Record<string, number> }
-type Spec = { fixed: Record<string, number>; coreFixed: [string, Record<string, number>][]; live: Record<string, number>; store: number; items: Record<string, number>; split: { track: number; pattern: number }; ccs?: number[]; lockDst?: number; fxLockDst?: number; fxCcsTaken?: number[]; codes?: [number, number]; kinds?: string[]; noLfo?: boolean; ext?: Ext }
+type Spec = { fixed: Record<string, number>; coreFixed: [string, Record<string, number>][]; live: Record<string, number>; store: number; items: Record<string, number>; split: { track: number; pattern: number }; ccs?: number[]; lockDst?: number; fxLockDst?: number; fxCcsTaken?: number[]; codes?: [number, number]; kinds?: string[]; noLfo?: boolean; ext?: Ext; cold?: Cold }
 const range = (a: number, b: number) => Array.from({ length: b - a }, (_, i) => a + i)
 const DEVICES: Record<string, Spec> = {
   'analog-rytm-mk2': {
@@ -152,6 +162,9 @@ const DEVICES: Record<string, Spec> = {
       // the records each keeps: as many as a project's items can name at once (store.py's 'records')
       records: { sound: 2 * 128 * 12 + 128 + 2 * 12, kit: 2 * 128 + 2, pattern: 1 + 128 + 2 },
     },
+    // core-ar2 0.29: cold blobs, in an eMMC area of 3,746 data sectors per slot and working state
+    // (mods/core-ar2/cold.h): the project's part is the first 3,490, each global slot's 64 of the rest
+    cold: { from: '0.29', room: { cproject: 1000 * COLD_PAYLOAD * 8, cglobal: 64 * COLD_PAYLOAD * 8 } },
   },
   'analog-four-mk2': {                          // core-a4mk2 (mods/core-a4mk2/store.c)
     fixed: { sound: 32, kit: 128, global: 64 },
@@ -237,14 +250,29 @@ export function extSpec(devKey: string, core: string | null = null): Ext | null 
   return x
 }
 
-/** An extension scope's item scope ('xsound' -> 'sound'); an item scope as it is. store.base_scope. */
-export function baseScope(scope: string): string {
-  return XSCOPES.includes(scope) ? scope.slice(1) : scope
+/** The device's cold blobs (core-ar2 0.29) with a core of that version (null: the newest), or null. store.cold_spec. */
+export function coldSpec(devKey: string, core: string | null = null): Cold | null {
+  const x = spec(devKey).cold
+  if (!x || core !== null && cmpVersions(core, x.from) < 0) return null
+  return x
 }
 
-/** The scopes a lockfile keeps: SCOPES, then XSCOPES once it holds extension fields. store.scopes_of. */
+/** An extension or cold scope's item scope ('xsound' -> 'sound', 'cproject' -> 'project'); an item scope as it is.
+ * store.base_scope. */
+export function baseScope(scope: string): string {
+  return XSCOPES.includes(scope) || CSCOPES.includes(scope) ? scope.slice(1) : scope
+}
+
+/** store._scopes. */
+function scopesGen(gen: Record<string, number>): readonly string[] {
+  const x = Object.hasOwn(gen, 'xsound'), c = Object.hasOwn(gen, 'cproject')
+  return x || c ? [...SCOPES, ...(x ? XSCOPES : []), ...(c ? CSCOPES : [])] : SCOPES
+}
+
+/** The scopes a lockfile keeps: SCOPES, then XSCOPES once it holds extension fields, then CSCOPES once it holds cold
+ * blobs. store.scopes_of. */
 export function scopesOf(lock: { generation?: Record<string, number> }): readonly string[] {
-  return lock.generation && Object.hasOwn(lock.generation, 'xsound') ? [...SCOPES, ...XSCOPES] : SCOPES
+  return scopesGen(lock.generation ?? {})
 }
 
 /** -> {scope: bits} for a split, with a core of that version (null: the newest core's room). store.capacity. */
@@ -256,6 +284,7 @@ export function capacity(devKey: string, split: { track: number; pattern: number
   cap.pattern = 8 * split.pattern
   cap.project = 8 * (sp.store - sp.items.track * split.track - sp.items.pattern * split.pattern)
   if (sp.ext) Object.assign(cap, sp.ext.room)
+  if (sp.cold) Object.assign(cap, sp.cold.room)
   return cap
 }
 
@@ -357,6 +386,12 @@ export function parseBlobs(m: Record<string, any>): Map<string, number> {
   return new Map(st.filter((f: unknown) => isDict(f) && Object.hasOwn(f, 'bytes')).map((f: Record<string, any>) => [f.sym, f.bytes] as [string, number]))
 }
 
+/** A mod document's "storage" -> [sym] of its cold blobs ("cold": true, core-ar2 0.29). store.parse_cold. */
+export function parseCold(m: Record<string, any>): string[] {
+  const st = Object.hasOwn(m, 'storage') && Array.isArray(m.storage) ? m.storage : []
+  return st.filter((f: unknown) => isDict(f) && f.cold === true).map((f: Record<string, any>) => f.sym)
+}
+
 /** A mod document -> [a copy whose "storage" has each scene-, perf- or step-scope field ("scope": "scene" or "perf",
  * core-ar2 0.28; "step", core-a4mk2 0.14) as the array it is laid out as: a kit array of 12, scene or performance n's
  * element at n, or a track array of 64, step n's element at n; {sym: 'scene', 'perf' or 'step'} of those fields]. The
@@ -400,9 +435,9 @@ export function parseDecls(m: Record<string, any>): [string, string, number][] {
   const st = Object.hasOwn(m, 'storage') ? m.storage : []
   if (!Array.isArray(st)) throw new ModError('"storage" is a list of fields')
   for (const f of st) {
-    if (!isDict(f) || Object.keys(f).some(k => !['sym', 'scope', 'bits', 'lock', 'cc', 'lfo', 'smooth', 'mod', 'track', 'init', 'handle', 'offset', 'inline', 'count', 'bytes'].includes(k)))
+    if (!isDict(f) || Object.keys(f).some(k => !['sym', 'scope', 'bits', 'lock', 'cc', 'lfo', 'smooth', 'mod', 'track', 'init', 'handle', 'offset', 'inline', 'count', 'bytes', 'cold'].includes(k)))
       throw new ModError('a storage field is {"sym", "scope", "bits"}, and "lock" for a lockable one')
-    for (const k of ['lock', 'cc', 'lfo', 'smooth', 'mod', 'handle', 'inline'])
+    for (const k of ['lock', 'cc', 'lfo', 'smooth', 'mod', 'handle', 'inline', 'cold'])
       if (Object.hasOwn(f, k) && typeof f[k] !== 'boolean' && !(k === 'inline' && f[k] === PREFER))
         throw new ModError(`storage field ${repr(Object.hasOwn(f, 'sym') ? f.sym : null)}: "${k}" is true or false${k === 'inline' ? ', or "prefer"' : ''}`)
     if (f.cc && !f.lock)
@@ -424,6 +459,8 @@ export function parseDecls(m: Record<string, any>): [string, string, number][] {
     const sym = Object.hasOwn(f, 'sym') ? f.sym : null
     const scope = Object.hasOwn(f, 'scope') ? f.scope : null
     let bits = Object.hasOwn(f, 'bits') ? f.bits : null
+    if (f.cold && (!Object.hasOwn(f, 'bytes') || !COLD_OF.includes(scope)))
+      throw new ModError(`storage field ${repr(sym)}: a cold blob ("cold": true) is a byte blob ("bytes") in ${COLD_OF.join(' or ')} scope`)
     if (Object.hasOwn(f, 'bytes')) {     // a byte blob (core-ar2 0.28): bytes, not bits
       if (Object.hasOwn(f, 'bits') || !whole(f.bytes) || !(f.bytes >= 1 && f.bytes <= MAX_BLOB))
         throw new ModError(`storage field ${repr(sym)}: a byte blob has "bytes" (1 to ${MAX_BLOB}) and no "bits"`)
@@ -512,9 +549,11 @@ export function checkLock(lock: unknown, devKey: string): asserts lock is Lock {
   const s0 = spec(devKey)
   if (cap.project < 0 || 8 * sp.track > s0.live.track || 8 * sp.pattern > s0.live.pattern)
     throw new ModError(`lockfile: the split ${sp.track}/${sp.pattern} does not fit the store`)
-  const sc: readonly string[] = isDict(lock.generation) && Object.hasOwn(lock.generation, 'xsound') ? [...SCOPES, ...XSCOPES] : SCOPES
-  if (sc !== SCOPES && (v < 3 || !s0.ext))
+  const sc: readonly string[] = isDict(lock.generation) ? scopesGen(lock.generation) : SCOPES
+  if (sc.some(s => XSCOPES.includes(s)) && (v < 3 || !s0.ext))
     throw new ModError(`lockfile: extension scopes in a lockfile of format ${v}, or for a device with no extension`)
+  if (sc.some(s => CSCOPES.includes(s)) && (v < 4 || !s0.cold))
+    throw new ModError(`lockfile: cold scopes in a lockfile of format ${v}, or for a device with no cold blobs`)
   for (const k of ['generation', 'next']) {
     const d = lock[k]
     if (!isDict(d) || !sameKeys(d, sc) || !sc.every(s => whole(d[s])))
@@ -532,7 +571,8 @@ export function checkLock(lock: unknown, devKey: string): asserts lock is Lock {
       const hasBytes = isDict(f) && Object.hasOwn(f, 'bytes')
       if (!isDict(f) || !sameKeys(f, ['mod', 'sym', 'scope', 'offset', 'bits', ...(hasInit ? ['init'] : []), ...(hasCount ? ['count'] : []), ...(hasBytes ? ['bytes'] : [])])
         || (hasCount && (!XSCOPES.includes(f.scope) || !whole(f.count) || f.count < 1 || f.count > MAX_COUNT))
-        || (hasBytes && (!XSCOPES.includes(f.scope) || !whole(f.bytes) || f.bytes < 1 || f.bytes > MAX_BLOB || f.bits !== 8
+        || (CSCOPES.includes(f.scope) && !hasBytes)
+        || (hasBytes && (!XSCOPES.includes(f.scope) && !CSCOPES.includes(f.scope) || !whole(f.bytes) || f.bytes < 1 || f.bytes > MAX_BLOB || f.bits !== 8
           || hasCount || hasInit || !whole(f.offset) || f.offset % 8))
         || typeof f.mod !== 'string'
         || typeof f.sym !== 'string' || !(sc as readonly unknown[]).includes(f.scope) || !whole(f.offset) || f.offset < 0
@@ -978,14 +1018,15 @@ export function extPins(decls: Decl[], pins: [string, string, number][], coreId:
 
 export type AllocArgs = { locks?: [string, string][]; ccs?: [string, string][]; inits?: [string, string, number][];
   cvs?: [string, string][]; drive?: Drive | false | null; pins?: [string, string, number][]; moves?: boolean;
-  counts?: [string, string, number][]; blobs?: [string, string, number][] }
+  counts?: [string, string, number][]; blobs?: [string, string, number][]; cold?: [string, string][] }
 
 /** Where a build whose core keeps extension storage (core-ar2 0.28) puts each field: decls with each field's own scope;
  * where {mod id + '\0' + sym: parseInline's true, false or PREFER} (absent: PREFER); kw as allocate takes them. A field
  * kept in the lockfile stays where it is; a new PREFER field goes inline while its scope's spare bits take it without
  * moving another field, else to the extension; a PREFER field already inline goes to the extension when an
- * "inline": true field needs its bits (a move, converted at load). -> [decls with each field's scope, "x" + scope
- * for the extension, and the core's own fields; notes]. store.place. */
+ * "inline": true field needs its bits (a move, converted at load); kw.cold: [mod id, sym][] of the cold blobs
+ * (core-ar2 0.29), each in "c" + scope. -> [decls with each field's scope, "x" + scope for the extension, "c" + scope
+ * for a cold blob, and the core's own fields; notes]. store.place. */
 export function place(lock: Lock | null, decls: Decl[], where: Map<string, Where>, devKey: string, coreId: string,
   core: string | null = null, kw: AllocArgs = {}): [Decl[], string[]] {
   const key = (m: string, s: string) => m + '\0' + s
@@ -1005,8 +1046,9 @@ export function place(lock: Lock | null, decls: Decl[], where: Map<string, Where
   const scopeOf = new Map(decls.map(d => [key(d[0], d[1]), d[2]]))
   const bitsOf = new Map(decls.map(d => [key(d[0], d[1]), d[3]]))
   let xs = x
+  const cold = new Set((kw.cold ?? []).map(([m, sy]) => key(m, sy)))
   const build = (m: Map<string, boolean | null>) => extDecls(decls.map(([mid, sym, scope, bits]) =>
-    [mid, sym, m.get(key(mid, sym)) ? 'x' + scope : scope, bits] as Decl), coreId, devKey)
+    [mid, sym, cold.has(key(mid, sym)) ? 'c' + scope : m.get(key(mid, sym)) ? 'x' + scope : scope, bits] as Decl), coreId, devKey)
   const alloc = (d: Decl[]) => allocate(lock, d, devKey, core, kw.locks, kw.ccs, kw.inits, kw.cvs, kw.drive ?? null,
     extPins(d, kw.pins ?? [], coreId), kw.moves ?? false, kw.counts ?? [], kw.blobs ?? [])
   const bumped = (res: Lock, s: string) => lock !== null && Object.hasOwn(lock.generation, s) && res.generation[s] !== lock.generation[s]
@@ -1088,6 +1130,10 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
     if (!spec(devKey).ext) throw new ModError(`the ${devKey} keeps no extension storage`)
     for (const s of XSCOPES) { lock.generation[s] = 1; lock.next[s] = 0 }   // the first extension field: its scopes start fresh
   }
+  if (decls.some(d => CSCOPES.includes(d[2])) && !Object.hasOwn(lock.generation, 'cproject')) {
+    if (!spec(devKey).cold) throw new ModError(`the ${devKey} keeps no cold blobs`)
+    for (const s of CSCOPES) { lock.generation[s] = 1; lock.next[s] = 0 }   // the first cold blob (core-ar2 0.29): its scopes start fresh
+  }
   const gen0 = { ...lock.generation }, next0 = { ...lock.next }
   const split0 = { ...lock.split }, was = new Map(lock.fields.map(f => [f.mod + ' ' + f.sym, { ...f }]))
   const want = new Map<string, Shape>()
@@ -1096,8 +1142,10 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
     if ([...want.keys()].some(k => k.split('\0')[1] === sym)) throw new ModError(`the storage field ${sym} is declared by two mods`)
     if (countOf.get(keyOf(mid, sym)) && !XSCOPES.includes(scope))
       throw new ModError(`the storage field ${sym} is an array, which only an extension scope keeps`)
-    if (blobOf.get(keyOf(mid, sym)) && !XSCOPES.includes(scope))
+    if (blobOf.get(keyOf(mid, sym)) && !XSCOPES.includes(scope) && !CSCOPES.includes(scope))
       throw new ModError(`the storage field ${sym} is a byte blob, which only an extension scope keeps`)
+    if (CSCOPES.includes(scope) && !blobOf.get(keyOf(mid, sym)))
+      throw new ModError(`the storage field ${sym}: only a byte blob is cold`)
     const pin = pins0.find(([m, sy]) => m === mid && sy === sym)
     if (blobOf.get(keyOf(mid, sym)) && pin && pin[2] % 8)
       throw new ModError(`the storage field ${sym} is a byte blob: its offset is on a byte`)
@@ -1267,6 +1315,7 @@ export function allocate(lock0: Lock | null, decls: Decl[], devKey: string, core
   // first extension field, which an older elekloader would read as no scope
   if (lock.fields.some(f => f.init) || lock.freed.some(f => f.init)) lock.elekloader_store = Math.max(lock.elekloader_store, 2)
   if (Object.hasOwn(lock.generation, 'xsound')) lock.elekloader_store = 3
+  if (Object.hasOwn(lock.generation, 'cproject')) lock.elekloader_store = 4   // 4 from the first cold blob (core-ar2 0.29)
   const scopeOf = new Map(fields.map(f => [keyOf(f.mod, f.sym), f.scope]))
   const cv = new Set(cvs.map(([m, sy]) => keyOf(m, sy)))
   const recoded = setCodes(lock, new Map(locks.map(([m, sy]) => [keyOf(m, sy), kindOf(devKey, scopeOf.get(keyOf(m, sy)), cv.has(keyOf(m, sy)))])),
@@ -1511,17 +1560,21 @@ export function descriptors(lock: Lock): Map<string, number> {
 }
 
 /** -> the table FIELDS_TABLE's entries (core-ar2 0.28), 12 bytes each, by index: the field's scope in bits 28..31 and
- * its kind in 24..27, and SCENE_FLAG or PERF_FLAG for a scene- or perf-scope field (scenes: mod + '\0' + sym -> 'scene'
- * or 'perf') with its element width in bits 0..5; its first bit; an array's elements, a blob's bytes, else 0.
+ * its kind (KIND_FIELD, KIND_ARRAY, KIND_BLOB, KIND_COLD) in 24..27, and
+ * SCENE_FLAG, PERF_FLAG or STEP_FLAG for a scene-, perf- or step-scope field (scenes: mod + '\0' + sym -> 'scene', 'perf'
+ * or 'step'), with an array's element width in bits 0..5; its first bit; an array's elements, a blob's bytes, else 0.
+ * A cold blob's scope is its x scope's number, its first bit in the cold area's part of that scope.
  * store.field_entries. */
-export const KIND_FIELD = 0, KIND_ARRAY = 1, KIND_BLOB = 2   // FIELDS_TABLE's kinds
+export const KIND_FIELD = 0, KIND_ARRAY = 1, KIND_BLOB = 2, KIND_COLD = 3   // FIELDS_TABLE's kinds (KIND_COLD: core-ar2 0.29)
 
 export function fieldEntries(lock: Lock, scenes: Map<string, string> = new Map()): Uint8Array[] {
   return wideFields(lock).map(f => {
     const e = new Uint8Array(12), v = new DataView(e.buffer)
+    const c = CSCOPES.includes(f.scope)
     const sc = scenes.get(f.mod + '\0' + f.sym)
     const per = sc !== undefined && f.count ? SCENE_SCOPES[sc] | f.bits : 0
-    v.setUint32(0, ((SCOPE_NUM[f.scope] << 28) | ((f.bytes ? KIND_BLOB : f.count ? KIND_ARRAY : KIND_FIELD) << 24) | per) >>> 0)
+    v.setUint32(0, ((SCOPE_NUM[c ? 'x' + baseScope(f.scope) : f.scope] << 28)
+      | ((c ? KIND_COLD : f.bytes ? KIND_BLOB : f.count ? KIND_ARRAY : KIND_FIELD) << 24) | per) >>> 0)
     v.setUint32(4, f.offset)
     v.setUint32(8, f.bytes || f.count || 0)
     return e
@@ -1558,6 +1611,11 @@ export function symbols(lock: Lock, devKey: string | null = null): [Map<string, 
     out.set('__xsz3', ((z.xtrack << 16) | z.xpattern) >>> 0)
     out.set('__xgen1', ((xg.xsound << 24) | (xg.xkit << 16) | (xg.xglobal << 8) | xg.xtrack) >>> 0)
     out.set('__xgen2', ((xg.xpattern << 24) | (xg.xproject << 16) | geo.sectors) >>> 0)
+  }
+  const cg = coldGeometry(lock)
+  if (cg) {                             // core-ar2 0.29: the cold layout (mods/core-ar2/cold.c, cold_layout_from)
+    out.set('__xcold1', cg.cproject)
+    out.set('__xcold2', ((g.cproject << 24) | (g.cglobal << 16) | cg.cglobal) >>> 0)
   }
   const ids = [idVal(lock.id, 'id'), ...lock.ancestors.map(a => idVal(a, 'ancestor'))]
   return [out, ids.map(i => new Uint8Array([i >>> 24, (i >>> 16) & 255, (i >>> 8) & 255, i & 255]))]
@@ -1605,6 +1663,14 @@ export function extGeometry(lock: { generation?: Record<string, number>; next: R
   const packed = EXT_ORDER.reduce((n, s) => n + rec[s] * count[s], 0)
   return { size, count, at, record: rec, sectors, clip, packed,
     ram: ((packed + 15) & ~15) + ((2 * sectors + 15) & ~15) + ((clip + 15) & ~15) + 512 * EXT_RUN }
+}
+
+/** The cold blobs a lockfile's fields need (core-ar2 0.29): {cproject: bytes of the project's part of a cold area,
+ * cglobal: of a global slot's}, or null where it has none. store.cold_geometry. */
+export function coldGeometry(lock: { generation?: Record<string, number>; next: Record<string, number> }): Record<string, number> | null {
+  if (!lock.generation || !Object.hasOwn(lock.generation, 'cproject')) return null
+  const out: Record<string, number> = Object.fromEntries(CSCOPES.map(s => [s, Math.ceil(lock.next[s] / 8)]))
+  return Object.values(out).some(v => v) ? out : null
 }
 
 /** -> the table core_lock_codes' entries: {field descriptor, code}, 8 bytes each, by code; the code of a field in lfos
