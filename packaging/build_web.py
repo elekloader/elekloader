@@ -253,14 +253,26 @@ def cores(paths):
     return out
 
 
+# The platform this list is the feed of (OSMOS, the Open Source Mod Organization & Shop: elekloader/shop's
+# platforms.json). The list may say so at its top ("platform") and an item may too; both default to this.
+PLATFORM = 'elekloader'
+
+
 def read_catalog(path):
     """The catalog's items. Each names its file one of two ways: an asset of a
     GitHub release (`tag`, `file`), or a file in the repository at a commit
-    (`commit`, `path`), whose `file` is then the path's last part."""
+    (`commit`, `path`), whose `file` is then the path's last part. The list is
+    elekloader's feed: a "platform" it or an item names must be PLATFORM."""
     with open(path, encoding='utf-8') as fh:
         doc = json.load(fh)
+    top = doc.get('platform', PLATFORM)
+    if top != PLATFORM:
+        sys.exit('%s: the list is the feed of platform %r; elekloader reads only its own (%r)' % (path, top, PLATFORM))
     names = set()
     for it in doc['items']:
+        if it.get('platform', top) != PLATFORM:
+            sys.exit("%s: %s is for platform %r, not %r: it belongs in that platform's own feed"
+                     % (path, it.get('file') or it.get('path') or it.get('repo'), it['platform'], PLATFORM))
         at = 'commit' in it
         for k in ('repo', 'sha256', 'device') + (('commit', 'path') if at else ('tag', 'file')):
             if not it.get(k):
