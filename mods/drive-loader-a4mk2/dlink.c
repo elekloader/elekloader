@@ -114,8 +114,10 @@ struct tsite {
 struct fld {                             /* a +Drive storage field a mod declares */
     u16 mod;
     u16 sym;                             /* its name in the arena */
-    u8 scope, bits, flags, pad;
+    u8 scope, bits, flags, where;        /* where: its "inline" (DS_PREFER, DS_INLINE, DS_OUTLINE) */
     u32 init;
+    u32 count, bytes;                    /* core-ar2 0.28: an array's elements, a blob's bytes */
+    u8 key;                              /* DS_KEY_*: declared in a keyed scope (perf, step), expanded */
 };
 
 struct dsite {                           /* a site, or a copied block or a claim (data NONE32) */
@@ -211,7 +213,11 @@ static struct {
     struct ds_base sb;
     u32 sb_anc[DS_MAX_IDS + 1];
     int t_ids, t_codes, t_ccs, t_inits, t_handles;   /* their tables' indexes */
+    int t_fields;                        /* core_ext_fields (core-ar2 0.28) */
     u32 gens_at;                         /* core_store_gens */
+    u32 xlayout_at;                      /* core_ext_layout (core-ar2 0.28), 0 without extension storage */
+    u32 xram, xbytes;                    /* __ext_ram and the bytes the flashed layout takes there */
+    u32 xneed;                           /* the bytes the living set's placement takes there (area_floor) */
     u32 dsts_at;                         /* core_lfo_dsts (core-ar2 0.14), 0 without */
     struct fld *fld;
     u32 nfld;
@@ -264,6 +270,7 @@ u32 dl_store_prev_n;
 u32 dl_store_used[DS_SCOPES];            /* dstore.h: the flashed build's used bits, by scope */
 struct ds_out dl_store_out;
 u32 dl_used_lo, dl_used_hi;
+u32 dl_ext_lo;
 u8 dl_stage_top;
 struct dl_site *dl_sites;
 u8 *dl_site_orig;
@@ -934,6 +941,12 @@ static int target_ok(const char *p, const u8 *buf, u32 len)
 
 /* ---- +Drive storage fields (store.parse_decls, as the device takes them) ----------------- */
 static const char *const SCOPE_NAMES[DS_SCOPES] = {"sound", "kit", "global", "track", "pattern", "project"};
+static const char *const XSCOPE_NAMES[DS_SCOPES] = {"xsound", "xkit", "xglobal", "xtrack", "xpattern", "xproject"};
+/* the keyed scopes (store.expand_scenes), by DS_KEY_*: the scope each is laid out in (0-based), its elements.
+ * "sample" (3) is the Rytm's and no scope here */
+static const char *const KEY_NAMES[DS_KEYS] = {"", "scene", "perf", "", "step"};
+static const u8 KEY_SCOPE[DS_KEYS] = {0, 1, 1, 0, 3};
+static const u8 KEY_ELEMS[DS_KEYS] = {0, 12, 12, 0, 64};
 
 static int c_name(const char *s)
 {
@@ -980,9 +993,9 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
     if (!js_open(&j, '['))
         return DL_R_FORMAT;
     while (js_next(&j, ']', &first)) {
-        int f2 = 1, v, has_smooth = 0, has_init = 0, scope = -1;
-        s32 bits = -1;
-        u32 init = 0;
+        int f2 = 1, v, has_smooth = 0, has_init = 0, scope = -1, has_bits = 0, key = 0;
+        s32 bits = -1, count = 0, bytes = 0;
+        u32 init = 0, where = DS_PREFER;
         u16 sym = NONE;
         u8 flags = 0, lock = 0, cc = 0, lfo = 0, route = 0, handle = 0, cv = 0, has_track = 0;
         struct fld *f;
@@ -1001,11 +1014,36 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
                     return DL_R_FORMAT;
                 for (scope = DS_SCOPES - 1; scope >= 0 && !js_eq(s, n, SCOPE_NAMES[scope]); scope--)
                     ;
-                if (scope < 0)
+                key = 0;
+                if (scope < 0)           /* a keyed scope: the core's exports decide whether it keeps it */
+                    for (key = DS_KEYS - 1; key > 0 && !(KEY_ELEMS[key] && js_eq(s, n, KEY_NAMES[key])); key--)
+                        ;
+                if (scope < 0 && !key)
                     return DL_R_FORMAT;
+                if (key)                 /* laid out as an array of one a performance or step */
+                    scope = KEY_SCOPE[key];
             } else if (js_eq(s, n, "bits")) {
                 if (!js_int32(&j, &bits))
                     return DL_R_FORMAT;
+                has_bits = 1;
+            } else if (js_eq(s, n, "count") || js_eq(s, n, "bytes")) {   /* core-ar2 0.28 */
+                s32 x;
+                if (!js_int32(&j, &x) || x < 1 || x > (s[0] == 'c' ? (s32)DS_MAX_COUNT : (s32)DS_MAX_BLOB))
+                    return DL_R_FORMAT;
+                if (s[0] == 'c')
+                    count = x;
+                else
+                    bytes = x;
+            } else if (js_eq(s, n, "inline")) {     /* true, false or "prefer" (store.parse_inline) */
+                if (js_peek(&j) == '"') {
+                    if (!js_str(&j, &s, &n) || !js_eq(s, n, "prefer"))
+                        return DL_R_FORMAT;
+                    where = DS_PREFER;
+                } else {
+                    if (!js_bool(&j, &v))
+                        return DL_R_FORMAT;
+                    where = v ? DS_INLINE : DS_OUTLINE;
+                }
             } else if (js_eq(s, n, "init")) {
                 if (!js_u32(&j, &init))
                     return DL_R_FORMAT;
@@ -1037,6 +1075,19 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
                 return DL_R_FORMAT;
             }
         }
+        if (key) {                       /* one element a performance or step: no "count" or "bytes", not
+                                          * lockable, a handle or inline */
+            if (count || bytes || lock || handle || where == DS_INLINE)
+                return DL_R_FORMAT;
+            count = KEY_ELEMS[key];
+        }
+        if (bytes) {                     /* a byte blob: bytes, no bits, nothing else (store.parse_storage) */
+            if (has_bits || count || lock || handle || has_init || where == DS_INLINE)
+                return DL_R_FORMAT;
+            bits = 8;
+        }
+        if (count && (lock || handle || where == DS_INLINE))
+            return DL_R_FORMAT;
         if (j.err || sym == NONE || scope < 0 || bits < 1 || bits > DS_MAX_BITS || !c_name(L.arena + sym)
             || dl_strlen(L.arena + sym) > DS_NAME_MAX)
             return DL_R_FORMAT;
@@ -1058,6 +1109,10 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
         f->scope = (u8)(scope + 1);
         f->bits = (u8)bits;
         f->init = init;
+        f->where = (u8)where;
+        f->count = (u32)count;
+        f->bytes = (u32)bytes;
+        f->key = (u8)key;
         f->flags = flags | (lock ? DS_LOCK : 0) | (cc ? DS_CC : 0) | (route ? DS_ROUTE : 0)
                    | (handle ? DS_HANDLE : 0) | (cv ? DS_CV : 0);
         add_sym(dl_hash(L.arena + sym, dl_strlen(L.arena + sym)), (u16)(m - L.mods), SEC_STORE, L.nfld);
@@ -3017,13 +3072,25 @@ static int placement(void)
     return n;
 }
 
+/* core-ar2 0.28: where the mods' code starts: the area's start, or past the extension RAM where this
+ * placement grows it from __ext_ram up into the area (decided 2026-12-09), on a 4 KB step as the area's
+ * start is. The area then shrinks by as much, and a set that no longer fits refuses its last mod. */
+static u32 area_floor(void)
+{
+    u32 end;
+    if (!L.store || !L.sb.has_ext || L.xneed <= L.xbytes)
+        return L.area_lo;
+    end = (L.xram + L.xneed + 0xFFF) & ~0xFFFu;
+    return end > L.area_lo ? end : L.area_lo;
+}
+
 /* Every .run in placement order from the area's start, then every .bss. With the stage at the
  * top, each mod's file must also fit between the end of its own .run and the area's end, as
  * pass 2 reads it there after writing the code below. -> 1 when it fits; else the last living
  * mod in id order is refused, with the KB the worst of those is over, and 0. */
 static int layout(void)
 {
-    u32 a = L.area_lo, over = 0;
+    u32 a = area_floor(), lo = a, over = 0;
     int i, last = -1, n = placement();
     for (i = 0; i < L.nmods; i++)
         if (L.mods[L.order[i]].alive)
@@ -3079,7 +3146,7 @@ static int layout(void)
         refuse(&L.mods[L.order[last]], DL_R_ROOM, (over + 1023) / 1024, 0);
         return 0;
     }
-    dl_used_lo = L.area_lo;
+    dl_used_lo = lo;
     dl_used_hi = a;
     return 1;
 }
@@ -3737,6 +3804,8 @@ static u32 flashed_export(const char *name)
     return 0;
 }
 
+static void store_ext(void);
+
 /* Does the build keep +Drive storage, and what does it give it (drive_store.Base.from_build)?
  * It does with the six scopes in its storage record, the tables core_store_ids, core_lock_codes,
  * core_lock_ccs, core_field_inits and core_handles, and core 0.14's core_store_gens. Read before
@@ -3782,6 +3851,56 @@ static void store_base(void)
     L.sb.live_dst = L.dsts_at != 0;
     L.sb.core = module_name(0);
     L.store = 1;
+    store_ext();
+}
+
+/* core-ar2 0.28: the descriptor's extension record (ABI 1.4, +0x64), core_ext_fields and core_ext_layout
+ * (drive_store.Base.from_build's ext and nfields). Without all three the build keeps no extension storage
+ * for the +Drive: every field is inline, and an array or a blob is refused. */
+static void store_ext(void)
+{
+    u32 x, i;
+    L.sb.has_ext = 0;
+    L.sb.spare[DS_T_FIELDS] = -1;
+    L.t_fields = find_named("core_ext_fields");
+    L.xlayout_at = flashed_export("core_ext_layout");
+    if (D16(6) < 4 || !(x = D32(0x64)) || L.t_fields < 0 || !L.xlayout_at || D16(x + 12) != DS_SCOPES)
+        return;
+    for (i = 0; i < DS_SCOPES; i++) {
+        if (dl_strcmp(pool(D32(x + 16 + 16 * i)), XSCOPE_NAMES[i]))
+            return;
+        L.sb.xused[i] = D32(x + 16 + 16 * i + 8);
+        L.sb.xgen[i] = D32(x + 16 + 16 * i + 12);
+    }
+    L.xram = D32(x);
+    L.xbytes = D32(x + 4);
+    L.sb.xsectors = D32(x + 8);
+    if (L.sb.xsectors > DS_EXT_SECTORS)
+        L.sb.xsectors = DS_EXT_SECTORS;
+    L.sb.nfields = table_count(L.t_fields);
+    L.sb.spare[DS_T_FIELDS] = (s32)(table_cap(L.t_fields) - table_count(L.t_fields));
+    L.sb.has_ext = 1;
+    /* the keyed fields the core keeps for loaded mods (drive_store.KEEP_SYMS), and how many of each its
+     * flashed entries hold (drive_store._entry_key: an array's or a blob's first flag in KEYS order) */
+    L.sb.keeps = 0;
+    if (flashed_export("core_scene_moved"))
+        L.sb.keeps |= 1u << DS_KEY_SCENE | 1u << DS_KEY_PERF;
+    if (flashed_export("core_perf_moved"))
+        L.sb.keeps |= 1u << DS_KEY_PERF;
+    if (flashed_export("core_step_moved"))
+        L.sb.keeps |= 1u << DS_KEY_STEP;
+    for (i = 0; i < DS_KEYS; i++)
+        L.sb.fkeys[i] = 0;
+    for (i = 0; i < L.sb.nfields; i++) {
+        static const u32 order[] = {DS_KEY_SCENE, DS_KEY_PERF, DS_KEY_STEP};
+        static const u32 flag[DS_KEYS] = DS_KEY_FLAGS;
+        u32 e = dl_rd32(DL_MEM(table_addr(L.t_fields) + 12 * i)), k;
+        for (k = 0; e >> 24 & 15 && k < 3; k++)
+            if (e & flag[order[k]]) {
+                L.sb.fkeys[order[k]]++;
+                break;
+            }
+    }
 }
 
 /* The living mods' fields in id order, each mod's in its order (dstore.h). -> how many. */
@@ -3802,6 +3921,10 @@ static u32 wanted(void)
             w->bits = f->bits;
             w->flags = f->flags;
             w->init = f->init;
+            w->where = f->where;
+            w->count = f->count;
+            w->bytes = f->bytes;
+            w->key = f->key;
             L.want_fld[n++] = (u16)(m->fld_first + q);
         }
     }
@@ -3910,6 +4033,18 @@ static void write_store(void)
     put_entries(L.t_ccs, o->ccs, 0, o->nccs);
     put_entries(L.t_inits, 0, o->inits, o->ninits);
     put_entries(L.t_handles, 0, o->handles, o->nhandles);
+    if (L.sb.has_ext && o->has_ext) {    /* core-ar2 0.28: the extension's layout, entries and RAM */
+        put_entries(L.t_fields, o->fents, 0, o->nfents);
+        for (i = 0; i < 6; i++)
+            dl_wr32(DL_MEM(L.xlayout_at + 4 * i), o->ext_layout[i]);
+        if (o->ext_ram > L.xbytes) {     /* the grown part, zeroed: core_ext_relayout sets it up; and the
+                                          * area up to the code's floor, which pass 1 may have read into */
+            u32 end = (L.xram + o->ext_ram + 0xFFF) & ~0xFFFu;
+            dl_memset(DL_MEM(L.xram + L.xbytes), 0,
+                      (end > L.area_lo ? end : L.xram + o->ext_ram) - (L.xram + L.xbytes));
+            dl_ext_lo = L.xram + L.xbytes;
+        }
+    }
 }
 
 /* The link state for n lines and the flashed build's names: the first part of a link and a
@@ -4077,6 +4212,18 @@ static int begin(u32 desc, const struct dl_choice *choice, int n, u8 *buf, u32 m
     return begin_end();
 }
 
+/* A check's extension RAM (core-ar2 0.28): the living set placed apart, dl_store_out left as the boot's */
+static void check_ext(void)
+{
+    struct ds_out o;
+    L.xneed = 0;
+    if (!L.store || !L.sb.has_ext)
+        return;
+    if (!ds_allocate(&L.sb, dl_store_prev, dl_store_prev_n, L.want, wanted(), &o))
+        L.xneed = o.has_ext ? o.ext_ram : 0;
+    ds_out_free(&o);
+}
+
 /* The check's last part, after pass 1: versions, check rounds, layout, verdicts. */
 static int check_end(int n, char (*ver)[DL_VER_MAX])
 {
@@ -4093,6 +4240,7 @@ static int check_end(int n, char (*ver)[DL_VER_MAX])
     }
     for (rounds = 0; rounds < 4 * DL_MAX_MODS; rounds++) {
         settle();
+        check_ext();
         if (layout())
             break;
     }
@@ -4304,20 +4452,22 @@ static int link_set(u32 desc, const struct dl_choice *choice, int n, u8 *buf, u3
         int restart = 0;
         settle();
         TRACE(3);
-        if (!layout())
-            continue;
         if (L.read_hi > dirty_hi)        /* an earlier round's reads at the top */
             dirty_hi = L.read_hi;
+        /* the storage first: its extension RAM (core-ar2 0.28) moves where the code starts */
         if (!place_store()) {
             dl_skip_reason = DL_SKIP_MEMORY;
             for (i = 0; i < L.nmods; i++)
                 if (L.mods[i].alive)
                     refuse(&L.mods[i], DL_R_LIMIT, 0, 0);
-            if (dirty_hi > dl_used_lo)
-                dl_memset(DL_MEM(dl_used_lo), 0, dirty_hi - dl_used_lo);
-            dl_used_hi = dl_used_lo;
+            if (dirty_hi > L.area_lo)
+                dl_memset(DL_MEM(L.area_lo), 0, dirty_hi - L.area_lo);
+            dl_used_lo = dl_used_hi = L.area_lo;
             return 0;
         }
+        L.xneed = dl_store_out.has_ext ? dl_store_out.ext_ram : 0;
+        if (!layout())
+            continue;
         TRACE(4);
         L.nent = L.edata_n = L.nerel = 0;
         if (dirty_hi < dl_used_hi)       /* an earlier round's pass 2 may have written past */
@@ -4371,14 +4521,17 @@ static int link_set(u32 desc, const struct dl_choice *choice, int n, u8 *buf, u3
         for (i = 0; i < L.nmods; i++)
             if (L.mods[i].alive)
                 refuse(&L.mods[i], DL_R_LIMIT, 0, 0);
-        if (dirty_hi > dl_used_lo)
-            dl_memset(DL_MEM(dl_used_lo), 0, dirty_hi - dl_used_lo);
-        dl_used_hi = dl_used_lo;
+        if (dirty_hi > L.area_lo)        /* from the area's start: the extension RAM grows there */
+            dl_memset(DL_MEM(L.area_lo), 0, dirty_hi - L.area_lo);
 #ifdef DL_KNOBS
         ds_knobs_in = 0;                 /* and the knob runs stay the old .store's */
 #endif
-        if (place_store())               /* nothing loads: every field parks */
+        L.xneed = 0;
+        if (place_store()) {             /* nothing loads: every field parks */
+            L.xneed = dl_store_out.has_ext ? dl_store_out.ext_ram : 0;
             write_store();
+        }
+        dl_used_lo = dl_used_hi = area_floor();   /* the parked fields' extension RAM, if it grew */
         return 0;
     }
 #ifdef DL_SITES
@@ -4387,9 +4540,9 @@ static int link_set(u32 desc, const struct dl_choice *choice, int n, u8 *buf, u3
         for (i = 0; i < L.nmods; i++)
             if (L.mods[i].alive)
                 refuse(&L.mods[i], DL_R_BUSY, 0, 0);
-        if (dirty_hi > dl_used_lo)
-            dl_memset(DL_MEM(dl_used_lo), 0, dirty_hi - dl_used_lo);
-        dl_used_hi = dl_used_lo;
+        if (dirty_hi > L.area_lo)        /* nothing written: the extension keeps the flashed layout */
+            dl_memset(DL_MEM(L.area_lo), 0, dirty_hi - L.area_lo);
+        dl_used_lo = dl_used_hi = L.area_lo;
         return 0;
     }
     bind(1);
@@ -4441,7 +4594,7 @@ int dl_link(u32 desc, const struct dl_choice *choice, int n, u8 *buf, u32 max)
 {
     int loaded;
     dl_inits_n = 0;
-    dl_used_lo = dl_used_hi = 0;
+    dl_used_lo = dl_used_hi = dl_ext_lo = 0;
     ds_out_free(&dl_store_out);
     if (n < 0 || n > DL_MAX_MODS) {
         records(0);

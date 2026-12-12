@@ -83,7 +83,13 @@ DEV_RUNS = {
     'a4: room': ('analog-four-mk2', [[F('a', 's', 'sound', 32), F('a', 'k%d' % i, 'kit', 32)] for i in range(1)]
                  + [[F('a', 's', 'sound', 32)] + [F('a', 'k%d' % i, 'kit', 32) for i in range(4)]]
                  + [[F('a', 's', 'sound', 32)] + [F('a', 'k%d' % i, 'kit', 32) for i in range(5)]]),
-    'a4: no extension': ('analog-four-mk2', [[F('a', 's', 'xsound', 8)]]),
+    # core-a4mk2 0.14: the A4's extension (6 tracks a pattern, an 11-bit sound handle)
+    'a4: extension fields': ('analog-four-mk2', [
+        [F('a', 's', 'xsound', 8), F('core', 'core_xh_sound', 'sound', 11),
+         F('core', 'core_x_id', 'project', 32), F('core', 'core_x_count', 'project', 32)],
+        [F('a', 's', 'xsound', 8), F('b', 't', 'xtrack', 20), F('core', 'core_xh_sound', 'sound', 11),
+         F('core', 'core_xh_pattern', 'pattern', 8), F('core', 'core_x_id', 'project', 32),
+         F('core', 'core_x_count', 'project', 32)]]),
     'a4: the split grows': ('analog-four-mk2', [[F('a', 't1', 'track', 16)],
                                                 [F('a', 't1', 'track', 16), F('a', 't2', 'track', 9)],
                                                 [F('a', 't1', 'track', 16), F('a', 't2', 'track', 9),

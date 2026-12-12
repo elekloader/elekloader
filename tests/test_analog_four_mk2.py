@@ -277,7 +277,23 @@ def test_core_a4mk2_sites():
     assert 'jmp     0x400aa19e' in src and 'jmp     0x400205c6' in src
     for ev in ('ev_project_slot', 'ev_store_adopt'):
         assert mod['collections'].get(ev, {}).get('entry') == 4, ev
-    assert len(mod['sites']) == 117 + len(voice07) + 70 + len(track08) + len(drive) + len(seq_sites)         + len(moments_sites) + len(live_sites) + len(audio) + len(usb) + len(slot)
+    # and PASTE PROJECT's slot write (0.14, extio.s core_paste_site): a jmp over the clear and the call
+    # of 0x40020884 that writes the pasted image, store.c's core_paste_write calling it, resuming after
+    paste = [x for x in mod['sites'] if x.get('target') == 'core_paste_site']
+    assert [(x['addr'], x['op'], (sb(x, img), x['stock_sha256'])[1]) for x in paste] == [
+        ('0x40020c30', 'jmp', '97ba39b265c878dfd472a9096a0bbffd9581201511353454fbca8ae62e323ffa')]
+    with open(os.path.join(ROOT, 'mods', 'core-a4mk2', 'extio.s')) as fh:
+        assert 'jmp     0x40020c38' in fh.read()
+    assert mod['collections'].get('core_ext_moves') == 12
+    # (0.14) perfkeep.s, stepkeep.s and libkeep.s: a jmp at each routine's entry, the stock bytes as the site
+    # gives them; page copy and trig copy (0x400b933c, 0x400b8e66) keep their ev_clip sites, retargeted
+    keep = [x for x in mod['sites'] if x.get('target', '').startswith(('core_pk_', 'core_st_', 'core_lib_'))
+            and x['addr'] not in ('0x400b933c', '0x400b8e66')]
+    assert len(keep) == 22 and all(x['op'] == 'jmp' for x in keep)
+    for x in keep:
+        sb(x, img)                      # asserts the stock bytes' SHA-256
+    assert len(mod['sites']) == 117 + len(voice07) + 70 + len(track08) + len(drive) + len(seq_sites) \
+        + len(moments_sites) + len(live_sites) + len(audio) + len(usb) + len(slot) + len(paste) + len(keep)
     midi = [x for x in mod['sites'] if x.get('target') in ('core_nrpn_site', 'core_cc_site')]
     assert [(x['addr'], x['op'], (sb(x, img), x['stock_sha256'])[1]) for x in midi] == \
         [('0x4009ff56', 'jmp', 'ba7573adceae0b4d98e7fca043628b41525f9bf3ec50663e051c89a57a79cb35'), ('0x400a0b62', 'jmp', '61767a52ec7cf722a3778309a6df16a655ee5b19ddbd6f1d0d24986a897cd064')]
@@ -298,8 +314,8 @@ def test_core_a4mk2_sites():
         'core_boot_done_site', 'core_idle_start', 'core_crash_install', 'core_usb_site', 'core_key_leds_site',
         'core_pset', 'core_pattern_', 'core_mute_site', 'core_knob_site', 'core_clip_', 'core_view_push_site',
         'core_view_sweep_site', 'core_view_remove_site', 'core_view_replace_', 'core_level_site', 'core_mixer_site',
-        'core_analog_frame_site', 'core_modset_'))]
-    assert len(ui) == 70                # 0.7's UI and system sites (ui.s, ui.c)
+        'core_analog_frame_site', 'core_modset_', 'core_st_page_copy', 'core_st_trig_copy'))]
+    assert len(ui) == 70                # 0.7's UI and system sites (ui.s, ui.c); two reach ui.s through stepkeep.c (0.14)
     modset = [x for x in ui if x['target'].startswith('core_modset_')]
     assert len(modset) == 6 and all(x['op'] == 'jmp' and sb(x, img).startswith('4e56') for x in modset)
     for x in ui:
@@ -311,7 +327,7 @@ def test_core_a4mk2_sites():
              and x not in new06 and x not in std07 and x not in voice07 and x not in ui
              and x not in track08 and x not in drive and x not in seq_sites
              and x not in moments_sites and x not in live_sites and x not in audio and x not in usb
-             and x not in slot]
+             and x not in slot and x not in paste and x not in keep]
     dests = [x for x in locks if x.get('target', '').startswith(('core_dst', 'core_id_index', 'core_index_id',
                                                                    'core_push_', 'core_set_'))]
     assert len(dests) == 21 and len([x for x in dests if x['op'] == 'ptr']) == 6
@@ -412,7 +428,8 @@ def test_drive_loader_a4mk2_site_and_build():
     assert hashlib.sha256(at(img, 0x40095ed0, 4)).hexdigest() == \
         '33d8a59f5abc7a2d24beae63293feee81fe9b16620106a871d5937d16a09ccf8'          # then the getter's movem and return
     subs = {(x['event'], x['fn']) for x in j['subscribe']}
-    assert {('ev_boot_drive', 'dl_boot'), ('ev_drive_format', 'dl_format')} <= subs
+    # from 0.5 FORMAT +DRIVE leaves the loader's store alone: no ev_drive_format
+    assert ('ev_boot_drive', 'dl_boot') in subs and not any(e == 'ev_drive_format' for e, _f in subs)
     cross = os.environ.get('ELEKLOADER_CROSS', DEV.toolchain['prefix'])
     if not shutil.which(cross + 'gcc'):
         raise Skip('no %sgcc' % cross)

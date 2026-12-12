@@ -2701,8 +2701,12 @@ def test_core_a4mk2_0_7_ui_sites():
         assert s['len'] == 8 and 'jmp     0x%08x' % (int(s['addr'], 16) + 8) in asm, s
     assert doc['collections']['ev_live_rec']['entry'] == 4 and 'ev_live_rec[]' in src
     ui_sites = [s for s in ui_sites if s not in live]
-    assert len(ui_sites) == 70
-    assert len([s for s in ui_sites if s['target'].startswith('core_clip_')]) == 36
+    # (0.14) page copy's and trig copy's sites go to stepkeep.c, which calls these two stubs
+    kept = {s['addr']: s['target'] for s in doc['sites'] if s.get('target') in ('core_st_page_copy', 'core_st_trig_copy')}
+    assert kept == {'0x400b933c': 'core_st_page_copy', '0x400b8e66': 'core_st_trig_copy'}, kept
+    assert 'CLIP    core_clip_page_copy,    0x400b933c' in asm and 'CLIP    core_clip_trigs_copy,   0x400b8e66' in asm
+    assert len(ui_sites) == 68
+    assert len([s for s in ui_sites if s['target'].startswith('core_clip_')]) == 34
     modset = [s for s in ui_sites if s['target'].startswith('core_modset_')]
     assert len(modset) == 6 and all(s['op'] == 'jmp' for s in modset)
     assert len([s for s in ui_sites if s['target'].startswith('core_view_')]) == 5
@@ -2724,6 +2728,33 @@ def test_core_a4mk2_0_7_ui_sites():
         assert os.path.isfile(os.path.join(inc, h)), h
     with open(os.path.join(inc, 'keys.h'), encoding='utf-8') as fh:
         assert '#define CORE_TICK_HZ 20' in fh.read()
+
+
+def test_core_a4mk2_0_14_keep_sites():
+    """core-a4mk2 0.14's perf, step and library sites (perfkeep.s, stepkeep.s, libkeep.s): each a jmp at a
+    routine's entry whose _body stub replays the bytes the site covers and resumes right after them, and the
+    track home off stock's LOOP PAGES list (+0x2ea) at +0x371."""
+    root = os.path.dirname(HERE)
+    mdir = os.path.join(root, 'mods', 'core-a4mk2')
+    with open(os.path.join(mdir, 'mod.json'), encoding='utf-8') as fh:
+        doc = json.load(fh)
+    assert tuple(int(x) for x in doc['version'].split('.')) >= (0, 14)
+    sites = {s['target']: s for s in doc['sites'] if 'target' in s}
+    n = 0
+    for f in ('stepkeep', 'perfkeep', 'libkeep'):
+        assert f + '.c' in doc['sources'] and f + '.s' in doc['sources']
+        with open(os.path.join(mdir, f + '.s'), encoding='utf-8') as fh:
+            asm = fh.read()
+        for name, body in re.findall(r'^(core_\w+)_body:(.*?)(?=^\S|\Z)', asm, re.M | re.S):
+            s = sites.get(name)
+            assert s and s['op'] == 'jmp' and s['len'] in (8, 10), name
+            assert 'jmp     0x%08x' % (int(s['addr'], 16) + s['len']) in body, name
+            n += 1
+    assert n == 21, n                   # 0.17 adds the trig clear (core_st_trig_clear)
+    assert sites['core_st_trig_clear']['addr'] == '0x400b752c'
+    assert sites['core_pk_rx_site']['addr'] == '0x400f8ba0' and sites['core_pk_rx_site']['len'] == 6
+    with open(os.path.join(mdir, 'store.c'), encoding='utf-8') as fh:
+        assert re.search(r'#define TRACK_HOME 0x371\b', fh.read())
 
 
 def test_core_a4mk2_0_8_track_key():
