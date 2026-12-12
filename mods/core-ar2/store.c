@@ -542,6 +542,7 @@ void core_ext_boot_init(void);
 void core_ext_new(int boot_wait);
 void core_ext_finish(int boot, int slot);
 void core_sample_sync(void);             /* (0.30) slots.c */
+void core_sample_new(void);
 void core_ext_load_begin(void);
 int core_ext_loading(void);
 void core_ext_save(int slot);
@@ -1210,6 +1211,9 @@ int st_proj_init(void *project, int a, int b, int c)
         for (j = 0; j < 5; j++)
             core_store_globals[g][j] = 0;
     core_ext_new(boot_wait);            /* (0.28) a new ID, its records at defaults */
+    core_sample_new();                  /* (0.30) its slots' identities: taken now, else at the first check */
+    if (!boot_wait)
+        core_sample_sync();
     project_event(0, 0);
     return r;
 }

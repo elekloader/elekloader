@@ -2244,7 +2244,8 @@ header, then the identity each slot's fields belong to, the slot's 16-byte
 reference in the project's pool table (its data + 0x58). Right after each
 of stock's slot functions returns (the slot load 0x400b719a, the slot
 clear 0x400b730c, the reload of every slot 0x400b739c), and after every
-project load, a slot whose reference differs from its identity has every
+project load and CREATE NEW (the boot's load: at the first slot function
+after it), a slot whose reference differs from its identity has every
 sample-scope field's element and part back at its default, and the
 reference becomes its identity. The clear runs in the task that called
 stock's function, before it returns to its caller. A project whose blob has no header yet

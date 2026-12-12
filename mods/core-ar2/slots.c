@@ -22,9 +22,12 @@
  *     slot or -1: drive.c's core_drive_load), the clear 0x400b730c (proj,
  *     slot) and the reload of every slot's audio 0x400b739c (proj) (slots.s).
  *     -> the slots cleared.
- * They run in the task that called stock's function, never during a load
- * (core_sample_unsync at its start: nothing is checked until the loaded
- * project's sync) and never in the audio interrupt: a cold part is cleared
+ * A sync that can't run where it is called (the boot's own, finished at
+ * ev_boot_drive, can find no pool table or extension yet) runs at the next
+ * check instead, and CREATE NEW syncs the new project (core_sample_new
+ * where the boot's load is still waiting). They run in the task that called
+ * stock's function, never during a load (core_sample_unsync at its start:
+ * nothing is checked until the loaded project's sync) and never in the audio interrupt: a cold part is cleared
  * on the card under core's mutex. Nothing is cleared while the live
  * project's blob can't be read whole.
  */
@@ -75,6 +78,7 @@ const unsigned char *pool(void);
 static const unsigned char magic[ID] = {'X', 'S', '2', '9'};
 static unsigned char ids[SLOTS][ID];     /* the live project's core_sample_ids */
 static int live;                         /* ids holds it */
+static int loading;                      /* a project load is under way: no sync until its own */
 
 static int same(const unsigned char *a, const unsigned char *b)
 {
@@ -126,12 +130,16 @@ static void take(unsigned slot, const unsigned char *ref)
     core_store_write(IDS_FIELD, 0, 0, ids[slot], ID * slot, ID);
 }
 
+static int sync_ids(void);
+
 int core_sample_check(void)
 {
     const unsigned char *p;
     unsigned s;
     int n = 0;
-    if (!live || !(p = pool()))
+    if (!live && (loading || !sync_ids()))   /* a sync that could not run yet (the boot's) runs here */
+        return 0;
+    if (!(p = pool()))
         return 0;
     for (s = 1; s < SLOTS; s++)
         if (!same(ids[s], p + ID * s)) {
@@ -145,6 +153,14 @@ int core_sample_check(void)
 void core_sample_unsync(void)
 {
     live = 0;
+    loading = 1;
+}
+
+/* CREATE NEW (store.c): a new project, synced at once or at the first check */
+void core_sample_new(void)
+{
+    live = 0;
+    loading = 0;
 }
 
 #ifndef CORE_HOST
@@ -163,22 +179,29 @@ void core_sample_reload(void *proj)
 }
 #endif
 
-void core_sample_sync(void)
+/* the live project's identities read, or taken where it has none: 1 when live */
+static int sync_ids(void)
 {
     const unsigned char *p;
     unsigned s;
     live = 0;
     if (!IDS_FIELD || !(p = pool()))
-        return;
+        return 0;
     if (core_store_read(IDS_FIELD, 0, 0, ids, 0, sizeof ids) != (int)sizeof ids)
-        return;
+        return 0;
     if (!same(ids[0], magic)) {          /* never kept: the slots as they are */
         copy16(ids[0], magic);
         for (s = 1; s < SLOTS; s++)
             copy16(ids[s], p + ID * s);
         if (core_store_write(IDS_FIELD, 0, 0, ids, 0, sizeof ids) != (int)sizeof ids)
-            return;
+            return 0;
     }
-    live = 1;
-    core_sample_check();
+    return live = 1;
+}
+
+void core_sample_sync(void)
+{
+    loading = 0;
+    if (sync_ids())
+        core_sample_check();
 }

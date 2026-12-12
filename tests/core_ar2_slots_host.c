@@ -123,7 +123,7 @@ static void reset(void)
     memset(blob, 0, sizeof blob);
     pool_gone = short_read = writes = 0;
     ids_field = 13u << 28 | 4;
-    live = 0;
+    live = loading = 0;
     fill();
 }
 
@@ -203,8 +203,29 @@ static void t_unsync(void)
     check(slot_state(7) == 0 && others_kept(7), "the load's sync clears it", "not cleared");
 }
 
+/* the boot's sync finds no pool table yet: the first check syncs, and clears a slot changed against the saved identities */
+static void t_late(void)
+{
+    reset();
+    core_sample_sync();                  /* a saved project: identities kept */
+    pool_gone = 1;
+    core_sample_sync();                  /* the boot's: not live */
+    pool_gone = 0;
+    pool_table[16 * 9] ^= 1;
+    check(!live && core_sample_check() == 1 && live && slot_state(9) == 0 && others_kept(9),
+          "a late sync at the first check", "not synced or slot 9 not cleared");
+    core_sample_unsync();
+    pool_table[16 * 9] ^= 1;
+    writes = 0;
+    check(core_sample_check() == 0 && !writes, "no late sync during a load", "synced");
+    core_sample_new();
+    memset(blob[2], 0, sizeof blob[2]);  /* the new project's records at defaults */
+    check(core_sample_check() == 0 && live && !memcmp(blob[2], "XS29", 4), "CREATE NEW: synced at the first check", "not live");
+}
+
 int main(void)
 {
+    t_late();
     t_unsync();
     t_adopt();
     t_load_mismatch();
