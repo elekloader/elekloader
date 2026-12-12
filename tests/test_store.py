@@ -168,7 +168,8 @@ def test_the_analog_four_mk2s_room():
     assert store.supports(a4)
     assert store.capacity(a4, {'track': 2, 'pattern': 4}) == {
         'sound': 32, 'kit': 128, 'global': 64, 'track': 16, 'pattern': 32,
-        'project': 8 * (4342 - 774 * 2 - 129 * 4), **store.ext_spec(a4)['room']}
+        'project': 8 * (4342 - 774 * 2 - 129 * 4), **store.ext_spec(a4)['room'],
+        **store.cold_spec(a4)['room']}                  # core-a4mk2 0.15's cold blobs
     assert 'sound' in refused(store.allocate, None, [('a', 'x', 'sound', 33)], a4)
     assert 'kit' in refused(store.allocate, None, [('a', 'x', 'kit', 32), ('a', 'y', 'kit', 32),
                                                    ('a', 'z', 'kit', 32), ('a', 'w', 'kit', 32),
@@ -235,7 +236,11 @@ def test_cold_blobs_take_the_cold_scopes():
     refused(store.allocate, None, [('m', 'c', 'cproject', 8)], R, '0.29', blobs={('m', 'c'): 1000 * 500 + 1})
     store.allocate(None, [('m', 'c', 'cproject', 8)], R, '0.29', blobs={('m', 'c'): 1000 * 500})
     refused(store.allocate, None, [('m', 'g', 'cglobal', 8)], R, '0.29', blobs={('m', 'g'): 64 * 500 + 1})
-    refused(store.allocate, None, [('m', 'c', 'cproject', 8)], 'analog-four-mk2', blobs={('m', 'c'): 4})
+    # core-a4mk2 0.15 keeps them too, with the same room; 0.14 none
+    A4 = 'analog-four-mk2'
+    assert store.cold_spec(A4, '0.14') is None and store.cold_spec(A4, '0.15')['room'] == store.cold_spec(R)['room']
+    a4, _ = store.allocate(None, [('m', 'c', 'cproject', 8)], A4, '0.15', blobs={('m', 'c'): 1000 * 500})
+    assert a4['elekloader_store'] == 4 and store.cold_geometry(a4) == {'cproject': 500000, 'cglobal': 0}
     # a second cold blob is added after the first, which keeps its place
     two, _ = store.allocate(lock, [('m', 'c', 'cproject', 8), ('m', 'g', 'cglobal', 8), ('m', 'd', 'cproject', 8)],
                             R, '0.29', blobs={('m', 'c'): 1000, ('m', 'g'): 3, ('m', 'd'): 5})
