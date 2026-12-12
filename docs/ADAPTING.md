@@ -2264,7 +2264,7 @@ magic, its slot, the layout ID, a key and a CRC. The key is the slot plus a
 checksum of the stored sound without its name, tags, project sample slot
 and core's spare bytes, so a rename or a tag edit keeps the record, and a
 sound written into the slot any other way (Transfer, SysEx, a delete and
-another sound) no longer matches, so its record is not used. Every library
+another sound) does not match, so its record is not used. Every library
 get gives the new sound a project record holding its slot's record, and the
 record then goes where the sound goes (a track, the pool, the clipboard);
 every library put keeps the sound's record for the slot it is written to,
