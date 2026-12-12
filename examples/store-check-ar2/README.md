@@ -16,7 +16,7 @@ It declares a field in every scope and does nothing until asked:
 | `sc_array` | project, extension | 300 elements of 20 bits (`"count"`), across two sector payloads |
 | `sc_blob` | project, extension | 1,000 bytes (`"bytes"`), across sectors |
 | `sc_wide` | project, extension | 32, pinned at bit 70,000 (past the descriptor's 16-bit offset) |
-| `sc_sound_x` | sound, extension | 32 (`"inline": false`), from 1.6: counted in the kit and pool sound columns |
+| `sc_sound_x` | sound, extension | 32 (`"inline": false`), counted in the kit and pool sound columns |
 
 Selecting STORE CHECK in SETTINGS writes a marker into every field of every
 item, through `core_store_set`: the 13 tracks and the pattern of each of the
