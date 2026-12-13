@@ -11,6 +11,7 @@ Needs a C compiler (cc). The notes drive_store.py writes for a person are not co
 does not make them."""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -47,7 +48,9 @@ def caps(src):
     loader reads."""
     with open(os.path.join(src, 'dstore.h'), encoding='utf-8') as fh:
         h = fh.read()
-    return {'ext': '#define DS_ALL ' in h, 'cold': '#define DS_CPROJECT ' in h, 'keyed': '#define DS_MAX_KEYED ' in h}
+    m = re.search(r'DS_COLD = (\d+)', h)          # its flag: 64 on the Rytm, 128 on the A4 (whose 64 is DS_CV)
+    return {'ext': '#define DS_ALL ' in h, 'cold': '#define DS_CPROJECT ' in h, 'keyed': '#define DS_MAX_KEYED ' in h,
+            'cold_flag': int(m.group(1)) if m else 0}
 
 
 def want_words(mods, cap):
@@ -64,7 +67,7 @@ def want_words(mods, cap):
         keys.update(sc)
         for f in m['storage']:
             flags = sum(v for k, v in FLAGS if f.get(k) is True) | (8 if f.get('smooth') is False else 0) \
-                | (64 if f.get('track') == 'cv' or (f.get('cold') is True and cap['cold']) else 0)
+                | (64 if f.get('track') == 'cv' else 0) | (cap['cold_flag'] if f.get('cold') is True else 0)
             w = '%s %s %d %d %d %d' % (m['id'].encode('utf-8').hex(), f['sym'].encode('utf-8').hex(),
                                        SCOPES.index(f['scope']) + 1, f.get('bits', 8), f.get('init', 0), flags)
             if cap['ext']:
