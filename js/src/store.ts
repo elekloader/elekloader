@@ -137,7 +137,7 @@ export type Code = { mod: string; sym: string; code: number; kind?: string }
 export type Cc = { mod: string; sym: string; cc: number }
 export type Decl = [string, string, string, number]          // mod id, sym, scope, bits
 
-type Cold = { from: string; room: Record<string, number> }
+type Cold = { from: string; core: string; room: Record<string, number> }
 type Ext = { from: string; tracks: number; kitSounds: number; trackCopies: number; room: Record<string, number>; handleBits: Record<string, number>; records: Record<string, number> }
 type Spec = { fixed: Record<string, number>; coreFixed: [string, Record<string, number>][]; live: Record<string, number>; store: number; items: Record<string, number>; split: { track: number; pattern: number }; ccs?: number[]; lockDst?: number; fxLockDst?: number; fxCcsTaken?: number[]; codes?: [number, number]; kinds?: string[]; noLfo?: boolean; ext?: Ext; cold?: Cold }
 const range = (a: number, b: number) => Array.from({ length: b - a }, (_, i) => a + i)
@@ -169,7 +169,7 @@ const DEVICES: Record<string, Spec> = {
     },
     // core-ar2 0.29: cold blobs, in an eMMC area of 1,256 data sectors per slot and working state
     // (mods/core-ar2/cold.h): the project's part is the first 1,000, each global slot's 64 of the rest
-    cold: { from: '0.29', room: { cproject: 1000 * COLD_PAYLOAD * 8, cglobal: 64 * COLD_PAYLOAD * 8 } },
+    cold: { from: '0.29', core: 'core-ar2', room: { cproject: 1000 * COLD_PAYLOAD * 8, cglobal: 64 * COLD_PAYLOAD * 8 } },
   },
   'analog-four-mk2': {                          // core-a4mk2 (mods/core-a4mk2/store.c)
     fixed: { sound: 32, kit: 128, global: 64 },
@@ -199,6 +199,9 @@ const DEVICES: Record<string, Spec> = {
       handleBits: { sound: 11, kit: 9, pattern: 8 },
       records: { sound: 2 * 128 * 4 + 128 + 2 * 4, kit: 2 * 128 + 2, pattern: 1 + 128 + 2 },
     },
+    // core-a4mk2 0.15: cold blobs, in its own cold.c's areas from 30000000 (mods/core-a4mk2/cold.h): the same
+    // area layout as core-ar2 0.29's, the project's part the first 1,000 data sectors, each global slot's 64
+    cold: { from: '0.15', core: 'core-a4mk2', room: { cproject: 1000 * COLD_PAYLOAD * 8, cglobal: 64 * COLD_PAYLOAD * 8 } },
   },
 }
 
@@ -265,7 +268,7 @@ export function extSpec(devKey: string, core: string | null = null): Ext | null 
   return x
 }
 
-/** The device's cold blobs (core-ar2 0.29) with a core of that version (null: the newest), or null. store.cold_spec. */
+/** The device's cold blobs (core-ar2 0.29, core-a4mk2 0.15) with a core of that version (null: the newest), or null. store.cold_spec. */
 export function coldSpec(devKey: string, core: string | null = null): Cold | null {
   const x = spec(devKey).cold
   if (!x || core !== null && cmpVersions(core, x.from) < 0) return null

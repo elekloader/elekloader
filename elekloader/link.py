@@ -1102,8 +1102,10 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     cold = [(m.id, sym) for m in order for sym in (getattr(m, 'cold', None) or ())]
     if cold and (store.COLD_GEO_SYMS[0] not in core.imports or store.cold_spec(dev.key, core.version) is None):
         users = sorted({k[0] for k in cold})
-        raise ModError('%s declare%s cold blobs ("cold": true), which %s does not keep (core-ar2 0.29 does)'
-                       % (', '.join(users), 's' if len(users) == 1 else '', core.label()))
+        spec = store.cold_spec(dev.key)
+        raise ModError('%s declare%s cold blobs ("cold": true), which %s does not keep%s'
+                       % (', '.join(users), 's' if len(users) == 1 else '', core.label(),
+                          ' (%s %s does)' % (spec['core'], spec['from']) if spec else ''))
     for w, what in ((True, 'inline'), (False, 'extension')):
         users = sorted({k[0] for k, v in where.items() if v is w})
         if users and not ext:
