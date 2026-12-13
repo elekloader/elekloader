@@ -2162,8 +2162,9 @@ to their default. A performance field moves with a performance where stock's
 quick-performance bit does not, and a paste whose 48-lock pool is full
 drops some of stock's locks but moves the whole element. A mod with scene or
 perf fields is refused with a core that does not export `core_scene_moved`
-(the moves made, for stats), and by the +Drive storage (`drive_store.Want`):
-such a mod is for a flashed build.
+(the moves made, for stats). A loaded mod's scene and perf fields go where
+they would go flashed (DRIVE.md, "Scene, perf, step and sample fields on
+the +Drive").
 
 **Step scope.** A field with `"scope": "step"` keeps one value per step of
 a pattern track: the linker lays it out as a track array of 64 (step n's
@@ -2225,9 +2226,10 @@ during SAVE PROJECT AS or such a rewrite it reads as zeros until a save
 completes, and a failed one leaves that slot with no cold blobs. The linker defines
 `__xcold1` (the project part's bytes) and `__xcold2` (the cproject and
 cglobal generations in bits 24..31 and 16..23, a global slot's bytes
-below). A mod with cold blobs is refused with a core older than 0.29. The
-+Drive storage refuses them (`drive_store.Want`): a mod with cold blobs is
-for a flashed build.
+below). A mod with cold blobs is refused with a core older than 0.29. On
+the +Drive a cold blob goes to the same parts as flashed, the Drive Loader
+writing the cold layout at boot (DRIVE.md, "Cold blobs on the +Drive"); a
+flashed build without cold blobs refuses it there (`store`).
 
 **Sample-scope fields (core-ar2 0.30).** A field with `"scope": "sample"`
 keeps one value per project sample slot (1 to 127). The linker lays it out
@@ -2253,9 +2255,9 @@ reference becomes its identity. The clear runs in the task that called
 stock's function, before it returns to its caller. A project whose blob has no header yet
 (saved before 0.30, or before its first sample-scope field) takes the
 slots' references as they are and clears nothing. A mod with sample-scope
-fields is refused with a core that does not import `core_sample_ids`, and
-by the +Drive storage (`drive_store.Want`): such a mod is for a flashed
-build.
+fields is refused with a core that does not import `core_sample_ids`. A
+loaded mod's sample-scope fields go where they would go flashed (DRIVE.md,
+"Scene, perf, step and sample fields on the +Drive").
 
 **The sound library (core-ar2 0.30).** A sound's inline fields go into the
 +Drive sound library with it, and so does its extension record: the core
