@@ -213,11 +213,13 @@ export class Want {
     this.mods = sorted.map(m => m.id)
     for (const m0 of sorted) {
       const mid = m0.id as string
+      for (const sym of store.expandSamples(m0)[1])   // core-ar2 0.30's sample scope: a flashed build's only
+        throw new ModError(`${mid}: storage field ${repr(sym)}: +Drive storage keeps no sample-scope fields ("scope": "sample")`)
+      for (const sym of store.parseCold(m0))    // core-ar2 0.29's cold blobs: a flashed build's only
+        throw new ModError(`${mid}: storage field ${repr(sym)}: +Drive storage keeps no cold blobs ("cold": true)`)
       // scene, perf and step fields, as the arrays the flashed linker lays them out as
       const [m, per] = store.expandScenes(m0)
       for (const [s, v] of per) this.keys.set(K(mid, s), v)
-      for (const sym of store.parseCold(m0))    // core-ar2 0.29's cold blobs: a flashed build's only
-        throw new ModError(`${mid}: storage field ${repr(sym)}: +Drive storage keeps no cold blobs ("cold": true)`)
       for (const [sym, scope, bits] of store.parseDecls(m)) this.decls.push([mid, sym, scope, bits])
       for (const s of store.parseLocks(m)) this.locks.add(K(mid, s))
       for (const s of store.parseCcs(m)) this.ccs.add(K(mid, s))

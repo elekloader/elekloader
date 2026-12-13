@@ -2229,6 +2229,53 @@ below). A mod with cold blobs is refused with a core older than 0.29. The
 +Drive storage refuses them (`drive_store.Want`): a mod with cold blobs is
 for a flashed build.
 
+**Sample-scope fields (core-ar2 0.30).** A field with `"scope": "sample"`
+keeps one value per project sample slot (1 to 127). The linker lays it out
+as the project field it stands for: with `bits`, an array of 127
+(`"count": 127`); with `"bytes": n`, a blob of 127 parts of n bytes (n at
+most 16,513), cold with `"cold": true`. Slot s's element or part is at
+s - 1, read and written with `core_store_get_at`, `core_store_set_at`,
+`core_store_read` and `core_store_write` (at `(s - 1) * n`). This is the
+layout of such a field declared by hand, so a lockfile that has one keeps
+its place, and its data, when it is declared as a sample-scope field. A
+sample-scope field takes no `count`, `offset`, lock, handle or inline. Its
+entry in `core_ext_fields` carries bit 23, and an array's its element width
+in bits 0..5. The core keeps `core_sample_ids`, a project blob of 2,048
+bytes that the linker places when any mod has a sample-scope field: a
+header, then the identity each slot's fields belong to, the slot's 16-byte
+reference in the project's pool table (its data + 0x58). Right after each
+of stock's slot functions returns (the slot load 0x400b719a, the slot
+clear 0x400b730c, the reload of every slot 0x400b739c), and after every
+project load and CREATE NEW (the boot's load: at the first slot function
+after it), a slot whose reference differs from its identity has every
+sample-scope field's element and part back at its default, and the
+reference becomes its identity. The clear runs in the task that called
+stock's function, before it returns to its caller. A project whose blob has no header yet
+(saved before 0.30, or before its first sample-scope field) takes the
+slots' references as they are and clears nothing. A mod with sample-scope
+fields is refused with a core that does not import `core_sample_ids`, and
+by the +Drive storage (`drive_store.Want`): such a mod is for a flashed
+build.
+
+**The sound library (core-ar2 0.30).** A sound's inline fields go into the
++Drive sound library with it, and so does its extension record: the core
+keeps a copy for each of the library's 4,096 slots in a device store in raw
+eMMC 0fc00000..10000000, outside every project (libkeep.c): one 512-byte
+sector a slot in each of two copies, the newer valid one used, each with a
+magic, its slot, the layout ID, a key and a CRC. The key is the slot plus a
+checksum of the stored sound without its name, tags, project sample slot
+and core's spare bytes, so a rename or a tag edit keeps the record, and a
+sound written into the slot any other way (Transfer, SysEx, a delete and
+another sound) does not match, so its record is not used. Every library
+get gives the new sound a project record holding its slot's record, and the
+record then goes where the sound goes (a track, the pool, the clipboard);
+every library put keeps the sound's record for the slot it is written to,
+so a host's swap of two slots and a COPY and PASTE carry records with their
+sounds. A record from a layout the build does not read is not used, a
+record of more than 488 bytes is not kept, and the extension's moves table
+does not convert library records. Fields of +Drive mods are in the same
+records, under the layout the Drive Loader set.
+
 **Perf scope on the Analog Four MKII (core-a4mk2 0.14).** The A4 has no
 scenes, so core-a4mk2 refuses `"scope": "scene"` and keeps `"perf"` fields:
 element n is performance entry n of the kit, macros A..J (0..9) then

@@ -56,6 +56,9 @@ STORE_FIELD(sc_project_b);
 STORE_FIELD(sc_array);
 STORE_FIELD(sc_blob);
 STORE_FIELD(sc_wide);
+/* (1.6) a sound field in the sound's extension record ("inline": false),
+ * which a +Drive library sound keeps only with core-ar2 0.30's libkeep.c */
+STORE_FIELD(sc_sound_x);
 #define SC_ARRAY_N 300
 #define SC_BLOB_N 1000
 
@@ -70,6 +73,9 @@ static volatile unsigned char sc_lost;
 /* (1.4) core-ar2 0.28's stats */
 extern volatile unsigned core_ext_junk, core_ext_bad, core_ext_last, core_ext_hf[3], core_ext_hn[3];
 static volatile unsigned sc_junk, sc_last, sc_bad_sectors, sc_hkit, sc_hpat;
+/* (1.6) the working kit's track 1 sound: its inline fields (bit 0) and its
+ * extension field (bit 1) read the markers STORE CHECK gave it */
+static volatile unsigned sc_t1;
 volatile unsigned sc_proj_n, sc_proj_how, sc_proj_dropped;
 
 void sc_project(int how, unsigned dropped)
@@ -80,6 +86,7 @@ void sc_project(int how, unsigned dropped)
 }
 
 static int walk(int col, int mode);
+static int one(unsigned field, unsigned salt, void *item, int index, unsigned n, int mode);
 
 /* (1.4) the record handle item names (k: 1 kit, 2 pattern), bit 12 set
  * when it is junk; 0 for none or a core without the stats */
@@ -119,6 +126,9 @@ void sc_tick(void *ctrl)
         sc_bad_sectors = core_ext_bad;
         sc_hkit = handle(1, LIVE_KIT(-1));
         sc_hpat = handle(2, LIVE_PAT(0));
+        sc_t1 = (!one(STORE(sc_sound), 3, LIVE_KIT_SOUND(-1, 0), 0, 0, 1)
+                 && !one(STORE(sc_sound_b), 4, LIVE_KIT_SOUND(-1, 0), 0, 0, 1))
+              | !one(STORE(sc_sound_x), 13, LIVE_KIT_SOUND(-1, 0), 0, 0, 1) << 1;
         sc_rounds++;
         redraw = 1;
     }
@@ -205,12 +215,14 @@ static int walk(int col, int mode)
             for (b = 0; b < 12; b++) {
                 bad += one(STORE(sc_sound), 3, LIVE_KIT_SOUND(a, b), 0, 12 * (a + 1) + b, mode);
                 bad += one(STORE(sc_sound_b), 4, LIVE_KIT_SOUND(a, b), 0, 12 * (a + 1) + b, mode);
+                bad += one(STORE(sc_sound_x), 13, LIVE_KIT_SOUND(a, b), 0, 12 * (a + 1) + b, mode);
             }
         break;
     case 3:
         for (a = 0; a < 128; a++) {
             bad += one(STORE(sc_sound), 3, LIVE_POOL(a), 0, 2000 + a, mode);
             bad += one(STORE(sc_sound_b), 4, LIVE_POOL(a), 0, 2000 + a, mode);
+            bad += one(STORE(sc_sound_x), 13, LIVE_POOL(a), 0, 2000 + a, mode);
         }
         break;
     case 4:
@@ -303,6 +315,12 @@ void sc_draw(void *bmp, void *ctrl)
         FILLRECT(bmp, 113, 14, 115, 16, 1);
     if (sc_bad_sectors)
         FILLRECT(bmp, 108, 10, 110, 12, 1);
+    /* (1.6) the working kit's track 1 sound reads its markers: x 108..110
+     * its inline fields, x 113..115 its extension field (y 0..2) */
+    if (sc_t1 & 1)
+        FILLRECT(bmp, 108, 0, 110, 2, 1);
+    if (sc_t1 & 2)
+        FILLRECT(bmp, 113, 0, 115, 2, 1);
     if (sc_bad[7])                       /* the extension column (array, blob, wide field) */
         FILLRECT(bmp, 118, 0, 123, sc_bad[7] - 1, 1);
 }

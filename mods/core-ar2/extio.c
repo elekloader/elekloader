@@ -46,6 +46,7 @@
 extern unsigned char __ext_ram[];
 extern char __xsz1[], __xszg[], __xszp[], __xsz3[], __xgen1[], __xgen2[];
 extern char __xcold1[], __xcold2[];             /* (0.29) the cold layout (cold.c's cold_layout_from) */
+#define CORE_EXT_LAYOUT_WORDS 6                  /* (0.28) core_ext_layout's: the six above */
 extern const unsigned core_ext_fields[];        /* (wide fields) by index: scope and kind, first bit, count */
 extern char core_xh_sound[], core_xh_kit[], core_xh_pattern[], core_x_id[], core_x_count[];
 
@@ -252,16 +253,19 @@ static void stored_named(struct ext *x)
                               ext_handles(&X, XS_PATTERN) ? (unsigned)core_xh_pattern : 0, keep_one);
 }
 
-/* .boot (core_store_boot_init): the layout the linker gave, every record at
- * defaults */
-void core_ext_boot_init(void)
+/* (0.28) the layout, in RAM: __xsz1, __xszg, __xszp, __xsz3, __xgen1 and
+ * __xgen2 as the linker gave them, which .boot copies here and the Drive
+ * Loader may change in ev_boot_drive to its mods' layout. The records stay
+ * at __ext_ram: the loader grows them in place, up into the +Drive area,
+ * zeroed (core_ext_relayout below) */
+unsigned core_ext_layout[CORE_EXT_LAYOUT_WORDS];
+static unsigned built_layout[CORE_EXT_LAYOUT_WORDS];
+
+static void setup(void)
 {
     struct ext_geo g;
-    ext_geo_from(&g, (unsigned)__xsz1, (unsigned)__xszg, (unsigned)__xszp, (unsigned)__xsz3, (unsigned)__xgen1,
-                 (unsigned)__xgen2);
-    core_ext_cold[0] = built_cold[0] = (unsigned)__xcold1;
-    core_ext_cold[1] = built_cold[1] = (unsigned)__xcold2;
-    cold_init();
+    const unsigned *w = core_ext_layout;
+    ext_geo_from(&g, w[0], w[1], w[2], w[3], w[4], w[5]);
     ready = g.sectors != 0 || cold_ready;       /* (0.29) cold fields alone keep the stamp and the hooks too */
     if (ready) {
         ext_setup(&X, __ext_ram, &g);
@@ -276,6 +280,46 @@ void core_ext_boot_init(void)
         /* the write runs' staging after the clip (store.ext_geometry's 'ram') */
         X.run = stash + ((stash_n + 15) & ~15u);
     }
+    follow();
+}
+
+/* .boot (core_store_boot_init): the layout the linker gave, every record at
+ * defaults */
+void core_ext_boot_init(void)
+{
+    unsigned k;
+    built_layout[0] = (unsigned)__xsz1;
+    built_layout[1] = (unsigned)__xszg;
+    built_layout[2] = (unsigned)__xszp;
+    built_layout[3] = (unsigned)__xsz3;
+    built_layout[4] = (unsigned)__xgen1;
+    built_layout[5] = (unsigned)__xgen2;
+    for (k = 0; k < CORE_EXT_LAYOUT_WORDS; k++)
+        core_ext_layout[k] = built_layout[k];
+    core_ext_cold[0] = built_cold[0] = (unsigned)__xcold1;
+    core_ext_cold[1] = built_cold[1] = (unsigned)__xcold2;
+    cold_init();
+    setup();
+}
+
+/* core_boot_drive, after ev_boot_drive: the layout again if the Drive Loader
+ * changed it (1), before the boot's load reads the working extension under
+ * it. Nothing has read or written the extension since .boot: the boot's
+ * load waits for ev_boot_drive, and the tick waits for a live project. A
+ * saved extension's header names the layout its records are in, so
+ * ext_load moves them into this one (ext.c, remap) */
+int core_ext_relayout(void)
+{
+    unsigned k;
+    for (k = 0; k < CORE_EXT_LAYOUT_WORDS; k++)
+        if (core_ext_layout[k] != built_layout[k])
+            break;
+    if (k == CORE_EXT_LAYOUT_WORDS)
+        return 0;
+    for (k = 0; k < CORE_EXT_LAYOUT_WORDS; k++)
+        built_layout[k] = core_ext_layout[k];
+    setup();
+    return 1;
 }
 
 /* (0.29) core_boot_drive, after ev_boot_drive: 1 when a Drive Loader changed
@@ -288,13 +332,8 @@ int core_ext_cold_relayout(void)
     built_cold[0] = core_ext_cold[0];
     built_cold[1] = core_ext_cold[1];
     cold_init();
-    if (cold_ready && !ready) {          /* the stamp and the hooks, with no hot records */
-        struct ext_geo g;
-        ext_geo_from(&g, 0, 0, 0, 0, 0, 0);
-        ext_setup(&X, __ext_ram, &g);
-        X.named = stored_named;
-        ready = 1;
-    }
+    if (cold_ready && !ready)            /* the stamp and the hooks, with no hot records */
+        setup();
     return 1;
 }
 
@@ -1075,9 +1114,12 @@ int core_ext_loading(void)
     return loading;
 }
 
+void core_sample_unsync(void);          /* (0.30) slots.c */
+
 void core_ext_load_begin(void)
 {
     unsigned short sr;
+    core_sample_unsync();                /* (0.30) no slot checked until the loaded project's sync */
     if (!ready)
         return;
     sr = irq_mask();
@@ -1245,4 +1287,53 @@ int core_ext_blob(unsigned field, void *item, int index, unsigned char *buf, uns
 void core_ext_set(unsigned field, void *item, int index, unsigned value)
 {
     core_ext_set_at(field, item, index, 0, value);
+}
+
+/* ---- (0.30) a sound's record for the +Drive library (libkeep.c) ---- */
+
+/* the bytes of sound's record into out (zeros for none), at most max; ->
+ * the record's size, 0 with no sound records or during a project load */
+unsigned core_ext_sound_get(void *sound, unsigned char *out, unsigned max)
+{
+    unsigned char *r;
+    unsigned n, i;
+    unsigned short sr;
+    if (!ready || !live || loading || !sound || !(n = X.g.rec[XS_SOUND]))
+        return 0;
+    sr = irq_mask();
+    r = record(SC_XSOUND, sound, 0, 0);
+    for (i = 0; i < n && i < max; i++)
+        out[i] = r ? r[i] : 0;
+    irq_restore(sr);
+    return n;
+}
+
+/* sound (a live sound that names no record of this project: a library sound
+ * just loaded) gets a record of its own holding in's n bytes (the rest
+ * zeros); none is made for all zeros. -> 1 when it has one */
+int core_ext_sound_give(void *sound, const unsigned char *in, unsigned n)
+{
+    unsigned char *r;
+    unsigned h, i, size, any = 0;
+    unsigned short sr;
+    if (!ready || !live || loading || !sound || !(size = X.g.rec[XS_SOUND]) || !(unsigned)core_xh_sound)
+        return 0;
+    for (i = 0; i < n && i < size; i++)
+        any |= in[i];
+    sr = irq_mask();
+    core_store_set((unsigned)core_xh_sound, sound, 0, 0);
+    if (!any) {
+        irq_restore(sr);
+        return 0;
+    }
+    h = ext_alloc(&X, XS_SOUND);
+    if (h) {
+        core_store_set((unsigned)core_xh_sound, sound, 0, h);
+        r = ext_rec(&X, XS_SOUND, h);
+        for (i = 0; i < size; i++)
+            r[i] = i < n ? in[i] : 0;
+        ext_touch(&X, r, size);
+    }
+    irq_restore(sr);
+    return h != 0;
 }

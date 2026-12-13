@@ -299,6 +299,9 @@ class Want:
         self.keys = {}                          # the keyed fields: {(mod, sym): 'scene', 'perf' or 'step'}
         for m in sorted(mods, key=lambda m: _b(m['id'])):
             mid = m['id']
+            for sym in store.expand_samples(m)[1]:  # core-ar2 0.30's sample scope: a flashed build's only
+                raise ModError('%s: storage field %r: +Drive storage keeps no sample-scope fields ("scope": "sample")'
+                               % (mid, sym))
             for sym in store.parse_cold(m):     # core-ar2 0.29's cold blobs: a flashed build's only
                 raise ModError('%s: storage field %r: +Drive storage keeps no cold blobs ("cold": true)' % (mid, sym))
             # scene, perf and step fields, as the arrays the flashed linker lays them out as
