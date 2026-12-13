@@ -95,8 +95,9 @@ are **+Drive entries (kind 2)** over their own sectors, with no RAM stage:
 
 `dl_boot` in core's `ev_boot_drive` (0x401061e8, before the boot project load 0x400f1b18, the audio
 interrupt and the UI): the store is read first (skipped when SD init's result 0x41865e98 isn't 0,
-there's no card, or the card is too small), then the Rytm's sequence: [NO] held skips; `.armed` left
-from a start that didn't get 10 s in skips once; `/mods/active` is read, `.armed` written, the set
+there's no card, or the card is too small), then the Rytm's sequence: [NO] held skips (deleting
+`.armed`); `.armed` left from a start that didn't get 10 s in skips once; a skip with `.store` or
+`.units` there keeps the mod data (`core_store_guard_auto`); `/mods/active` is read, `.armed` written, the set
 linked with each file read into the area's top, the caches pushed, each mod's `drive_init` run.
 
 - **[NO] at power-on.** Main's key bitmap doesn't hold a key held since power-on, so the loader asks
@@ -220,4 +221,4 @@ python -m elekloader.patch --stock Analog-Four_MKII_OS1.56.syx --mod core-0.12.e
 ```
 
 `-DDL_TEST_DIR` keeps the mods in `/~T MODS` for a unit run under the test rules; `-DDL_TEST_ARMED`
-lets the route plant `.armed`, as on the Rytm.
+lets the route plant and list `.armed`.
