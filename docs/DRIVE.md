@@ -545,6 +545,15 @@ way; a scene or sample field is refused (`scene-fields 1 0`,
 `sample-fields 1 0`): the A4 has no scenes and its core keeps no sample
 fields.
 
+### Cold blobs on the +Drive (A4)
+
+On the A4 (drive-loader-a4mk2 0.6, core-a4mk2 0.15) a loaded mod's cold
+blob is placed, refused, kept and set up at boot as on the Rytm ("Cold
+blobs on the +Drive"), its `core_ext_fields` entry under its x scope's
+number. `.store` is then format 8 (format 7 with the cold scopes); a build
+without cold storage drops their fields from it. A loader before 0.6 reads
+a descriptor with the cold rows as one with no extension storage.
+
 `js/tools/drivestore_vectors.py` writes the runs in
 `js/test/drivestore-vectors.json` and, for the A4,
 `js/test/drivestore-a4-vectors.json` (placements, notes and `.store`
