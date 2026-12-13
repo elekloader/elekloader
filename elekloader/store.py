@@ -362,7 +362,7 @@ DEVICES = {
                 'records': {'sound': 2 * 128 * 12 + 128 + 2 * 12, 'kit': 2 * 128 + 2, 'pattern': 1 + 128 + 2}},
         # core-ar2 0.29: cold blobs, in an eMMC area of 1,256 data sectors per slot and working state
         # (mods/core-ar2/cold.h): the project's part is the first 1,000, each global slot's 64 of the rest
-        'cold': {'from': '0.29', 'room': {'cproject': 1000 * COLD_PAYLOAD * 8, 'cglobal': 64 * COLD_PAYLOAD * 8}},
+        'cold': {'from': '0.29', 'core': 'core-ar2', 'room': {'cproject': 1000 * COLD_PAYLOAD * 8, 'cglobal': 64 * COLD_PAYLOAD * 8}},
     },
     'analog-four-mk2': {                            # core-a4mk2 (mods/core-a4mk2/store.c)
         'fixed': {'sound': 32, 'kit': 128, 'global': 64},
@@ -390,6 +390,10 @@ DEVICES = {
                                                                           'xpattern', 'xproject')},
                 'handle_bits': {'sound': 11, 'kit': 9, 'pattern': 8},
                 'records': {'sound': 2 * 128 * 4 + 128 + 2 * 4, 'kit': 2 * 128 + 2, 'pattern': 1 + 128 + 2}},
+        # core-a4mk2 0.15: cold blobs, in its own cold.c's areas from 30000000 (mods/core-a4mk2/cold.h): the same
+        # area layout as core-ar2 0.29's, the project's part the first 1,000 data sectors, each global slot's 64
+        'cold': {'from': '0.15', 'core': 'core-a4mk2',
+                 'room': {'cproject': 1000 * COLD_PAYLOAD * 8, 'cglobal': 64 * COLD_PAYLOAD * 8}},
     },
 }
 
@@ -467,7 +471,8 @@ def ext_spec(dev_key, core=None):
 
 
 def cold_spec(dev_key, core=None):
-    """The device's cold blobs (core-ar2 0.29) with a core of that version (None: the newest), or None."""
+    """The device's cold blobs (core-ar2 0.29, core-a4mk2 0.15) with a core of that version (None: the newest), or
+    None. 'core' names the device's core, for messages."""
     x = _spec(dev_key).get('cold')
     if x is None or core is not None and version_key(core) < version_key(x['from']):
         return None

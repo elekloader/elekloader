@@ -1079,7 +1079,8 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
   const cold = order.flatMap(m => m.cold.map(sym => [m.id, sym] as [string, string]))
   if (cold.length && (!core.imports.includes(store.COLD_GEO_SYMS[0]) || store.coldSpec(dev.key, core.version) === null)) {
     const users = [...new Set(cold.map(k => k[0]))].sort(cmp)
-    throw new ModError(`${users.join(', ')} declare${users.length === 1 ? 's' : ''} cold blobs ("cold": true), which ${core.label()} does not keep (core-ar2 0.29 does)`)
+    const spec = store.coldSpec(dev.key)
+    throw new ModError(`${users.join(', ')} declare${users.length === 1 ? 's' : ''} cold blobs ("cold": true), which ${core.label()} does not keep${spec ? ` (${spec.core} ${spec.from} does)` : ''}`)
   }
   for (const [w, what] of [[true, 'inline'], [false, 'extension']] as const) {
     const users = [...new Set([...where].filter(([, v]) => v === w).map(([k]) => k.split('\0')[0]))].sort(cmp)
