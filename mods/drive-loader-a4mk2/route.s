@@ -111,3 +111,6 @@ drive_payload_abi:
         .set    drive_knobs, 1
         .globl  drive_staging_size
         .set    drive_staging_size, 0x400                    | fs.h DL_STAGING_SIZE
+| The boot allocator places a storage field's "offset" (F_OFFSETS; dstore.c, DS_W_OFFSET).
+        .globl  drive_offsets
+        .set    drive_offsets, 1

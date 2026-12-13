@@ -40,6 +40,8 @@ export const STOCK_SHADOW = 'drive_stock_shadow'   // a loader's export: the bui
 export const F_STOCK_SHADOW = 64             // flags bit 6: the shadow serves stock parts only (no TELOS sites)
 export const KNOBS = 'drive_knobs'           // a loader's export (on a device with driveKnobs): sets F_KNOBS
 export const F_KNOBS = 128                   // flags bit 7: +Drive mods' "knobs" (claims of kind 4 name the flashed ids)
+export const OFFSETS = 'drive_offsets'       // a loader's export: nonzero sets F_OFFSETS
+export const F_OFFSETS = 256                 // flags bit 8: the boot allocator places a storage field's "offset"
 const MODULE = 16, EXPORT = 8, TABLE = 24, CLAIM = 8, AREA = 20, SCOPE = 16, RANGE = 12, EXT = 16
 // a site map range's kind (ABI 1.2)
 export const SITE_SITE = 1, SITE_COPIED = 2, SITE_DEVICE = 3, SITE_BOOT = 4, SITE_RUN = 5, SITE_TRAILER = 6, SITE_CLAIM = 7
@@ -57,7 +59,7 @@ export type DescFields = {
   sites?: [number, number, number, number][]   // ABI 1.2: [lo, hi, kind, module index], sorted
   prelink?: [number, number, number][]          // ABI 1.2: [lo, hi, kind]
   shadow?: [number, Uint8Array][]             // ABI 1.2 (drive_shadow): the stock bytes of each range the build writes
-  flags?: number                                // ABI 1.3: F_STAGE_TOP, F_PAYLOAD_SKIP, F_ABS16, F_STD_MAP, F_COLLECTIONS, F_CLAIMS, F_STOCK_SHADOW, F_KNOBS
+  flags?: number                                // ABI 1.3: F_STAGE_TOP, F_PAYLOAD_SKIP, F_ABS16, F_STD_MAP, F_COLLECTIONS, F_CLAIMS, F_STOCK_SHADOW, F_KNOBS, F_OFFSETS
   // ABI 1.4 (core-ar2 0.28): the extension's RAM, the flashed layout's bytes there, a project's sectors, and each extension
   // scope's [name, bits used, generation]; null with no extension storage
   ext?: { ram: number; bytes: number; sectors: number; scopes: [string, number, number][] } | null

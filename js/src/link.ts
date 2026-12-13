@@ -1394,7 +1394,8 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
         | (w('glob', desc.COLLECTIONS) ? desc.F_COLLECTIONS : 0)
         | (claimsMap ? desc.F_CLAIMS : 0)
         | (stockShadow ? desc.F_STOCK_SHADOW : 0)
-        | (driveKnobs ? desc.F_KNOBS : 0),
+        | (driveKnobs ? desc.F_KNOBS : 0)
+        | (w('glob', desc.OFFSETS) ? desc.F_OFFSETS : 0),
       sites: siteMap(w), prelink: (rel.prelink ?? []).map(([lo, hi, k]) => [lo, hi, k] as [number, number, number]),
       // the stock bytes of every range the flashed build writes, where the profile asks for them (driveShadow) or the
       // loader does (drive_stock_shadow): a loader on the unit copies a mod's stock parts from the running OS, and lays
