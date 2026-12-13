@@ -9,6 +9,11 @@ const char *const dl_store_scopes[DL_STORE_SCOPES] = {"sound", "kit", "global", 
 #define SCOPE_REC 8
 #define FORMAT 1
 #define FORMAT_KNOBS 4                   /* and the +Drive mods' knob runs after the CCs (dstore.h DS_FORMAT_KNOBS) */
+#define FORMAT_EXT 5                     /* format 4 with the extension scopes (dstore.h DS_FORMAT_EXT) */
+#define FORMAT_COLD 6                    /* format 5 with the cold scopes (dstore.h DS_FORMAT_COLD) */
+#define SC_CPROJECT 14                   /* the cold scopes' numbers (store.py SCOPE_NUM) */
+#define SC_CGLOBAL 15
+#define PAGE (8 * 504)                   /* dstore.h DS_PAGE */
 #define MAX_BITS 32
 #define MAX_RECS (DL_MAX_MODS * 64)      /* no store holds more records: a bound for a bad count */
 
@@ -18,7 +23,8 @@ enum { C_FIELDS, C_PARKED, C_CODES, C_FREED_CODES, C_CCS, C_FREED_CCS, NCOUNTS }
 struct rec {                             /* one record, as the walk finds it */
     u32 at, size;                        /* its place and length, padding included */
     u8 kind;                             /* its list: C_* */
-    u8 scope, bits;                      /* a field's */
+    u8 scope, bits;                      /* a field's: its item's scope (1..6), its bits */
+    u32 span;                            /* a field's bits in all (an array's, a blob's) */
     const u8 *mod;                       /* its mod id's bytes */
     u8 nmod;
 };
@@ -31,19 +37,29 @@ struct walk {
     u16 count[NCOUNTS];
     int list, left;
     int knobs;                           /* format 4: the knob runs follow the CC records, kept whole */
+    int ext;                             /* format 5: 12 scopes, 20-byte field records */
+    int cold;                            /* format 6: and the 2 cold scopes */
 };
 
 /* Format 4 (drive_store.py, the Rytm with +Drive knob ids) is format 1 with the +Drive mods' knob runs
  * after the CCs, as the A4's format 3: no mod is parked for them, and FORGET DATA keeps them
- * (drive_store.forget). */
+ * (drive_store.forget). Format 5 (core-ar2 0.28) is format 4 with the 6 extension scopes after the 6
+ * scopes, and field records of 20 bytes: u8 scope, u8 bits, u8 kind, u8 0, u32 offset, u32 init, u32
+ * count or bytes, u8 lm, u8 ls, u16 0. Format 6 (core-ar2 0.29) is format 5 with the 2 cold scopes after
+ * those, and cold blob records (scope 14 cproject or 15 cglobal, kind 3, 8 bits, offset on a byte). */
 
 static int walk_start(struct walk *w, const u8 *raw, u32 len)
 {
     u32 crc, i;
+    u32 fmt, nsc;
     if (!raw || len < HEAD + SCOPE_REC * DL_STORE_SCOPES)
         return -1;
+    fmt = dl_rd16(raw + 4);
     if (raw[0] != 'D' || raw[1] != 'L' || raw[2] != 'S' || raw[3] != 'T' ||
-        (dl_rd16(raw + 4) != FORMAT && dl_rd16(raw + 4) != FORMAT_KNOBS) || dl_rd32(raw + 8) != len)
+        (fmt != FORMAT && fmt != FORMAT_KNOBS && fmt != FORMAT_EXT && fmt != FORMAT_COLD) || dl_rd32(raw + 8) != len)
+        return -1;
+    nsc = fmt == FORMAT_COLD ? 2 * DL_STORE_SCOPES + 2 : fmt == FORMAT_EXT ? 2 * DL_STORE_SCOPES : DL_STORE_SCOPES;
+    if (len < HEAD + SCOPE_REC * nsc)
         return -1;
     crc = dl_crc32_add(0xFFFFFFFF, raw, 0x0c);
     crc = dl_crc32_add(crc, (const u8 *)"\0\0\0\0", 4);
@@ -54,8 +70,10 @@ static int walk_start(struct walk *w, const u8 *raw, u32 len)
     w->len = len;
     for (i = 0; i < NCOUNTS; i++)
         w->count[i] = dl_rd16(raw + 0x1a + 2 * i);
-    w->at = HEAD + SCOPE_REC * DL_STORE_SCOPES + 4 * (u32)raw[0x19];   /* past the scopes and the IDs */
-    w->knobs = dl_rd16(raw + 4) == FORMAT_KNOBS;
+    w->at = HEAD + SCOPE_REC * nsc + 4 * (u32)raw[0x19];   /* past the scopes and the IDs */
+    w->knobs = fmt == FORMAT_KNOBS || fmt == FORMAT_EXT || fmt == FORMAT_COLD;
+    w->ext = fmt == FORMAT_EXT || fmt == FORMAT_COLD;
+    w->cold = fmt == FORMAT_COLD;
     w->list = 0;
     w->left = w->count[0];
     return w->at > len ? -1 : 0;
@@ -71,7 +89,7 @@ static int walk_next(struct walk *w, struct rec *r)
         w->left = w->count[w->list];
     }
     w->left--;
-    head = w->list <= C_PARKED ? 12 : 4;
+    head = w->list <= C_PARKED ? (w->ext ? 20 : 12) : 4;
     if (w->at + head > w->len)
         return -1;
     p = w->raw + w->at;
@@ -80,11 +98,32 @@ static int walk_next(struct walk *w, struct rec *r)
     if (head == 12) {                    /* u8 scope, u8 bits, u16 offset, u32 init, u8 lm, u8 ls, u16 0 */
         r->scope = p[0];
         r->bits = p[1];
+        r->span = r->bits;
         lm = p[8];
         ls = p[9];
         if (r->scope < 1 || r->scope > DL_STORE_SCOPES || r->bits < 1 || r->bits > MAX_BITS ||
             (r->bits < 32 && dl_rd32(p + 4) >> r->bits))
             return -1;
+    } else if (head == 20) {             /* formats 5 and 6 (drive_store.decode's checks, but the room's) */
+        u32 kind = p[2], more = dl_rd32(p + 12), sc = p[0];
+        int cs = sc == SC_CPROJECT || sc == SC_CGLOBAL;
+        r->bits = p[1];
+        lm = p[16];
+        ls = p[17];
+        if (sc < 1 || (sc > 2 * DL_STORE_SCOPES && !(w->cold && cs)) || r->bits < 1 || r->bits > MAX_BITS ||
+            (r->bits < 32 && dl_rd32(p + 8) >> r->bits) || kind > 3 || (kind != 0) != (more != 0) ||
+            (kind && (sc <= DL_STORE_SCOPES || dl_rd32(p + 8))) || (kind == 3) != cs ||
+            ((kind == 2 || kind == 3) && (r->bits != 8 || more > 1u << 21)) || (kind == 3 && dl_rd32(p + 4) % 8) ||
+            (kind == 1 && more > 1u << 16))
+            return -1;
+        /* an extension or cold field's bits count in its item's scope */
+        r->scope = (u8)(sc == SC_CPROJECT ? 6 : sc == SC_CGLOBAL ? 3 : sc > DL_STORE_SCOPES ? sc - DL_STORE_SCOPES : sc);
+        if (kind == 2 || kind == 3)
+            r->span = 8 * more;
+        else if (kind == 1)
+            r->span = (more - 1) / (PAGE / r->bits) * PAGE + ((more - 1) % (PAGE / r->bits) + 1) * r->bits;
+        else
+            r->span = r->bits;
     } else {                             /* u8 code or CC, u8 lm, u8 ls, u8 0 */
         r->scope = r->bits = 0;
         lm = p[1];
@@ -170,7 +209,7 @@ int dl_park_list(const u8 *raw, u32 len, struct dl_park *out, int max)
             dl_memcpy(p->id, r.mod, r.nmod);
         }
         if (r.kind == C_PARKED) {
-            p->bits[r.scope - 1] += r.bits;
+            p->bits[r.scope - 1] += r.span;
             p->fields++;
         } else if (r.kind == C_FREED_CODES)
             p->codes++;

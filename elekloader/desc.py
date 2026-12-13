@@ -68,7 +68,9 @@ into its string pool (UTF-8, NUL-terminated):
     Drive Loader grows it in place), u32 the bytes the flashed layout takes there (0 with no extension
     field), u32 a project's extension in sectors (the budget every scope shares), u16 scope count, u16 0,
     then per extension scope (xsound, xkit, xglobal, xtrack, xpattern, xproject): name, u32 0, u32 bits
-    used (the flashed fields' next bit in the scope's record), u32 generation
+    used (the flashed fields' next bit in the scope's record), u32 generation; with a core that keeps
+    cold blobs (core-ar2 0.29, __xcold1), two more rows in the same form, cproject and cglobal: bits used
+    in a project's and a global slot's part of the cold area, and generation
   shadow (ABI 1.2, only on a device whose profile asks for it, drive_shadow, or in a build whose
     loader keeps its own area, drive_area): +0x58 u32 its
     offset, +0x5c u32 its count (0 without one: a reader takes it when the offset is not 0); per

@@ -11,6 +11,7 @@ Needs a C compiler (cc). The notes drive_store.py writes for a person are not co
 does not make them."""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -36,16 +37,20 @@ def build(work, src=SRC):
 
 XSCOPES = tuple('x' + s for s in SCOPES)
 WHERE = {True: 1, False: 2}                     # "inline": true, false; else "prefer" (0)
+CSCOPES = ('cproject', 'cglobal')               # core-ar2 0.29
 KEYS = ('scene', 'perf', 'sample', 'step')      # drive_store.KEYS
 KEY_NUM = {k: i + 1 for i, k in enumerate(KEYS)}
 
 
 def caps(src):
-    """What the loader in src keeps, from its dstore.h: 'ext' extension storage (DS_ALL), 'keyed' perf- and
-    step-scope fields (DS_MAX_KEYED). The harness sends only the words that loader reads."""
+    """What the loader in src keeps, from its dstore.h: 'ext' extension storage (DS_ALL), 'cold' cold blobs
+    (DS_CPROJECT, core-ar2 0.29), 'keyed' keyed fields (DS_MAX_KEYED). The harness sends only the words that
+    loader reads."""
     with open(os.path.join(src, 'dstore.h'), encoding='utf-8') as fh:
         h = fh.read()
-    return {'ext': '#define DS_ALL ' in h, 'keyed': '#define DS_MAX_KEYED ' in h}
+    m = re.search(r'DS_COLD = (\d+)', h)          # its flag: 64 on the Rytm, 128 on the A4 (whose 64 is DS_CV)
+    return {'ext': '#define DS_ALL ' in h, 'cold': '#define DS_CPROJECT ' in h, 'keyed': '#define DS_MAX_KEYED ' in h,
+            'cold_flag': int(m.group(1)) if m else 0}
 
 
 def want_words(mods, cap):
@@ -56,10 +61,13 @@ def want_words(mods, cap):
     from elekloader import store
     out = []
     for m in sorted(mods, key=lambda m: m['id'].encode('utf-8')):
-        m, keys = store.expand_scenes(m)
+        m, smp = store.expand_samples(m)
+        keys = dict.fromkeys(smp, 'sample')
+        m, sc = store.expand_scenes(m)
+        keys.update(sc)
         for f in m['storage']:
             flags = sum(v for k, v in FLAGS if f.get(k) is True) | (8 if f.get('smooth') is False else 0) \
-                | (64 if f.get('track') == 'cv' else 0)
+                | (64 if f.get('track') == 'cv' else 0) | (cap['cold_flag'] if f.get('cold') is True else 0)
             w = '%s %s %d %d %d %d' % (m['id'].encode('utf-8').hex(), f['sym'].encode('utf-8').hex(),
                                        SCOPES.index(f['scope']) + 1, f.get('bits', 8), f.get('init', 0), flags)
             if cap['ext']:
@@ -86,6 +94,12 @@ def step_input(bj, mods, prev, op, arg, cap):
             for xs in XSCOPES:
                 words += [str(x['used'][xs]), str(x['gen'][xs])]
             words += [str(x['sectors']), str(bj.get('nfields', 0)), str(bj['room'].get('core_ext_fields', -1))]
+            if cap['cold']:
+                c = bj.get('cold')
+                words.append('1' if c else '0')
+                if c:
+                    for cs in CSCOPES:
+                        words += [str(c['used'][cs]), str(c['gen'][cs])]
             if cap['keyed']:
                 fk = bj.get('flashed_keys') or {}
                 words += [str(sum(1 << KEY_NUM[k] for k in bj.get('keeps', ())))]
@@ -103,20 +117,25 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
     sys.path.insert(0, ROOT)
     from elekloader import drive_store as ds
     from elekloader.elemod import ModError
-    rnd, fails, nx, nk = random.Random(seed), [], 0, 0
+    rnd, fails, nx, nk, nc = random.Random(seed), [], 0, 0, 0
     room = {'sound': 56, 'kit': 64, 'global': 40, 'track': 16, 'pattern': 32, 'project': 3776}
     if a4:
         room = {'sound': 32, 'kit': 128, 'global': 64, 'track': 16, 'pattern': 32, 'project': 18224}
     names = ['a', 'b', 'duck', 'fx-sends', 'lfo-rnd', 'voice-dac', '\u00e9cho', 'zed', 'z2']
 
-    def mod(i, ver, ext=False, keyed=False):
+    def mod(i, ver, ext=False, keyed=False, cold=False):
         r = random.Random(i * 1000 + ver)
         fields = []
         for k in range(r.randint(1, 3)):
             if ext and r.random() < 0.15:         # core-ar2 0.28: a byte blob, sometimes past a sector
-                fields.append({'sym': 's%s_%d' % (names[i].encode('utf-8').hex(), k),
-                               'scope': r.choice(['sound', 'kit', 'project', 'pattern']),
-                               'bytes': r.choice([1, 7, 500, 1200, 40000])})
+                f = {'sym': 's%s_%d' % (names[i].encode('utf-8').hex(), k),
+                     'scope': r.choice(['sound', 'kit', 'project', 'pattern', 'global']),
+                     'bytes': r.choice([1, 7, 500, 1200, 40000])}
+                if cold and f['scope'] in ('project', 'global') and r.random() < 0.5:
+                    f['cold'] = True              # core-ar2 0.29: a cold blob
+                    if f['scope'] == 'global' and r.random() < 0.3:
+                        f['bytes'] = 20000        # past a global slot's part with another
+                fields.append(f)
                 continue
             if keyed and r.random() < 0.2:          # a perf- or step-scope field (core-a4mk2 0.14)
                 fields.append({'sym': 's%s_%d' % (names[i].encode('utf-8').hex(), k),
@@ -166,9 +185,12 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
         vers = [0] * len(names)
         live = run % 2 == 1 and not a4          # odd runs: a core with its LFO fields live (core_lfo_dsts)
         ext = run % 4 >= 2 and cap['ext']       # runs 3, 4 of each 4: extension storage (core-ar2 0.28)
-        keyed = ext and cap['keyed']            # and with it perf- and step-scope fields (core-a4mk2 0.14)
+        keyed = ext and cap['keyed']            # and with it keyed fields (core-a4mk2 0.14, core-ar2 0.30)
         xused = {xs: 0 for xs in XSCOPES}
         xgen = {xs: 1 for xs in XSCOPES}
+        cold = ext and cap['cold'] and run % 8 >= 4   # and of those, half with cold storage (core-ar2 0.29)
+        cused = {cs: 0 for cs in CSCOPES}
+        cgen = {cs: 1 for cs in CSCOPES}
         for k in range(steps):
             if rnd.random() < 0.15:
                 s = rnd.choice(list(room))
@@ -181,6 +203,10 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
                 xused[rnd.choice(XSCOPES)] += rnd.choice([8, 100])
             if ext and rnd.random() < 0.08:
                 xgen[rnd.choice(XSCOPES)] += 1
+            if cold and rnd.random() < 0.15:
+                cused[rnd.choice(CSCOPES)] += rnd.choice([8, 800, 100000])
+            if cold and rnd.random() < 0.08:
+                cgen[rnd.choice(CSCOPES)] += 1
             spare = rnd.choice([32, 32, 32, 2])
             bj = {'device': 'analog-four-mk2' if a4 else 'analog-rytm-mk2', 'scopes': {s: [room[s], used[s], gen[s]] for s in room},
                   'flashed_id': 0x5a17c0de + run, 'ancestors': [0x1234], 'codes': [list(c) for c in codes],
@@ -194,10 +220,12 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
             if keyed:                           # a core that keeps both keys, or perf only; its flashed entries'
                 bj['keeps'] = rnd.choice([['perf', 'step'], ['perf', 'step'], ['perf']])
                 bj['flashed_keys'] = rnd.choice([{}, {}, {'perf': 31, 'step': 1}])
-            mods = [mod(i, vers[i], ext, keyed) for i in sorted(rnd.sample(range(len(names)), rnd.randint(0, 5)))]
+            if cold:
+                bj['cold'] = {'used': dict(cused), 'gen': dict(cgen)}
+            mods = [mod(i, vers[i], ext, keyed, cold) for i in sorted(rnd.sample(range(len(names)), rnd.randint(0, 5)))]
             b = ds.Base(bj['device'], bj['scopes'], bj['flashed_id'], bj['ancestors'], bj['codes'], bj['ccs'],
                         bj['inits'], bj['room'], live_dst=live, ext=bj.get('ext'), nfields=bj.get('nfields', 0),
-                        keeps=bj.get('keeps', ()), flashed_keys=bj.get('flashed_keys'))
+                        keeps=bj.get('keeps', ()), flashed_keys=bj.get('flashed_keys'), cold=bj.get('cold'))
             name = 'random run %d step %d' % (run + 1, k + 1)
             if rnd.random() < 0.1 and st is not None and st['parked']:
                 who = rnd.choice(st['parked'])['mod']
@@ -224,13 +252,16 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
             got = json.loads(r.stdout) if not r.returncode else {}
             sm = p.summary()
             exp = {'id': sm['id'], 'ancestors': sm['ancestors'],
-                   'gens': [sm['generations'][s] for s in SCOPES + XSCOPES if s in sm['generations']],
+                   'gens': [sm['generations'][s] for s in SCOPES + XSCOPES + CSCOPES if s in sm['generations']],
                    'fields': sm['fields'], 'parked': sm['parked'], 'codes': sm['codes'], 'ccs': sm['ccs'],
                    'inits': sm['inits'], 'handles': sm['handles'], 'lfo_dsts': sm['lfo_dsts'], 'store': sm['store']}
             if 'ext_layout' in sm:
                 nx += any('x' in st_f['scope'] for st_f in p.state['fields'])
                 nk += any(st_f.get('key') for st_f in p.state['fields'])
+                nc += any(st_f['scope'] in CSCOPES for st_f in p.state['fields'])
                 exp.update(ext_layout=sm['ext_layout'], ext_ram=sm['ext_ram'], ext_fields=sm['ext_fields'])
+            if 'cold_layout' in sm:
+                exp['cold_layout'] = sm['cold_layout']
             got.pop('nparked', None)
             if got != exp:
                 fails.append(name)
@@ -243,8 +274,8 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
                     if got.get(key) != exp[key]:
                         print('  %s %s: got %s want %s' % (name, key, got.get(key), exp[key]))
             st, prev = ds.decode(p.bytes), p.bytes
-    print('%s %d random runs of %d steps (%d placements with extension fields, %d with keyed ones)'
-          % ('ok  ' if not fails else 'FAIL', runs, steps, nx, nk))
+    print('%s %d random runs of %d steps (%d placements with extension fields, %d with keyed ones, %d with cold blobs)'
+          % ('ok  ' if not fails else 'FAIL', runs, steps, nx, nk, nc))
     return fails
 
 
@@ -278,13 +309,15 @@ def main(a4=False):
                 ok = 'error' in got
             else:
                 exp = {'id': want['id'], 'ancestors': want['ancestors'],
-                       'gens': [want['generations'][s] for s in SCOPES + XSCOPES if s in want['generations']],
+                       'gens': [want['generations'][s] for s in SCOPES + XSCOPES + CSCOPES if s in want['generations']],
                        'fields': want['fields'],
                        'parked': want['parked'], 'codes': want['codes'], 'ccs': want['ccs'],
                        'inits': want['inits'], 'handles': want['handles'], 'lfo_dsts': want.get('lfo_dsts', {}),
                        'store': want['store']}
                 if 'ext_layout' in want:
                     exp.update(ext_layout=want['ext_layout'], ext_ram=want['ext_ram'], ext_fields=want['ext_fields'])
+                if 'cold_layout' in want:
+                    exp['cold_layout'] = want['cold_layout']
                 got.pop('nparked', None)
                 ok = got == exp
                 if not ok:
