@@ -7,7 +7,7 @@
 
 #define CORE_HOST
 static unsigned fields_n = 4, ids_field;
-#define FIELDS_N fields_n
+#define FIELDS_END(i) ((i) >= fields_n)
 #define IDS_FIELD ids_field
 
 /* the fields, as core_ext_fields' entries: a flagged array of 15 bits, a flagged

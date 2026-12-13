@@ -116,6 +116,34 @@ extern void core_store_guard_auto(int on);
 unsigned core_store_get(unsigned field, void *item, int index);
 void core_store_set(unsigned field, void *item, int index, unsigned value);
 
+/* core-a4mk2 0.14 (core-ar2 0.28's): an array field ("count": n in the
+ * mod's "storage"; n elements of "bits" each, kept in the item's extension
+ * record) is read and written an element at a time, index as for
+ * core_store_get. An element past n reads the field's default and takes no
+ * write. */
+unsigned core_store_get_at(unsigned field, void *item, int index, unsigned element);
+void core_store_set_at(unsigned field, void *item, int index, unsigned element, unsigned value);
+
+/* core-a4mk2 0.14: a byte blob ("bytes": n in the mod's "storage", no
+ * "bits") is copied out of its item's extension record or into it, n bytes
+ * from byte at. Returns the bytes copied: 0 past the blob's end or while a
+ * project loads; a read of an item that keeps no record gives zeros. Not
+ * for an interrupt or the audio path. */
+int core_store_read(unsigned field, void *item, int index, void *buf, unsigned at, unsigned n);
+int core_store_write(unsigned field, void *item, int index, const void *buf, unsigned at, unsigned n);
+
+/* core-a4mk2 0.14 stats, as core-ar2 0.28's (analog-rytm-mk2/store.h; weak
+ * imports read 0 on an older core): core_ext_junk, core_ext_bad,
+ * core_ext_last, core_ext_hf[3] and core_ext_hn[3].
+ * core_ext_busy, set each UI tick, is 1 while changed sectors still wait
+ * for the working copy and 0 once it is up to date. */
+extern volatile unsigned core_ext_junk, core_ext_bad, core_ext_last, core_ext_hf[3], core_ext_hn[3];
+extern volatile unsigned core_ext_busy;
+/* core-a4mk2 0.14 save timers (stats): the last slot save's extension part
+ * in ms and the data sectors it wrote, and the last whole-image serialize
+ * (stock's project save into an image) in ms. */
+extern volatile unsigned core_ext_save_ms, core_ext_wrote, core_ser_ms;
+
 /* core-a4mk2 0.6: after a mod's own keys, encoders or settings change a field
  * of the live project, so that a project load asks first, as after a stock
  * edit. Any context; the mark is made on the next UI tick. Core calls it

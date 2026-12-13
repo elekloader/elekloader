@@ -32,7 +32,8 @@ into its string pool (UTF-8, NUL-terminated):
   loader's stock parts alone, which it lays over the running OS, a mod's export
   drive_stock_shadow; docs/DRIVE.md, "The stock shadow"; bit 7, F_KNOBS: +Drive mods may declare
   "knobs", given from the profile's drive_knobs range, a mod's export drive_knobs; docs/DRIVE.md,
-  "Knob ids on the +Drive"); zero to +0x64.
+  "Knob ids on the +Drive"); ABI 1.4: +0x64 u32 offset of the extension record (below; 0 without:
+  a core with no extension storage); zero to +0x68.
 
   module (16): name, version, u8 kind (0 core, 1 flashed mod, 2 a mod that imports core_desc),
     u8 flags (bit 0: has sites), u16 index, u16 first export, u16 export count
@@ -62,6 +63,12 @@ into its string pool (UTF-8, NUL-terminated):
   pre-link ranges (ABI 1.2, after the site map; 12 a range): u32 lo, u32 hi, u16 kind (1 code,
     2 data), u16 0. Main OS code and data the OS has finished with before the boot link runs, from
     the release's profile; a site there would never fire
+  extension (ABI 1.4, after the pre-link ranges; 16 + 16 a scope; core-ar2 0.28's extension storage,
+    docs/DRIVE.md, "Extension storage on the +Drive"): u32 the extension's RAM (__ext_ram, where the
+    Drive Loader grows it in place), u32 the bytes the flashed layout takes there (0 with no extension
+    field), u32 a project's extension in sectors (the budget every scope shares), u16 scope count, u16 0,
+    then per extension scope (xsound, xkit, xglobal, xtrack, xpattern, xproject): name, u32 0, u32 bits
+    used (the flashed fields' next bit in the scope's record), u32 generation
   shadow (ABI 1.2, only on a device whose profile asks for it, drive_shadow, or in a build whose
     loader keeps its own area, drive_area): +0x58 u32 its
     offset, +0x5c u32 its count (0 without one: a reader takes it when the offset is not 0); per
@@ -77,8 +84,9 @@ from .elemod import ModError
 
 SYM = 'core_desc'
 MAGIC = b'ELKD'
-ABI = (1, 3)
-HEADER = 0x64
+ABI = (1, 4)
+HEADER = 0x68
+HEADER_13 = 0x64                 # an ABI 1.0..1.3 block's header (no extension record)
 SPARE = 16                       # a table's spare entries, unless its collection says
 F_MORE, F_RENDER, F_DSP, F_LOADER = 1, 2, 4, 8
 LINKER_ORDER = 0x7FFFFFFF        # the order of an entry the linker makes itself
@@ -107,7 +115,7 @@ STOCK_SHADOW = 'drive_stock_shadow'   # a loader's export: the build carries the
 F_STOCK_SHADOW = 64              # flags bit 6: the shadow serves stock parts only (no TELOS sites)
 KNOBS = 'drive_knobs'            # a loader's export: nonzero (on a device with drive_knobs) sets F_KNOBS
 F_KNOBS = 128                    # flags bit 7: +Drive mods' "knobs" (claims of kind 4 name the flashed ids)
-MODULE, EXPORT, TABLE, CLAIM, AREA, SCOPE, RANGE = 16, 8, 24, 8, 20, 16, 12
+MODULE, EXPORT, TABLE, CLAIM, AREA, SCOPE, RANGE, EXT = 16, 8, 24, 8, 20, 16, 12, 16
 # a site map range's kind (ABI 1.2)
 SITE_SITE, SITE_COPIED, SITE_DEVICE, SITE_BOOT, SITE_RUN, SITE_TRAILER, SITE_CLAIM = 1, 2, 3, 4, 5, 6, 7
 SITE_KINDS = {SITE_SITE: 'site', SITE_COPIED: 'copied', SITE_DEVICE: 'device', SITE_BOOT: 'boot copier',
@@ -157,7 +165,9 @@ def encode(d):
     sites, pre = d.get('sites', []), d.get('prelink', [])
     o_map = o_ord + 4 * nkeys
     o_pre = o_map + RANGE * len(sites)
-    o_pool = o_pre + RANGE * len(pre)
+    ext = d.get('ext')
+    o_ext = o_pre + RANGE * len(pre)
+    o_pool = o_ext + (EXT + SCOPE * len(ext['scopes']) if ext else 0)
     body = bytearray()
     first = 0
     for i, m in enumerate(mods):
@@ -186,6 +196,10 @@ def encode(d):
         body += struct.pack('>IIHH', lo & 0xFFFFFFFF, hi & 0xFFFFFFFF, kind, mi)
     for lo, hi, kind in pre:
         body += struct.pack('>IIHH', lo & 0xFFFFFFFF, hi & 0xFFFFFFFF, kind, 0)
+    if ext:
+        body += struct.pack('>IIIHH', ext['ram'] & 0xFFFFFFFF, ext['bytes'], ext['sectors'], len(ext['scopes']), 0)
+        for nm, used, gen in ext['scopes']:
+            body += struct.pack('>IIII', pool(nm), 0, used, gen)
     assert HEADER + len(body) == o_pool
     shadow = d.get('shadow') or []
     o_shadow = o_pool if shadow else 0
@@ -203,6 +217,8 @@ def encode(d):
     blk = bytearray(head + bytes(HEADER - len(head)) + body + raw)
     if shadow:                                  # +0x58: clear of the site map's header words
         struct.pack_into('>II', blk, 0x58, o_shadow, len(shadow))
+    if ext:                                     # +0x64 (ABI 1.4)
+        struct.pack_into('>I', blk, 0x64, o_ext)
     struct.pack_into('>I', blk, 0x0c, zlib.crc32(bytes(blk)) & 0xFFFFFFFF)
     return bytes(blk)
 
@@ -218,7 +234,7 @@ def decode(blk, at=0):
     if major != ABI[0]:
         raise ModError('build descriptor ABI %d, this reader reads %d' % (major, ABI[0]))
     b = blk[at:at + size]
-    if len(b) != size or size < HEADER:
+    if len(b) != size or size < (HEADER if minor >= 4 else HEADER_13):
         raise ModError('the build descriptor is cut short')
     if zlib.crc32(b[:0x0c] + bytes(4) + b[0x10:]) & 0xFFFFFFFF != crc:
         raise ModError('the build descriptor\'s CRC does not match')
@@ -259,6 +275,15 @@ def decode(blk, at=0):
     t_at, t_len, nsc, _z = struct.unpack_from('>IIHH', b, o_sto)
     scopes = [(name(n), r, u, g) for n, r, u, g in
               (struct.unpack_from('>4I', b, o_sto + 12 + SCOPE * i) for i in range(nsc))]
+    ext = None
+    o_ext = struct.unpack_from('>I', b, 0x64)[0] if minor >= 4 else 0   # ABI 1.4
+    if o_ext:
+        ram, nbytes, nsec, nx, _z = struct.unpack_from('>IIIHH', b, o_ext)
+        if o_ext + EXT + SCOPE * nx > len(b):
+            raise ModError('the build descriptor is cut short')
+        ext = {'ram': ram, 'bytes': nbytes, 'sectors': nsec,
+               'scopes': [(name(n), u, g) for n, _r, u, g in
+                          (struct.unpack_from('>4I', b, o_ext + EXT + SCOPE * i) for i in range(nx))]}
     o_shadow, nshadow = struct.unpack_from('>II', b, 0x58)
     shadow, o = [], o_shadow
     for _ in range(nshadow if o_shadow else 0):
@@ -269,7 +294,7 @@ def decode(blk, at=0):
             'release': release, 'device_key': name(dkey), 'os': name(os_), 'modules': mods,
             'tables': tables, 'claims': claims, 'area': struct.unpack_from('>5I', b, o_area),
             'storage': {'trailer': (t_at, t_len), 'scopes': scopes}, 'sites': sites, 'prelink': pre,
-            'flags': flags, 'shadow': shadow}
+            'flags': flags, 'shadow': shadow, 'ext': ext}
 
 
 def find(image):
@@ -322,6 +347,10 @@ def dump(d):
     s = d['storage']
     out.append('lockfile trailer at 0x%08x, %d bytes' % s['trailer'])
     out += ['storage %s: %d of %d bits, generation %d' % (n, u, r, g) for n, r, u, g in s['scopes']]
+    x = d.get('ext')
+    if x:
+        out.append('extension RAM at 0x%08x, %d bytes flashed, %d sectors a project' % (x['ram'], x['bytes'], x['sectors']))
+        out += ['storage %s: %d bits used, generation %d' % sc for sc in x['scopes']]
     for lo, hi, kind, mi in d.get('sites', []):
         out.append('taken 0x%08x-0x%08x %s%s' % (lo, hi, SITE_KINDS.get(kind, kind),
                                                   '' if mi == NO_MODULE else ' by module %d' % mi))

@@ -540,8 +540,11 @@ int core_ext_blob(unsigned field, void *item, int index, unsigned char *buf, uns
 void core_ext_set_at(unsigned field, void *item, int index, unsigned elem, unsigned value);
 void core_ext_boot_init(void);
 void core_ext_new(int boot_wait);
+int core_ext_relayout(void);
+int core_ext_cold_relayout(void);
 void core_ext_finish(int boot, int slot);
 void core_sample_sync(void);             /* (0.30) slots.c */
+void core_sample_boot_init(void);       /* (0.30) slots.c */
 void core_sample_new(void);
 void core_ext_load_begin(void);
 int core_ext_loading(void);
@@ -1320,6 +1323,7 @@ void core_store_boot_init(void)
     core_lfo_dsts[0] = (unsigned)core_lfo_dst;
     core_lfo_dsts[1] = (unsigned)core_fx_lfo_dst;
     core_ext_boot_init();               /* (0.28) */
+    core_sample_boot_init();            /* (0.30) the sample identities' descriptor */
     boot_wait = 1;
 }
 
@@ -1389,17 +1393,22 @@ void core_boot_drive(void)
 {
     const ev_boot_drive_t *f;
     unsigned char upgraded = 0;
-    int machines;
+    int machines, relaid;
     for (f = ev_boot_drive; *f; f++)
         (*f)();
     machines = core_boot_drive_machines();
+    relaid = core_ext_relayout();       /* (0.28) the +Drive mods' extension layout, then (0.29) their cold */
+    relaid |= core_ext_cold_relayout(); /* layout, before the load reads either */
     boot_wait = 0;
-    if (!boot_loaded)
+    if (!boot_loaded) {
+        if (relaid)                     /* the boot made a new project: its records under the new layout */
+            core_ext_new(0);
         return;
+    }
     boot_loaded = boot_done = 0;
     slot_next = ACTIVE_BYTE;            /* the working project's slot (stock's, kept from its last load or save) */
     ext_boot = 1;
-    if (layout_moved() || machines) {
+    if (layout_moved() || machines || relaid) {
         int reset = BOOT_FLAGS & 0xa;
         if (reset)
             keep_reset(0);

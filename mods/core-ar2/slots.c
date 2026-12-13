@@ -46,10 +46,18 @@ int core_store_read(unsigned field, void *item, int index, void *buf, unsigned a
 int core_store_write(unsigned field, void *item, int index, const void *buf, unsigned at, unsigned n);
 void core_store_set_at(unsigned field, void *item, int index, unsigned elem, unsigned value);
 
+/* the identities' descriptor (0 with no sample-scope field): the flashed
+ * linker's core_sample_ids, set at .boot (core_sample_boot_init); the Drive
+ * Loader writes its own at ev_boot_drive when only loaded mods have sample
+ * fields (drive_store.Placed.sample_ids) */
+unsigned core_sample_field;
+
 #ifndef CORE_HOST
-extern char core_ext_fields_n[], core_sample_ids[];
-#define FIELDS_N ((unsigned)core_ext_fields_n)   /* the flashed entries; +Drive mods keep no sample fields */
-#define IDS_FIELD ((unsigned)core_sample_ids)    /* its descriptor; 0 with no sample-scope field */
+extern char core_sample_ids[];
+#define IDS_FIELD core_sample_field
+/* every entry: the flashed build's, then the Drive Loader's, up to the zero
+ * entry that ends the table (as scenekeep.c reads it) */
+#define FIELDS_END(i) (!core_ext_fields[3 * (i)])
 
 /* ---- stock's (OS 1.74) ---- */
 #define APP() (*(volatile unsigned *)0x419f28a8)                    /* the app, 0 before it is made */
@@ -102,7 +110,7 @@ static void clear_slot(unsigned slot)
     static const unsigned char zero[ZERO_RUN];
     const unsigned *e;
     unsigned i, at, per, k, n;
-    for (i = 0; i < FIELDS_N; i++) {
+    for (i = 0; !FIELDS_END(i); i++) {
         e = core_ext_fields + 3 * i;
         if (!(e[0] & SAMPLE_FLAG))
             continue;
@@ -164,6 +172,12 @@ void core_sample_new(void)
 }
 
 #ifndef CORE_HOST
+/* .boot (core_store_boot_init): the flashed linker's descriptor */
+void core_sample_boot_init(void)
+{
+    core_sample_field = (unsigned)core_sample_ids;
+}
+
 /* 0x400b730c(proj, slot), slots.s */
 void core_sample_clear(void *proj, int slot)
 {
