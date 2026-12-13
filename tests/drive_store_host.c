@@ -142,6 +142,13 @@ int main(void)
         b.xsectors = num();
         b.nfields = num();
         b.spare[DS_T_FIELDS] = (s32)num();
+#ifdef DS_CPROJECT
+        b.has_cold = num();              /* core-ar2 0.29: cproject's and cglobal's flashed bits and gen */
+        for (s = 0; b.has_cold && s < 2; s++) {
+            b.cused[s] = num();
+            b.cgen[s] = num();
+        }
+#endif
 #ifdef DS_MAX_KEYED
         b.keeps = num();                 /* keyed fields: the keys the core keeps (bit k), its flashed entries' */
         for (s = 1; s < DS_KEYS; s++)
@@ -224,6 +231,12 @@ int main(void)
         if (o.has_ext) {
             for (s = DS_SCOPES; s < 2 * DS_SCOPES; s++)
                 printf(", %d", o.gen[s]);
+#ifdef DS_CPROJECT
+            for (; o.has_cold && s < DS_ALL; s++)
+                printf(", %d", o.gen[s]);
+            if (o.has_cold)
+                printf("], \"cold_layout\": [\"0x%08x\", \"0x%08x\"", o.cold_layout[0], o.cold_layout[1]);
+#endif
             printf("], \"ext_layout\": [");
             for (s = 0; s < 6; s++)
                 printf("%s\"0x%08x\"", s ? ", " : "", o.ext_layout[s]);

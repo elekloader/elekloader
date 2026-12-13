@@ -136,9 +136,9 @@ All addresses are OS 1.74's. They were read in Ghidra.
 boot"): ekFS is mounted and the audio start and the UI task haven't run, so nothing reads the
 tables the link rewrites.
 
-- **Skip.** Nothing links when the eMMC (`0x419ae2c0`) or ekFS (`0x419ae2bc`) didn't come up;
-  when [NO] is held (the panel query `61 01`, 20 ms, the key bitmap `0x418d1340` through
-  `0x40081c28`, then `60 00` again); or when `/mods/.armed` is there, which it deletes.
+- **Skip.** No link when the eMMC or ekFS is down, [NO] is held (`skip_key`) or `/mods/.armed`
+  is there (deleted, [NO] or not). A skip with `.store` or `.units` there turns
+  `core_store_guard_auto` on: a save on that boot keeps the mod data.
 - **The link** (`dlink.c`, with the JSON reader `json.c`) reads one file at a time into the
   +Drive area (STAGE.md) and works from `core_desc` only: pass 1, the checks in id order, the layout,
   pass 2 and the tables' merge. A pass-2 refusal starts the checks again without that mod. It
@@ -195,7 +195,7 @@ background checks and firmware calls are in [PAGE.md](PAGE.md).
   limit), `tests/drive_move_host.c` (moves on a made-up ekFS, the stage in a guarded arena),
   `tests/test_drive_route.py`.
 - `flush.s`, `boot.c`, `dlink.c`, `json.c`, `sha256.c`: the boot link. Tests: `tests/drive_link_host.c`,
-  `tests/test_drive_link.py`, `tests/test_drive_top_stage.py`.
+  `tests/test_drive_link.py`, `tests/test_drive_top_stage.py`, `test_drive_boot_skip.py`.
 - `skip.c`, `payload.c`: payloads. Tests: `tests/test_drive_payload_skip.py`, `tests/test_drive_payload.py`.
 - `telos.c`: TELOS. Tests: `tests/drive_telos_host.c`, `tests/test_drive_telos.py`.
 - `proj.c`, `projunit.c`, `proj.h`, `win.c`: [PROJECTS.md](PROJECTS.md).

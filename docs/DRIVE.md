@@ -386,7 +386,13 @@ generation (the descriptor's storage record), the layout ID and ancestors
 (`core_store_ids`), the codes, CCs and inits the build gives its own
 fields (`core_lock_codes`, `core_lock_ccs`, `core_field_inits`), and
 whether the core exports `core_lfo_dsts`. The
-descriptor alone (`/mods/.build`) is enough for `fit`, not for placing.
+descriptor alone (`/mods/.build`) is enough for `fit`, not for placing. On a
+build with extension storage (core-ar2 0.28) the check still places the
+fields from the descriptor alone, as if the build held no codes or CCs of
+its own, to find the extension's RAM and so where the mods' code starts:
+the places and the RAM come out as the built image's; where a `"lfo"`
+field shares a scope with the build's own, it may count the core's LFO
+destination field too and so a little more RAM.
 
 - **Pool**: a scope's bits from the build's used bits to its room. Fields
   go in from the room's top down, in (mod id, symbol) order (UTF-8 bytes),
@@ -494,22 +500,50 @@ longer fits refuses its last mod in id order (`room`), as any set past the
 area does. A parked extension field keeps its RAM until FORGET DATA or a
 repack.
 
-### Perf and step fields on the +Drive
+### Cold blobs on the +Drive
 
-On the A4 (drive-loader-a4mk2 0.5, core-a4mk2 0.14) a loaded mod's field of
-scope `"perf"` or `"step"` (ADAPTING.md) goes where it would go flashed: the
-loader expands it as the linker does (a kit array of 12, a track array of
-64), places it in the extension, and flags its `core_ext_fields` entry (bit
-21 perf, 20 step, with the element width in bits 0..5), so the core moves it
-with stock's performance and step operations as it moves a flashed one. The
-build keeps them when it keeps extension storage and its core exports
-`core_perf_moved` (perfs) or `core_step_moved` (steps); else the field is a
-`store` refusal (`perf-fields 1 0`, `step-fields 1 0`), the others loading.
-A `"scope": "scene"` field is refused the same way (`scene-fields 1 0`): the
-A4 has no scenes. A core keeps at most 32 perf and 32 step fields, flashed
-ones included (`perf-fields NEED HAVE`). A keyed field parks and comes back
-like any other, its entry unflagged while parked; `.store` keeps its key
-(format 7, above).
+With core-ar2 0.29 a +Drive mod's cold blob (`"cold": true`; ADAPTING.md,
+"Cold blobs") goes where it would go flashed: into `cproject` or `cglobal`,
+from the flashed build's used bits up, a byte blob each with a
+`core_ext_fields` entry of kind 3. The build keeps cold blobs for the +Drive
+when it keeps extension storage, its descriptor's extension record has the
+two cold rows (`cproject`, `cglobal`: bits used, generation) and the core
+exports `core_ext_cold`; else a cold blob is a `store` refusal (`cproject 1
+0` or `cglobal 1 0`), the others loading. A set past a project's part
+(500,000 bytes) or a global slot's (32,000) refuses its last mod in id order
+that has a cold blob there (`cproject NEED HAVE`, in bits). Cold blobs take
+no RAM. A cold blob kept or parked keeps its place; a blob that turns cold,
+or stops being cold, moves, as it does flashed. At boot the loader
+writes the two cold layout words into `core_ext_cold` (`__xcold1`,
+`__xcold2`: the project part's bytes; the generations and a global slot's
+bytes), and `core_boot_drive` sets the cold area up again under them
+(`core_ext_cold_relayout`) before the boot's project load, after the
+extension's.
+
+### Scene, perf, step and sample fields on the +Drive
+
+With core-ar2 0.30 a loaded mod's field of scope `"scene"`, `"perf"`,
+`"step"` (or its alias `"steps": true`) or `"sample"` (ADAPTING.md) goes where
+it would go flashed: the loader expands it as the linker does (a kit array of 12, a track array of 64,
+a project array of 127 or a project blob of 127 times its bytes, cold where
+the field is), places it in the extension, and flags its `core_ext_fields`
+entry (bit 22 scene, 21 perf, 20 step, 23 sample), so the core moves it with
+stock's scene, performance, step and sample-slot operations as it moves a
+flashed one. The build keeps them when it keeps extension storage and its
+core exports `core_scene_moved` (scenes and perfs), `core_perf_moved`
+(perfs), `core_step_moved` (steps) or `core_sample_field` (samples); else
+the field is a `store` refusal (`scene-fields 1 0`, `perf-fields`,
+`step-fields`, `sample-fields`), the others loading. A core keeps at most 32
+scene, perf and step fields each, flashed ones included (`scene-fields NEED
+HAVE`). When a loaded mod has a sample field and the flashed build has none,
+the loader also places the core's sample identities (`core_sample_ids`, a
+2048-byte project blob) and writes its descriptor into `core_sample_field` at
+boot. A keyed field parks and comes back like any other; `.store` keeps its
+key ([DRIVE-BYTES.md](DRIVE-BYTES.md), "/mods/.store"). On the A4
+(drive-loader-a4mk2 0.5, core-a4mk2 0.14) perf and step fields work the same
+way; a scene or sample field is refused (`scene-fields 1 0`,
+`sample-fields 1 0`): the A4 has no scenes and its core keeps no sample
+fields.
 
 `js/tools/drivestore_vectors.py` writes the runs in
 `js/test/drivestore-vectors.json` and, for the A4,
