@@ -49,10 +49,27 @@ def xbase_json(xused=None, xgen=None, nfields=0, fspare=64, keeps=None, **kw):
     return out
 
 
+def cbase_json(cused=None, cgen=None, **kw):
+    """A build that keeps cold storage too (core-ar2 0.29): its extension record's cold rows."""
+    out = xbase_json(**kw)
+    cused, cgen = cused or {}, cgen or {}
+    out['cold'] = {'used': {cs: cused.get(cs, 0) for cs in store.CSCOPES},
+                   'gen': {cs: cgen.get(cs, 1) for cs in store.CSCOPES}}
+    return out
+
+
+def kbase_json(keeps=('scene', 'perf', 'sample', 'step'), fkeys=None, **kw):
+    """A build whose core keeps keyed fields for loaded mods: the keys, and its flashed entries' keys."""
+    out = cbase_json(**kw)
+    out['keeps'] = list(keeps)
+    out['flashed_keys'] = {k: (fkeys or {}).get(k, 0) for k in ds.KEYS}
+    return out
+
+
 def make_base(j):
     return ds.Base(j['device'], j['scopes'], j['flashed_id'], j['ancestors'], j['codes'], j['ccs'], j['inits'],
                    j['room'], live_dst=j.get('live_dst', False), ext=j.get('ext'), nfields=j.get('nfields', 0),
-                   keeps=j.get('keeps', ()))
+                   cold=j.get('cold'), keeps=j.get('keeps', ()), flashed_keys=j.get('flashed_keys'))
 
 
 M = {'duck': T.DUCK, 'lfo': T.LFO, 'fx': T.FX, 'vdac': T.VDAC, 'a': T.A4, 'b': T.B4,
@@ -74,7 +91,18 @@ M = {'duck': T.DUCK, 'lfo': T.LFO, 'fx': T.FX, 'vdac': T.VDAC, 'a': T.A4, 'b': T
      'xon': T.mod('xon', T.f('xi', 'sound', 16, inline=True)),
      'xbig': T.mod('xbig', {'sym': 'huge', 'scope': 'project', 'bytes': store.MAX_BLOB}),
      'xone': T.mod('xone', T.f('xq', 'kit', 2, count=40)),
-     'xoff2': T.mod('xoff', T.f('xblob', 'project', 4, inline=True), T.f('xarr', 'sound', 4, count=200))}
+     'xoff2': T.mod('xoff', T.f('xblob', 'project', 4, inline=True), T.f('xarr', 'sound', 4, count=200)),
+     # core-ar2 0.29: cold blobs, and the same blob not cold
+     'cpj': T.mod('cm', {'sym': 'cd', 'scope': 'project', 'bytes': 53000, 'cold': True},
+                  {'sym': 'cg', 'scope': 'global', 'bytes': 100, 'cold': True}),
+     'cwarm': T.mod('cm', {'sym': 'cd', 'scope': 'project', 'bytes': 53000}),
+     'cg2': T.mod('cz', {'sym': 'cz', 'scope': 'global', 'bytes': 2000, 'cold': True}),
+     # keyed fields: scene, perf, step and sample scopes
+     'keyed': T.KEYED,
+     'khand': T.mod('kh', T.f('kh_s', 'kit', 7, count=12), T.f('kh_t', 'track', 3, count=64)),
+     'kkeyed': T.mod('kh', T.f('kh_s', 'scene', 7), T.f('kh_t', 'step', 3)),
+     'kscn': T.mod('ks', *[T.f('ks%d' % i, 'scene', 1) for i in range(3)]),
+     'ksmp': T.mod('kt', T.f('kt_a', 'sample', 12))}
 LFO_CODES = [(1 << 28 | 3 << 22, 42 | store.LFO_FLAG)]
 MANY = [(1 << 28, c) for c in range(42, 126)]
 TAKEN = [(0, cc) for cc in store.DEVICES[T.DEV]['ccs'] if cc not in (84, 85)]
@@ -132,6 +160,30 @@ RUNS = [
                                     (xbase_json(), ['place', ['xoff']])]),
     ('ext then none', [(xbase_json(), ['place', ['xoff', 'duck']]), (base_json(), ['place', ['duck']])]),
     ('none then ext', [(base_json(), ['place', ['duck', 'xpref']]), (xbase_json(), ['place', ['duck', 'xpref', 'xoff']])]),
+    # core-ar2 0.29: cold blobs
+    ('cold park and return', [(cbase_json(cused={'cproject': 800}, nfields=2), ['place', ['cpj', 'duck', 'xoff']]),
+                              (cbase_json(cused={'cproject': 800}, nfields=2), ['place', ['duck']]),
+                              (cbase_json(cused={'cproject': 800}, nfields=2), ['place', ['cpj', 'duck']])]),
+    ('cold turns', [(cbase_json(), ['place', ['cwarm']]), (cbase_json(), ['place', ['cpj']]),
+                    (cbase_json(), ['place', ['cwarm']])]),
+    ('cold room', [(cbase_json(cused={'cglobal': 8 * 30000}), ['fit', ['cpj', 'cg2']]),
+                   (cbase_json(cused={'cglobal': 8 * 30000}), ['place', ['cpj']]),
+                   (cbase_json(fspare=1), ['fit', ['cpj']])]),
+    ('cold flashed growth', [(cbase_json(), ['place', ['cpj']]), (cbase_json(cused={'cproject': 8000}), ['place', ['cpj']]),
+                             (cbase_json(cused={'cproject': 8000}, cgen={'cglobal': 3}), ['place', ['cpj']])]),
+    ('cold then none', [(cbase_json(), ['place', ['cpj', 'duck']]), (xbase_json(), ['place', ['duck']])]),
+    ('none then cold', [(xbase_json(), ['place', ['duck', 'xoff']]), (cbase_json(), ['place', ['duck', 'xoff', 'cpj']])]),
+    # keyed fields: placed and flagged, the core's sample identities, parked and back, hand-declared and keyed
+    ('keyed park and return', [(kbase_json(nfields=2), ['place', ['keyed', 'duck']]),
+                               (kbase_json(nfields=2), ['place', ['duck']]),
+                               (kbase_json(nfields=2), ['place', ['keyed', 'duck']])]),
+    ('keyed from hand arrays', [(kbase_json(), ['place', ['khand']]), (kbase_json(), ['place', ['kkeyed']]),
+                                (kbase_json(), ['place', ['khand']])]),
+    ('keyed flashed identities', [(kbase_json(fkeys={'sample': 1}), ['place', ['ksmp', 'keyed']])]),
+    ('keyed room and cores', [(kbase_json(fkeys={'scene': 30}), ['fit', ['keyed', 'kscn']]),
+                              (kbase_json(keeps=('scene', 'perf', 'sample')), ['place', ['keyed']]),
+                              (cbase_json(), ['place', ['ksmp']]),
+                              (kbase_json(fspare=6), ['fit', ['ksmp', 'keyed']])]),
 ]
 
 

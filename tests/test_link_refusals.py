@@ -1973,7 +1973,7 @@ def test_cold_blobs_go_to_their_cold_scopes_with_a_kind_3_entry_and_the_cold_lay
         m['storage'] = []
         plain = link.link([link.Mod2(d, d['id']) for d in (core, m)], B.img)
         (b0, b1), (p0, p1) = out.layout['bss'], plain.layout['bss']   # moved by the table's entry, no larger
-        assert b1 - b0 == p1 - p0
+        assert b1 == (p1 + 12 + 15) & ~15, (out.layout['bss'], plain.layout['bss'])   # (0.28) __ext_ram on 16
 
 
 def test_sample_scope_fields_are_the_project_arrays_they_lay_out_as_flagged_with_the_identities_blob():
@@ -2024,16 +2024,19 @@ def test_the_descriptor_names_the_extension_for_the_drive_loader():
     starts, what the flashed layout takes there, and each extension scope's bits used and generation, so the
     Drive Loader can grow it up into the +Drive area (decided 2026-12-09). The place is kept, at size 0, when
     no field needs the extension; a core without extension storage, or one that keeps it but exports no
-    core_ext_layout (core-ar2 0.28), has no record."""
+    core_ext_layout (core-ar2 0.28), has no record. A core with cold blobs (core-ar2 0.29) adds two rows."""
     from elekloader import desc
     with Bench('analog-rytm-mk2') as B:
+        def grow_core(core):
+            core['sections'] = dict(core['sections'], **{'.bss': {'size': 24}})
+            core['symbols'] = dict(core['symbols'], core_ext_layout=['.bss', 0])
+            core['exports'] = core['exports'] + ['core_ext_layout']
+
         def build(ext_field, grow=True):
             core, m, n = descriptor_mods(B)
             core['imports'] = core['imports'] + ['__ext_ram']
             if grow:
-                core['sections'] = dict(core['sections'], **{'.bss': {'size': 24}})
-                core['symbols'] = dict(core['symbols'], core_ext_layout=['.bss', 0])
-                core['exports'] = core['exports'] + ['core_ext_layout']
+                grow_core(core)
             if ext_field:
                 m['storage'] = m['storage'] + [{'sym': 'st_x', 'scope': 'sound', 'bits': 4, 'inline': False}]
             out = link.link([link.Mod2(d, d['id']) for d in (core, m, n)], B.img)
@@ -2044,6 +2047,15 @@ def test_the_descriptor_names_the_extension_for_the_drive_loader():
         assert x['bytes'] == out.layout['bss'][1] - x['ram'] > 0
         assert dict((nm, (used, gen)) for nm, used, gen in x['scopes'])['xsound'][0] == 4
         assert [nm for nm, _u, _g in x['scopes']] == list(store.XSCOPES)
+        core, m, n = descriptor_mods(B)             # core-ar2 0.29: a core with cold blobs, two more rows
+        core['imports'] = core['imports'] + ['__ext_ram', '__xcold1', '__xcold2']
+        grow_core(core)
+        core['collections']['core_ext_fields'] = {'entry': 12}
+        m['storage'] = m['storage'] + [{'sym': 'st_c', 'scope': 'global', 'bytes': 100, 'cold': True}]
+        out = link.link([link.Mod2(x, x['id']) for x in (core, m, n)], B.img)
+        sc = desc.decode(out.image, desc.find(out.image)[0])['ext']['scopes']
+        assert [nm for nm, _u, _g in sc] == list(store.XSCOPES + store.CSCOPES)
+        assert dict((nm, used) for nm, used, _g in sc)['cglobal'] == 800, sc
         out, d = build(False)
         assert d['ext']['bytes'] == 0 and d['ext']['ram'] == out.layout['bss'][1]
         assert all(used == 0 for _nm, used, _g in d['ext']['scopes'])

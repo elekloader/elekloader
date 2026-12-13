@@ -1353,6 +1353,7 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     # layout takes there, and each extension scope's used bits and generation, for the Drive Loader to grow it
     ext_core = store.EXT_SYM in core.imports and store.ext_spec(dev.key, core.version) is not None \
         and EXT_LAYOUT in core.exports            # a core the Drive Loader can grow (core_ext_relayout)
+    cold_core = ext_core and store.COLD_GEO_SYMS[0] in core.imports and store.cold_spec(dev.key, core.version) is not None
     geo_x = store.ext_geometry(new_lock, dev.key) if ext_core and new_lock is not None else None
     ext_bytes = geo_x['ram'] if geo_x is not None else 0      # the layout's geo['ram'] (below)
 
@@ -1360,9 +1361,11 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
         if not ext_core:
             return None
         lk = new_lock or {}
+        # (0.29) a core that keeps cold blobs adds the two cold scopes' rows, their bits used and generations, so the
+        # Drive Loader places its mods' cold blobs past the flashed ones
         return {'ram': w('glob', store.EXT_SYM), 'bytes': ext_bytes, 'sectors': store.EXT_SECTORS,
                 'scopes': [(x, lk.get('next', {}).get(x, 0), lk.get('generation', {}).get(x, 0))
-                           for x in store.XSCOPES]}
+                           for x in store.XSCOPES + (store.CSCOPES if cold_core else ())]}
 
     def desc_fields(where):
         """The descriptor's fields; `where` (a function of the layout) gives the addresses, or None:
