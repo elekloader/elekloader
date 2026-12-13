@@ -274,6 +274,10 @@ the one a mod that uses it names in `resources.core`.
   slot, with the project and its global slots (0.29; ADAPTING.md, "Cold
   blobs"). Fields kept per project sample slot, cleared when a slot's
   file changes between loads (0.30; ADAPTING.md, "Sample-scope fields").
+  Tracks a mod holds out of the main mix and the effects send, beside
+  AUDIO ROUTING's own, with a bypass word, and the last audio block an
+  Overbridge host sent audio in (0.31; ADAPTING.md, "Routing holds
+  (core-ar2 0.31, Analog Rytm MKII)").
   Its companions with Modwerk's Rytm base's names, so Modwerk's
   Rytm mods link on it (ADAPTING.md, "Modwerk's Rytm names"):
   - [sendbus-ar2](../mods/sendbus-ar2): the send bus and its effects

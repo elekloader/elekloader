@@ -1,0 +1,19 @@
+{
+ "id": "route-hold-check",
+ "version": "0.1",
+ "title": "Route hold check",
+ "category": "Examples",
+ "license": "GPL-2.0-or-later",
+ "author": "Iced-Cream",
+ "description": "A test for core-ar2's routing holds on the Analog Rytm MKII, on screen. At the first tick it checks the hold's rules (a second holder, another's release and a 0 holder are refused; the holder may change its masks; its release ends the hold) and shows them as a pass count; PLAYMODE then steps the hold: none, track 1 out of the main mix, track 1 out of the effects send, both, both with the bypass set, none again. A bottom bar on the main screen (none while a menu or window is up) shows the step, the bypass, the checks passed and how many audio blocks ago an Overbridge host last sent audio.",
+ "device": "analog-rytm-mk2",
+ "os": "1.74",
+ "sources": ["check.c"],
+ "subscribe": [
+  {"event": "ev_tick", "fn": "rh_tick", "order": 60},
+  {"event": "ev_draw", "fn": "rh_draw", "order": 60},
+  {"event": "ev_key", "fn": "rh_key", "order": 60}
+ ],
+ "resources": {"core": "0.31"},
+ "requires": ["core"]
+}

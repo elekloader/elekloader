@@ -229,12 +229,13 @@ def test_core_ar2_sites():
     # paste's entries (0.28, extio.s), the trig page's two lock clears (0.28, rows.s), and the
     # scene and performance lists' fourteen (0.28, scenekeep.s: copy, cut, paste, undo, clear
     # and clear all of each, and the host's two list writes), and the slot clear's and the slots'
-    # reload's (0.30, slots.s) and the library's get and put (0.30, libkeep.s)
-    assert len(mod['sites']) == 219
+    # reload's (0.30, slots.s) and the library's get and put (0.30, libkeep.s), and the routing
+    # holds' two and the Overbridge fetch's call (0.31, routehold.s)
+    assert len(mod['sites']) == 222
     # (0.17) the UI, MIDI and voice events' sites give "len" and "stock_sha256", no stock bytes,
-    # the knob flags' and the sender's entry's too, and 0.30's libkeep.s
+    # the knob flags' and the sender's entry's too, and 0.30's libkeep.s and 0.31's routehold.s
     ui = [x for x in mod['sites'] if 'stock_sha256' in x]
-    assert len(ui) == 43 and all('stock' not in x for x in ui)
+    assert len(ui) == 46 and all('stock' not in x for x in ui)
     # (0.17) the knob flags' sites (flags.s), their stock bytes checked by sha256 above
     fl = {x['addr']: (x['len'], x['target']) for x in mod['sites'] if x.get('target', '').startswith('core_flags_')}
     assert fl == {'0x40007234': (10, 'core_flags_hook'), '0x40039fbe': (10, 'core_flags_turn_site'),
@@ -705,6 +706,38 @@ def test_core_ar2_usb_in_gain():
     with tempfile.TemporaryDirectory() as tmp:
         core = sdkbuild.build(os.path.join(ROOT, 'mods', 'core-ar2'), SYX, tmp)[0]
         app = sdkbuild.build(os.path.join(ROOT, 'examples', 'usb-gain-check-ar2'), SYX, tmp)[0]
+        patch.build(SYX, [core, app], version='1.74', log=lambda *a: None)
+
+
+def test_core_ar2_route_hold():
+    """Routing holds (0.31, routehold.s): three sites by length and hash, the audio interrupt's
+    place after its choice of the two routing masks, the second routine's choice, and the
+    interrupt's call of the Overbridge fetch; and route-hold-check links (the build needs the
+    cross toolchain)."""
+    import hashlib
+    import shutil
+    import tempfile
+    from elekloader import patch
+    from elekloader.sdk import build as sdkbuild
+    with open(os.path.join(ROOT, 'mods', 'core-ar2', 'mod.json')) as fh:
+        j = json.load(fh)
+    want = {'core_route_hold_site': ('0x401212da', 6), 'core_route_hold_site2': ('0x4010ecc6', 14),
+            'core_usb_stream_site': ('0x4011fdac', 6)}
+    sites = {x['target']: x for x in j['sites'] if x.get('target') in want}
+    assert {t: (x['addr'], x['len']) for t, x in sites.items()} == want, sites
+    assert all(x['op'] == 'jsr' and 'stock' not in x for x in sites.values()), sites
+    assert j['sources'][-1] == 'routehold.s'
+    _r, _s, img = stock()
+    if REL.version != '1.74':
+        raise Skip('core-ar2 routehold is for 1.74')
+    for x in sites.values():
+        o = int(x['addr'], 16) - DEV.main_load
+        assert hashlib.sha256(img[o:o + x['len']]).hexdigest() == x['stock_sha256'], x
+    if not shutil.which(os.environ.get('ELEKLOADER_CROSS', DEV.toolchain['prefix']) + 'as'):
+        raise Skip('no cross assembler (ELEKLOADER_CROSS)')
+    with tempfile.TemporaryDirectory() as tmp:
+        core = sdkbuild.build(os.path.join(ROOT, 'mods', 'core-ar2'), SYX, tmp)[0]
+        app = sdkbuild.build(os.path.join(ROOT, 'examples', 'route-hold-check-ar2'), SYX, tmp)[0]
         patch.build(SYX, [core, app], version='1.74', log=lambda *a: None)
 
 

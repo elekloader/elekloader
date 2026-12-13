@@ -3341,6 +3341,41 @@ whatever arrives on it, a DAW's audio as well as yours: hold it only while
 you need it. Only stock's own steps can be held, so the input is never
 mixed in louder than stock mixes it with the setting at its top.
 
+### Routing holds (core-ar2 0.31, Analog Rytm MKII)
+
+AUDIO ROUTING's ROUTE TO MAIN and SEND TO FX each leave tracks out: of the
+main mix, and of the send to the effects. A mod may hold more tracks out
+(`analog-rytm-mk2/routing.h`; the internals in `mods/core-ar2/routehold.s`'s
+header). `examples/route-hold-check-ar2` uses each call. It is for a mod
+that takes a track's sound somewhere else and brings it back, such as a
+processor on a USB host, so that the track is not heard twice.
+
+- **`core_route_hold(who, main_out, fx_out)`**, UI task: hold the tracks of
+  `main_out` out of the main mix and those of `fx_out` out of the send to
+  the effects (`CORE_ROUTE_TRACK(t)`, t 0..11), for `who`, any address of
+  your mod's own, the same each call. Call it again to change the masks.
+  0 done, -1 refused: another mod holds them or `who` is 0.
+  **`core_route_release(who)`** lets your hold go, and
+  **`core_route_holder()`** is who holds them (0 for nobody).
+- The held tracks are added to stock's choice where the audio code reads
+  it, once a block. Neither the kit's routing nor the global setting is
+  written, so nothing of a hold is saved, and when you let go the user's
+  routing applies alone. A hold only takes tracks out: it cannot put back
+  one the user's routing leaves out.
+- **`core_route_bypass`**: while this word is not 0 the held masks are left
+  out, whoever holds them. Any task or interrupt stores to it. Set it the
+  moment the sound stops coming back, so a held track is never silent, and
+  clear it when it comes back.
+- **`core_usb_stream_block`**: the last audio block (`core_block`'s count)
+  in which the unit took audio from an Overbridge host, 0 before the first.
+  The unit plays silence for what a host does not send and reports
+  nothing, so this is how a mod sees that a host has stopped: in an
+  `ev_render_in` handler, `core_block - core_usb_stream_block` of 3 or
+  more (a block or two without audio is ordinary while a stream runs).
+  It changes only with USB CONFIG at OVERBRIDGE.
+
+With nobody holding, the audio code gets stock's two masks unchanged.
+
 ### Mod scene and performance locks (core-ar2 0.8, Analog Rytm MKII)
 
 A lockable parameter is locked to a scene, or given a performance depth,
