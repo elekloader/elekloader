@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.30: the sample scope (docs/ADAPTING.md, "Sample-scope fields").
  * A storage field declared "scope": "sample" is laid out by elekloader as a
  * project array of 127 elements ("bits") or a project blob of 127 equal parts

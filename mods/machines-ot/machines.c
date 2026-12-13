@@ -11,7 +11,20 @@
  * (Part + 60 + 30 * track: two letters and a version), the form octabam's
  * machines write, so a Part saved by one of them reads the same here. The
  * record has the layout and meaning of version 1 of Modwerk's record of the
- * same name; this code is elekloader's own.
+ * same name.
+ *
+ * Copyright (C) 2026 irpina and the elekloader contributors.
+ * Parts of this file follow Modwerk's machine registry
+ * (https://github.com/repeat98/modwerk,
+ * sdk/machines/octatrack/elekloader/machine_registry.c as of revision
+ * e0e436eafe254900e0a16737b2173af2be5164c2, MIT, (c) 2026 Jannik Aßfalg
+ * (repeat98)): which machine owns a track (owner, orphan and the known
+ * signatures), leaving a machine, the assign flow, the validator chain and
+ * the render dispatch. That file says it is adapted from POLY8's shared
+ * machine controller (sdk/octabam/modules/poly8/shared-machine.c in the same
+ * repository, MIT, by repeat98), which says its chooser seams derive from
+ * Sam Banks's and Modwerk's Analog BD and VECTOR. The table setup, the rows,
+ * the pages and the rest are elekloader's. NOTICE has the MIT notice.
  */
 #include <stdint.h>
 #include "octatrack/machines.h"

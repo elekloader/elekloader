@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 irpina and the elekloader contributors.
+// Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
 // Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // The linker: format-2 mods -> one patched main OS (docs/FORMAT.md). Ported from elekloader's link.py
 // (GPL-2.0-or-later): the same checks in the same order, the same layout, and the same bytes.

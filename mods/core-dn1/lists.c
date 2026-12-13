@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Copyright (C) 2026 irpina and the elekloader contributors. */
+/* Copyright (C) 2026 Simon Johansson, irpina and the elekloader contributors. */
 /* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-dn1 5.2: a page key's list of pages, replaced for a while (docs/ADAPTING.md, "Mod pages").
  *
