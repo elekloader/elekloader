@@ -12,15 +12,17 @@
 | kit has one and the global setting otherwise. Right after that choice,
 | where it goes on to load the address of its voice output table, is the
 | first site: core ORs the held masks into the two registers and loads
-| that address itself. A second routine makes the same choice of ROUTE TO
-| MAIN for itself; its choice is the second site, which core makes in its
-| place and ORs the held mask into. Neither the kit nor the global setting
+| that address itself. A second routine, the sampler's monitor mix into
+| the main output, makes the same choice of ROUTE TO MAIN for itself; its
+| choice is the second site, which core makes in its place and ORs the
+| held mask into. So the sampler monitors a held track that is its source
+| as it does a track with ROUTE TO MAIN off. Neither the kit nor the global setting
 | is written, so letting go is the restore. While core_route_bypass is not
 | 0 the held masks are left out, whoever holds them: any code, an
 | interrupt too, sets it with one store.
 |
-| In Overbridge mode the interrupt fetches the host's audio once a block
-| with one call, the third site. Core makes the call with the same
+| In every USB mode but USB AUDIO/MIDI the interrupt fetches the host's
+| audio once a block with one call, the third site. Core makes the call with the same
 | arguments and looks at the fetch's own place in what the host sent
 | before and after it: it moves only when the fetch takes frames. A block
 | where it moved is noted in core_usb_stream_block. The fetch fills what
@@ -28,8 +30,9 @@
 | sign that a host has stopped sending.
 |
 | With nobody holding, the masks are stock's: two ORs of zero a block. The
-| stream note is two compares a block in Overbridge mode, and nothing in
-| the other modes, whose branch of the interrupt does not reach the call.
+| stream note is two compares a block, and nothing in USB AUDIO/MIDI
+| mode, whose branch of the interrupt does not reach the call. Only an
+| Overbridge host sends frames, so the note moves in that mode alone.
 
         .equ    VOICE_OUTS, 0x401f888c          | the address the first site's place loads
         .equ    KIT_MAIN, 0x8000ed6c            | the kit's ROUTE TO MAIN, negative for none
