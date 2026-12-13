@@ -95,8 +95,9 @@ are **+Drive entries (kind 2)** over their own sectors, with no RAM stage:
 
 `dl_boot` in core's `ev_boot_drive` (0x401061e8, before the boot project load 0x400f1b18, the audio
 interrupt and the UI): the store is read first (skipped when SD init's result 0x41865e98 isn't 0,
-there's no card, or the card is too small), then the Rytm's sequence: [NO] held skips; `.armed` left
-from a start that didn't get 10 s in skips once; `/mods/active` is read, `.armed` written, the set
+there's no card, or the card is too small), then the Rytm's sequence: [NO] held skips (deleting
+`.armed`); `.armed` left from a start that didn't get 10 s in skips once; a skip with `.store` or
+`.units` there keeps the mod data (`core_store_guard_auto`); `/mods/active` is read, `.armed` written, the set
 linked with each file read into the area's top, the caches pushed, each mod's `drive_init` run.
 
 - **[NO] at power-on.** Main's key bitmap doesn't hold a key held since power-on, so the loader asks
@@ -178,8 +179,9 @@ kind 4. `F_KNOBS` (`drive_knobs` in `route.s`) tells host tools (tests/test_driv
 
 ## Extension storage
 
-A field goes where it would go flashed, perf and step fields included (docs/DRIVE.md, "Extension
-storage on the +Drive"); `ext_geo` sizes the RAM as core's packed layout.
+A field goes where it would go flashed, perf and step fields and cold blobs included (docs/DRIVE.md,
+"Extension storage on the +Drive", "Cold blobs on the +Drive (A4)"); `ext_geo` sizes the RAM as core's
+packed layout. `DS_COLD` is 128 here (64 is `DS_CV`).
 
 ## Files
 
@@ -190,9 +192,9 @@ storage on the +Drive"); `ext_geo` sizes the RAM as core's packed layout.
 | `boot.c` | logic kept, glue retraced | the boot, the crash guard |
 | `json.c`, `json.h`, `sha256.c` | unchanged (tests/test_drive_a4_store.py checks) | JSON, hashes |
 | `names.inc` | `.units` (drive-loader-ar2 0.15's) | the route's names |
-| `park.c`, `park.h` | `.store` formats 2, 3 and 7 (tests/test_drive_a4_park.py) | parked mods, the build list's saved data `*` |
+| `park.c`, `park.h` | `.store` formats 2, 3, 7 and 8 (tests/test_drive_a4_park.py) | parked mods, the build list's saved data `*` |
 | `dlink.c` | storage fields as the A4 takes them: `"track": "cv"`, `"mod"` on a kit field, no `"lfo"`; `abs16`; std1; +Drive collections with `DL_COLLECTIONS`; knob ids with `DL_KNOBS`; the payload skip is built only with `DL_PAYLOAD_SKIP` | the linker |
-| `dstore.c`, `dstore.h` | lock codes per track kind (0x70..0x7f each), the A4's CC pool, `.store` formats 2, 3 and 7 (tests/test_drive_a4_dstore_host.py) | +Drive storage |
+| `dstore.c`, `dstore.h` | lock codes per track kind (0x70..0x7f each), the A4's CC pool, `.store` formats 2, 3, 7 and 8 (tests/test_drive_a4_dstore_host.py) | +Drive storage |
 | `dl.h`, `flush.s` | comments, `DL_PAYLOAD_SKIP` and `DL_COLLECTIONS` | the linker's interface; the site writes and cache push, by line address (the A4 sets the Rytm's CACR and ACR0) |
 | `skip.c`, `skip.h`, `payload.c` | `payload.c` checks the file's sector too | payload skip while staging (tests/test_drive_payload_skip.py), the Drive payload table, its API and reader (tests/test_drive_a4_payload.py) |
 | `page.c`, `page.s`, `clip.inc` | model kept, view new (std1; stock addresses only for the row's label and icon, `page.s`) | the MODS page ([PAGE.md](PAGE.md); tests/test_drive_a4_page.py) |
@@ -215,8 +217,8 @@ switch, the card's own sector count, boot time with a full area.
 ```bash
 python -m elekloader.sdk.build mods/core-a4mk2 --stock Analog-Four_MKII_OS1.56.syx
 python -m elekloader.sdk.build mods/drive-loader-a4mk2 --stock Analog-Four_MKII_OS1.56.syx
-python -m elekloader.patch --stock Analog-Four_MKII_OS1.56.syx --mod core-0.12.elemod --mod drive-loader-0.5.elemod --out test.syx --version XXXX
+python -m elekloader.patch --stock Analog-Four_MKII_OS1.56.syx --mod core-0.12.elemod --mod drive-loader-0.6.elemod --out test.syx --version XXXX
 ```
 
 `-DDL_TEST_DIR` keeps the mods in `/~T MODS` for a unit run under the test rules; `-DDL_TEST_ARMED`
-lets the route plant `.armed`, as on the Rytm.
+lets the route plant and list `.armed`.

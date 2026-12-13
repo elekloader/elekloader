@@ -5,7 +5,8 @@ made-up Analog Four MKII build of the A4 loader's kind whose core keeps extensio
 with /mods/.store carried from one boot to the next, against the twin (elekloader/drive.py): the same
 verdicts, area bytes, tables, core_store_gens, core_ext_layout, grown extension RAM and .store bytes
 (format 7: codes per track kind beside the extension scopes), and the MODS page's check of each set; and
-perf- and step-scope fields (core-a4mk2 0.15) on loaded mods as flashed, a scene field refused.
+perf- and step-scope fields (core-a4mk2 0.15) on loaded mods as flashed, a scene field refused; and cold blobs
+(core-a4mk2 0.15, drive-loader-a4mk2 0.6) placed, parked and refused past a part as on the Rytm, in .store format 8.
 
     python tests/test_drive_a4_link_store.py
 
@@ -31,9 +32,9 @@ class Built:
     """The A4 loader's kind of flashed build (staged at the top, payload skip, abs16, +Drive collections),
     keeping +Drive storage and, with ext, extension storage."""
 
-    def __init__(self, B, ext=True, keyed=False):
+    def __init__(self, B, ext=True, keyed=False, cold=False):
         mods = TD.flashed(B, store=True, stage_top=True, payload_skip=True, abs16=True, collections=True, ext=ext,
-                          keyed='a4' if keyed else False)
+                          keyed='a4' if keyed else False, cold=cold)
         out = link.link([link.Mod2(d, d['id']) for d in mods], B.img)
         self.B, self.out = B, out
         self.build = drive.load_build(out.image)
@@ -136,6 +137,52 @@ def main():
                       why)
             print('    %s: loads %s, codes %s' % (name, [c.id for c in r.live],
                                                   [(c.id, drive.CODES[c.code][0], c.detail) for c in r.choices]))
+            prev = st
+    # core-a4mk2 0.15 / drive-loader-a4mk2 0.6: cold blobs on loaded mods, as flashed: placed in their cold parts,
+    # parked, back, refused past a part, .store format 8 (format 7 with the cold scopes)
+    with Bench('analog-four-mk2') as B:
+        F = Built(B, keyed=True, cold=True)
+        check('the made-up A4 build keeps cold storage', F.build.cold_at is not None and F.build.base.cold is not None,
+              F.build.base.cold)
+        ca = storage_mod(B, {'id': 'ca', 'storage': [
+            {'sym': 'ca_d', 'scope': 'project', 'bytes': 53000, 'cold': True},
+            {'sym': 'ca_g', 'scope': 'global', 'bytes': 100, 'cold': True},
+            {'sym': 'ca_p', 'scope': 'sound', 'bits': 4}]})
+        cb = storage_mod(B, {'id': 'cb', 'storage': [{'sym': 'cb_g', 'scope': 'global', 'bytes': 31000, 'cold': True},
+                                                     {'sym': 'cb_t', 'scope': 'step', 'bits': 3}]})
+        cz = storage_mod(B, {'id': 'cz', 'storage': [{'sym': 'cz_g', 'scope': 'global', 'bytes': 2000, 'cold': True}]})
+        prev = None
+        for name, chosen in (('cold blobs placed', [ca]),
+                             ('ca out: its cold blobs park', [cb]),
+                             ('ca back to its places', [ca, cb]),
+                             ('cz past cglobal: refused for room', [ca, cb, cz]),
+                             ('nothing chosen: every cold blob parks', [])):
+            sm, ram, st = boot(exe, F, chosen, prev, work)
+            r = twin(F, chosen, prev)
+            bad = compare(F, sm, ram, st, r)
+            check(name + ': C and twin agree', not bad, '; '.join(bad))
+            cm, _r, _s = boot(exe, F, chosen, prev, work, check=True)
+            got = [(x['code'], x['detail']) for x in cm['status']]
+            check(name + ': the MODS page check agrees with the boot',
+                  got == [(c.code, drive._cut(c.detail, drive.DETAIL).decode('utf-8', 'replace')) for c in r.choices],
+                  (got, [(c.code, c.detail) for c in r.choices]))
+            if st is not None:
+                fmt = int.from_bytes(st[4:6], 'big')
+                check(name + ': .store is format 8', fmt == ds.FORMAT_COLD_KINDS, fmt)
+                check(name + ': .store reads back', ds.decode(st) is not None and ds.encode(ds.decode(st)) == st)
+            if name.startswith('cold blobs placed'):
+                p = r.placed
+                check('cold blobs placed: kind 3 entries with their x scope, the cold layout written',
+                      [e[:4].hex() for e in p.field_entries] == ['c3000000', '93000000']
+                      and p.cold_layout[0] == 53000 and p.cold_layout[1] & 0xFFFF == 100,
+                      ([e.hex() for e in p.field_entries], p.cold_layout))
+            if name.startswith('cz past'):
+                why = {c.id: (drive.CODES[c.code][0], c.detail) for c in r.choices}
+                check('cz past cglobal: ca and cb load, cz refused for cglobal',
+                      why == {'ca': ('ok', ''), 'cb': ('ok', ''), 'cz': ('store', 'cglobal 264800 256000')}, why)
+            print('    %s: cold_layout %s, loads %s, codes %s' % (name, r.placed.cold_layout if r.placed else None,
+                                                               [c.id for c in r.live],
+                                                               [(c.id, drive.CODES[c.code][0], c.detail) for c in r.choices]))
             prev = st
     if fails:
         print('%d failed' % len(fails))

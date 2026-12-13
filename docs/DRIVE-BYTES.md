@@ -5,7 +5,7 @@ and the build descriptor. DRIVE.md says what each is for.
 
 ## /mods/.store
 
-Format 1 is big-endian, its records 4-aligned (formats 2, 3 and 7 on the A4,
+Format 1 is big-endian, its records 4-aligned (formats 2, 3, 7 and 8 on the A4,
 4 to 6 on the Rytm); a file whose magic, format, size or CRC is off reads as
 none:
 
@@ -65,6 +65,10 @@ extension scope records and 20-byte field records, keys included; the knob
 runs are always there. The layout ID is format 5's. A loader before 0.5
 reads a format 7 file as none.
 
+Format 8 (the A4 with cold blobs, drive-loader-a4mk2 0.6 and core-a4mk2
+0.15) is format 7 with format 6's cold scope records and layout ID. A
+loader before 0.6 reads a format 8 file as none.
+
 ## The descriptor's bytes
 
 The build descriptor (DRIVE.md, "The build descriptor"), ABI 1.4, is big-endian, its records 4-byte aligned, and its
@@ -96,7 +100,7 @@ names offsets into its string pool (UTF-8, NUL-terminated):
 | orders | 4 an entry | s32: each entry's order, in table order; after the storage record (ABI 1.1). An ABI 1.0 block has none, and its keys' orders stand |
 | site map | 12 a range | u32 start, u32 end (exclusive), u16 kind (1 site, 2 copied block, 3 the device's protected or kept range, 4 boot copier, 5 the RAM image's copy, 6 lockfile trailer, 7 a contribution's claim, with `F_CLAIMS`), u16 module index (0xFFFF: none); sorted by start, end, kind, module, and ranges may overlap; after the orders (ABI 1.2) |
 | pre-link | 12 a range | u32 start, u32 end, u16 kind (1 code, 2 data), u16 0; after the site map (ABI 1.2) |
-| extension | 16 + 16 a scope | ABI 1.4 (core-ar2 0.28): u32 the extension's RAM (`__ext_ram`, last in the flashed build's .bss), u32 the bytes the flashed layout takes there (0 with no extension field), u32 a project's sectors (4061), u16 scope count, u16 0; per extension scope (`xsound` ... `xproject`): name, u32 0, u32 bits used, u32 generation; with a core that keeps cold blobs (core-ar2 0.29), two more rows, `cproject` and `cglobal`, bits used in a project's and a global slot's part. After the pre-link ranges. The Drive Loader grows the RAM from there up into the +Drive area for its mods' extension fields |
+| extension | 16 + 16 a scope | ABI 1.4 (core-ar2 0.28): u32 the extension's RAM (`__ext_ram`, last in the flashed build's .bss), u32 the bytes the flashed layout takes there (0 with no extension field), u32 a project's sectors (4061), u16 scope count, u16 0; per extension scope (`xsound` ... `xproject`): name, u32 0, u32 bits used, u32 generation; with a core that keeps cold blobs (core-ar2 0.29, core-a4mk2 0.15), two more rows, `cproject` and `cglobal`, bits used in a project's and a global slot's part. After the pre-link ranges. The Drive Loader grows the RAM from there up into the +Drive area for its mods' extension fields |
 
 A loader accepts any minor of its major; a minor adds fields in reserved
 space or records at the end, a major changes a record.

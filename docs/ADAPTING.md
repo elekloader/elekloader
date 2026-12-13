@@ -2238,7 +2238,9 @@ room (500,000 bytes for the project, 32,000 for each global slot) and the
 same calls. PASTE PROJECT copies the area under the stamp the A4 gives the
 copy (a new ID), and FORMAT +DRIVE first moves the live project's sectors
 into the working area, then empties the slots' areas. A mod with cold
-blobs is refused with a core older than core-a4mk2 0.15.
+blobs is refused with a core older than core-a4mk2 0.15. A loaded mod's
+cold blobs go to the same parts (drive-loader-a4mk2 0.6; DRIVE.md, "Cold
+blobs on the +Drive (A4)").
 
 **Sample-scope fields (core-ar2 0.30).** A field with `"scope": "sample"`
 keeps one value per project sample slot (1 to 127). The linker lays it out

@@ -216,6 +216,7 @@ static struct {
     int t_fields;                        /* core_ext_fields (core-ar2 0.28) */
     u32 gens_at;                         /* core_store_gens */
     u32 xlayout_at;                      /* core_ext_layout (core-ar2 0.28), 0 without extension storage */
+    u32 xcold_at;                        /* core_ext_cold (core-a4mk2 0.15), 0 without cold storage */
     u32 xram, xbytes;                    /* __ext_ram and the bytes the flashed layout takes there */
     u32 xneed;                           /* the bytes the living set's placement takes there (area_floor) */
     u32 dsts_at;                         /* core_lfo_dsts (core-ar2 0.14), 0 without */
@@ -942,6 +943,7 @@ static int target_ok(const char *p, const u8 *buf, u32 len)
 /* ---- +Drive storage fields (store.parse_decls, as the device takes them) ----------------- */
 static const char *const SCOPE_NAMES[DS_SCOPES] = {"sound", "kit", "global", "track", "pattern", "project"};
 static const char *const XSCOPE_NAMES[DS_SCOPES] = {"xsound", "xkit", "xglobal", "xtrack", "xpattern", "xproject"};
+static const char *const CSCOPE_NAMES[2] = {"cproject", "cglobal"};   /* core-a4mk2 0.15 */
 /* the keyed scopes (store.expand_scenes), by DS_KEY_*: the scope each is laid out in (0-based), its elements.
  * "sample" (3) is the Rytm's and no scope here */
 static const char *const KEY_NAMES[DS_KEYS] = {"", "scene", "perf", "", "step"};
@@ -993,7 +995,7 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
     if (!js_open(&j, '['))
         return DL_R_FORMAT;
     while (js_next(&j, ']', &first)) {
-        int f2 = 1, v, has_smooth = 0, has_init = 0, scope = -1, has_bits = 0, key = 0;
+        int f2 = 1, v, has_smooth = 0, has_init = 0, scope = -1, has_bits = 0, cold = 0, key = 0;
         s32 bits = -1, count = 0, bytes = 0;
         u32 init = 0, where = DS_PREFER;
         u16 sym = NONE;
@@ -1044,6 +1046,9 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
                         return DL_R_FORMAT;
                     where = v ? DS_INLINE : DS_OUTLINE;
                 }
+            } else if (js_eq(s, n, "cold")) {       /* core-a4mk2 0.15: a byte blob in the cold area */
+                if (!js_bool(&j, &cold))
+                    return DL_R_FORMAT;
             } else if (js_eq(s, n, "init")) {
                 if (!js_u32(&j, &init))
                     return DL_R_FORMAT;
@@ -1088,6 +1093,8 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
         }
         if (count && (lock || handle || where == DS_INLINE))
             return DL_R_FORMAT;
+        if (cold && (!bytes || (scope != 5 && scope != 2)))
+            return DL_R_FORMAT;          /* a cold blob is a byte blob of project or global scope */
         if (j.err || sym == NONE || scope < 0 || bits < 1 || bits > DS_MAX_BITS || !c_name(L.arena + sym)
             || dl_strlen(L.arena + sym) > DS_NAME_MAX)
             return DL_R_FORMAT;
@@ -1114,7 +1121,7 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
         f->bytes = (u32)bytes;
         f->key = (u8)key;
         f->flags = flags | (lock ? DS_LOCK : 0) | (cc ? DS_CC : 0) | (route ? DS_ROUTE : 0)
-                   | (handle ? DS_HANDLE : 0) | (cv ? DS_CV : 0);
+                   | (handle ? DS_HANDLE : 0) | (cv ? DS_CV : 0) | (cold ? DS_COLD : 0);
         add_sym(dl_hash(L.arena + sym, dl_strlen(L.arena + sym)), (u16)(m - L.mods), SEC_STORE, L.nfld);
         L.syms[L.nsyms - 1].name = sym;
         L.nfld++;
@@ -3856,16 +3863,29 @@ static void store_base(void)
 
 /* core-ar2 0.28: the descriptor's extension record (ABI 1.4, +0x64), core_ext_fields and core_ext_layout
  * (drive_store.Base.from_build's ext and nfields). Without all three the build keeps no extension storage
- * for the +Drive: every field is inline, and an array or a blob is refused. */
+ * for the +Drive: every field is inline, and an array or a blob is refused. core-a4mk2 0.15: the record's
+ * two cold rows after the six and core_ext_cold, without which a cold blob is refused. */
 static void store_ext(void)
 {
-    u32 x, i;
-    L.sb.has_ext = 0;
+    u32 x, i, rows;
+    L.sb.has_ext = L.sb.has_cold = 0;
     L.sb.spare[DS_T_FIELDS] = -1;
     L.t_fields = find_named("core_ext_fields");
     L.xlayout_at = flashed_export("core_ext_layout");
-    if (D16(6) < 4 || !(x = D32(0x64)) || L.t_fields < 0 || !L.xlayout_at || D16(x + 12) != DS_SCOPES)
+    L.xcold_at = flashed_export("core_ext_cold");
+    if (D16(6) < 4 || !(x = D32(0x64)) || L.t_fields < 0 || !L.xlayout_at)
         return;
+    rows = D16(x + 12);
+    if (rows != DS_SCOPES && rows != DS_SCOPES + 2)
+        return;
+    if (rows == DS_SCOPES + 2) {
+        for (i = 0; i < 2; i++) {
+            if (dl_strcmp(pool(D32(x + 16 + 16 * (DS_SCOPES + i))), CSCOPE_NAMES[i]))
+                return;
+            L.sb.cused[i] = D32(x + 16 + 16 * (DS_SCOPES + i) + 8);
+            L.sb.cgen[i] = D32(x + 16 + 16 * (DS_SCOPES + i) + 12);
+        }
+    }
     for (i = 0; i < DS_SCOPES; i++) {
         if (dl_strcmp(pool(D32(x + 16 + 16 * i)), XSCOPE_NAMES[i]))
             return;
@@ -3880,6 +3900,7 @@ static void store_ext(void)
     L.sb.nfields = table_count(L.t_fields);
     L.sb.spare[DS_T_FIELDS] = (s32)(table_cap(L.t_fields) - table_count(L.t_fields));
     L.sb.has_ext = 1;
+    L.sb.has_cold = rows == DS_SCOPES + 2 && L.xcold_at != 0;
     /* the keyed fields the core keeps for loaded mods (drive_store.KEEP_SYMS), and how many of each its
      * flashed entries hold (drive_store._entry_key: an array's or a blob's first flag in KEYS order) */
     L.sb.keeps = 0;
@@ -4033,6 +4054,9 @@ static void write_store(void)
     put_entries(L.t_ccs, o->ccs, 0, o->nccs);
     put_entries(L.t_inits, 0, o->inits, o->ninits);
     put_entries(L.t_handles, 0, o->handles, o->nhandles);
+    if (L.sb.has_cold && o->has_cold)    /* core-a4mk2 0.15: the cold layout (core_ext_cold_relayout reads it) */
+        for (i = 0; i < 2; i++)
+            dl_wr32(DL_MEM(L.xcold_at + 4 * i), o->cold_layout[i]);
     if (L.sb.has_ext && o->has_ext) {    /* core-ar2 0.28: the extension's layout, entries and RAM */
         put_entries(L.t_fields, o->fents, 0, o->nfents);
         for (i = 0; i < 6; i++)

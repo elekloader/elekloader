@@ -27,6 +27,7 @@ const XSCOPES = store.XSCOPES as readonly string[]
 const ALL_SCOPES = [...store.SCOPES, ...store.XSCOPES] as string[]
 export const EXT_ROOM = (store.EXT_SECTORS - 1) * store.EXT_PAYLOAD * 8   // an extension scope's room in bits
 export const FORMAT_COLD = 6                    // format 5 with the cold scopes (core-ar2 0.29)
+export const FORMAT_COLD_KINDS = 8              // format 7 with the cold scopes (core-a4mk2 0.15)
 const CSCOPES = store.CSCOPES as readonly string[]
 // a cold scope's room in bits: the project's or a global slot's part of a cold area (store.py's 'cold' room)
 export const COLD_ROOM: Record<string, number> = { cproject: 1000 * store.COLD_PAYLOAD * 8, cglobal: 64 * store.COLD_PAYLOAD * 8 }
@@ -552,10 +553,10 @@ export function encode(st: State): Uint8Array {
   const o = new Out(), kd = kinded(st), nc = st.next_code as any
   const ext = hasExt(st)
   const cold = hasCold(st)
-  if (cold && (!ext || kd)) throw new Error('a .store with cold scopes keeps the extension scopes and no codes per track kind')
+  if (cold && !ext) throw new Error('a .store with cold scopes keeps the extension scopes')
   const kn = !!(st.knobs?.length || st.freed_knobs?.length || st.next_knob) || ext
   for (const c of [...MAGIC]) o.u8(c.charCodeAt(0))
-  o.u16(cold ? FORMAT_COLD : ext ? (kd ? FORMAT_EXT_KINDS : FORMAT_EXT) : kn ? (kd ? FORMAT_KNOBS : FORMAT_ONE_KNOBS) : kd ? FORMAT_KINDS : FORMAT); o.u16(0); o.u32(0); o.u32(0)
+  o.u16(cold ? (kd ? FORMAT_COLD_KINDS : FORMAT_COLD) : ext ? (kd ? FORMAT_EXT_KINDS : FORMAT_EXT) : kn ? (kd ? FORMAT_KNOBS : FORMAT_ONE_KNOBS) : kd ? FORMAT_KINDS : FORMAT); o.u16(0); o.u32(0); o.u32(0)
   o.u32(st.flashed_id); o.u32(st.id); o.u8(kd ? nc.synth : nc); o.u8(st.ids.length)
   for (const n of [st.fields.length, st.parked.length, st.codes.length, st.freed_codes.length, st.ccs.length, st.freed_ccs.length]) o.u16(n)
   o.u8(kd ? nc.fx : 0); o.u8(kd ? nc.cv : 0)
@@ -602,11 +603,12 @@ export function decode(raw: Uint8Array | null): State | null {
     const fmt = v.getUint16(4)
     if (String.fromCharCode(...raw.subarray(0, 4)) !== MAGIC
       || (fmt !== FORMAT && fmt !== FORMAT_KINDS && fmt !== FORMAT_KNOBS && fmt !== FORMAT_ONE_KNOBS && fmt !== FORMAT_EXT
-        && fmt !== FORMAT_EXT_KINDS && fmt !== FORMAT_COLD)
+        && fmt !== FORMAT_COLD && fmt !== FORMAT_EXT_KINDS && fmt !== FORMAT_COLD_KINDS)
       || v.getUint32(8) !== raw.length) return null
-    const ext = fmt === FORMAT_EXT || fmt === FORMAT_EXT_KINDS || fmt === FORMAT_COLD, cold = fmt === FORMAT_COLD
+    const ext = fmt === FORMAT_EXT || fmt === FORMAT_COLD || fmt === FORMAT_EXT_KINDS || fmt === FORMAT_COLD_KINDS
+    const cold = fmt === FORMAT_COLD || fmt === FORMAT_COLD_KINDS
     const scopes = [...SCOPES, ...(ext ? XSCOPES : []), ...(cold ? CSCOPES : [])]
-    const kd = fmt === FORMAT_KINDS || fmt === FORMAT_KNOBS || fmt === FORMAT_EXT_KINDS
+    const kd = fmt === FORMAT_KINDS || fmt === FORMAT_KNOBS || fmt === FORMAT_EXT_KINDS || fmt === FORMAT_COLD_KINDS
     const z = new Uint8Array(raw); z.fill(0, 0x0c, 0x10)
     if (crc32(z) !== v.getUint32(0x0c)) return null
     const nids = raw[0x19]
@@ -672,7 +674,7 @@ export function decode(raw: Uint8Array | null): State | null {
         ;(list as any[]).push(e)
       }
     }
-    if (fmt === FORMAT_KNOBS || fmt === FORMAT_ONE_KNOBS || fmt === FORMAT_EXT || fmt === FORMAT_EXT_KINDS || fmt === FORMAT_COLD) {
+    if (fmt === FORMAT_KNOBS || fmt === FORMAT_ONE_KNOBS || fmt === FORMAT_EXT || fmt === FORMAT_COLD || fmt === FORMAT_EXT_KINDS || fmt === FORMAT_COLD_KINDS) {
       if (at + 8 > raw.length) return null
       const nk = v.getUint16(at), nfk = v.getUint16(at + 2), nxt = v.getUint32(at + 4)
       at += 8
