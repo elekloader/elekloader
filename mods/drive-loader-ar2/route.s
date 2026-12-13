@@ -126,3 +126,6 @@ drive_staging:
 | DL_KNOBS) and checks their entries' ids, so host tools check sets as it does
         .globl  drive_knobs
         .set    drive_knobs, 1
+| The boot allocator places a storage field's "offset" (F_OFFSETS; dstore.c, DS_W_OFFSET).
+        .globl  drive_offsets
+        .set    drive_offsets, 1

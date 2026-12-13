@@ -1434,7 +1434,8 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
                          | (desc.F_COLLECTIONS if w('glob', desc.COLLECTIONS) else 0)
                          | (desc.F_CLAIMS if claims_map else 0)
                          | (desc.F_STOCK_SHADOW if stock_shadow else 0)
-                         | (desc.F_KNOBS if drive_knobs else 0),
+                         | (desc.F_KNOBS if drive_knobs else 0)
+                         | (desc.F_OFFSETS if w('glob', desc.OFFSETS) else 0),
                 'sites': site_map(w), 'prelink': [(lo, hi, k) for lo, hi, k, _what in rel.prelink],
                 # the stock bytes of every range the flashed build writes, where the profile asks for
                 # them (drive_shadow) or the loader does (drive_stock_shadow): a loader on the unit

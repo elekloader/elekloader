@@ -109,6 +109,9 @@ def message(code, detail='', arg=0):
     """A status's line, for a person. A storage refusal's detail is "WHAT NEED HAVE"."""
     if CODES[code][0] == 'store':
         w = (str(detail).split() + ['?', '?', '?'])[:3]
+        if w[0] == 'offset':                    # a field's "offset" on bits that are not there for it
+            return 'storage: a field\'s "offset" is on %s bits it can\'t have (the flashed build\'s, another ' \
+                   'field\'s "offset", past the room, or across a sector)' % w[1]
         return CODES[code][1].format(what=w[0], need=w[1], have=w[2])
     if code == CODE['clash']:
         addr, _sp, owner = str(detail).partition(' ')
@@ -331,6 +334,8 @@ class Build:
         # ids the flashed modules take (claims of kind 4)
         self.knobs = bool(d.get('flags', 0) & desc.F_KNOBS) and bool(dev and dev.drive_knobs and dev.param_ids)
         self.knob_range = dev.drive_knobs if self.knobs else None
+        # the boot allocator places a storage field's "offset" (F_OFFSETS); a loader without it refuses the key
+        self.offsets = bool(d.get('flags', 0) & desc.F_OFFSETS)
         self.param_ids = dev.param_ids if self.knobs else None
         self.knob_ids = []
         for kind, mi, nm in d['claims']:
@@ -573,6 +578,7 @@ def _storage(v, fields, exports, state, build, keep):
         cold = False                            # core-ar2 0.29
         key = None                              # core-ar2 0.30: a keyed scope (drive_store.KEYS)
         steps = False
+        pin = None                              # "offset": the field's first bit (drive_store places it there)
         on = {}
         for k, x in f.items():                  # in the file's order, as the boot linker reads it
             if k == 'sym':
@@ -613,6 +619,10 @@ def _storage(v, fields, exports, state, build, keep):
                 if type(x) is not bool:
                     return 'format', 'storage'
                 cold = x
+            elif k == 'offset' and build.offsets:   # a whole number 0..0xFFFFFFFF (dlink.c js_u32)
+                if type(x) is not int or not 0 <= x <= 0xFFFFFFFF:
+                    return 'format', 'storage'
+                pin = x
             elif k in FIELD_KEYS:
                 if type(x) is not bool:
                     return 'format', 'storage'
@@ -632,6 +642,7 @@ def _storage(v, fields, exports, state, build, keep):
         if key:                                 # one element a scene, perf, sample slot or step (store.expand_scenes,
             # expand_samples): no "count", not lockable, a handle or inline; a "bytes" only of a sample's
             if count or on.get('lock') or on.get('handle') or where is True or (nbytes and key != 'sample') \
+                    or pin is not None \
                     or nbytes > mstore.MAX_BLOB // mstore.SAMPLE_SLOTS:
                 return 'format', 'storage'
             kbytes, nbytes, count = nbytes, nbytes * KEY_ELEMS[key], 0 if nbytes else KEY_ELEMS[key]
@@ -641,6 +652,8 @@ def _storage(v, fields, exports, state, build, keep):
             bits = 8
         if count and (on.get('lock') or on.get('handle') or where is True):
             return 'format', 'storage'
+        if nbytes and pin is not None and pin % 8:
+            return 'format', 'storage'          # a byte blob's offset is on a byte (store.parse_decls)
         if cold and (not nbytes or scope is None or mstore.SCOPES[scope - 1] not in mstore.COLD_OF):
             return 'format', 'storage'          # a cold blob is a byte blob of project or global scope
         if sym is None or scope is None or bits is None or not 1 <= bits <= mstore.MAX_BITS \
@@ -678,6 +691,8 @@ def _storage(v, fields, exports, state, build, keep):
             doc['track'] = 'cv'
         if init:
             doc['init'] = init
+        if pin is not None:
+            doc['offset'] = pin
         fields.append(doc)
         exports.append(sym)
     return None

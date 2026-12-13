@@ -129,6 +129,10 @@ def _key(f):
     return (_b(f['mod']), _b(f['sym']))
 
 
+def _k(f):
+    return (f['mod'], f['sym'])
+
+
 # ---- what the flashed build gives --------------------------------------------------------------
 
 class Base:
@@ -340,6 +344,7 @@ class Want:
         self.inline, self.counts, self.blobs = {}, {}, {}
         self.cold = set()                       # core-ar2 0.29: the cold blobs ("cold": true)
         self.keys = {}                          # the keyed fields: {(mod, sym): 'scene', 'perf', 'sample' or 'step'}
+        self.pins = {}                          # the fields with an "offset": {(mod, sym): their first bit}
         for m in sorted(mods, key=lambda m: _b(m['id'])):
             mid = m['id']
             # sample, scene, perf and step fields, as the arrays and blobs the flashed linker lays them out as
@@ -358,6 +363,7 @@ class Want:
                 out.update((mid, s) for s in getattr(store, 'parse_' + name)(m))
             self.inits.update({(mid, s): v for s, v in store.parse_inits(m).items()})
             self.cvs.update((mid, s) for s in store.parse_cvs(m))
+            self.pins.update({(mid, s): v for s, v in store.parse_offsets(m).items()})
 
     def of(self, mods):
         """The same declarations, of the given mods only."""
@@ -368,7 +374,7 @@ class Want:
         for name in ('locks', 'ccs', 'lfos', 'rough', 'routes', 'handles', 'cvs', 'cold'):
             setattr(w, name, {k for k in getattr(self, name) if k[0] in keep})
         w.inits = {k: v for k, v in self.inits.items() if k[0] in keep}
-        for name in ('inline', 'counts', 'blobs', 'keys'):
+        for name in ('inline', 'counts', 'blobs', 'keys', 'pins'):
             setattr(w, name, {k: v for k, v in getattr(self, name).items() if k[0] in keep})
         return w
 
@@ -454,16 +460,24 @@ def _wide(f):
         f['scope'] in XSCOPES and (f['offset'] >= store.WIDE or bool(f.get('count')) or bool(f.get('bytes')))
 
 
-def _xpack(base, xs, fs, held=()):
+def _xpack(base, xs, fs, held=(), pins=None, room=None):
     """Place fields of an extension scope above the flashed build's used bits, clear of held (placed fields), each
-    at the lowest bits that take it inside a sector's payload (store._fit), in the order given. Changes each f's
-    offset; -> the scope's end bit. A cold scope's (core-ar2 0.29) likewise, its blobs on a byte, across sectors,
-    inside the cold area's part."""
-    room, used, _g = base.info(xs)
+    at the lowest bits that take it inside a sector's payload (store._fit), in the order given; first the pinned
+    ones (pins {(mod, sym): offset}, a mod.json "offset") at their offsets. Changes each f's offset; -> the scope's
+    end bit, or None where a pinned field's bits are taken. A cold scope's (core-ar2 0.29) likewise, its blobs on
+    a byte, across sectors, inside the cold area's part. room: past the scope's own (a need's count)."""
+    pins = pins or {}
+    room = base.info(xs)[0] if room is None else room
+    used = base.info(xs)[1]
     taken = [(0, used)] + store._spans(held)
     end = max([used] + [b for _a, b in taken])
-    for f in fs:
-        at = store._fit(taken, f, room, store._page(xs))
+    for f in [f for f in fs if (f['mod'], f['sym']) in pins] + [f for f in fs if (f['mod'], f['sym']) not in pins]:
+        at = pins.get((f['mod'], f['sym']))
+        if at is not None:
+            if at + store._span(f) > room or any(a < at + store._span(f) and at < b for a, b in taken):
+                return None
+        else:
+            at = store._fit(taken, f, room, store._page(xs))
         if at is None:
             raise ModError("the +Drive mods need more %s storage than a project's %s has"
                            % (xs, 'cold area' if xs in CSCOPES else 'extension'))
@@ -481,23 +495,114 @@ def ext_geo(base, ends):
     return store.ext_geometry(lock, base.device, limit=False)
 
 
-def _fresh_scopes(base, w):
+def _pinned_scope(base, w, d):
+    """The scope of a field with an "offset" (d a decl (mod, sym, scope, bits)): its scope "inline": true, its far
+    scope "inline": false (an array, a blob, a cold blob), and "prefer" its scope where its bits lie in what the
+    flashed build leaves of the item's, else its far scope."""
+    k, scope = (d[0], d[1]), d[2]
+    m = w.mode(k, base.ext is not None)
+    if m is True:
+        return scope
+    if m is False:
+        return w.far(k, scope)
+    room, used, _g = base.scopes[scope]
+    return scope if used <= w.pins[k] and w.pins[k] + d[3] <= room else w.far(k, scope)
+
+
+def _pin_clash(base, w):
+    """The first field with an "offset" (mods in id order, each one's fields in its order) whose bits are not all
+    there for it: before what the flashed build uses of its scope, past the scope's room, across a sector's payload
+    in an extension record (an array longer than one: not from a payload's first bit), or on an earlier pinned
+    field's bits. -> ((mod, sym), the bits that clash), or None."""
+    spans = {}
+    for d in w.decls:
+        k = (d[0], d[1])
+        if k not in w.pins:
+            continue
+        s, f = _pinned_scope(base, w, d), w.shape(k, d[3])
+        room, used, _g = base.info(s)
+        lo, n = w.pins[k], store._span(f)
+        hi = lo + n
+        bad = min(n, max(0, used - lo) + max(0, hi - room))
+        page = None if f.get('bytes') else store._page(s)
+        if bad or not page:
+            pass
+        elif n <= page and lo // page != (hi - 1) // page:
+            bad = hi - (hi - 1) // page * page
+        elif n > page and lo % page:
+            bad = page - lo % page
+        if not bad:
+            bad = sum(max(0, min(hi, b) - max(lo, a)) for a, b in spans.get(s, ()))
+        if bad:
+            return k, bad
+        spans.setdefault(s, []).append((lo, hi))
+    return None
+
+
+def _top_place(top, used, pinned, musts, prefs):
+    """A scope's inline fields around pinned ones, from top down: pinned [(offset, bits)] stay; each of musts (bits),
+    then each of prefs, goes at the highest bits below top clear of those placed, a must below used (below 0) too,
+    a pref only at or above used. -> ([musts' offsets], [prefs' offsets, None for one with no room], the lowest
+    bit placed, top for none)."""
+    taken = [(a, a + n) for a, n in pinned]
+
+    def fit(n):
+        at = top - n
+        while True:
+            hit = [a for a, b in taken if at < b and a < at + n]
+            if not hit:
+                return at
+            at = min(hit) - n
+    mo, po = [], []
+    for n in musts:
+        mo.append(fit(n))
+        taken.append((mo[-1], mo[-1] + n))
+    for n in prefs:
+        at = fit(n)
+        po.append(at if at >= used else None)
+        if at >= used:
+            taken.append((at, at + n))
+    return mo, po, min([top] + [a for a, _e in taken])
+
+
+def _fresh_scopes(base, w, low=None):
     """Each field's scope in a fresh placement of w: an "inline": true field its scope; an "inline": false
     field, an array or a blob its extension scope; a "prefer" field its scope while the bits the build leaves
-    take it after the "inline": true fields (in (mod id, symbol) order), else its extension scope.
-    -> {(mod, sym): scope}."""
+    take it after the "inline": true fields (in (mod id, symbol) order), else its extension scope. A field with an
+    "offset" goes where _pinned_scope says, and in a scope with one the others go around it (_top_place: the
+    "inline": true fields and the core's LFO fields, then the "prefer" ones); low, a dict, gets such a scope's
+    lowest bit. -> {(mod, sym): scope}."""
     ext = base.ext is not None
     out, free = {}, {}
     extra = base.dst_fields(w.decls, w.lfos)
+    by = sorted(w.decls, key=lambda d: (_b(d[0]), _b(d[1])))
+    pinned = {(d[0], d[1]): _pinned_scope(base, w, d) for d in w.decls if (d[0], d[1]) in w.pins}
+    around = {}
     for s in store.SCOPES:
         room, used, _g = base.scopes[s]
-        free[s] = room - used - sum(d[3] for d in extra if d[2] == s)             - sum(d[3] for d in w.decls if d[2] == s and w.mode((d[0], d[1]), ext) is True)
-    for mid, sym, scope, bits in sorted(w.decls, key=lambda d: (_b(d[0]), _b(d[1]))):
+        free[s] = room - used - sum(d[3] for d in extra if d[2] == s) \
+            - sum(d[3] for d in w.decls if d[2] == s and w.mode((d[0], d[1]), ext) is True)
+        if s in pinned.values():
+            musts = sorted((d for d in w.decls + extra if d[2] == s and (d[0], d[1]) not in pinned
+                            and (d in extra or w.mode((d[0], d[1]), ext) is True)), key=lambda d: (_b(d[0]), _b(d[1])))
+            prefs = [d for d in by if d[2] == s and (d[0], d[1]) not in pinned
+                     and w.mode((d[0], d[1]), ext) == store.PREFER]
+            _mo, po, lo = _top_place(room, used, [(w.pins[(d[0], d[1])], d[3]) for d in w.decls
+                                                  if pinned.get((d[0], d[1])) == s],
+                                     [d[3] for d in musts], [d[3] for d in prefs])
+            around.update({(d[0], d[1]): at is not None for d, at in zip(prefs, po)})
+            if low is not None:
+                low[s] = lo
+    for mid, sym, scope, bits in by:
         k, m = (mid, sym), w.mode((mid, sym), ext)
-        if m is True:
+        if k in pinned:
+            out[k] = pinned[k]
+        elif m is True:
             out[k] = scope
         elif m is False:
             out[k] = w.far(k, scope)
+        elif k in around:
+            out[k] = scope if around[k] else _x(scope)
         elif bits <= free[scope]:
             out[k] = scope
             free[scope] -= bits
@@ -519,7 +624,7 @@ def _ext_need(base, w):
     wide = sum(1 for xs in XSCOPES for f in fs[xs] if f.get('count') or f.get('bytes'))
     wide += sum(1 for k, v in sc.items() if v in CSCOPES)
     try:
-        ends = {xs: _xpack(base, xs, fs[xs]) for xs in XSCOPES}
+        ends = {xs: _xpack(base, xs, fs[xs], pins=w.pins) for xs in XSCOPES}
     except ModError:                            # a field past an extension scope's room: past the budget too
         return base.ext['sectors'] + 1, wide
     g = ext_geo(base, ends)
@@ -531,14 +636,21 @@ def _ext_need(base, w):
 
 def _needs(base, w):
     """[(what, needed, there is, uses(field))] in the order fit() checks them."""
+    clash = _pin_clash(base, w)
+    if clash:                                   # a field with an "offset" whose bits are not there: first
+        return [('offset', clash[1], 0, {clash[0]}.__contains__)]
     out = []
     extra = base.dst_fields(w.decls, w.lfos)
-    sc = _fresh_scopes(base, w)
+    low = {}
+    sc = _fresh_scopes(base, w, low)
     for s in store.SCOPES:
         room, used, _g = base.scopes[s]
         mine = {(d[0], d[1]) for d in w.decls if sc[(d[0], d[1])] == s}
         more = sum(d[3] for d in extra if d[2] == s)     # the core's LFO field, for the scope's "lfo" fields
-        out.append((s, sum(d[3] for d in w.decls if (d[0], d[1]) in mine) + more, room - used, mine.__contains__))
+        n = sum(d[3] for d in w.decls if (d[0], d[1]) in mine) + more
+        if s in low:                            # pinned fields: the others around them, down to the lowest bit
+            n = room - low[s]
+        out.append((s, n, room - used, mine.__contains__))
     if base.ext is not None:                    # core-ar2 0.28: a project's extension, then its table's entries
         xmine = {k for k, v in sc.items() if v in XSCOPES}
         fmine = {k for k, v in sc.items() if v in FAR}
@@ -546,8 +658,11 @@ def _needs(base, w):
         out.append(('extension', sectors, base.ext['sectors'], xmine.__contains__))
         for cs in CSCOPES if base.cold is not None else ():   # core-ar2 0.29: each cold scope's part, in bits
             cmine = {k for k, v in sc.items() if v == cs}
-            out.append((cs, sum(8 * w.blobs[k] for k in cmine), COLD_ROOM[cs] - base.cold['used'][cs],
-                        cmine.__contains__))
+            n = sum(8 * w.blobs[k] for k in cmine)
+            if any(k in w.pins for k in cmine):     # pinned blobs: where the packing ends
+                fs = [dict(w.shape(k, 8), mod=k[0], sym=k[1]) for k in sorted(cmine, key=lambda k: (_b(k[0]), _b(k[1])))]
+                n = _xpack(base, cs, fs, pins=w.pins, room=1 << 40) - base.cold['used'][cs]
+            out.append((cs, n, COLD_ROOM[cs] - base.cold['used'][cs], cmine.__contains__))
         have = base.room.get(store.FIELDS_TABLE)
         out.append((store.FIELDS_TABLE, wide, 0 if have is None else have, fmine.__contains__))
         for key in ('scene', 'perf', 'step'):   # the fields of each key a core keeps (scenekeep.c SK_MAX)
@@ -1119,7 +1234,10 @@ def allocate(base, prev, want):
         k = (mid, sym)
         w = dict(want.shape(k, bits), scope=scope, init=want.inits.get(k, 0),
                  mode=True if (mid, sym, scope, bits) in dst else want.mode(k, ext), far=want.far(k, scope))
+        if k in want.pins:                      # an "offset": the field's first bit, wherever it goes
+            w['pin'] = want.pins[k]
         want_f[k] = w
+    pins = {k: w['pin'] for k, w in want_f.items() if 'pin' in w}
 
     def shape_of(f):
         return (store.base_scope(f['scope']), f['bits'], f.get('init', 0), f.get('count', 0), f.get('bytes', 0))
@@ -1129,6 +1247,8 @@ def allocate(base, prev, want):
         if w is None or shape_of(f) != (w['scope'], w['bits'], w['init'], w.get('count', 0), w.get('bytes', 0)):
             return False
         if (f['scope'] in CSCOPES) != (w['far'] in CSCOPES):    # cold or not (core-ar2 0.29)
+            return False
+        if 'pin' in w and f['offset'] != w['pin']:              # not at its "offset"
             return False
         return w['mode'] == store.PREFER or w['mode'] == (f['scope'] in store.SCOPES)
     # what the flashed build changed under the +Drive: a scope it repacked has a new generation already,
@@ -1182,11 +1302,17 @@ def allocate(base, prev, want):
     for f in added:                             # where a new field goes, but for "prefer" ones (below)
         if f['scope'] is None:
             w = want_f[(f['mod'], f['sym'])]
-            if w['mode'] is True:
+            if 'pin' in w:                      # pinned: as fit() saw it
+                f['scope'] = _pinned_scope(base, want, (f['mod'], f['sym'], w['scope'], w['bits']))
+            elif w['mode'] is True:
                 f['scope'] = w['scope']
             elif w['mode'] is False:
                 f['scope'] = w['far']
     repacked = set()
+
+    def pin_scope(f):                           # a pinned field's scope, as fit() saw it
+        w = want_f[_k(f)]
+        return _pinned_scope(base, want, (f['mod'], f['sym'], w['scope'], w['bits']))
 
     def repack(s, gen):
         room, used, _g = base.scopes[s]
@@ -1202,19 +1328,46 @@ def allocate(base, prev, want):
         pref = sorted((f for f in fields if store.base_scope(f['scope'] or _x(want_f[(f['mod'], f['sym'])]['scope']))
                        == s and want_f[(f['mod'], f['sym'])]['mode'] == store.PREFER
                        and f['scope'] in (s, None)), key=_key)
-        for f in pref:
-            if f['bits'] <= free:
-                f['scope'] = s
-                free -= f['bits']
-            else:
-                if f['offset'] is not None:     # a "prefer" field that was inline
-                    notes.append('%s %s: to its %s extension record, for the bits "inline": true fields need; its '
-                                 'values are dropped with the repack' % (f['mod'], f['sym'], s))
-                f['scope'], f['offset'] = _x(s), None
-        at = room
-        for f in sorted((f for f in fields if f['scope'] == s), key=_key):
-            at -= f['bits']
-            f['offset'] = at
+
+        def out(f):
+            if f['offset'] is not None:         # a "prefer" field that was inline
+                notes.append('%s %s: to its %s extension record, for the bits "inline": true fields need; its '
+                             'values are dropped with the repack' % (f['mod'], f['sym'], s))
+            f['scope'], f['offset'] = _x(s), None
+        if any(_k(f) in pins for f in must + pref):
+            # fields with an "offset": those of the scope (_pinned_scope) at their bits, the others around them
+            # (_top_place), a "prefer" one with no room, or pinned elsewhere, to its extension record
+            here = [f for f in must + pref if _k(f) in pins and (f in must or pin_scope(f) == s)]
+            m = sorted((f for f in must if _k(f) not in pins), key=_key)
+            p = [f for f in pref if _k(f) not in pins]
+            mo, po, at = _top_place(room, used, [(pins[_k(f)], f['bits']) for f in here],
+                                    [f['bits'] for f in m], [f['bits'] for f in p])
+            sp = sorted((pins[_k(f)], pins[_k(f)] + f['bits']) for f in here)
+            if at < used or any(e > room for _a, e in sp) or any(b[0] < a[1] for a, b in zip(sp, sp[1:])):
+                raise ModError('the +Drive mods need more %s storage than the build leaves' % s)
+            for f in pref:
+                if _k(f) in pins and f not in here:
+                    out(f)
+            for f in here:
+                f['scope'], f['offset'] = s, pins[_k(f)]
+            for f, o in zip(m, mo):
+                f['offset'] = o
+            for f, o in zip(p, po):
+                if o is None:
+                    out(f)
+                else:
+                    f['scope'], f['offset'] = s, o
+        else:
+            for f in pref:
+                if f['bits'] <= free:
+                    f['scope'] = s
+                    free -= f['bits']
+                else:
+                    out(f)
+            at = room
+            for f in sorted((f for f in fields if f['scope'] == s), key=_key):
+                at -= f['bits']
+                f['offset'] = at
         sc['low'] = at
         repacked.add(s)
         if at < room or gen != base.scopes[s][2]:
@@ -1228,6 +1381,27 @@ def allocate(base, prev, want):
             continue
         must = [f for f in added if f['scope'] == s and f['offset'] is None]
         pref = [f for f in added if f['scope'] is None and want_f[(f['mod'], f['sym'])]['scope'] == s]
+        if any(_k(f) in pins for f in must):
+            # new fields with an "offset": each at its bits, in the scope's never-used bits (below the low mark: no
+            # field holds or held them), the other new fields around them below the mark; else the scope is repacked
+            sp = sorted((pins[_k(f)], pins[_k(f)] + f['bits']) for f in must if _k(f) in pins)
+            m = [f for f in must if _k(f) not in pins]
+            mo, po, at = _top_place(sc['low'], used, [(a, e - a) for a, e in sp], [f['bits'] for f in m],
+                                    [f['bits'] for f in pref])
+            if sp[0][0] < used or sp[-1][1] > sc['low'] or any(b[0] < a[1] for a, b in zip(sp, sp[1:])):
+                why[s] = 'a field\'s "offset" is on bits another holds'
+                repack(s, _bump(sc['gen']))
+                continue
+            if at < used:
+                why[s] = 'its never-used bits ran out'
+                repack(s, _bump(sc['gen']))
+                continue
+            for f in must:
+                f['offset'] = pins[_k(f)] if _k(f) in pins else mo[m.index(f)]
+            for f, o in zip(pref, po):
+                f['scope'], f['offset'] = (_x(s), None) if o is None else (s, o)
+            sc['low'] = at
+            continue
         avail = sc['low'] - used - sum(f['bits'] for f in must)
         if avail < 0:
             why[s] = 'its never-used bits ran out'
@@ -1251,7 +1425,9 @@ def allocate(base, prev, want):
         sc['gen'] = gen
         st['parked'] = [f for f in st['parked'] if f['scope'] != xs]
         fs = sorted((f for f in fields if f['scope'] == xs), key=_key)
-        sc['low'] = _xpack(base, xs, fs)
+        sc['low'] = _xpack(base, xs, fs, pins=pins)
+        if sc['low'] is None:                   # fit() refuses a pinned field on another's bits
+            raise ModError("the +Drive mods' fields with an \"offset\" share %s bits" % xs)
         repacked.add(xs)
         if fs or gen != base.info(xs)[2]:
             notes.append('+Drive %s storage repacked (generation %d), as %s: projects saved before load it at '
@@ -1264,7 +1440,11 @@ def allocate(base, prev, want):
                 continue
             pend = sorted((f for f in fields if f['scope'] == xs and f['offset'] is None), key=_key)
             held = [f for f in fields + st['parked'] if f['scope'] == xs and f['offset'] is not None]
-            end = _xpack(base, xs, pend, held)
+            end = _xpack(base, xs, pend, held, pins)
+            if end is None:                     # a pinned field on bits another holds or held
+                why[xs] = 'a field\'s "offset" is on bits another holds'
+                xrepack(xs, _bump(sc['gen']))
+                continue
             sc['low'] = max(sc['low'], end)
 
         def ends():
@@ -1310,6 +1490,7 @@ def allocate(base, prev, want):
                             else 'changed its init' if (w['scope'], w['bits']) == shape_of(f)[:2]
                             and w.get('count', 0) == f.get('count', 0) and w.get('bytes', 0) == f.get('bytes', 0)
                             and w['init'] != f.get('init', 0)
+                            else 'moved to its offset' if 'pin' in w and w['pin'] != f['offset'] and same(f, dict(w, pin=f['offset']))
                             else 'moved by its "inline"' if (w['scope'], w['bits']) == shape_of(f)[:2]
                             and w.get('count', 0) == f.get('count', 0) and w.get('bytes', 0) == f.get('bytes', 0)
                             else 'changed size'))

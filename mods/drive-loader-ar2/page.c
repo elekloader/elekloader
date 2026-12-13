@@ -344,7 +344,8 @@ static const char *word(const char *s, char *at, char *end)
 }
 
 /* DL_R_STORE's second line from its detail "WHAT NEED HAVE" (decided 2026-11-10 with the
- * storage loader): "sound: 62 of 56 bits", "codes: 3 of 1 free", "core_handles: 3 of 2 spare" */
+ * storage loader): "sound: 62 of 56 bits", "codes: 3 of 1 free", "core_handles: 3 of 2 spare"; a field's
+ * "offset" on bits it can't have (WHAT "offset", NEED the bits): "offset: 4 bits taken" */
 static void store_line(char *at, char *end, const char *d)
 {
     char what[32], need[12], have[12];
@@ -352,6 +353,10 @@ static void store_line(char *at, char *end, const char *d)
     d = word(word(word(d, what, what + sizeof what), need, need + sizeof need), have, have + sizeof have);
     for (i = 0; i < DL_STORE_SCOPES; i++)
         scope |= !dl_strcmp(what, dl_store_scopes[i]);
+    if (!dl_strcmp(what, "offset")) {
+        cat(cat(cat(at, end, "offset: "), end, need), end, " bits taken");
+        return;
+    }
     at = cat(cat(cat(cat(cat(cat(at, end, what), end, ": "), end, need), end, " of "), end, have), end,
              scope ? " bits" : !dl_strcmp(what, "codes") ? " free" : " spare");
     (void)at;

@@ -42,9 +42,10 @@ def storage_mod(B, doc, version='1'):
 
 
 class Built:
-    def __init__(self, B, ext=False, stage_top=False, cold=False, keyed=False):
+    def __init__(self, B, ext=False, stage_top=False, cold=False, keyed=False, offsets=True):
+        # offsets: the loader places a field's "offset" (drive_offsets, F_OFFSETS), as drive-loader-ar2 does
         out = link.link([link.Mod2(d, d['id']) for d in TD.flashed(B, store=True, ext=ext, stage_top=stage_top,
-                                                                    cold=cold, keyed=keyed)], B.img)
+                                                                    cold=cold, keyed=keyed, offsets=offsets)], B.img)
         self.B, self.out = B, out
         self.build = drive.load_build(out.image)
         ddr_base, run_end = out.layout['ddr']
@@ -221,13 +222,37 @@ def main():
         check('a CV field is a format refusal, in C and twin',
               (sm['status'][0]['code'], r.choices[0].code) == (drive.CODE['format'],) * 2
               and not compare(F, sm, ram, st, r), sm['status'])
-        # a pinned field ("offset"): the boot allocator places +Drive fields itself, so pass 1 refuses it
-        pinned = storage_mod(B, {'id': 'pin', 'storage': [{'sym': 'pn1', 'scope': 'sound', 'bits': 4, 'offset': 40}]})
+        # a pinned field ("offset"): placed at its bits, the others around it; kept there over the next boot
+        pinned = storage_mod(B, {'id': 'pin', 'storage': [{'sym': 'pn1', 'scope': 'sound', 'bits': 4, 'offset': 40},
+                                                           {'sym': 'pn2', 'scope': 'sound', 'bits': 6}]})
         sm, ram, st = boot(exe, F, [pinned, mods['lfo']], None, work)
         r = twin(F, [pinned, mods['lfo']], None)
-        check('a pinned field is a format refusal, in C and twin',
-              (sm['status'][0]['code'], r.choices[0].code) == (drive.CODE['format'],) * 2
-              and not compare(F, sm, ram, st, r), sm['status'])
+        d = r.placed and r.placed.descriptors.get(('pin', 'pn1'))
+        check('a pinned field is placed at its offset, in C and twin',
+              (sm['status'][0]['code'], r.choices[0].code) == (0, 0) and not compare(F, sm, ram, st, r)
+              and d is not None and d >> 28 == 1 and d & 0xFFFF == 40, (sm['status'], d and hex(d)))
+        sm, ram, st2 = boot(exe, F, [pinned, mods['lfo'], mods['duck']], st, work)
+        r = twin(F, [pinned, mods['lfo'], mods['duck']], st)
+        check('a pinned field stays at its offset over a boot with another mod',
+              not compare(F, sm, ram, st2, r) and r.placed.descriptors[('pin', 'pn1')] == d
+              and r.placed.generations['sound'] == 1, sm['status'])
+        # two fields pinned on the same bits: the later mod is refused, the first loads
+        pin2 = storage_mod(B, {'id': 'pin2', 'storage': [{'sym': 'po1', 'scope': 'sound', 'bits': 4, 'offset': 42}]})
+        sm, ram, st2 = boot(exe, F, [pinned, pin2], None, work)
+        r = twin(F, [pinned, pin2], None)
+        check('two fields pinned on the same bits: the later mod is refused for its offset, in C and twin',
+              [(x['code'], x['detail']) for x in sm['status']] == [(0, ''), (drive.CODE['store'], 'offset 2 0')]
+              and not compare(F, sm, ram, st2, r), sm['status'])
+        cm, _r, _s = boot(exe, F, [pinned, pin2], None, work, check=True)
+        check('the MODS page check refuses the same mod for its offset',
+              [(x['code'], x['detail']) for x in cm['status']] == [(0, ''), (drive.CODE['store'], 'offset 2 0')],
+              cm['status'])
+        # a build whose loader does not place offsets (no drive_offsets): the twin refuses the key, as that loader
+        F0 = Built(B, offsets=False)
+        r = twin(F0, [pinned, mods['lfo']], None)
+        check('a loader without drive_offsets: a pinned field is a format refusal in the twin',
+              not F0.build.offsets and F.build.offsets and r.choices[0].code == drive.CODE['format'],
+              [(c.id, c.code) for c in r.choices])
         # two mods with one storage symbol: an export clash
         clash = storage_mod(B, {'id': 'zz', 'storage': [{'sym': 'lr_a', 'scope': 'global', 'bits': 1}]})
         sm, ram, st = boot(exe, F, [mods['lfo'], clash], None, work)
@@ -301,6 +326,22 @@ def main():
                                                            [c.id for c in r.live],
                                                            [(c.id, drive.CODES[c.code][0], c.detail) for c in r.choices]))
             prev = st
+        # a field with an "offset" in its extension record, past the 16-bit reach (store-check's sc_wide): placed
+        # there with a core_ext_fields entry; one across a sector's payload is refused for its offset
+        xw = storage_mod(B, {'id': 'xw', 'storage': [
+            {'sym': 'xw_a', 'scope': 'project', 'bits': 7},
+            {'sym': 'xw_wide', 'scope': 'project', 'bits': 32, 'inline': False, 'offset': 70000}]})
+        xp = storage_mod(B, {'id': 'xx', 'storage': [
+            {'sym': 'xx_p', 'scope': 'sound', 'bits': 8, 'inline': False, 'offset': 8 * mstore.EXT_PAYLOAD - 2}]})
+        sm, ram, st = boot(exe, F, [xa, xw, xp], None, work)
+        r = twin(F, [xa, xw, xp], None)
+        bad = compare(F, sm, ram, st, r)
+        f = r.placed and next((f for f in r.placed.state['fields'] if f['sym'] == 'xw_wide'), None)
+        check('an extension field at its "offset" past bit 65535%s: C and twin agree, a table entry for it' % tag,
+              not bad and f == {'mod': 'xw', 'sym': 'xw_wide', 'scope': 'xproject', 'offset': 70000, 'bits': 32}
+              and r.placed.descriptors[('xw', 'xw_wide')] >> 28 == mstore.SC_TABLE
+              and [(c.id, c.code, c.detail) for c in r.choices][1:] == [('xw', 0, ''), ('xx', drive.CODE['store'], 'offset 6 0')],
+              '; '.join(bad) + ' %s %s' % (f, [(c.id, c.code, c.detail) for c in r.choices]))
     # core-ar2 0.29: cold blobs on +Drive, as flashed: placed in their cold parts, parked, back, refused past a part
     with Bench('analog-rytm-mk2') as B:
         F = Built(B, ext=True, stage_top=True, cold=True)
