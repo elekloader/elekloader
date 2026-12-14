@@ -217,7 +217,7 @@ switch, the card's own sector count, boot time with a full area.
 ```bash
 python -m elekloader.sdk.build mods/core-a4mk2 --stock Analog-Four_MKII_OS1.56.syx
 python -m elekloader.sdk.build mods/drive-loader-a4mk2 --stock Analog-Four_MKII_OS1.56.syx
-python -m elekloader.patch --stock Analog-Four_MKII_OS1.56.syx --mod core-0.12.elemod --mod drive-loader-0.6.elemod --out test.syx --version XXXX
+python -m elekloader.patch --stock Analog-Four_MKII_OS1.56.syx --mod core-0.12.elemod --mod drive-loader-0.7.elemod --out test.syx --version XXXX
 ```
 
 `-DDL_TEST_DIR` keeps the mods in `/~T MODS` for a unit run under the test rules; `-DDL_TEST_ARMED`

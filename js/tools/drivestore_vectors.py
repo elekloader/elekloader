@@ -254,7 +254,20 @@ A4M = {'dist': T.mod('dist', T.f('dist_dig', 'sound', 1, lock=True), T.f('dist_c
        # core-a4mk2 0.14: perf- and step-scope fields, the kit and track arrays the core moves with stock's
        'kperf': T.mod('kperf', T.f('kp_m', 'perf', 6), T.f('kp_n', 'perf', 1)),
        'kstep': T.mod('kstep', T.f('ks_s', 'step', 3)),
-       'kscene': T.mod('kscene', T.f('kz', 'scene', 4))}
+       'kscene': T.mod('kscene', T.f('kz', 'scene', 4)),
+       # a field's "offset": in its record, in the item's bits ("inline": true, and "prefer" where they are free), a
+       # cold blob's; one moved, two on the same bits, one across a sector; a lockable one of the CV tracks
+       'pwide': T.mod('pw', T.f('pw_a', 'project', 7), T.f('pw_w', 'project', 32, inline=False, offset=70000)),
+       'pin': T.mod('pn', T.f('pn_i', 'kit', 8, inline=True, offset=16), T.f('pn_p', 'sound', 4, offset=8),
+                    T.f('pn_q', 'kit', 6), T.f('pn_far', 'sound', 4, offset=600)),
+       'pin2': T.mod('pn', T.f('pn_i', 'kit', 8, inline=True, offset=32), T.f('pn_p', 'sound', 4, offset=8),
+                     T.f('pn_q', 'kit', 6), T.f('pn_far', 'sound', 4, offset=600)),
+       'pclash': T.mod('pz', T.f('pz_i', 'kit', 4, inline=True, offset=20)),
+       'ppage': T.mod('pp', T.f('pp_x', 'sound', 8, inline=False, offset=8 * store.EXT_PAYLOAD - 2)),
+       'pcold': T.mod('pc', {'sym': 'pc_b', 'scope': 'project', 'bytes': 100, 'cold': True, 'offset': 8 * 4000},
+                      {'sym': 'pc_x', 'scope': 'project', 'bytes': 12, 'offset': 8 * 2000}),
+       'pcv': T.mod('pv', T.f('pv_c', 'kit', 8, lock=True, cc=True, track='cv', inline=True, offset=48),
+                    T.f('pv_x', 'kit', 8, lock=True, inline=False, offset=64))}
 KA4 = ('perf', 'step')                                     # core-a4mk2 0.14 exports core_perf_moved, core_step_moved
 A4_FLASHED = [(SYN, 0x70), (SYN | 1, 0x71), (FXT, 0x70), (CVT | 2, 0x70 | store.CV_FLAG)]
 A4_SYN_FULL = [(SYN | i, c) for i, c in enumerate(range(0x70, 0x7f))]         # 15 synth codes: one left
@@ -299,6 +312,18 @@ A4_RUNS = [
     ('a4 cold park and return', [(ca4(cused={'cproject': 800}), ['place', ['ca4', 'kcv']]), (ca4(), ['place', ['kcv']]),
                                  (ca4(), ['place', ['kcv', 'ca4']]), (ca4(), ['fit', ['ca4', 'ca4z']])]),
     ('a4 cold then none', [(ca4(), ['place', ['ca4', 'wave']]), (xa4(keeps=KA4), ['place', ['wave']])]),
+    # a field's "offset": placed there, parked and back, moved; refused only for bits that are not there
+    ('a4 offset park, return and move', [(xa4(codes=A4_FLASHED), ['place', ['pwide', 'pin', 'pcv', 'kcv']]),
+                                         (xa4(codes=A4_FLASHED), ['place', ['pwide', 'kcv']]),
+                                         (xa4(codes=A4_FLASHED), ['place', ['pwide', 'pin', 'pcv', 'kcv']]),
+                                         (xa4(codes=A4_FLASHED), ['place', ['pwide', 'pin2', 'pcv', 'kcv']])]),
+    ('a4 offset refusals', [(xa4(used={'kit': 20}), ['fit', ['pin', 'wave']]), (xa4(), ['fit', ['pin', 'pclash']]),
+                            (xa4(), ['fit', ['ppage', 'pwide']]), (xa4(xused={'xproject': 70008}), ['fit', ['pwide']]),
+                            (a4(), ['fit', ['pwide']])]),
+    ('a4 offset on held bits repacks', [(xa4(), ['place', ['reslim', 'kfx']]), (xa4(), ['place', ['reslim', 'kfx', 'pin']]),
+                                        (xa4(xused={'xproject': 70008}), ['place', ['kfx']])]),
+    ('a4 offset of a cold blob', [(ca4(), ['place', ['pcold', 'ca4']]),
+                                  (ca4(cused={'cproject': 8 * 4050}), ['fit', ['pcold', 'ca4']])]),
 ]
 
 

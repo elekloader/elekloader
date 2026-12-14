@@ -32,9 +32,10 @@ class Built:
     """The A4 loader's kind of flashed build (staged at the top, payload skip, abs16, +Drive collections),
     keeping +Drive storage and, with ext, extension storage."""
 
-    def __init__(self, B, ext=True, keyed=False, cold=False):
+    def __init__(self, B, ext=True, keyed=False, cold=False, offsets=True):
+        # offsets: the loader places a field's "offset" (drive_offsets, F_OFFSETS), as drive-loader-a4mk2 does
         mods = TD.flashed(B, store=True, stage_top=True, payload_skip=True, abs16=True, collections=True, ext=ext,
-                          keyed='a4' if keyed else False, cold=cold)
+                          keyed='a4' if keyed else False, cold=cold, offsets=offsets)
         out = link.link([link.Mod2(d, d['id']) for d in mods], B.img)
         self.B, self.out = B, out
         self.build = drive.load_build(out.image)
@@ -97,6 +98,38 @@ def main():
             print('    %s: ext_ram %d, loads %s' % (name, r.placed.ext_ram if r.placed else -1,
                                                     [c.id for c in r.live]))
             prev = st
+        # a field's "offset" (store-check-a4mk2's sc_wide: its record, past the 16-bit reach), a lockable CV field's
+        # and an inline one: placed there, kept over a boot; two on the same bits refuse the later mod; a loader
+        # without drive_offsets refuses the key
+        xw = storage_mod(B, {'id': 'xw', 'storage': [
+            {'sym': 'xw_a', 'scope': 'project', 'bits': 7},
+            {'sym': 'xw_wide', 'scope': 'project', 'bits': 32, 'inline': False, 'offset': 70000},
+            {'sym': 'xw_cv', 'scope': 'kit', 'bits': 8, 'lock': True, 'track': 'cv', 'inline': True, 'offset': 48},
+            {'sym': 'xw_p', 'scope': 'sound', 'bits': 4, 'offset': 40}]})
+        xc = storage_mod(B, {'id': 'xy', 'storage': [{'sym': 'xy_p', 'scope': 'sound', 'bits': 4, 'offset': 42}]})
+        sm, ram, st = boot(exe, F, [xa, xw, xc], None, work)
+        r = twin(F, [xa, xw, xc], None)
+        bad = compare(F, sm, ram, st, r)
+        got = [(c.id, c.code, c.detail) for c in r.choices]
+        at = {f['sym']: (f['scope'], f['offset']) for f in r.placed.state['fields']} if r.placed else {}
+        check('fields at their "offset": C and twin agree, the later mod on the same bits refused',
+              not bad and got == [('xa', 0, ''), ('xw', 0, ''), ('xy', drive.CODE['store'], 'offset 2 0')]
+              and [(x['code'], x['detail']) for x in sm['status']] == [(c, d) for _i, c, d in got]
+              and (at.get('xw_wide'), at.get('xw_cv'), at.get('xw_p', (0, 0))[1]) == (('xproject', 70000), ('kit', 48), 40),
+              '; '.join(bad) + ' %s %s' % (got, at))
+        cm, _r, _s = boot(exe, F, [xa, xw, xc], None, work, check=True)
+        check('the MODS page check refuses the same mod for its offset',
+              [(x['code'], x['detail']) for x in cm['status']] == [(c, d) for _i, c, d in got], cm['status'])
+        sm, ram, st2 = boot(exe, F, [xa, xb, xw], st, work)
+        r2 = twin(F, [xa, xb, xw], st)
+        at2 = {f['sym']: (f['scope'], f['offset']) for f in r2.placed.state['fields']} if r2.placed else {}
+        check('fields at their "offset" stay there over a boot with another mod',
+              not compare(F, sm, ram, st2, r2) and all(at2.get(k) == at[k] for k in ('xw_wide', 'xw_cv', 'xw_p')), at2)
+        F0 = Built(B, offsets=False)
+        r = twin(F0, [xa, xw], None)
+        check('a loader without drive_offsets: a field with an "offset" is a format refusal in the twin',
+              not F0.build.offsets and F.build.offsets and r.choices[1].code == drive.CODE['format'],
+              [(c.id, c.code) for c in r.choices])
     # core-a4mk2 0.15: perf- and step-scope fields on loaded mods, as flashed: expanded, flagged in their
     # core_ext_fields entries; no scenes on the A4, so a scene field is refused for its mod
     with Bench('analog-four-mk2') as B:

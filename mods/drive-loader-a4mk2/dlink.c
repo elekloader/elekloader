@@ -118,6 +118,8 @@ struct fld {                             /* a +Drive storage field a mod declare
     u32 init;
     u32 count, bytes;                    /* core-ar2 0.28: an array's elements, a blob's bytes */
     u8 key;                              /* DS_KEY_*: declared in a keyed scope (perf, step), expanded */
+    u8 pinned;                           /* an "offset": its first bit, pin (dstore places it there) */
+    u32 pin;
 };
 
 struct dsite {                           /* a site, or a copied block or a claim (data NONE32) */
@@ -997,7 +999,8 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
     while (js_next(&j, ']', &first)) {
         int f2 = 1, v, has_smooth = 0, has_init = 0, scope = -1, has_bits = 0, cold = 0, key = 0;
         s32 bits = -1, count = 0, bytes = 0;
-        u32 init = 0, where = DS_PREFER;
+        u32 init = 0, where = DS_PREFER, pin = 0;
+        int pinned = 0;
         u16 sym = NONE;
         u8 flags = 0, lock = 0, cc = 0, lfo = 0, route = 0, handle = 0, cv = 0, has_track = 0;
         struct fld *f;
@@ -1053,6 +1056,10 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
                 if (!js_u32(&j, &init))
                     return DL_R_FORMAT;
                 has_init = 1;
+            } else if (js_eq(s, n, "offset")) {     /* the field's first bit in its scope (store.parse_offsets) */
+                if (!js_u32(&j, &pin))
+                    return DL_R_FORMAT;
+                pinned = 1;
             } else if (js_eq(s, n, "lock") || js_eq(s, n, "cc") || js_eq(s, n, "lfo") || js_eq(s, n, "smooth")
                        || js_eq(s, n, "mod") || js_eq(s, n, "handle")) {
                 char c0 = s[0], c1 = s[1];
@@ -1082,13 +1089,13 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
         }
         if (key) {                       /* one element a performance or step: no "count" or "bytes", not
                                           * lockable, a handle or inline */
-            if (count || bytes || lock || handle || where == DS_INLINE)
+            if (count || bytes || lock || handle || where == DS_INLINE || pinned)
                 return DL_R_FORMAT;
             count = KEY_ELEMS[key];
         }
         if (bytes) {                     /* a byte blob: bytes, no bits, nothing else (store.parse_storage) */
-            if (has_bits || count || lock || handle || has_init || where == DS_INLINE)
-                return DL_R_FORMAT;
+            if (has_bits || count || lock || handle || has_init || where == DS_INLINE || (pinned && pin % 8))
+                return DL_R_FORMAT;      /* a blob's offset is on a byte */
             bits = 8;
         }
         if (count && (lock || handle || where == DS_INLINE))
@@ -1120,6 +1127,8 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
         f->count = (u32)count;
         f->bytes = (u32)bytes;
         f->key = (u8)key;
+        f->pinned = (u8)pinned;
+        f->pin = pin;
         f->flags = flags | (lock ? DS_LOCK : 0) | (cc ? DS_CC : 0) | (route ? DS_ROUTE : 0)
                    | (handle ? DS_HANDLE : 0) | (cv ? DS_CV : 0) | (cold ? DS_COLD : 0);
         add_sym(dl_hash(L.arena + sym, dl_strlen(L.arena + sym)), (u16)(m - L.mods), SEC_STORE, L.nfld);
@@ -3946,6 +3955,8 @@ static u32 wanted(void)
             w->count = f->count;
             w->bytes = f->bytes;
             w->key = f->key;
+            w->pinned = f->pinned;
+            w->pin = f->pin;
             L.want_fld[n++] = (u16)(m->fld_first + q);
         }
     }
