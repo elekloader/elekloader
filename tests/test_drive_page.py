@@ -313,10 +313,10 @@ class Parked(unittest.TestCase):
         self.assertEqual(got[0].split('|'), ['nobody'] + ['%s=*' % m for m in mods])
 
     def test_storage_room_refusals_in_full(self):
-        got = self.lines(['reason 29 0 sound 62 56', 'reason 29 0 codes 3 1', 'reason 29 0 core_handles 3 2'],
-                         'REASON')
+        got = self.lines(['reason 29 0 sound 62 56', 'reason 29 0 codes 3 1', 'reason 29 0 core_handles 3 2',
+                          'reason 29 0 offset 4 0'], 'REASON')
         self.assertEqual(got, ['NO STORAGE ROOM~sound: 62 of 56 bits', 'NO STORAGE ROOM~codes: 3 of 1 free',
-                               'NO STORAGE ROOM~core_handles: 3 of 2 spare'])
+                               'NO STORAGE ROOM~core_handles: 3 of 2 spare', 'NO STORAGE ROOM~offset: 4 bits taken'])
 
     def test_site_refusals_name_the_site_and_who_has_it(self):
         got = self.lines(['setid 3 fx-sends',

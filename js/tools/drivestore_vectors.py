@@ -102,7 +102,19 @@ M = {'duck': T.DUCK, 'lfo': T.LFO, 'fx': T.FX, 'vdac': T.VDAC, 'a': T.A4, 'b': T
      'khand': T.mod('kh', T.f('kh_s', 'kit', 7, count=12), T.f('kh_t', 'track', 3, count=64)),
      'kkeyed': T.mod('kh', T.f('kh_s', 'scene', 7), T.f('kh_t', 'step', 3)),
      'kscn': T.mod('ks', *[T.f('ks%d' % i, 'scene', 1) for i in range(3)]),
-     'ksmp': T.mod('kt', T.f('kt_a', 'sample', 12))}
+     'ksmp': T.mod('kt', T.f('kt_a', 'sample', 12)),
+     # a field's "offset": in its record, in the item's bits ("inline": true, and "prefer" where they are free), a
+     # cold blob's; one moved, two on the same bits, one across a sector
+     'pwide': T.mod('pw', T.f('pw_a', 'project', 7), T.f('pw_w', 'project', 32, inline=False, offset=70000)),
+     'pin': T.mod('pn', T.f('pn_i', 'kit', 8, inline=True, offset=16), T.f('pn_p', 'sound', 4, offset=8),
+                  T.f('pn_q', 'kit', 6), T.f('pn_far', 'sound', 4, offset=600)),
+     'pin2': T.mod('pn', T.f('pn_i', 'kit', 8, inline=True, offset=32), T.f('pn_p', 'sound', 4, offset=8),
+                   T.f('pn_q', 'kit', 6), T.f('pn_far', 'sound', 4, offset=600)),
+     'pclash': T.mod('pz', T.f('pz_i', 'kit', 4, inline=True, offset=20)),
+     'ptop': T.mod('pt', T.f('pt_i', 'kit', 8, inline=True, offset=T.ROOM['kit'] - 8)),
+     'ppage': T.mod('pp', T.f('pp_x', 'sound', 8, inline=False, offset=8 * store.EXT_PAYLOAD - 2)),
+     'pcold': T.mod('pc', {'sym': 'pc_b', 'scope': 'project', 'bytes': 100, 'cold': True, 'offset': 8 * 4000},
+                    {'sym': 'pc_x', 'scope': 'project', 'bytes': 12, 'offset': 8 * 2000})}
 LFO_CODES = [(1 << 28 | 3 << 22, 42 | store.LFO_FLAG)]
 MANY = [(1 << 28, c) for c in range(42, 126)]
 TAKEN = [(0, cc) for cc in store.DEVICES[T.DEV]['ccs'] if cc not in (84, 85)]
@@ -184,6 +196,21 @@ RUNS = [
                               (kbase_json(keeps=('scene', 'perf', 'sample')), ['place', ['keyed']]),
                               (cbase_json(), ['place', ['ksmp']]),
                               (kbase_json(fspare=6), ['fit', ['ksmp', 'keyed']])]),
+    # a field's "offset": placed there, parked and back, moved; refused only for bits that are not there
+    ('offset park, return and move', [(xbase_json(), ['place', ['pwide', 'pin', 'duck']]),
+                                      (xbase_json(), ['place', ['pwide', 'duck']]),
+                                      (xbase_json(), ['place', ['pwide', 'pin', 'duck']]),
+                                      (xbase_json(), ['place', ['pwide', 'pin2', 'duck']])]),
+    ('offset refusals', [(xbase_json(used={'kit': 20}), ['fit', ['pin', 'duck']]),
+                         (xbase_json(), ['fit', ['pin', 'pclash']]), (xbase_json(), ['fit', ['ppage', 'pwide']]),
+                         (xbase_json(xused={'xproject': 70008}), ['fit', ['pwide']]),
+                         (xbase_json(used={'sound': 10}), ['place', ['pin']])]),
+    ('offset on held bits repacks', [(xbase_json(), ['place', ['duck']]), (xbase_json(), ['place', ['duck', 'ptop']]),
+                                     (xbase_json(), ['place', ['pwide']]),
+                                     (xbase_json(xused={'xproject': 70008}), ['place', ['duck']])]),
+    ('offset without the extension', [(base_json(), ['place', ['ptop', 'duck']]), (base_json(), ['fit', ['pwide']])]),
+    ('offset of a cold blob', [(cbase_json(), ['place', ['pcold', 'cpj']]),
+                               (cbase_json(cused={'cproject': 8 * 4050}), ['fit', ['pcold', 'cpj']])]),
 ]
 
 

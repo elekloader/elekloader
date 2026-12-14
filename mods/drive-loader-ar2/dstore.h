@@ -19,6 +19,7 @@
 #define DS_MAX_IDS 15                    /* ancestors kept */
 #define DS_MAX_INITS 63                  /* core_field_inits' slots 1..63 */
 #define DS_MAX_BITS 32
+#define DS_PINS 1                        /* a field's "offset" is placed (struct ds_want's pinned, pin) */
 #define DS_NAME_MAX 255                  /* a mod id or a symbol in .store, in bytes */
 /* the loader's own room for a .store it reads (a file past it reads as none: a fresh placement) */
 #define DS_MAX_FIELDS 512                /* fields, and again parked fields */
@@ -71,10 +72,11 @@ enum { DS_KEY_NONE, DS_KEY_SCENE, DS_KEY_PERF, DS_KEY_SAMPLE, DS_KEY_STEP, DS_KE
 /* what fit() finds short, in the order it checks them */
 enum { DS_W_SOUND, DS_W_KIT, DS_W_GLOBAL, DS_W_TRACK, DS_W_PATTERN, DS_W_PROJECT, DS_W_EXT, DS_W_CPROJECT,
        DS_W_CGLOBAL, DS_W_FIELDS_TABLE, DS_W_SCENE, DS_W_PERF, DS_W_STEP, DS_W_CODES, DS_W_CODES_TABLE,
-       DS_W_INITS_TABLE, DS_W_HANDLES_TABLE, DS_W_SAMPLE, DS_W_N };
+       DS_W_INITS_TABLE, DS_W_HANDLES_TABLE, DS_W_SAMPLE, DS_W_OFFSET, DS_W_N };
 extern const char *const ds_what[DS_W_N];   /* "sound" ... "extension", "cproject", "cglobal", "core_ext_fields",
                                              * "scene-fields", "perf-fields", "step-fields", "codes",
-                                             * "core_lock_codes" ..., "sample-fields" (a core that keeps none) */
+                                             * "core_lock_codes" ..., "sample-fields" (a core that keeps none),
+                                             * "offset" (a field's "offset" not all there: before it in fit) */
 
 /* The flashed build, as the boot sees it (drive_store.Base). */
 struct ds_base {
@@ -117,6 +119,8 @@ struct ds_want {
     u32 init;
     u32 count, bytes;                    /* an array's elements, a blob's bytes (bits 8); else 0 */
     u8 key;                              /* DS_KEY_*: the scope it was declared in, expanded (dlink.c) */
+    u8 pinned;                           /* an "offset": the field's first bit is pin, wherever it goes */
+    u32 pin;
 };
 
 /* fit(), one refusal at a time: the first short resource of the set (the entries with off[i]
