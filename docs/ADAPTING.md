@@ -1994,8 +1994,9 @@ bits, as core keeps the value XOR the init. The linker refuses:
 
 A pin on bits another field holds, or a freed field kept for its mod,
 repacks the scope (its generation goes up). A field whose `offset` changes
-moves there, and its data is dropped. +Drive mods can't pin fields: the
-Drive Loader places them itself, and refuses `offset` as a format error.
+moves there, and its data is dropped. A +Drive mod's `offset` is placed
+the same way where the loader takes it ([DRIVE-OFFSETS.md](DRIVE-OFFSETS.md));
+an older loader refuses the key as a format error.
 
 **Extension storage (core-ar2 0.28, core-a4mk2 0.14).** With core-ar2 0.28
 or core-a4mk2 0.14 a field goes in its item's spare bits while they have room, else in its item's record in the

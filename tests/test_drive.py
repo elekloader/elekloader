@@ -38,7 +38,8 @@ STD = {'ev_boot': 'ev_x', 'ev_tick': 'ev_tick', 'ev_closed': 'core_handles'}
 
 
 def flashed(B, pad=0, store=False, stage_top=False, payload_skip=False, abs16=False, std_map=False,
-            collections=False, claims=False, stock_shadow=False, ext=False, cold=False, keyed=False):
+            collections=False, claims=False, stock_shadow=False, ext=False, cold=False, keyed=False,
+            offsets=False):
     core = B.core(collections={'ev_tick': {'entry': 4}, 'ev_draw': {'entry': 4},
                                'ev_x': {'entry': 4, 'spare': 1}, 'core_handles': {'entry': 4}})
     core['symbols']['core_zero'] = ['.boot', 0]
@@ -105,6 +106,9 @@ def flashed(B, pad=0, store=False, stage_top=False, payload_skip=False, abs16=Fa
     if stock_shadow:                            # the descriptor carries the shadow for stock parts (the A4's)
         loader['symbols'][desc.STOCK_SHADOW] = ['abs', 1]
         loader['exports'].append(desc.STOCK_SHADOW)
+    if offsets:                                 # and its boot allocator places a field's "offset"
+        loader['symbols'][desc.OFFSETS] = ['abs', 1]
+        loader['exports'].append(desc.OFFSETS)
     return [core, loader, fa]
 
 

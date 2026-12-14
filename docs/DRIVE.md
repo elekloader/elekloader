@@ -432,6 +432,8 @@ destination field too and so a little more RAM.
   parks and comes back like a mod's field. The A4 has none of this: its
   LFOs take `"mod"` fields, so the link refuses `"lfo"`, and a kit field
   may be `"mod"`.
+- **Offset** (`F_OFFSETS`): a field's `"offset"` is placed as flashed, and
+  refused only for bits that are not there: [DRIVE-OFFSETS.md](DRIVE-OFFSETS.md).
 - **Room**: `fit` refuses the last mod in id order while a scope, the free
   codes (on the A4 each kind's: `codes-synth`, `codes-fx`, `codes-cv`), or
   `core_lock_codes`', `core_field_inits`' or `core_handles`' spare entries

@@ -172,6 +172,15 @@ int main(void)
         w[i].key = (u8)num();
 #endif
 #endif
+#ifdef DS_PINS
+        {                                /* a loader that places "offset" fields: "-", or the first bit */
+            char t[64];
+            if (scanf("%63s", t) != 1)
+                exit(2);
+            w[i].pinned = strcmp(t, "-") != 0;
+            w[i].pin = w[i].pinned ? (u32)strtoll(t, 0, 0) : 0;
+        }
+#endif
     }
     prev = hexbytes();
     nprev = prev ? hexlen : 0;

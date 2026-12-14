@@ -49,7 +49,7 @@ def caps(src):
     with open(os.path.join(src, 'dstore.h'), encoding='utf-8') as fh:
         h = fh.read()
     m = re.search(r'DS_COLD = (\d+)', h)          # its flag: 64 on the Rytm, 128 on the A4 (whose 64 is DS_CV)
-    return {'ext': '#define DS_ALL ' in h, 'cold': '#define DS_CPROJECT ' in h, 'keyed': '#define DS_MAX_KEYED ' in h,
+    return {'pins': '#define DS_PINS ' in h, 'ext': '#define DS_ALL ' in h, 'cold': '#define DS_CPROJECT ' in h, 'keyed': '#define DS_MAX_KEYED ' in h,
             'cold_flag': int(m.group(1)) if m else 0}
 
 
@@ -74,6 +74,8 @@ def want_words(mods, cap):
                 w += ' %d %d %d' % (WHERE.get(f.get('inline'), 0), f.get('count', 0), f.get('bytes', 0))
             if cap['keyed']:
                 w += ' %d' % KEY_NUM.get(keys.get(f['sym']), 0)
+            if cap['pins']:
+                w += ' %s' % f.get('offset', '-')
             out.append(w)
     return out
 
@@ -117,13 +119,32 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
     sys.path.insert(0, ROOT)
     from elekloader import drive_store as ds
     from elekloader.elemod import ModError
-    rnd, fails, nx, nk, nc = random.Random(seed), [], 0, 0, 0
+    rnd, fails, nx, nk, nc, npin, nref = random.Random(seed), [], 0, 0, 0, 0, 0
     room = {'sound': 56, 'kit': 64, 'global': 40, 'track': 16, 'pattern': 32, 'project': 3776}
     if a4:
         room = {'sound': 32, 'kit': 128, 'global': 64, 'track': 16, 'pattern': 32, 'project': 18224}
     names = ['a', 'b', 'duck', 'fx-sends', 'lfo-rnd', 'voice-dac', '\u00e9cho', 'zed', 'z2']
 
+    def pin(f, r):
+        """Sometimes an "offset" (a loader that places them): in the item's bits, in its record, on another's."""
+        if f["scope"] not in room or r.random() >= 0.15:
+            return f
+        if 'bytes' in f:
+            f['offset'] = 8 * r.choice([0, 3, 100, 600, 5000, 2000000])
+        elif 'count' in f or f.get('inline') is False:
+            f['offset'] = r.choice([0, 8, 64, 4000, 4030, 4032, 12096, 70000])
+        else:
+            f['offset'] = r.choice([0, 4, 8, 12, 20, 30, room[f['scope']] - f['bits'], room[f['scope']] - 8, 5000])
+        return f
+
     def mod(i, ver, ext=False, keyed=False, cold=False):
+        m = mod_(i, ver, ext, keyed, cold)
+        if cap['pins']:
+            r = random.Random(i * 7919 + ver)
+            m['storage'] = [pin(f, r) for f in m['storage']]
+        return m
+
+    def mod_(i, ver, ext=False, keyed=False, cold=False):
         r = random.Random(i * 1000 + ver)
         fields = []
         for k in range(r.randint(1, 3)):
@@ -243,6 +264,7 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
                 fails.append(name + ' (fit)')
                 continue
             refused = {x[0] for x in short}
+            nref += sum(1 for x in short if x[1] == 'offset')
             mods = [m for m in mods if m['id'] not in refused]
             try:
                 p = ds.allocate(b, st, ds.Want(mods))
@@ -255,6 +277,7 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
                    'gens': [sm['generations'][s] for s in SCOPES + XSCOPES + CSCOPES if s in sm['generations']],
                    'fields': sm['fields'], 'parked': sm['parked'], 'codes': sm['codes'], 'ccs': sm['ccs'],
                    'inits': sm['inits'], 'handles': sm['handles'], 'lfo_dsts': sm['lfo_dsts'], 'store': sm['store']}
+            npin += any('offset' in f for m in mods for f in m['storage'])
             if 'ext_layout' in sm:
                 nx += any('x' in st_f['scope'] for st_f in p.state['fields'])
                 nk += any(st_f.get('key') for st_f in p.state['fields'])
@@ -274,8 +297,8 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
                     if got.get(key) != exp[key]:
                         print('  %s %s: got %s want %s' % (name, key, got.get(key), exp[key]))
             st, prev = ds.decode(p.bytes), p.bytes
-    print('%s %d random runs of %d steps (%d placements with extension fields, %d with keyed ones, %d with cold blobs)'
-          % ('ok  ' if not fails else 'FAIL', runs, steps, nx, nk, nc))
+    print('%s %d random runs of %d steps (%d placements with extension fields, %d with keyed ones, %d with cold blobs, '
+          '%d with an "offset", %d refused for one)' % ('ok  ' if not fails else 'FAIL', runs, steps, nx, nk, nc, npin, nref))
     return fails
 
 

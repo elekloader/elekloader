@@ -32,7 +32,8 @@ into its string pool (UTF-8, NUL-terminated):
   loader's stock parts alone, which it lays over the running OS, a mod's export
   drive_stock_shadow; docs/DRIVE.md, "The stock shadow"; bit 7, F_KNOBS: +Drive mods may declare
   "knobs", given from the profile's drive_knobs range, a mod's export drive_knobs; docs/DRIVE.md,
-  "Knob ids on the +Drive"); ABI 1.4: +0x64 u32 offset of the extension record (below; 0 without:
+  "Knob ids on the +Drive"; bit 8, F_OFFSETS: its boot allocator places a storage field's "offset",
+  a mod's export drive_offsets; docs/DRIVE.md, "+Drive storage"); ABI 1.4: +0x64 u32 offset of the extension record (below; 0 without:
   a core with no extension storage); zero to +0x68.
 
   module (16): name, version, u8 kind (0 core, 1 flashed mod, 2 a mod that imports core_desc),
@@ -117,6 +118,8 @@ STOCK_SHADOW = 'drive_stock_shadow'   # a loader's export: the build carries the
 F_STOCK_SHADOW = 64              # flags bit 6: the shadow serves stock parts only (no TELOS sites)
 KNOBS = 'drive_knobs'            # a loader's export: nonzero (on a device with drive_knobs) sets F_KNOBS
 F_KNOBS = 128                    # flags bit 7: +Drive mods' "knobs" (claims of kind 4 name the flashed ids)
+OFFSETS = 'drive_offsets'        # a loader's export: nonzero sets F_OFFSETS
+F_OFFSETS = 256                  # flags bit 8: the boot allocator places a storage field's "offset"
 MODULE, EXPORT, TABLE, CLAIM, AREA, SCOPE, RANGE, EXT = 16, 8, 24, 8, 20, 16, 12, 16
 # a site map range's kind (ABI 1.2)
 SITE_SITE, SITE_COPIED, SITE_DEVICE, SITE_BOOT, SITE_RUN, SITE_TRAILER, SITE_CLAIM = 1, 2, 3, 4, 5, 6, 7
@@ -345,7 +348,8 @@ def dump(d):
 
                + (', claims taken' if d.get('flags', 0) & F_CLAIMS else '')
                + (', stock parts through the shadow' if d.get('flags', 0) & F_STOCK_SHADOW else '')
-               + (', +Drive knob ids' if d.get('flags', 0) & F_KNOBS else ''))
+               + (', +Drive knob ids' if d.get('flags', 0) & F_KNOBS else '')
+               + (', storage offsets placed' if d.get('flags', 0) & F_OFFSETS else ''))
     s = d['storage']
     out.append('lockfile trailer at 0x%08x, %d bytes' % s['trailer'])
     out += ['storage %s: %d of %d bits, generation %d' % (n, u, r, g) for n, r, u, g in s['scopes']]
