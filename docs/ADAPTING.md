@@ -3225,6 +3225,11 @@ they call. `examples/screen-check-ar2` uses each of them.
   alone, skipping the other mods' handlers. To act on a key and let stock
   have it later, return 1 from `ev_key`, keep a copy of the event
   (`CORE_KEY_EVENT_SIZE` bytes) and hand the copy over from `ev_tick`.
+  A key pressed while one of stock's wait popups (DELETING...,
+  CLEARING..., WAIT) covers a background job never reaches `ev_key`
+  handlers or stock, press, repeats and release, and `core_stock_key`
+  answers 1 for its events; encoder turns still arrive (the rule and its
+  two tests: the keys section of `mods/core-ar2/screen.c`).
 - **Overlays.** `core_stock_overlay()` answers `CORE_OVERLAY_VIEW` while a
   stock menu or overlay view is stacked over the main screen (TEMPO, SCALE,
   the FUNC + key menus, a browser, TRK held), `CORE_OVERLAY_WINDOW` while

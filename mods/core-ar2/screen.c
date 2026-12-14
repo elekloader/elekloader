@@ -9,6 +9,8 @@
  *     bitmap record over a mod's own buffers to draw into;
  *   - a key event handed to stock alone (Brain::key), later or from inside
  *     ev_key;
+ *   - keys held while one of stock's wait popups covers a background job
+ *     (0.32, "wait popups" below);
  *   - whether a stock overlay or window is on the view stack;
  *   - the TRK LEVEL readout's window after a LEVEL turn reached stock, and
  *     a copy of the header field it shows in;
@@ -123,6 +125,111 @@ int core_font_descent(int font)
 
 /* ================================ keys ==================================== */
 
+/* ---- wait popups (0.32) ----
+ * Stock covers some background jobs with a popup that never closes by itself
+ * (DELETING... and CLEARING... in MANAGE PROJECTS, WAIT in the sound manager)
+ * and closes it in the job's done step. The popup's own key handler closes it
+ * when NO is let go, whatever the job is doing, and gives every other key
+ * event to the view below; the done step of DELETING... and CLEARING... then
+ * calls MANAGE PROJECTS through a plain pointer, closed or not. So core takes
+ * every key press while such a popup is on the view list and a job is
+ * pending, with every later event of that key up to its release (which may
+ * come after the popup has gone), and the popup stays until the done step
+ * closes it. A release whose press stock had before the popup came passes,
+ * but not NO's.
+ *
+ *   the view list   brain +0x20 the manager; its list's end node at +0x14
+ *                   (+0 the first node, +4 the last); a node's +0 the next
+ *                   node, +8 its view. Windows a view opens go on the same
+ *                   list.
+ *   a wait popup    class PopupWindow itself (vtable 0x401d70c8, not a
+ *                   subclass) whose +0x6c, the time it shows for, is 0: its
+ *                   tick only counts a time above 0 down.
+ *   a job pending   the worker (pointer at 0x419f2898, 0 until first used)
+ *                   has a job queued or running while its queue's read
+ *                   position +0x2c differs from the write position +0x3c;
+ *                   the read position moves on after the done step was
+ *                   posted to the UI task, in one of 256 records of 0x1c
+ *                   bytes at 0x413de018 whose +0x18 is 1 from the post until
+ *                   the UI task has run the step.
+ */
+#define BRAIN_MGR 0x20
+#define MGR_END 0x14
+#define VT_POPUP 0x401d70c8u
+#define POPUP_TIME 0x6c
+#define BGWORKER 0x419f2898u
+#define BG_READ 0x2c
+#define BG_WRITE 0x3c
+#define DONE_RECS 0x413de018u
+#define DONE_SIZE 0x1cu
+#define DONE_COUNT 256u
+#define DONE_PENDING 0x18u
+#define KEY_CODE 12                 /* KeyEvent +12: the key */
+#define KEY_FLAGS 16                /* +16: bit 0 down, 0x10 a release, bit 3 a repeat */
+#define KEY_NO 0x45
+
+static uint8_t wait_took[32];       /* a bit a key whose press core took */
+
+static int wait_popup_up(const uint8_t *b)
+{
+    const uint8_t *mgr = *(const uint8_t *const *)(b + BRAIN_MGR);
+    const uint32_t *n;
+    int k;
+    if (!mgr)
+        return 0;
+    n = *(const uint32_t *const *)(mgr + MGR_END);
+    for (k = 0; k < 32 && n && (const uint8_t *)n != mgr + MGR_END; k++) {
+        const uint32_t *v = (const uint32_t *)n[2];
+        if (v && v[0] == VT_POPUP && v[POPUP_TIME / 4] == 0)
+            return 1;
+        n = (const uint32_t *)n[0];
+    }
+    return 0;
+}
+
+static int job_pending(void)
+{
+    const uint8_t *w = *(const uint8_t *const *)BGWORKER;
+    unsigned i;
+    if (w && *(const uint32_t *)(w + BG_READ) != *(const uint32_t *)(w + BG_WRITE))
+        return 1;
+    for (i = 0; i < DONE_COUNT; i++)
+        if (*(const uint32_t *)(DONE_RECS + DONE_SIZE * i + DONE_PENDING))
+            return 1;
+    return 0;
+}
+
+/* nonzero when this key event is one to hold */
+static int wait_hold(const void *b, const void *ev)
+{
+    uint32_t key, flags;
+    uint8_t *m, bit;
+    int down, repeat, active;
+    if (!b || !ev)
+        return 0;
+    key = *(const uint32_t *)((const uint8_t *)ev + KEY_CODE);
+    flags = *(const uint32_t *)((const uint8_t *)ev + KEY_FLAGS);
+    m = &wait_took[(key >> 3) & 31];
+    bit = (uint8_t)(1u << (key & 7));
+    down = (flags & 1) && !(flags & 0x10);
+    repeat = down && (flags & 8);
+    if (*m & bit) {                 /* its press was taken: so is the rest of it */
+        if (!down) {
+            *m &= (uint8_t)~bit;
+            return 1;
+        }
+        if (repeat)
+            return 1;
+        *m &= (uint8_t)~bit;        /* a new press: the release never came */
+    }
+    if (!down && key != KEY_NO)
+        return 0;
+    active = wait_popup_up(b) && job_pending();
+    if (active && down)
+        *m |= bit;
+    return active;
+}
+
 /* ev_key, before every other handler: keeps the brain for core_stock_key */
 int core_screen_key(void *b, void *ev)
 {
@@ -131,12 +238,22 @@ int core_screen_key(void *b, void *ev)
     return 0;
 }
 
+/* ev_key, right after core_screen_key and before every mod: a key held
+ * while a wait popup covers a pending job is taken, from mods and stock */
+int core_wait_key(void *b, void *ev)
+{
+    return wait_hold(b, ev);
+}
+
 /* the event to stock alone, as if no mod had taken it; -1 before the first
- * key event of the boot (no brain yet), else stock's answer */
+ * key event of the boot (no brain yet), else stock's answer. An event
+ * core_wait_key would take is not handed on: the answer is 1, taken. */
 int core_stock_key(void *ev)
 {
     if (!brain || !ev)
         return -1;
+    if (wait_hold(brain, ev))
+        return 1;
     return KEYDISP(brain, ev);
 }
 
