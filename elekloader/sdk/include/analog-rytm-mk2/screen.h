@@ -54,7 +54,10 @@ int core_font_descent(int font);
  * sent it then. Keep your own copy of an event you replay: ev_key's is
  * gone when the handler returns. Returns stock's answer, or -1 before the
  * boot's first key event (core learns where stock's key handler is from
- * it). */
+ * it). From core-ar2 0.32 the events of a key pressed while one of stock's
+ * wait popups (DELETING..., CLEARING..., WAIT) covers a background job are
+ * not handed on, and the answer is 1; ev_key handlers don't see them either
+ * (core-ar2's README, "Wait popups (0.32)"). */
 #define CORE_KEY_EVENT_SIZE 24
 int core_stock_key(void *ev);
 

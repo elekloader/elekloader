@@ -1153,6 +1153,40 @@ calls stock's own routines; nothing of their code or glyphs is copied.
   list as the screen's, pushed after them: a window is a view whose class
   name ends in Window.
 
+## Wait popups (0.32)
+
+Stock 1.74 covers some background jobs with a popup that stays until the
+job's done step closes it: DELETING... and CLEARING... in MANAGE PROJECTS,
+WAIT in the sound manager (write protection, tags). The popup's own key
+handler (0x400769c0) closes it when NO is let go (the event with flag 0x10,
+FUNC not held) whatever the job is doing and gives every other key event to
+the view below. The done steps of DELETING... and
+CLEARING... (0x40053c8e, 0x40053bde) then call MANAGE PROJECTS through a
+plain pointer, so NO, NO during a slow delete leaves them calling a closed
+view: an address error once its memory is reused.
+
+`core_wait_key` (`ev_key`, order -999999: after `core_screen_key`, before
+every mod) takes every key press, repeats too, while such a popup is on the
+view list and a job is pending, and then every later event of that key up
+to its release, also when the release comes after the popup has gone (the
+list under it would take it as a key of its own). A release whose press
+stock had before the popup came passes, so stock sees that key whole; NO's
+does not, because it is the event that closes the popup. `core_stock_key`
+answers 1 for the same events and hands nothing on. Encoder turns pass.
+There is no time limit: the hold ends when the done step has closed the
+popup. No stock code is patched.
+
+| test | stock's |
+|---|---|
+| a wait popup is up | the brain's view manager (+0x20) and its list (end node +0x14, a node's +8 its view; windows a view opens are pushed on the same list, 0x40078684 to 0x40079462): a view whose vtable is PopupWindow's own, 0x401d70c8, and whose +0x6c is 0. That long is the time the popup shows for; its tick (0x40076948) only counts a time above 0 down, and every information popup read passes 1, 2 or 3. Subclasses (CHOOSE PTN) have their own vtables |
+| a job is pending | the worker (pointer at 0x419f2898, 0 until first used): its queue's read position (+0x2c) differs from the write position (+0x3c) while a job is queued or running. The worker loop (0x400330c4) posts the done step to the UI task (0x40032fde, message 7) before it moves the read position; the post sets +0x18 of one of 256 records of 0x1c bytes at 0x413de018, and the UI task clears it after it ran the step (0x400a4a76). Either one counts |
+
+- A periodic job is queued now and then, so "a job is pending" alone is true
+  for moments; the popup has to be there too.
+- A job that never ends leaves the popup up with no key taken. Stock would
+  let NO close the popup there; storage is not usable in that state either way.
+- Not covered: anything that closes the view under the popup without a key.
+
 ## Knob looks (0.13)
 
 `looks.c`, `looks.s`: a mod's own knob id (555 up, `core_params` and
