@@ -48,13 +48,15 @@ may ask for n of them with `"pool_ids": {"name": n}`: the linker gives each a st
 (store.pool_ids, kept in the lockfile), and a relocation to `__pool_<name>` with addend i (abs32 or
 abs16) is written as the i-th id, not as a sum.
 """
+import base64
+import binascii
 import hashlib
 import struct
 
 from . import desc, dsp, sharc, store, syx
 from .elemod import (ModError, sha, _int, _hex, common_checks, insn_check, overlaps, summarize,
-                    parse_needs_core, parse_parts, parse_resources, parse_sites, parts_bytes,
-                    resolve_target, format_of, version_key,
+                    parse_converter, parse_needs_core, parse_parts, parse_resources, parse_sites,
+                    parts_bytes, resolve_target, format_of, version_key,
                     COMMON, sharc_site)
 
 FORMAT2 = 2
@@ -84,6 +86,7 @@ MAX_POOL_IDS = 4096               # an id pool's size, and a mod's "pool_ids" fr
 MAX_ALIGN = 4096                  # a section's alignment: a power of two up to this
 LINKER_SYMS = {'__run_load', '__run_start', '__run_words', '__bss_start', '__bss_end',
                '__bss_words', '__run_hash', desc.SYM}
+EXT_PAYLOAD_SYMS = {'__ext_payload_src', '__ext_payload_len'}
 STD_SETS = ('std1',)              # what a mod's "events" names (ADAPTING.md, "Standard events (std1)")
 MAX_SPARE = 4096                  # a table's spare entries (a collection's "spare")
 # the tables a build descriptor gives no spare entries: the linker fills them, from payloads
@@ -186,7 +189,7 @@ class Mod2:
         extra = set(doc) - COMMON - {'sections', 'symbols', 'exports', 'imports', 'weak',
                                      'relocs', 'collections', 'contribute', 'copied', 'storage', 'sharc',
                                      'sharc_raw', 'knobs', 'machine_knobs', 'pages', 'id_pools', 'pool_ids',
-                                     'events', 'std'}
+                                     'events', 'std', 'ext_payload'}
         if extra:
             raise ModError('%s: unknown fields %s' % (name, sorted(extra)))
         for k in ('id', 'version', 'target', 'sections'):
@@ -194,6 +197,18 @@ class Mod2:
                 raise ModError('%s: no "%s"' % (name, k))
         self.id, self.version = str(doc['id']), str(doc['version'])
         self.dev, self.rel = resolve_target(doc, name)
+        self.converter = parse_converter(doc, name)
+        self.ext_payload = None
+        if 'ext_payload' in doc and doc['ext_payload'] is not None:
+            ep = doc['ext_payload']
+            try:
+                if not isinstance(ep, str) or not ep:
+                    raise ValueError('empty')
+                self.ext_payload = base64.b64decode(ep, validate=True)
+                if not self.ext_payload:
+                    raise ValueError('empty')
+            except (ValueError, binascii.Error):
+                raise ModError('%s: "ext_payload" is not valid base64' % name)
         self.sections = {}
         for sec, d in doc['sections'].items():
             tag = _dsp_tag(self.dev, sec)
@@ -718,6 +733,9 @@ def check(mods, image):
                 owners[key] = m
     if len(sharc_mods) > 1:
         bad.append('a build takes one SHARC mod; this one has %s' % ', '.join(m.label() for m in sharc_mods))
+    ext_pay_mods = [m for m in mods if m.ext_payload is not None]
+    if len(ext_pay_mods) > 1:
+        bad.append('more than one mod carries ext_payload (%s)' % ', '.join(m.label() for m in ext_pay_mods))
     for m in mods:                          # DN2 machines: each registration and its kernel, in one mod
         regs = kernel_registrations(m, image)
         have = {(k['kind'], k['id']) for k in m.sharc['kernels']} if kernel_payload(m) else set()
@@ -813,7 +831,7 @@ def check(mods, image):
             if sym in fields:
                 bad.append('%s and %s both declare the storage field %s'
                            % (fields[sym].label(), m.label(), sym))
-            elif sym in owner or sym in tables or sym in LINKER_SYMS or sym in store.GEN_SYMS:
+            elif sym in owner or sym in tables or sym in LINKER_SYMS or sym in EXT_PAYLOAD_SYMS or sym in store.GEN_SYMS:
                 bad.append('%s: the storage field %s has the name of a symbol or table'
                            % (m.label(), sym))
             fields[sym] = m
@@ -827,7 +845,8 @@ def check(mods, image):
             if x in owner or x in tables or x in LINKER_SYMS or x in sized or x in m.weak \
                     or (x.endswith('_n') and x[:-2] in tables) or x in fields or (x == KNOBS and m.knobs) \
                     or (x == MACHINES and m.machines) or (x == PAGES and m.pages) \
-                    or (x.startswith(POOL) and x[len(POOL):] in m.pool_ids):
+                    or (x.startswith(POOL) and x[len(POOL):] in m.pool_ids) \
+                    or (x in EXT_PAYLOAD_SYMS and ext_pay_mods):
                 continue
             bad.append('%s imports %s, which no given mod exports' % (m.label(), x))
         for c in m.contribute:
@@ -1218,7 +1237,7 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
                     entries[table].append((-1, '', i, core, {'data': data, 'relocs': [], 'linker': True}))
         taken = {nm for m in order for nm in m.exports}
         for nm in store_syms:
-            if nm in taken or nm in LINKER_SYMS:
+            if nm in taken or nm in LINKER_SYMS or nm in EXT_PAYLOAD_SYMS:
                 raise ModError('the storage field %s has the name of a symbol a mod exports' % nm)
         for i, data in enumerate(ids):
             entries[store.IDS_TABLE].append((-1, '', i, core, {'data': data, 'relocs': [], 'linker': True}))
@@ -1559,6 +1578,11 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     glob.update({'__run_load': run_load, '__run_start': ddr_base,
                  '__run_words': (run_end - ddr_base) // 4, '__bss_start': run_end,
                  '__bss_end': bss_end, '__bss_words': (bss_end - run_end) // 4})
+    ext_pay_mod = next((m for m in order if m.ext_payload is not None), None)
+    if ext_pay_mod is not None:
+        ext_off = _align(len(image) + (run_load - image_end) + (run_end - ddr_base) + trailer_len, 4)
+        glob['__ext_payload_src'] = dev.main_load + ext_off
+        glob['__ext_payload_len'] = len(ext_pay_mod.ext_payload)
     # a reserve sized to the mods, for a core that imports its symbols
     sized, units = reserve_names(dev, glob), None
     if any(x in sized for m in order for x in m.imports):
@@ -1705,6 +1729,10 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     img += blob
     if new_lock is not None:
         img += store.trailer(new_lock)
+    if ext_pay_mod is not None:
+        img += bytes(-len(img) % 4)
+        assert dev.main_load + len(img) == glob['__ext_payload_src']
+        img += ext_pay_mod.ext_payload
     bad = _copied_rules(order, bytes(img), dev)
     if dev.isa == 'coldfire':
         # ColdFire stops with an address error on an odd jump target (an emulator may not): a jsr or jmp
@@ -1779,6 +1807,9 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     out.store, out.store_notes = new_lock, store_notes
     if with_desc:
         out.layout['desc'] = [desc_at, desc_at + desc_len]
+    if ext_pay_mod is not None:
+        out.layout['ext_payload'] = [glob['__ext_payload_src'],
+                                     glob['__ext_payload_src'] + len(ext_pay_mod.ext_payload)]
     out.knobs = {mid: [b, next(m.knobs for m in order if m.id == mid)] for mid, b in sorted(knob_base.items())}
     out.knob_notes = knob_notes
     for mid, b in knob_base.items():

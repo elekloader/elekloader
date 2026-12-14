@@ -249,9 +249,13 @@ class LoaderModel:
             m = self.mod(path)
         except (OSError, elemod.ModError) as e:
             return dict(base, error=str(e), id=os.path.basename(path), label=base['file'])
+        badge = 'Taktone only \u00b7 uses CPU 2' \
+            if m.converter == 'taktone' and 'cpu2' in m.names else None
         d = dict(base, id=m.id, version=m.version, label=m.label(),
                  for_device=m.dev.key, for_label='%s %s' % (m.dev.name, m.rel.version),
-                 fits=self.dev is not None and m.dev.key == self.dev.key and m.rel == self.rel,
+                 converter=m.converter, badge=badge,
+                 fits=self.dev is not None and m.dev.key == self.dev.key and m.rel == self.rel
+                 and (not m.converter or m.converter == self.converter),
                  title=m.doc.get('title', m.id), description=m.doc.get('description', ''),
                  category=m.doc.get('category') or ('Whole build'
                                                     if not isinstance(m, link.Mod2) else ''),
@@ -314,12 +318,27 @@ class LoaderModel:
                         'status': status}
         other = [p for p in paths if not descs[p].get('fits')]
         if other:
+            problems = []
+            conv_only = True
             for p in other:
-                status[p] = ('warn', 'For ' + descs[p].get('for_label', '?'))
-            return {'ok': False, 'headline': 'Made for other firmware',
-                    'problems': ['%s is made for %s; your stock firmware is %s %s'
-                                 % (descs[p]['label'], descs[p].get('for_label', '?'),
-                                    self.dev.name, self.rel.version) for p in other],
+                d = descs[p]
+                if d.get('converter') and d['converter'] != self.converter \
+                        and self.dev is not None and d.get('for_device') == self.dev.key \
+                        and d.get('for_label') == '%s %s' % (self.dev.name, self.rel.version):
+                    c = d['converter']
+                    cname = self.dev.converters[c].name if c in self.dev.converters else c
+                    status[p] = ('warn', 'For ' + cname)
+                    problems.append('%s: requires converter %r (target is %s)'
+                                    % (d['label'], c, self.converter or 'stock'))
+                else:
+                    conv_only = False
+                    status[p] = ('warn', 'For ' + d.get('for_label', '?'))
+                    problems.append('%s is made for %s; your stock firmware is %s %s'
+                                    % (d['label'], d.get('for_label', '?'),
+                                       self.dev.name, self.rel.version))
+            return {'ok': False,
+                    'headline': 'Requires a converter' if conv_only else 'Made for other firmware',
+                    'problems': problems,
                     'status': status}
         if not paths:
             return {'ok': False, 'headline': 'No mods enabled', 'problems': [], 'status': status,
@@ -737,7 +756,14 @@ class LoaderWindow:
             if 'error' in d:
                 st, text = 'err', 'Invalid file'
             elif not d.get('fits') and self.model.dev is not None:
-                st, text = 'off', 'For ' + d.get('for_label', '?')
+                if d.get('converter') and d['converter'] != self.model.converter \
+                        and d.get('for_device') == self.model.dev.key \
+                        and d.get('for_label') == '%s %s' % (self.model.dev.name, self.model.rel.version):
+                    c = d['converter']
+                    cname = self.model.dev.converters[c].name if c in self.model.dev.converters else c
+                    st, text = 'off', 'For ' + cname
+                else:
+                    st, text = 'off', 'For ' + d.get('for_label', '?')
             elif not on:
                 st, text = 'off', 'Disabled'
             else:
@@ -887,6 +913,8 @@ class LoaderWindow:
         if 'error' in d:
             return [(d['error'], 'bad')]
         out = [(d.get('description') or 'No description.', ''), ('\n', '')]
+        if d.get('badge'):
+            out += [('\n', ''), (d['badge'] + '\n', 'h')]
         if d.get('format') == 1:
             out += [('\nWhole build', 'h'), ('\nThis file is one complete CFW build (patcher '
                                              'phase 1). It cannot be combined with separate '

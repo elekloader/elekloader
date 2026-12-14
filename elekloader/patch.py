@@ -100,6 +100,11 @@ def build(stock_path, mod_paths, version=None, check_only=False, log=print, lock
             raise PatchError(str(e))
         mods = elemod.with_device(mods, dev)
         log('for %s: %s' % (dev.converter.name, dev.converter.convert))
+    dev_conv = dev.converter.key if hasattr(dev.converter, 'key') else dev.converter
+    for m in mods:
+        if m.converter and m.converter != dev_conv:
+            raise PatchError('%s: requires converter %r (target is %s)'
+                             % (m.label(), m.converter, dev_conv or 'stock'))
     v2 = [m for m in mods if isinstance(m, link.Mod2)]
     linked = None
     try:

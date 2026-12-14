@@ -173,11 +173,15 @@ def remove_mod(args, data):
 
 
 def mods(args, data):
+    if 'converter' in args:
+        model.converter = args.get('converter') or None
     return [describe(p) for p in model.files()]
 
 
 def tick(args, data):
     """Tick a mod, with the mods it requires (as the window does)."""
+    if 'converter' in args:
+        model.converter = args.get('converter') or None
     descs = {p: describe(p) for p in model.files()}
     return sorted(gui.with_requirements(descs, set(args['enabled']), args['path']))
 
