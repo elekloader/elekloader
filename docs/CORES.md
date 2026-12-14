@@ -280,8 +280,7 @@ the one a mod that uses it names in `resources.core`.
   (core-ar2 0.31, Analog Rytm MKII)").
   Keys held while one of stock's wait popups (DELETING...,
   CLEARING..., WAIT) covers a background job, so NO can't close the popup
-  and the view under it before the job's done step calls that view (0.32;
-  core-ar2's README, "Wait popups (0.32)").
+  and the view under it before the job's done step calls that view (0.32).
   Its companions with Modwerk's Rytm base's names, so Modwerk's
   Rytm mods link on it (ADAPTING.md, "Modwerk's Rytm names"):
   - [sendbus-ar2](../mods/sendbus-ar2): the send bus and its effects
