@@ -292,8 +292,12 @@ def test_core_a4mk2_sites():
     assert len(keep) == 22 and all(x['op'] == 'jmp' for x in keep)
     for x in keep:
         sb(x, img)                      # asserts the stock bytes' SHA-256
+    # (0.16) usbin.s: the USB mix's table load (test_core_a4mk2_usb_in_gain)
+    usbin = [x for x in mod['sites'] if x.get('target') == 'core_usb_in_site']
+    assert len(usbin) == 1
     assert len(mod['sites']) == 117 + len(voice07) + 70 + len(track08) + len(drive) + len(seq_sites) \
-        + len(moments_sites) + len(live_sites) + len(audio) + len(usb) + len(slot) + len(paste) + len(keep)
+        + len(moments_sites) + len(live_sites) + len(audio) + len(usb) + len(slot) + len(paste) + len(keep) \
+        + len(usbin)
     midi = [x for x in mod['sites'] if x.get('target') in ('core_nrpn_site', 'core_cc_site')]
     assert [(x['addr'], x['op'], (sb(x, img), x['stock_sha256'])[1]) for x in midi] == \
         [('0x4009ff56', 'jmp', 'ba7573adceae0b4d98e7fca043628b41525f9bf3ec50663e051c89a57a79cb35'), ('0x400a0b62', 'jmp', '61767a52ec7cf722a3778309a6df16a655ee5b19ddbd6f1d0d24986a897cd064')]
@@ -314,7 +318,8 @@ def test_core_a4mk2_sites():
         'core_boot_done_site', 'core_idle_start', 'core_crash_install', 'core_usb_site', 'core_key_leds_site',
         'core_pset', 'core_pattern_', 'core_mute_site', 'core_knob_site', 'core_clip_', 'core_view_push_site',
         'core_view_sweep_site', 'core_view_remove_site', 'core_view_replace_', 'core_level_site', 'core_mixer_site',
-        'core_analog_frame_site', 'core_modset_', 'core_st_page_copy', 'core_st_trig_copy'))]
+        'core_analog_frame_site', 'core_modset_', 'core_st_page_copy', 'core_st_trig_copy'))
+        and x['target'] != 'core_usb_in_site']     # 0.16's, not a UI site, though its name starts the same
     assert len(ui) == 70                # 0.7's UI and system sites (ui.s, ui.c); two reach ui.s through stepkeep.c (0.14)
     modset = [x for x in ui if x['target'].startswith('core_modset_')]
     assert len(modset) == 6 and all(x['op'] == 'jmp' and sb(x, img).startswith('4e56') for x in modset)
@@ -327,7 +332,7 @@ def test_core_a4mk2_sites():
              and x not in new06 and x not in std07 and x not in voice07 and x not in ui
              and x not in track08 and x not in drive and x not in seq_sites
              and x not in moments_sites and x not in live_sites and x not in audio and x not in usb
-             and x not in slot and x not in paste and x not in keep]
+             and x not in slot and x not in paste and x not in keep and x not in usbin]
     dests = [x for x in locks if x.get('target', '').startswith(('core_dst', 'core_id_index', 'core_index_id',
                                                                    'core_push_', 'core_set_'))]
     assert len(dests) == 21 and len([x for x in dests if x['op'] == 'ptr']) == 6
@@ -511,6 +516,42 @@ def test_every_flash_write_and_erase_in_the_os_is_known():
             assert any(lo <= r < hi for lo, hi in known), (hex(routine), hex(r))
     assert hashlib.sha256(at(img, 0x4007da66, 6)).hexdigest() == '4b33e8bb6b8082d96980a4dd3b1bf5d43fb28f4dc4764fdb142e39a1f95eef4e'        # a3 = 0x80000
     assert hashlib.sha256(at(img, 0x4011b008, 6)).hexdigest() == '037dfd3d3c2c02d05b013422de64bc14544ac4b7ebedb40d1a0dba242f3c0ddc'        # the bootstrap at 0x40000
+
+
+
+def test_core_a4mk2_usb_in_gain():
+    """The USB input's gain (0.16, usbin.s): the site is the USB mix's lea of the coefficient table, right
+    before stock's indexed load of the coefficient (move.l (0,a0,a1.l*4),d4) and after the load of USB TO
+    MAIN's long into a1; and usb-gain-check links with core (the build needs the cross toolchain)."""
+    import shutil
+    import subprocess
+    import tempfile
+    _r, _s, img = stock()
+    with open(os.path.join(ROOT, 'mods', 'core-a4mk2', 'mod.json')) as fh:
+        j = json.load(fh)
+    x = [x for x in j['sites'] if x.get('target') == 'core_usb_in_site']
+    assert len(x) == 1 and x[0]['addr'] == '0x400fed40' and x[0]['op'] == 'jsr' and x[0]['len'] == 6, x
+    assert hashlib.sha256(at(img, 0x400fed40, 6)).hexdigest() == x[0]['stock_sha256']
+    assert at(img, 0x400fed40, 2) == bytes.fromhex('41f9')                        # lea abs.l,a0
+    assert at(img, 0x400fed34, 6) == bytes.fromhex('2279800051b4')                # movea.l USB TO MAIN,a1
+    assert at(img, 0x400fed4c, 4) == bytes.fromhex('28309c00')                    # move.l (0,a0,a1.l*4),d4
+    with open(os.path.join(ROOT, 'mods', 'core-a4mk2', 'usbin.s')) as fh:
+        assert 'USB_IN_TABLE, 0x' + at(img, 0x400fed42, 4).hex() in fh.read()
+    cross = os.environ.get('ELEKLOADER_CROSS', DEV.toolchain['prefix'])
+    if not shutil.which(cross + 'gcc'):
+        raise Skip('no %sgcc' % cross)
+    with tempfile.TemporaryDirectory() as work:
+        mods = []
+        for m in (os.path.join('mods', 'core-a4mk2'), os.path.join('examples', 'usb-gain-check-a4mk2')):
+            out = os.path.join(work, os.path.basename(m))
+            subprocess.run([sys.executable, '-m', 'elekloader.sdk.build', os.path.join(ROOT, m),
+                            '--stock', SYX, '--out', out], check=True, capture_output=True, cwd=ROOT)
+            mods += [os.path.join(out, f) for f in os.listdir(out) if f.endswith('.elemod')]
+        args = [sys.executable, '-m', 'elekloader.patch', '--stock', SYX, '--out', os.path.join(work, 't.syx'),
+                '--version', '0001', '--lockfile', os.path.join(work, 'lock.json')]
+        for m in mods:
+            args += ['--mod', m]
+        subprocess.run(args, check=True, capture_output=True, cwd=ROOT)
 
 
 if __name__ == '__main__':
