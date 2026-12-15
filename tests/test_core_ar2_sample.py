@@ -2,7 +2,8 @@
 """core-ar2 0.23's sample-layer code, run in unicorn (ColdFire V4e): ev_sample_intake's site
 (mods/core-ar2/intake.s, intake.c) with the render's side of 0x40121134 and a stub for stock's
 intake, and the mute in the slot loop's h1 and h2 (sample.s) on a slot struct in RAM at stock's
-addresses (tests/fixtures/core-ar2-sample). Needs the m68k-linux-gnu toolchain (or ELEKLOADER_CROSS)
+addresses (tests/fixtures/core-ar2-sample); and (0.33) the one test both slot sites make first, on
+core_skip_line, and the silent-voice skip's site (idle.s) around it. Needs the m68k-linux-gnu toolchain (or ELEKLOADER_CROSS)
 and the unicorn module; without them every test is skipped, not passed."""
 import os
 import shutil
@@ -143,7 +144,8 @@ class SampleMute(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.img = Image([os.path.join(FIX, 'slot.s'), os.path.join(CORE, 'sample.s')])
+        cls.img = Image([os.path.join(FIX, 'slot.s'), os.path.join(CORE, 'sample.s'),
+                         os.path.join(CORE, 'hot.s')])
 
     def slot(self, v, muted, playing=1, want=0, hold=1):
         img = self.img
@@ -220,6 +222,83 @@ class SampleMute(unittest.TestCase):
         uc.mem_write(0x80005868, bytes(8))              # no trig this block or the last
         self.assertEqual(self.go(uc, 'call_h1_mac'), AFTER_RESAMPLE)
         self.assertEqual((img.get(uc, 'core_sample_skips'), img.get(uc, 'core_sample_mutes')), (1, 0))
+
+    def test_nothing_wanted_is_stocks_instructions_and_no_store(self):
+        img = self.img
+        uc, a3 = self.slot(4, False, playing=0, want=0, hold=0)
+        line = bytes(uc.mem_read(img.sym['core_skip_line'], 16))
+        self.assertEqual(line, bytes(16))
+        self.assertEqual(img.sym['core_skip_line'] % 16, 0)
+        self.assertEqual(self.go(uc, 'call_h1'), img.sym['back'])
+        self.assertEqual(uc.reg_read(R.UC_M68K_REG_D0), 0x25262728)
+        self.assertEqual(bytes(uc.mem_read(a3, 0x5c))[0x2c:0x30], bytes(range(0x2d, 0x31)))
+        self.assertEqual(bytes(uc.mem_read(img.sym['core_skip_line'], 16)), bytes(16))
+
+    def test_h2_uses_the_skip_once(self):
+        """h1's skip sets core_sample_skip_now; h2 for the same slot clears it, so the next
+        slot's h2, after an h1 that found nothing wanted, is stock's"""
+        img = self.img
+        uc, a3 = self.slot(1, True)
+        self.assertEqual(self.go(uc, 'call_h1'), AFTER_RESAMPLE)
+        uc.reg_write(R.UC_M68K_REG_A7, STACK - 0x80)
+        self.assertEqual(self.go(uc, 'call_h2'), NEXT_SLOT)
+        self.assertEqual(bytes(uc.mem_read(img.sym['core_sample_skip_now'], 1)), b'\0')
+        uc.reg_write(R.UC_M68K_REG_A7, STACK - 0x80)
+        self.assertEqual(self.go(uc, 'call_h1'), img.sym['back'])         # nothing wanted now
+        uc.reg_write(R.UC_M68K_REG_A7, STACK - 0x80)
+        self.assertEqual(self.go(uc, 'call_h2'), img.sym['back'])
+        self.assertEqual(uc.reg_read(R.UC_M68K_REG_A0), a3 + 0x2c)
+
+
+@unittest.skipUnless(_tools(), 'needs unicorn and the m68k-linux-gnu toolchain')
+class VoiceSite(unittest.TestCase):
+    """idle.s's site (0.33): nothing in core_skip_line's voice long is stock's two instructions
+    and no store; on marks the watch dirty; off with it dirty clears all 8 slots' watch once"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.img = Image([os.path.join(FIX, 'voice.s'),
+                         os.path.join(CORE, 'idle.s'), os.path.join(CORE, 'sample.s'),
+                         os.path.join(CORE, 'hot.s')])
+
+    def site(self, want=0, hold=0, dirty=0, due=0, ptr=0x12340, slot=3):
+        img = self.img
+        uc = img.machine()
+        uc.mem_map(0x80000000, 0x10000)
+        uc.mem_write(img.sym['core_voice_skip_want'], bytes([want, due, dirty]))
+        img.put(uc, 'core_voice_skip_hold', hold)
+        img.put(uc, 'core_voice_state', *range(1, 17))
+        tab = 0x40000
+        uc.mem_write(tab + 4 * slot, struct.pack('>I', ptr))
+        uc.reg_write(R.UC_M68K_REG_A5, tab)
+        uc.reg_write(R.UC_M68K_REG_D4, 4 * slot)
+        uc.reg_write(R.UC_M68K_REG_D2, slot)
+        uc.reg_write(R.UC_M68K_REG_D0, 5)
+        uc.emu_start(img.sym['call_voice'], img.sym['voice_done'], count=2000)
+        self.assertEqual(img.get(uc, 'out_sp'), STACK)
+        self.assertEqual(img.get(uc, 'out_a1'), ptr)
+        return img, uc
+
+    def test_nothing_wanted_leaves_the_watch_and_calls_nothing(self):
+        img, uc = self.site()
+        self.assertEqual(img.get(uc, 'core_voice_state', 16), tuple(range(1, 17)))
+        self.assertEqual((img.get(uc, 'quiet_calls'), img.get(uc, 'off_calls')), (0, 0))
+
+    def test_off_and_dirty_clears_every_slots_watch_once(self):
+        img, uc = self.site(want=1, hold=2, dirty=1)
+        self.assertEqual(img.get(uc, 'core_voice_state', 16), (0,) * 16)
+        self.assertEqual(bytes(uc.mem_read(img.sym['core_voice_dirty'], 1)), b'\0')
+        self.assertEqual(img.get(uc, 'quiet_calls'), 0)
+
+    def test_off_and_clean_leaves_the_watch(self):
+        img, uc = self.site(want=1, hold=2)
+        self.assertEqual(img.get(uc, 'core_voice_state', 16), tuple(range(1, 17)))
+
+    def test_on_marks_the_watch_dirty(self):
+        img, uc = self.site(want=1)
+        self.assertEqual(bytes(uc.mem_read(img.sym['core_voice_dirty'], 1)), b'\1')
+        # the gain words at 0x80007000 are 0 here: a quiet slot, so idle.c is asked
+        self.assertEqual(img.get(uc, 'quiet_calls'), 1)
 
 
 @unittest.skipUnless(_tools(), 'needs unicorn and the m68k-linux-gnu toolchain')

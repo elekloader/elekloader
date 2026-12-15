@@ -87,16 +87,22 @@ static void unmask(unsigned was)
     __asm__ volatile("move.w %0,%%sr" : : "d"(sr) : "memory");
 }
 
+/* a core_ext_fields entry that is a per-step field: the linker gives only
+ * xtrack arrays of 64 the mark */
+static int step_field(const unsigned *e)
+{
+    return (e[0] & STEP_FLAG) && e[0] >> 28 == SC_XTRACK && (e[0] >> 24 & 15) == KIND_ARRAY && e[2] == STEPX_STEPS
+           && (e[0] & 63);
+}
+
 /* the per-step fields from core_ext_fields, once the first project's
- * extension is in (the Drive Loader fills the spare entries at boot): the
- * linker gives only xtrack arrays of 64 the mark */
+ * extension is in (the Drive Loader fills the spare entries at boot) */
 static int setup(void)
 {
     const unsigned *e;
     unsigned n = 0;
     for (e = core_ext_fields; e[0] && n < STEPX_FIELDS; e += 3)
-        if ((e[0] & STEP_FLAG) && e[0] >> 28 == SC_XTRACK && (e[0] >> 24 & 15) == KIND_ARRAY && e[2] == STEPX_STEPS
-                && (e[0] & 63)) {
+        if (step_field(e)) {
             steps[2 * n] = e[0] & 63;
             steps[2 * n + 1] = e[1];
             n++;
@@ -107,8 +113,11 @@ static int setup(void)
 
 /* nonzero while this build may have per-step fields: rows.s's memcpy,
  * memset and operator new then call rows.c even with no mod locks to
- * follow; cleared once setup finds none */
-unsigned core_stepx_follow = 1;
+ * follow; cleared once setup finds none, and (0.33) at boot when
+ * core_ext_fields has none (core_stepx_boot). Byte 1 of rows.s's
+ * core_follow_flags, which starts at 1. */
+extern volatile unsigned core_follow_flags;
+#define core_stepx_follow (((volatile unsigned char *)&core_follow_flags)[1])
 
 /* rows.s's test before it calls rows.c for per-step fields alone: the
  * live patterns' range, and the span of the side store's keys (empty: 0, 0),
@@ -127,6 +136,22 @@ static void side_span(void)
     core_stepx_side = X.n;
     core_stepx_slo = X.n ? side_key(0) : 0;
     core_stepx_shi = X.n ? side_key(X.n - 1) + 1 : 0;
+}
+
+/* (0.33) core_boot_drive, after ev_boot_drive: core_ext_fields is then
+ * final until the next boot (the Drive Loader writes its entries only
+ * there; a change of +Drive mods restarts), so with no per-step field in it
+ * the wrappers stop looking for them at once, not at the first copy that
+ * reaches rows.c with the project's records in (on(), which at idle may
+ * never come) */
+void core_stepx_boot(void)
+{
+    const unsigned *e;
+    for (e = core_ext_fields; e[0]; e += 3)
+        if (step_field(e))
+            return;
+    state = 0;
+    core_stepx_follow = 0;
 }
 
 /* per-step fields in this build; the side store runs whenever there are,

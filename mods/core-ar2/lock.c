@@ -79,8 +79,9 @@ void core_store_set(unsigned field, void *item, int index, unsigned value);
 void core_project_edited(void);
 
 /* the audio interrupt's view, per track: the LFO's mod code (0: a stock
- * destination) and the offset (lock.s writes both) */
-volatile unsigned char core_lfo_code[13];
+ * destination) and the offset (lock.s writes both); the code is line 4 of
+ * core's hot data (hot.s, 0.35) */
+extern volatile unsigned char core_lfo_code[13];
 volatile int16_t core_lfo_value[13];
 
 /* each code's parameter, made once, on the first ask */
