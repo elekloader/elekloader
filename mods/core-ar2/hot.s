@@ -47,7 +47,7 @@ HOT_DATA_TAIL = 1408
         .balign 2048
         .space  HOT_DATA_OFF
 
-| line 0, core_skip_line (0.34; sample.s, idle.s): every byte the voice and
+| line 0, core_skip_line (0.33; sample.s, idle.s): every byte the voice and
 | sample sites test first; the pad bytes stay 0, because h1 ORs the first
 | three longs and the voice site tests the fourth whole
         .globl  core_skip_line, core_sample_mute, core_sample_skip_want

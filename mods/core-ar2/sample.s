@@ -30,7 +30,7 @@
 | Off (core_sample_skip_want 0, the boot's value, or core_voice_skip_hold
 | above 0) both sites are stock's instructions and a few tests.
 |
-| 0.34, one test when nothing is wanted: core_skip_line, one 16-byte line
+| 0.33, one test when nothing is wanted: core_skip_line, one 16-byte line
 | (in hot.s from 0.35), holds every byte the voice and sample sites look at first: the 8 mute bytes,
 | core_sample_skip_want (with three bytes nobody writes) and the voice skip's
 | long (core_voice_skip_want, core_voice_due, voice_dirty; idle.s). h1 ORs the
@@ -205,7 +205,7 @@ core_sample_h2:
         moveq   #0,%d6
         jmp     NEXT_SLOT
 
-| core_skip_line (0.34), core_sample_skip_want and core_sample_skip_now are
+| core_skip_line (0.33), core_sample_skip_want and core_sample_skip_now are
 | in core's hot data (hot.s, 0.35)
         .bss
         .balign 4

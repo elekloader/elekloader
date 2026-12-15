@@ -2,7 +2,7 @@
 """core-ar2 0.23's sample-layer code, run in unicorn (ColdFire V4e): ev_sample_intake's site
 (mods/core-ar2/intake.s, intake.c) with the render's side of 0x40121134 and a stub for stock's
 intake, and the mute in the slot loop's h1 and h2 (sample.s) on a slot struct in RAM at stock's
-addresses (tests/fixtures/core-ar2-sample); and (0.34) the one test both slot sites make first, on
+addresses (tests/fixtures/core-ar2-sample); and (0.33) the one test both slot sites make first, on
 core_skip_line, and the silent-voice skip's site (idle.s) around it. Needs the m68k-linux-gnu toolchain (or ELEKLOADER_CROSS)
 and the unicorn module; without them every test is skipped, not passed."""
 import os
@@ -252,7 +252,7 @@ class SampleMute(unittest.TestCase):
 
 @unittest.skipUnless(_tools(), 'needs unicorn and the m68k-linux-gnu toolchain')
 class VoiceSite(unittest.TestCase):
-    """idle.s's site (0.34): nothing in core_skip_line's voice long is stock's two instructions
+    """idle.s's site (0.33): nothing in core_skip_line's voice long is stock's two instructions
     and no store; on marks the watch dirty; off with it dirty clears all 8 slots' watch once"""
 
     @classmethod

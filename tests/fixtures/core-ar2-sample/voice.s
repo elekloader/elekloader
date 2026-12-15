@@ -1,5 +1,5 @@
 | core-ar2's silent-voice skip site (idle.s, core_voice_site), run in unicorn
-| by tests/test_core_ar2_sample.py (0.34): called as the render's slot loop
+| by tests/test_core_ar2_sample.py (0.33): called as the render's slot loop
 | calls it, with idle.c's two routines as stubs that count their calls and
 | core_voice_state as 8 slots of two longs the test fills.
         .text

@@ -2,7 +2,7 @@
 | by tests/test_core_ar2_fx_sends.py: the FX block's side of 0x4010e7c4 with a
 | MAC unit the test fills, fx.c's two routines as stubs that note what they
 | find, and a handler in assembly that leaves the MAC unit as it likes. And
-| (0.34) both sites with the skip off: stock's delay and reverb, which the test
+| (0.33) both sites with the skip off: stock's delay and reverb, which the test
 | points at stock_delay and stock_reverb, called by the sites themselves.
         .equ    DELAY_BUS, 0x80007a44
         .equ    REVERB_BUS, 0x80007b44

@@ -150,7 +150,7 @@ core_fx_send_site:
 | starts with the block's MACSR and MASK and the accumulators clear. With no
 | entry the site is one test more than before.
 |
-| 0.34: with the skip off (core_fx_skip_want 0 or core_fx_skip_hold above 0;
+| 0.33: with the skip off (core_fx_skip_want 0 or core_fx_skip_hold above 0;
 | for the reverb also core_reverb_clear_want 0) each site calls stock's routine
 | itself, a test or three and a jsr, where 0.16..0.33 went through fx.c, which
 | reset its rules' state every block. fx.c now resets that state in the first

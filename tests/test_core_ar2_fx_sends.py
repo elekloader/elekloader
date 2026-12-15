@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """core-ar2 0.27's ev_fx_sends, run in unicorn (ColdFire V4e): the delay's site (mods/core-ar2/fx.s,
 core_fx_delay_site) with the FX block's side of 0x4010e7c4, fx.c's routines as stubs and the send
-buses in RAM at stock's addresses (tests/fixtures/core-ar2-fx-sends); and (0.34) both sites with the
+buses in RAM at stock's addresses (tests/fixtures/core-ar2-fx-sends); and (0.33) both sites with the
 skip off, which call stock's delay and reverb themselves. Needs the m68k-linux-gnu
 toolchain (or ELEKLOADER_CROSS) and the unicorn module; without them every test is skipped, not
 passed."""
@@ -92,7 +92,7 @@ class FxSends(unittest.TestCase):
 
 @unittest.skipUnless(_tools(), 'needs unicorn and the m68k-linux-gnu toolchain')
 class FxSkipOff(unittest.TestCase):
-    """0.34: with the skip off each site calls stock's routine itself; fx.c's run only while on"""
+    """0.33: with the skip off each site calls stock's routine itself; fx.c's run only while on"""
 
     @classmethod
     def setUpClass(cls):

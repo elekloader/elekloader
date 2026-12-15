@@ -114,7 +114,7 @@ static uint8_t d_still, d_clearing, d_cleared, d_fails;
 static uint8_t r_mode, r_fails;
 static uint32_t r_count, r_off;
 
-/* 0.34: fx.s calls stock's delay and reverb itself while the skip is off, so
+/* 0.33: fx.s calls stock's delay and reverb itself while the skip is off, so
  * these routines run only while it is on. Each resets its rules' state, as
  * the off path did every block before, in the first block it runs after one
  * it did not run in (the block count fx.c saw last, d_block and r_block) */

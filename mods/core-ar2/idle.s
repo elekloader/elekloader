@@ -18,7 +18,7 @@
 | block, and its digital state still goes back to the boot's at its next
 | SYN trig (core_voice_off).
 |
-| 0.34: the site first tests one long of core_skip_line (sample.s):
+| 0.33: the site first tests one long of core_skip_line (sample.s):
 | core_voice_skip_want, core_voice_due and core_voice_dirty. All 0, the off
 | path is stock's two instructions and that test, with no store. On sets
 | core_voice_dirty; off with it set clears every slot's watch at once (what
