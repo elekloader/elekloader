@@ -52,8 +52,7 @@ worker starts only after a successful Digitakt build and uses the same
 Pyodide files as the primary worker. Both Core and the UI check the final
 decoded update size (container plus eight bytes) against the 2 MiB limit. The two verified files
 share the same application. Use `-install.syx` from stock or the startup
-menu and `-update.syx` from running Taktone. Only the first switch from
-stock needs a +Drive format. The conversion report records the source commit
+menu and `-update.syx` from running Taktone. Check sample storage after switching from stock. Format only if needed after backing up. The conversion report records the source commit
 and intermediate hash. The CLI and desktop still produce intermediates.
 
 ### Linker contract

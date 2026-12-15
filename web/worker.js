@@ -100,6 +100,11 @@ function call(name, args, data = undefined, progress = undefined) {
 async function handle(id, cmd, args, data) {
   if (cmd === 'init') return init();
   if (!bridge) throw new Error('the engine is not loaded');
+  if (cmd === 'takt_restore') {
+    const r = call(cmd, args, data);
+    for (const f of r.files) f.data = py.FS.readFile(f.path).buffer;
+    return r;
+  }
   if (cmd !== 'build') return call(cmd, args, data);
   const t0 = performance.now();
   const say = line => self.postMessage({ id, log: line, t: Math.round(performance.now() - t0) });
