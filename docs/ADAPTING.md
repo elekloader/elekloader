@@ -3351,6 +3351,19 @@ whatever arrives on it, a DAW's audio as well as yours: hold it only while
 you need it. Only stock's own steps can be held, so the input is never
 mixed in louder than stock mixes it with the setting at its top.
 
+### USB input gain (core-a4mk2 0.16, Analog Four MKII)
+
+The Analog Four MKII multiplies the USB input by the coefficient AUDIO
+ROUTING's USB TO MAIN [dB] picks (0, +6, +12, +18) and adds it to its
+outputs, after the point its Overbridge MAIN stream is taken, with a
+24-bit clamp after the sum. A mod may hold one of those steps in its place
+(`analog-four-mk2/usbin.h`; the site in `mods/core-a4mk2/usbin.s`'s
+header) with core-ar2's calls above: `core_usb_in_gain`,
+`core_usb_in_step` and `core_usb_in_holder`, the same steps (named from
+the top: `CORE_USB_IN_NONE` is +18) and the same rules. A hold that
+changes goes from one step to the next without passing through the
+setting's. `examples/usb-gain-check-a4mk2` uses each call.
+
 ### Routing holds (core-ar2 0.31, Analog Rytm MKII)
 
 AUDIO ROUTING's ROUTE TO MAIN and SEND TO FX each leave tracks out: of the
