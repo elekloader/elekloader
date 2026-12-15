@@ -292,8 +292,12 @@ def test_core_a4mk2_sites():
     assert len(keep) == 22 and all(x['op'] == 'jmp' for x in keep)
     for x in keep:
         sb(x, img)                      # asserts the stock bytes' SHA-256
+    # (0.16) usbin.s: the USB mix's table load (test_core_a4mk2_usb_in_gain)
+    usbin = [x for x in mod['sites'] if x.get('target') == 'core_usb_in_site']
+    assert len(usbin) == 1
     assert len(mod['sites']) == 117 + len(voice07) + 70 + len(track08) + len(drive) + len(seq_sites) \
-        + len(moments_sites) + len(live_sites) + len(audio) + len(usb) + len(slot) + len(paste) + len(keep)
+        + len(moments_sites) + len(live_sites) + len(audio) + len(usb) + len(slot) + len(paste) + len(keep) \
+        + len(usbin)
     midi = [x for x in mod['sites'] if x.get('target') in ('core_nrpn_site', 'core_cc_site')]
     assert [(x['addr'], x['op'], (sb(x, img), x['stock_sha256'])[1]) for x in midi] == \
         [('0x4009ff56', 'jmp', 'ba7573adceae0b4d98e7fca043628b41525f9bf3ec50663e051c89a57a79cb35'), ('0x400a0b62', 'jmp', '61767a52ec7cf722a3778309a6df16a655ee5b19ddbd6f1d0d24986a897cd064')]
@@ -314,7 +318,8 @@ def test_core_a4mk2_sites():
         'core_boot_done_site', 'core_idle_start', 'core_crash_install', 'core_usb_site', 'core_key_leds_site',
         'core_pset', 'core_pattern_', 'core_mute_site', 'core_knob_site', 'core_clip_', 'core_view_push_site',
         'core_view_sweep_site', 'core_view_remove_site', 'core_view_replace_', 'core_level_site', 'core_mixer_site',
-        'core_analog_frame_site', 'core_modset_', 'core_st_page_copy', 'core_st_trig_copy'))]
+        'core_analog_frame_site', 'core_modset_', 'core_st_page_copy', 'core_st_trig_copy'))
+        and x['target'] != 'core_usb_in_site']     # 0.16's, not a UI site, though its name starts the same
     assert len(ui) == 70                # 0.7's UI and system sites (ui.s, ui.c); two reach ui.s through stepkeep.c (0.14)
     modset = [x for x in ui if x['target'].startswith('core_modset_')]
     assert len(modset) == 6 and all(x['op'] == 'jmp' and sb(x, img).startswith('4e56') for x in modset)
