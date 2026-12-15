@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""smpl-machines 0.5: its list order and group resolution on the host (tests/smpl_groups_host.c, the
+mod's smpl.c included whole), and, with a stock file (ELEKLOADER_AR2_SYX) and the cross compiler,
+that core-ar2 0.34, smpl-machines 0.5, the Drive Loader and the examples that use them
+(stockplay-check, groups-check, prompt-check) build and link in one build whose descriptor leaves
+smpl-machines' tables open to +Drive machines, within the id pool's 30. A test whose tools or files
+are missing is skipped, not passed."""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, ROOT)
+SYX = os.environ.get('ELEKLOADER_AR2_SYX', '')
+CROSS = os.environ.get('ELEKLOADER_CROSS', 'm68k-linux-gnu-')
+
+
+class Groups(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('cc'), 'needs a host C compiler')
+    def test_list_order_and_groups(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = os.path.join(tmp, 'smpl_groups_host')
+            subprocess.run(['cc', '-w', '-I', os.path.join(ROOT, 'elekloader', 'sdk', 'include'),
+                            os.path.join(HERE, 'smpl_groups_host.c'), '-Wl,--unresolved-symbols=ignore-all',
+                            '-o', exe], check=True, capture_output=True)
+            r = subprocess.run([exe], capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout.strip()), (0, 'ok'), r.stdout)
+
+
+@unittest.skipUnless(SYX and os.path.exists(SYX) and shutil.which(CROSS + 'gcc'),
+                     'needs ELEKLOADER_AR2_SYX (OS 1.74) and the m68k-linux-gnu toolchain')
+class Stack(unittest.TestCase):
+    def test_the_stack_links(self):
+        from elekloader import desc, patch
+        from elekloader.sdk import build as sdkbuild
+        with tempfile.TemporaryDirectory() as tmp:
+            mods = [sdkbuild.build(os.path.join(ROOT, d), SYX, os.path.join(tmp, os.path.basename(d)))[0]
+                    for d in ('mods/core-ar2', 'mods/smpl-machines', 'mods/drive-loader-ar2',
+                              'examples/stockplay-check-ar2', 'examples/groups-check-ar2',
+                              'examples/prompt-check-ar2')]
+            out, _man = patch.build(SYX, mods, version='T050', log=lambda *a: None)
+            img = desc._main_image(out['syx'], 'analog-rytm-mk2')
+            d = desc.decode(img, desc.find(img)[0])
+        tables = {t['name']: t for t in d['tables']}
+        names = {m['name'] for m in d['modules']}
+        self.assertTrue({'core', 'smpl-machines', 'stockplay-check', 'groups-check'} <= names, names)
+        for t in ('smpl_machines', 'smpl_groups', 'smpl_tempo_srcs', 'core_sound_rows', 'ev_sample_slot'):
+            self.assertGreater(tables[t]['capacity'], tables[t]['count'], tables[t])
+        self.assertLessEqual(tables['smpl_machines']['capacity'], 30)
+        self.assertEqual(tables['core_sound_rows']['count'], 1)   # the SMPL MACH row, through core
+
+
+if __name__ == '__main__':
+    unittest.main()
