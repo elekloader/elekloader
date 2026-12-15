@@ -843,6 +843,39 @@ def test_modwerk_companions():
                         log=lambda *a: None)
 
 
+# core-ar2 0.34's tables, each open to +Drive mods (spare entries in a build with the Drive Loader)
+CORE_034_TABLES = ('ev_sample_slot', 'core_sound_rows', 'core_sample_marks', 'core_sample_overdraw',
+                   'core_sample_ranges', 'ev_knob_key', 'ev_euclid_bake', 'core_param_guards',
+                   'core_knob_draws', 'core_knob_overdraws', 'core_name_popups')
+
+
+def test_core_ar2_034_links():
+    """core-ar2 0.34 builds and links with the Drive Loader and prompt-check, and the build
+    descriptor gives each of its new tables room for +Drive mods"""
+    import shutil
+    import tempfile
+    from elekloader import desc, patch
+    from elekloader.sdk import build as sdkbuild
+    with open(os.path.join(ROOT, 'mods', 'core-ar2', 'mod.json')) as fh:
+        cols = json.load(fh)['collections']
+    for t in CORE_034_TABLES:
+        assert cols[t] == {'entry': 4, 'spare': 256}, (t, cols.get(t))
+    _r, _s, _img = stock()
+    if REL.version != '1.74':
+        raise Skip('core-ar2 0.34 is for 1.74')
+    if not shutil.which(os.environ.get('ELEKLOADER_CROSS', DEV.toolchain['prefix']) + 'as'):
+        raise Skip('no cross assembler (ELEKLOADER_CROSS)')
+    with tempfile.TemporaryDirectory() as tmp:
+        mods = [sdkbuild.build(os.path.join(ROOT, d), SYX, os.path.join(tmp, os.path.basename(d)))[0]
+                for d in ('mods/core-ar2', 'mods/drive-loader-ar2', 'examples/prompt-check-ar2')]
+        out, _man = patch.build(SYX, mods, version='T034', log=lambda *a: None)
+        img = desc._main_image(out['syx'], DEV.key)
+        d = desc.decode(img, desc.find(img)[0])
+        tables = {t['name']: t for t in d['tables']}
+        for t in CORE_034_TABLES:
+            assert tables[t]['capacity'] > tables[t]['count'], tables[t]
+
+
 if __name__ == '__main__':
     import traceback
     ok = skipped = failed = 0
