@@ -78,6 +78,7 @@ static const unsigned char *pool(void)
 }
 
 void core_sample_clear_stock(void *proj, int slot);     /* slots.s */
+void core_sample_clear_seen(void *proj, int slot);      /* samples.c: stock's clear and ev_sample_slot */
 void core_sample_reload_stock(void *proj);
 #else
 const unsigned char *pool(void);
@@ -181,7 +182,7 @@ void core_sample_boot_init(void)
 /* 0x400b730c(proj, slot), slots.s */
 void core_sample_clear(void *proj, int slot)
 {
-    core_sample_clear_stock(proj, slot);
+    core_sample_clear_seen(proj, slot);
     core_sample_check();
 }
 

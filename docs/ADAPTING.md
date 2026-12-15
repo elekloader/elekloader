@@ -3214,8 +3214,9 @@ All are for the UI task: `ev_tick`, `ev_draw`, `ev_key`, `ev_enc` and what
 they call. `examples/screen-check-ar2` uses each of them.
 
 - **Text.** `core_text_draw(bmp, font, x, y, align, str)` draws `str` in
-  one of stock's 17 fonts (16 is the main screen's) with stock's own
-  routine, into `ev_draw`'s frame or a bitmap you make over your own
+  one of stock's 17 fonts (16 is the main screen's), or font 17
+  (`CORE_FONT_LIST`, the menus' small font: SAMPLING, the +Drive
+  browser), with stock's own routine, into `ev_draw`'s frame or a bitmap you make over your own
   buffers with `core_bitmap_init` (`CORE_BITMAP_SIZE` bytes; 1 KB of bits
   for 128 x 64). `y` counts from the bottom: for a glass top row `t`, pass
   `64 - core_font_height(font) - t`. `align` is `CORE_ALIGN_LEFT`,
@@ -3236,7 +3237,9 @@ they call. `examples/screen-check-ar2` uses each of them.
   a stock window is up (a popup, a confirm box, a progress box) and
   `CORE_OVERLAY_SCREEN` while the main screen isn't up at all (GLOBAL).
   The pad modes' views don't count. A mod that draws over the screen steps
-  aside while it is not 0.
+  aside while it is not 0. A mod that holds the whole screen keeps
+  `core_top_view()` from when it opened, and steps aside (no drawing, keys
+  to stock) while another view is on top, such as OS upgrade's screen.
 - **The TRK LEVEL readout.** After a LEVEL turn that reached stock,
   `core_level_readout()` counts down 47 ticks (2.35 s, inside stock's own
   readout). Save the header's field with `core_level_field_save` before you
@@ -3245,7 +3248,9 @@ they call. `examples/screen-check-ar2` uses each of them.
 - **The progress box.** `h = core_progress_open("TITLE")` shows stock's
   progress box (up to four at once), `core_progress_set(h, done, total)`
   fills its bar and `core_progress_close(h)` takes it away. The box takes
-  no keys: catch NO in your `ev_key` and close it.
+  no keys: catch NO in your `ev_key` and close it. Stock draws it before
+  `ev_draw`, so a mod drawing a full screen there covers it;
+  `core_progress_draw(h, bmp)` (core-ar2 0.34) draws it again on top.
 
 ### Mod folders in the +Drive browser (core-ar2 0.15, Analog Rytm MKII)
 
@@ -3398,6 +3403,161 @@ processor on a USB host, so that the track is not heard twice.
   It changes only with USB CONFIG at OVERBRIDGE.
 
 With nobody holding, the audio code gets stock's two masks unchanged.
+
+### Sample services (core-ar2 0.34, Analog Rytm MKII)
+
+Services for mods that work with the sample layer and project sample
+slots (`analog-rytm-mk2/samples.h`; the internals in
+`mods/core-ar2/samples.c`'s header).
+
+- **The span**, `core_sample_span_set(track, start, end)`,
+  `core_sample_span_clear(track)` and `core_sample_span_get`: a track's
+  (0..11) sample start and end frame, used in place of what stock works
+  out from STA and END (length × word / 30,720, so not frame-exact past
+  30,720 frames). Playback starts at `start` on the trig and runs towards
+  `end`; `end` below `start` plays backwards, as END below STA does. Stock
+  still clamps both to the sample, keeps them 141 frames apart and loops
+  inside them with LOP. Any task or the audio interrupt (a span per trig
+  from `ev_voice_start`); one writer per track. A span stays until it is
+  cleared.
+- **Live span changes** while the voice loops: `core_sample_span_set`
+  mid-note moves the span at once, and a position already past the new
+  end (or above the new top, backwards) goes to the loop point, so the
+  voice loops at once. `core_sample_span_next(track, start, end)` arms a
+  span for the next loop point, where the voice goes on from the new
+  start plus the overshoot (frame-exact when the new start is at least
+  141 frames before the old end, forward; else up to one block of the old
+  start's audio first); `core_sample_span_pending(track)` is 1 while one
+  is armed, and a set or clear drops it. Audio interrupt, one writer per
+  track. Read from the trace, not yet proven on a unit.
+- **`ev_sample_slot`**, `void f(int32_t slot, int32_t how)`: project slot
+  1..127 holds another file (`CORE_SAMPLE_ASSIGNED`) or none
+  (`CORE_SAMPLE_CLEARED`), from any path (SAMPLES menu, sound or kit load,
+  the recorder, Transfer, UNLOAD, the purge, `core_sample_write`). Loading
+  the same file again is no change; a project load sends none. UI task, at
+  `ev_tick`. `core_sample_slot_ref(slot, out)` reads a slot's 16-byte file
+  reference.
+- **`core_sample_slot_audio(slot, &audio)`**, any context: project slot
+  1..127's audio as the sample layer plays it, `data` (16-bit mono in
+  sample RAM), `frames` and `rate`. 1 filled, 0 empty, -1 a bad slot. A
+  compaction or a load moves it, so read it again each time.
+- **`core_sample_write(prefix, data, frames, rate, done, ctx)`**, UI task:
+  writes 16-bit mono audio (a slot's own RAM will do) as
+  `/recorded/<prefix>NNNN` and loads it into the first free project slot,
+  as the recorder's SAVE and assign do, in a job on stock's background
+  worker. 0 queued, -1 refused (one write at a time). `done(ctx, result)`
+  comes in the UI task with the slot, or `CORE_SAMPLE_NO_SLOT`,
+  `CORE_SAMPLE_FULL`, `CORE_SAMPLE_COMPACT` (fits only after compaction),
+  `CORE_SAMPLE_LOAD`, `CORE_SAMPLE_NO_FILE` or `CORE_SAMPLE_NO_NAME`; on
+  any of those the file is deleted again. Keep `data` as it is until then.
+- **`core_sample_write_as(name, data, frames, rate, done, ctx)`**: the
+  same, as `/recorded/<name>` exactly (1..60 printable characters, no
+  `/`), the name SAMPLING's SAVE takes from its FILE NAME screen. A file
+  of that name is replaced without asking, as SAVE replaces it; the new
+  audio goes beside it first and takes its place only once it fits, so a
+  refusal leaves the old file. Slots holding the old file keep its audio
+  until the project loads again.
+- **`core_sample_slot_name(slot, out, max)`**, UI task: the name of the
+  file project slot 1..127 holds, in full (the slot lists cut it to 16):
+  its length, or -1 for an empty slot.
+- **`core_sample_voice_pos(track, &frame)`**, any task: 1 and the frame
+  of the slot a track's sample voice is playing (absolute, as
+  `core_sample_span_set` takes), 0 while it isn't playing or isn't the
+  track's own, as stock's SMPL page playhead reads it.
+- **`core_sound_rows`**: rows for the sound setup menu. An entry is
+  `void *f(void *view)`, called as the menu is built at boot, after its
+  MACHINE row, in order: return a row (stock's 0x54-byte menu item, as
+  smpl-machines builds its SMPL MACH row) or 0. One entry a row.
+- **`core_sample_marks`**: a mod's own STA and END lines on the SMPL
+  page's waveform (page 2). An entry is
+  `int32_t f(void *view, int32_t *start, int32_t *end, int32_t *frames)`,
+  called as page 2 is drawn: answer 1 with frames of the slot and its
+  length, and stock's dotted STA and END lines are drawn there for that
+  draw (`end == start`: no END line; `start < 0`: neither), or 0 to pass.
+  The first entry that answers 1 wins; stock's playhead still follows the
+  voice.
+- **`core_sample_overdraw`**: `void f(void *view, void *gfx)`, called
+  right after page 2 of the SMPL page is drawn, inside the view's draw,
+  with its bitmap: what a mod draws there stays under popups and overlays
+  (TEMPO, menus), where `ev_draw` would cover them.
+- **`core_sample_ranges`**: a part of the slot across page 2's waveform.
+  An entry is `int32_t f(void *view, int32_t slot, uint32_t *start,
+  uint32_t *end)`, called as page 2 is drawn: answer 1 with frames of the
+  slot, and only `start..end` is drawn across the waveform's width, or 0
+  to pass; the first that answers 1 wins. Core fills its own copy of
+  stock's 124 columns in RAM (at most 64 reads a column) when the slot, the
+  part or the slot's audio change, never saved and never writing stock's
+  cache; stock's playhead runs across the part (off the screen outside it)
+  and `core_sample_marks` frames are drawn where they fall in it.
+  `core_sample_wave_range(view, &start, &end)` answers 1 with the part the
+  view's last draw showed, for an overdraw that places its own lines.
+
+### Lock room (core-ar2 0.34, Analog Rytm MKII)
+
+`core_lock_room(track, id, cleared)` (`analog-rytm-mk2/lock.h`) answers,
+before anything is written, whether a stock p-lock of parameter record `id`
+fits on `track` of the current pattern once that track's steps
+1..`cleared` are emptied: the rows the pool (71) would have left, `< 0`
+when it would not fit. Stock itself writes first and finds out later (LOCK
+MEM FULL!, or a lock dropped when the pattern is saved). A (code, track)
+pair with a lock takes one row, two with its fine flag; core's mod rows
+are left out, since stock's locks win. Counted from the live lock store,
+so it is right while stock's mirror jobs are still queued.
+
+### Track edits (core-ar2 0.34, Analog Rytm MKII)
+
+`core_track_edit(track, &e)` (`analog-rytm-mk2/track.h`) copies one track
+of the current pattern, its data and its lock block, into core's scratch
+copy. A mod edits it there, with plain writes or with
+`core_track_edit_clear_step`, `core_track_edit_trig` (a note trig as
+stock's trig key sets it) and `core_track_edit_lock` (a stock p-lock, with
+the code and fine flag stock's lock set passes). Then
+`core_track_edit_done(&e, 1)` writes it back. Core makes each step's lock
+count right and sends the two notices stock's CLEAR TRACK sends, one to the
+track and one to the lock store. It also adds the kit link a trig makes,
+and remakes the step map if the length changed. Stock's per-step setters
+send about seven notices for each step, and each queues a job and
+re-prepares the playing trigs, so a long write made that way stalls a
+playing pattern. An edit sends two notices however many steps change.
+Use it from the UI task only, one edit at a time. The lock room is the
+caller's to check (`core_lock_room`).
+
+### Euclidean freeze (core-ar2 0.34, Analog Rytm MKII)
+
+`ev_euclid_bake` (`analog-rytm-mk2/seq.h`; `mods/core-ar2/eucbake.c`)
+calls a handler `f(track, 0)` just before stock's FREEZE TRACK (FUNC + EUC
+off) bakes a track's euclidean sequence into trigs, and `f(track, 1)` just
+after. Before, `core_euclid_data_step(track, step)` still gives the step
+whose data each hit plays; after, a mod can rewrite the frozen steps with
+`core_track_edit`, for instance where its own parameters meant something
+different in euclidean mode.
+
+### Knob pushes (core-ar2 0.34, Analog Rytm MKII)
+
+`ev_knob_key` (`analog-rytm-mk2/pages.h`) offers a mod each push, repeat
+and release of a knob on a parameter page, with the knob's parameter id
+and whether a trig or pad is held, before stock's knob set sees it. A
+handler that answers 1 takes the key. Stock has no FUNC + push of its own,
+so a mod can give one a meaning without taking anything from stock; a
+push with a trig held is stock's lock clear and is best left alone.
+
+### Text prompt (core-ar2 0.34, Analog Rytm MKII)
+
+`core_text_prompt(title, initial, max_len, done, ctx)`
+(`analog-rytm-mk2/prompt.h`; `mods/core-ar2/prompt.c`) opens stock's name
+screen, the FILE NAME that SAMPLING's SAVE shows, over whatever is on the
+screen, with stock's charset and keys.
+
+- YES calls `done(ctx, text)` with the text, trailing spaces cut and `/`
+  made `-`, in the screen's key handler; NO calls `done(ctx, 0)` at the
+  next `ev_tick`. Exactly once, UI task. Don't block in it: write files in
+  a job (`core_sample_write_as`).
+- The screen is a stock view: a mod that draws over the screen or takes
+  keys itself stops from the call until `done`.
+- 0 shown; -1 not (another prompt still open, a bad argument, no UI yet).
+  `max_len` 1..128 (SAMPLING uses 60, kit and sound names 16).
+- `examples/prompt-check-ar2` uses it from a full-screen overlay, as
+  TempoSlice's editor does.
 
 ### Mod scene and performance locks (core-ar2 0.8, Analog Rytm MKII)
 
