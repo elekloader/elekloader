@@ -1,0 +1,18 @@
+{
+ "id": "stockplay-check",
+ "version": "0.1",
+ "title": "SMPL stock-play check",
+ "category": "Examples",
+ "license": "GPL-2.0-or-later",
+ "description": "A test for smpl-machines' SMPL_STOCK_PLAY and core-ar2's sample span on the Analog Rytm MKII: one SMPL machine, SPAN, that leaves stock's sample layer playing and, on each trig, sets the track's span from its OFS knob (on STA's record): start OFS x 8192 frames, end start + 22050 (half a second); at OFS 127 it drops the trig with smpl_trig_drop. Its other knobs are stock's; END is blank. A track that stops running it has its span cleared at the next UI tick.",
+ "device": "analog-rytm-mk2",
+ "os": "1.74",
+ "sources": ["check.c"],
+ "pool_ids": {"smpl_machines": 1},
+ "subscribe": [{"event": "ev_tick", "fn": "spc_tick", "order": 60}],
+ "contribute": [
+  {"to": "smpl_machines", "order": 50, "data": "00000000", "relocs": [[0, "abs32", "sym:spc_machine", 0]]}
+ ],
+ "resources": {"core": "0.17"},
+ "requires": ["core", "smpl-machines"]
+}
