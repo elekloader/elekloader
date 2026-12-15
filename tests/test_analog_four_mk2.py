@@ -513,6 +513,42 @@ def test_every_flash_write_and_erase_in_the_os_is_known():
     assert hashlib.sha256(at(img, 0x4011b008, 6)).hexdigest() == '037dfd3d3c2c02d05b013422de64bc14544ac4b7ebedb40d1a0dba242f3c0ddc'        # the bootstrap at 0x40000
 
 
+
+def test_core_a4mk2_usb_in_gain():
+    """The USB input's gain (0.16, usbin.s): the site is the USB mix's lea of the coefficient table, right
+    before stock's indexed load of the coefficient (move.l (0,a0,a1.l*4),d4) and after the load of USB TO
+    MAIN's long into a1; and usb-gain-check links with core (the build needs the cross toolchain)."""
+    import shutil
+    import subprocess
+    import tempfile
+    _r, _s, img = stock()
+    with open(os.path.join(ROOT, 'mods', 'core-a4mk2', 'mod.json')) as fh:
+        j = json.load(fh)
+    x = [x for x in j['sites'] if x.get('target') == 'core_usb_in_site']
+    assert len(x) == 1 and x[0]['addr'] == '0x400fed40' and x[0]['op'] == 'jsr' and x[0]['len'] == 6, x
+    assert hashlib.sha256(at(img, 0x400fed40, 6)).hexdigest() == x[0]['stock_sha256']
+    assert at(img, 0x400fed40, 2) == bytes.fromhex('41f9')                        # lea abs.l,a0
+    assert at(img, 0x400fed34, 6) == bytes.fromhex('2279800051b4')                # movea.l USB TO MAIN,a1
+    assert at(img, 0x400fed4c, 4) == bytes.fromhex('28309c00')                    # move.l (0,a0,a1.l*4),d4
+    with open(os.path.join(ROOT, 'mods', 'core-a4mk2', 'usbin.s')) as fh:
+        assert 'USB_IN_TABLE, 0x' + at(img, 0x400fed42, 4).hex() in fh.read()
+    cross = os.environ.get('ELEKLOADER_CROSS', DEV.toolchain['prefix'])
+    if not shutil.which(cross + 'gcc'):
+        raise Skip('no %sgcc' % cross)
+    with tempfile.TemporaryDirectory() as work:
+        mods = []
+        for m in (os.path.join('mods', 'core-a4mk2'), os.path.join('examples', 'usb-gain-check-a4mk2')):
+            out = os.path.join(work, os.path.basename(m))
+            subprocess.run([sys.executable, '-m', 'elekloader.sdk.build', os.path.join(ROOT, m),
+                            '--stock', SYX, '--out', out], check=True, capture_output=True, cwd=ROOT)
+            mods += [os.path.join(out, f) for f in os.listdir(out) if f.endswith('.elemod')]
+        args = [sys.executable, '-m', 'elekloader.patch', '--stock', SYX, '--out', os.path.join(work, 't.syx'),
+                '--version', '0001', '--lockfile', os.path.join(work, 'lock.json')]
+        for m in mods:
+            args += ['--mod', m]
+        subprocess.run(args, check=True, capture_output=True, cwd=ROOT)
+
+
 if __name__ == '__main__':
     import traceback
     ok = skipped = failed = 0
