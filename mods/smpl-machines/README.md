@@ -1,27 +1,29 @@
 # smpl-machines
 
-SMPL machines for the Analog Rytm MKII (core-ar2 0.23 or later, OS 1.74): a second
+SMPL machines for the Analog Rytm MKII (core-ar2 0.34 or later, OS 1.74): a second
 machine layer on the SMPL page, the way machine-pages is the Digitakt mk1's
 page companion. Stock's SMPL page (the sound's indices 17..24, records
 39..46: TUN, FIN, SMP, BR, STA, END, LOP, LEV) is one sample layer that
 every SRC machine shares. A SMPL machine takes that page over for the
 sounds that run it, and can replace the sample layer's sound with its own
-engine. Mods such as PLAITS, DAISYSP and DSP SAMPLE add their machines here
-and list smpl-machines as a dependency, so they combine in one build.
+engine, or steer stock's sample playback with it (`SMPL_STOCK_PLAY`). Mods
+such as PLAITS, DAISYSP and DSP SAMPLE add their machines here and list
+smpl-machines as a dependency, so they combine in one build.
 
 On its own, and for a sound that runs no SMPL machine, it changes nothing
-but one extra row, SMPL MACHINE, in the sound setup menu, and the machine
+but one extra row, SMPL MACH, in the sound setup menu, and the machine
 list TRK + SMPL opens.
 
 | | |
 |---|---|
-| needs | core-ar2 0.23 or later, with knob faces (`core_knob_faces`), `core_param_set` and `ev_sample_intake` |
-| sites | 3: the entry of the audio side's routine that puts a sound on a track, 0x4011f60a (the kit's sound, or a sound lock's pool sound); the sound setup menu's build, 0x400ef184, after its MACHINE row; and stock's SRC machine setter's entry, 0x400bd1ba, which it wraps |
+| needs | core-ar2 0.34 or later: knob faces (`core_knob_faces`), `core_param_set`, `ev_sample_intake`, the sound setup rows (`core_sound_rows`) and the sample services |
+| sites | 2: the entry of the audio side's routine that puts a sound on a track, 0x4011f60a (the kit's sound, or a sound lock's pool sound); and stock's SRC machine setter's entry, 0x400bd1ba, which it wraps |
 | events | `ev_sample_intake` (order 50), where it calls each machine's engine and holds back the trigs of voices a machine runs; `ev_tick` and `ev_key` (order 40) |
-| exports | `smpl_track_machine`; `smpl_face`, `smpl_text`, `smpl_c_get` and `smpl_c_delta` for smpl-knob-c |
+| contributes | the SMPL MACH row to `core_sound_rows` (core adds it after the MACHINE row, at the sound setup menu's build) |
+| exports | `smpl_track_machine`, `smpl_trig_drop`, `smpl_sample_restart`, `smpl_trig_join`; `smpl_face`, `smpl_text`, `smpl_c_get` and `smpl_c_delta` for smpl-knob-c |
 | imports | `smpl_knob_c`, weakly: smpl-knob-c's record (below) |
-| declares | `smpl_machines`, the machines (`elekloader/sdk/include/analog-rytm-mk2/smpl.h`); the id pool `smpl_machines`, ids 0..29 |
-| storage | `smpl_choice`, 5 bits a sound: 0 AUTO, 1 stock, 2 + id a machine |
+| declares | `smpl_machines`, the machines, and `smpl_groups`, the groups they are listed in (`elekloader/sdk/include/analog-rytm-mk2/smpl.h`); the id pool `smpl_machines`, ids 0..29; `smpl_machines` caps at 30 entries, flashed and +Drive |
+| storage | `smpl_choice`, 5 bits a sound: 0 DEFAULT (stock's sample layer), 1 + id a machine |
 | RAM | 2.6 KB code, 7.8 KB data |
 
 ## What a machine is
@@ -39,18 +41,51 @@ Which machine a sound runs:
    machine. The menu row then shows it and doesn't turn. A required machine
    is never offered in the row or the list: only its SRC machine runs it.
 2. **Chosen**: the sound's `smpl_choice`, picked in the sound setup menu's
-   SMPL MACHINE row, under MACHINE, or in the list SMPL opens while TRK is
-   held: AUTO, STOCK, then the machines the track's voice may run. The list
+   SMPL MACH row, under MACHINE, or in the list SMPL opens while TRK is
+   held: DEFAULT (stock's sample layer), then the machines the track's
+   voice may run, by group ("Groups", below). The list
    is stock's SRC machine list with these rows: UP and DOWN choose as you
    go, YES keeps the choice and NO puts the first one back, with the
    knobs' values as they were. With a required machine, or no machines,
-   TRK + SMPL is stock's.
-
-3. **Auto**: on AUTO, one whose `bind` is `SMPL_DEFAULT` for the SRC
-   machine, else stock's.
+   TRK + SMPL is stock's (FUNC + SMPL and a double tap of SMPL are
+   stock's own, so the list keeps TRK + SMPL).
 
 A machine whose `voices` leave out the track's voice is not offered, and a
 sound that names it plays stock's.
+
+## Groups
+
+The list and the row's turns go in one order: DEFAULT first, then each
+group's machines together, the groups in order of their lowest machine id
+and the machines in a group by id, then the machines that name no group,
+by id. As in stock's machine menu, a dotted divider row stands between
+the runs (none before the first), and there are no heading rows.
+
+A machine names its group by text (`group`, the last field of
+`struct smpl_machine`; 0 for none), so mods share a group without
+depending on each other. A group's look is declared once, in the table
+`smpl_groups` (`struct smpl_group`: its name and art):
+
+```json
+{"to": "smpl_groups", "order": 50, "data": "00000000",
+ "relocs": [[0, "abs32", "sym:my_group", 0]]}
+```
+
+A group's art is drawn as stock's machine menu draws its groups' icons
+(BD, SD, SY, ...): once, beside the first row of the group's run (and on
+the top row when the list is scrolled into a run), left of the names,
+centred on the row, outside the highlight. `struct smpl_art` is the
+icon: up to 13 wide and 12 high (stock's are 13 by 7, 9, 11 or 12), one
+32-bit word a column, left to right, bit 31 the column's bottom pixel. It
+is opaque. Stock's paint calls a row's drawing only when the stock group
+of its row id changes, so the list's rows take stock machine ids (and
+spare ones) whose groups differ row to row, mapped back to the choices;
+nothing else reads them.
+
+When two mods declare the same name, the declaration with the lower
+`contribute` `order` wins, then the lower mod id (the linker sorts the
+table so, and smpl-machines takes the first of each name). A name that
+nobody declares still groups its machines, with no art.
 
 A change of the machine a sound runs, by a choice or by a change of its SRC
 machine, writes the new machine's defaults, as a knob turn writes them
@@ -71,6 +106,26 @@ id, with the machine's face; its value is the field, with p-locks, scenes,
 performances, the LFO, routes and a MIDI CC from core, and the engine gets
 it in `words[2]` (`core_param_value`). A build without smpl-knob-c takes
 none of these bits, and knob C stays SMP's word.
+
+A machine that sets `SMPL_STOCK_ORDER` has its page show knob C's and
+knob D's records swapped, as stock's SMPL page does: BR on knob C, SMP (or
+`SMPL_OWN_C`'s value) on knob D. Its `knobs[]` stays in record order; only
+where the page draws them changes.
+
+A machine whose knob's range depends on the sound (the slices of the sample
+it plays, say) sets `range` in its record: the page asks it for the sound
+each time it draws or turns a knob, so the turn stops at that sound's top
+and the knob's graphic spans it. A stored value above it is kept; the next
+turn snaps it into the range.
+
+A knob turns as its own record does, whatever it looks like; a machine
+that wants another feel names a stock id per knob in `turn` (MUL's, 65,
+takes 3 counts a step). The page gives such a knob a copy of its look's
+UI record with that id's turn profile. A knob left as stock's (no text,
+look or range of its own) shows stock's text and stock's dial (TUN's
+stops short of both ends, with a dotted needle at 0, as on stock's page).
+A turn of a knob whose stored value lies outside its machine's range for
+the sound snaps it to the nearer end.
 
 ## How it works
 
@@ -93,6 +148,14 @@ none of these bits, and knob C stays SMP's word.
   the voice's trig bit and sets its stop bit, so stock's sample stays
   silent there. Core passes the changed masks to both of the sample
   layer's calls.
+  A machine with `SMPL_STOCK_PLAY` keeps both bits as stock set them: stock's
+  sample layer plays on its voices, and the engine, which runs before it in
+  the same block, steers it, with core's span (`core_sample_span_set`) for
+  the start and end frame; to play nothing for a trig it calls
+  `smpl_trig_drop(voice)`, which clears and stops that voice as above for
+  that block; to let the sample play on through a trig (no fade, no
+  restart: a span that continues the audio) it calls
+  `smpl_trig_join(voice)`, which clears only the trig bit.
 - **Which sound plays.** Stock's audio side puts a sound on a track with
   one routine, 0x4011f60a: the kit's sound, or a sound lock's pool sound
   for its step. smpl-machines notes the sound there, and the render runs

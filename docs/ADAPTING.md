@@ -3948,27 +3948,82 @@ const struct smpl_machine my_smpl = {
 - `voices`: bit v lets voice v run it (`CORE_VOICE_*`). A track whose voice
   is left out is not offered it.
 - `bind`, `src`: `SMPL_FREE` is chosen in the sound setup menu's SMPL
-  MACHINE row or the list TRK + SMPL opens only; `SMPL_DEFAULT` runs on AUTO for sounds of SRC machine
-  `src`; `SMPL_REQUIRED` always runs for them, is never offered, and the row doesn't turn.
+  MACH row or the list TRK + SMPL opens (DEFAULT there is stock's sample
+  layer, choice 0); `SMPL_REQUIRED` always runs for sounds of SRC machine
+  `src`, is never offered, and the row doesn't turn.
   `src` is a slot, `CORE_MACHINE(i)` for a mod's own SRC machine.
 - `engine`: called in the audio interrupt once a block for each voice that
   runs the machine, with the track's engine words for indices 17..24
   (value << 8, after p-locks, slides and the LFO) and `trig` 1 when the
-  voice would have started its sample. Stock's sample stays silent there.
-  0 for none: the page changes and the sample layer is silent.
+  voice would have started its sample. Stock's sample stays silent there,
+  unless the machine sets `SMPL_STOCK_PLAY`. 0 for none: the page changes
+  and the sample layer is silent (or, with `SMPL_STOCK_PLAY`, plays as
+  stock's).
 - `flags`: `SMPL_OWN_C` gives knob C a value of its own instead of SMP's
   word (index 19), the sample slot; the mod then lists `smpl-knob-c` in
   `requires`, whose one field every such machine shares
   (mods/smpl-machines/README.md, "Knob C"). `SMPL_WAVEFORM` (0.3, core
   0.15) keeps the SAMPLE view's second page, stock's waveform of the
   sample SMP names under the machine's knobs; without it the machine has
-  one page. 0 otherwise.
+  one page. `SMPL_STOCK_PLAY` (smpl-machines 0.5) leaves stock's sample layer
+  playing on the machine's voices: the engine runs first in each block and
+  steers it, with core's span ("Sample services" above,
+  `core_sample_span_set`) for the start and end frame; a span set while
+  `trig` is 1 is the one that trig starts from. Stock still reads records
+  39..46 as TUN..LEV (STA and END only while no span is set), and the
+  machine clears its tracks' spans when they stop running it. To play
+  nothing for one trig, the engine calls `smpl_trig_drop(voice)`; to
+  start the voice's sample again mid-note (from the span, in its
+  direction, no new trig for the envelope), `smpl_sample_restart(voice)`;
+  to let the sample play on through a trig, with no fade and no restart
+  (the span moved on so that it continues the audio),
+  `smpl_trig_join(voice)`. Between trigs, an engine with nothing
+  pending calls `smpl_quiet(voice, blocks)` (smpl-machines 0.5) and is not called
+  for that voice again for `blocks` blocks (0: until its next trig), or
+  sooner at its next trig, a change of the track's machine or sound, or
+  `smpl_wake()` from the UI side; `smpl_blocks()` counts the blocks it
+  missed. `smpl_block_trigs()` (smpl-machines 0.5) gives the voices that trig
+  in the block being handled, for work that can wait a block.
+  `smpl_slot_tempo(slot)` (smpl-machines 0.5) gives a project sample slot's tempo
+  in 1/120 BPM, 0 unknown, from the lookups mods add to the table
+  `smpl_tempo_srcs` (the first non-zero answer; `analog-rytm-mk2/smpl.h`).
+  `SMPL_STOCK_ORDER` (smpl-machines 0.5) swaps where the page draws knobs C and
+  D, as stock's page does: BR on C, SMP on D; `knobs` stays in record
+  order. 0 otherwise.
 - `knobs`: per knob, as a knob face (above), plus `text(buf, value)` for
   the value's text, 0 for a number. A knob with look 0 whose range differs
   from the record's under it draws as a plain dial (BR's, 42), not as that
   record (TUN's dial stops at its +24). A change to the machine, chosen or by
   the SRC machine, writes each ranged knob's `def`, except into SMP's word,
   which keeps the sample; a change to stock writes stock's SMPL defaults.
+- `group` (smpl-machines 0.5; last, so a record may leave it out): the name of
+  the group the list shows it in, 0 for none. The list goes DEFAULT, then
+  each group's machines (groups by their lowest machine id, machines by
+  id), then the machines in no group, a dotted divider between the runs,
+  as stock's machine menu has. A group's art is declared once, in
+  the table `smpl_groups` (`struct smpl_group`, name and art; the
+  contribution's shape is as `smpl_machines`'); of two declarations of one
+  name the lower `order` wins, then the lower mod id. An undeclared name
+  still groups, with no art (mods/smpl-machines/README.md, "Groups").
+- `range` (smpl-machines 0.5; after `group`): `range(knob, sound, &min, &max)`,
+  asked whenever the page draws or turns a knob, answers 1 with min < max
+  (8.8) for that sound's range in place of the knob's own, 0 to keep it. A
+  stored value above it stays (the engine still gets it); a turn snaps it
+  into the range.
+- `turn` (smpl-machines 0.5; after `range`): `const uint16_t turn[8]`, knob k
+  turns as stock id `turn[k]` (its counts a step and speed-up; MUL, 65,
+  takes 3 counts a step); 0 or no table: the knob's own record's, also
+  when it has another `look`. A knob with no text, look or range of its
+  own shows stock's text (TUN +-24, FIN -64..+63); TUN is drawn on FIN's
+  bipolar dial so it spans the arc.
+- `unsmoothed` (smpl-machines 0.5; after `turn`): bit k gives the engine knob
+  k's word without stock's parameter smoothing (a jump settles over about
+  170 ms): its target plus what stock adds after the smoother (slide,
+  routes, performance, LFO), or stock's word under a scene holding it.
+  For knobs that pick a slot or a slice.
+- `reads` (smpl-machines 0.5; after `unsmoothed`): bit k, the engine reads knob
+  k's word on a trig; the others come as 0, so a trig block fetches only
+  what the engine uses. 0: all eight.
 
 The ids come from the build's lockfile ("Id pools" above), so a
 saved sound finds its machine in the next build. Choosing a machine
