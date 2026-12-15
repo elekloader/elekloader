@@ -386,8 +386,8 @@ def test_core_ar2_sites():
     assert ins == [(0, 'core_load_in'), (1, 'core_voice_boot')], ins
     assert sub['ev_render_out']['fn'] == 'core_load_out' and sub['ev_render_out']['order'] == 100
     # mod storage's own sites, with the FX and sound edits' writes into the stored kit (0.9)
-    # and the project save (0.10)
-    assert len([x for x in mod['sites'] if x.get('target', '').startswith('st_')]) == 35
+    # and the project save (0.10); the velocity push's went into core_route_push (0.33)
+    assert len([x for x in mod['sites'] if x.get('target', '').startswith('st_')]) == 34
 
 
 
