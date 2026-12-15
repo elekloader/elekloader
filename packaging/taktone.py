@@ -1,11 +1,12 @@
 """Stage the reviewed Core revision for both web pages. No firmware inputs."""
 import json
-import os
+import hashlib
+import io
 from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -37,34 +38,46 @@ def check_typescript(m):
 
 
 def stage(web, site):
-    pin = Path(web) / 'taktone.ref'
-    if not pin.exists():
-        return None  # Older shop checkout.
-    revision = pin.read_text().strip()
+    """Copy only checked data. Never fetch or execute converter sources here."""
+    folder = Path(web) / 'taktone'
+    lock = json.loads((folder / 'snapshot.json').read_text())
+    revision = lock['revision']
     if not re.fullmatch('[0-9a-f]{40}', revision):
         raise ValueError('Expected a full Taktone commit')
-    with tempfile.TemporaryDirectory() as tmp:
-        src = Path(tmp) / 'src'
-        remote = os.environ.get('TAKTONE_REPOSITORY', 'https://github.com/water-feature/taktone.git')
-        subprocess.run(['git', 'init', '-q', str(src)], check=True)
-        subprocess.run(['git', 'fetch', '-q', '--depth=1', remote, revision], cwd=src, check=True)
-        subprocess.run(['git', 'checkout', '-q', '--detach', revision], cwd=src, check=True)
-        out = Path(tmp) / 'site'
-        cache = os.environ.get('TAKTONE_CACHE', ROOT / 'build/taktone-cache')
-        subprocess.run([sys.executable, 'tools/build_website.py', '--out', out, '--cache', cache],
-                       cwd=src, check=True)
-        m = json.loads((out / 'compatibility.json').read_text())
-        check(m)
-        check_typescript(m)
-        prefix = 'taktone/' + revision + '/'
-        for name in ('worker.js', 'core.zip', 'source-manifest.json', 'compatibility.json',
-                     'PX-RE-LICENSE', 'PX-RE-NOTICE', 'runtime/pyodide.js', 'runtime/pyodide.asm.js',
-                     'runtime/pyodide.asm.wasm', 'runtime/pyodide-lock.json', 'runtime/python_stdlib.zip',
-                     'runtime/LICENSE', 'runtime/LICENSE-PYTHON'):
-            site[prefix + name] = (out / name).read_bytes()
-        site[prefix + 'LICENSE'] = (src / 'taktone-core/LICENSE.md').read_bytes()
-        return dict(revision=revision, digitone=m['digitone'], digitakt=m['digitakt'])
+    archive = (folder / 'core.zip').read_bytes()
+    if hashlib.sha256(archive).hexdigest() != lock['sha256']:
+        raise ValueError('Taktone archive does not match snapshot.json')
+    with zipfile.ZipFile(io.BytesIO(archive)) as z:
+        names = z.namelist()
+        for name in names:
+            if not re.fullmatch(r'core/internal/[a-zA-Z0-9_./-]+', name) or '..' in name.split('/'):
+                raise ValueError('Invalid path in Taktone archive')
+            if not name.endswith(('.py', '.json', '/LICENSE', '/NOTICE')):
+                raise ValueError('Unexpected Taktone file type')
+        for required in ('browser_bridge.py', 'convert.py', 'source/LICENSE',
+                         'tooling/elekloader-upstream/LICENSE', 'tooling/elekloader-upstream/NOTICE'):
+            if names.count('core/internal/' + required) != 1:
+                raise ValueError('Missing or duplicate Taktone file: ' + required)
+    m = lock['compatibility']
+    check(m)
+    check_typescript(m)
+    site['taktone/core.zip'] = archive
+    site['taktone/snapshot.json'] = (folder / 'snapshot.json').read_bytes()
+    return dict(revision=revision, sha256=lock['sha256'], digitone=m['digitone'],
+                digitakt=m['digitakt'], updateMax=m['update_max'])
+
+
+def optional_stage(web, site):
+    if not (Path(web) / 'taktone').exists():
+        return None
+    try:
+        return stage(web, site)
+    except (ValueError, TypeError, KeyError, AttributeError, OSError, zipfile.BadZipFile,
+            subprocess.CalledProcessError) as exc:
+        print(f'WARNING: using standalone Taktone conversion: {exc}', file=sys.stderr)
+        return None
 
 
 if __name__ == '__main__':
+    # CI checks proposed snapshots strictly. Other devices can always deploy.
     print(stage(sys.argv[1], {}))

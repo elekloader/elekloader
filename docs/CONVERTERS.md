@@ -36,19 +36,21 @@ web page's **Build for** build it.
 
 ### Browser builds and releases
 
-The shared shop page pins a full water-feature/taktone commit in
-`site/taktone.ref`. Both Pages builds stage that checkout's browser bundle
-under a revision-specific path. The build compares the converter's generated
-compatibility manifest with the device profiles before publication. A mismatch
-requires a profile review. To test locally, set `TAKTONE_REPOSITORY` to an
-absolute path to a clone containing the commit and optionally set
-`TAKTONE_CACHE` to the directory of hash-checked Pyodide runtime files.
-Run `python packaging/taktone.py /path/to/shop/site` to check the bundle alone.
-Use Node 24 for TypeScript profile verification.
+The shared Shop page carries a reviewed Core source archive and a snapshot
+description under `site/taktone/`. Updating Taktone itself has no effect on
+either Elekloader site. The Taktone maintainer supplies changes by Shop PR.
+Packaging reads only local data and never runs the Taktone builder. Run
+`python packaging/taktone.py /path/to/shop/site` with Node 24 installed to
+verify the archive hash, credits, protected areas, RAM and update limits.
+CI rejects incompatible snapshots. Missing or invalid snapshots during
+deployment leave the existing standalone conversion flow available.
+A conversion failure at runtime never exposes a partial firmware download.
 
 Selecting Taktone keeps the Digitakt input (including a SysEx extracted from
 an Elektron ZIP) and asks for the factory Digitone 1.43 SysEx. The second
-worker loads only after a successful Digitakt build. The two verified files
+worker starts only after a successful Digitakt build and uses the same
+Pyodide files as the primary worker. Both Core and the UI check the final
+decoded update size (container plus eight bytes) against the 2 MiB limit. The two verified files
 share the same application. Use `-install.syx` from stock or the startup
 menu and `-update.syx` from running Taktone. Only the first switch from
 stock needs a +Drive format. The conversion report records the source commit

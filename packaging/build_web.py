@@ -625,7 +625,7 @@ def main(argv=None):
         shutil.rmtree(a.out)
     import taktone
     site = page_files(a.web)
-    converter = taktone.stage(web_dir(a.web), site)
+    converter = taktone.optional_stage(web_dir(a.web), site)
     for n in ('LICENSE', 'NOTICE'):
         with open(os.path.join(ROOT, n), 'rb') as fh:
             site[n + '.txt'] = fh.read()

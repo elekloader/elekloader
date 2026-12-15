@@ -60,11 +60,15 @@ function fetched() {
   }));
 }
 
-async function init() {
-  const t0 = performance.now();
+async function runtime() {
   const indexURL = new URL('./pyodide/', import.meta.url).href;
   const { loadPyodide } = await import('./pyodide/pyodide.mjs');
-  py = await loadPyodide({ indexURL, packageBaseUrl: indexURL, env: { HOME: '/work' } });
+  return loadPyodide({ indexURL, packageBaseUrl: indexURL, env: { HOME: '/work' } });
+}
+
+async function init() {
+  const t0 = performance.now();
+  py = await runtime();
   const t1 = performance.now();
   const [zip, src, cores, build] = await Promise.all([
     bytes('elekloader.zip'), bytes('bridge.py'),
@@ -112,9 +116,37 @@ async function handle(id, cmd, args, data) {
   return r;
 }
 
+// A separate instance of this worker keeps the converter's Python modules and
+// files isolated. It reuses Elekloader's same-origin runtime and network policy.
+async function convertTaktone(data) {
+  if (py || bridge) throw new Error('Taktone needs a fresh worker');
+  const progress = message => self.postMessage({ progress: message });
+  progress('Checking the bundled Taktone Core archive');
+  const archive = await bytes('taktone/core.zip');
+  const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', archive)),
+    b => b.toString(16).padStart(2, '0')).join('');
+  if (hash !== data.sha256) throw new Error('Taktone snapshot mismatch. Reload the page.');
+  py = await runtime();
+  py.unpackArchive(archive, 'zip', { extractDir: '/app' });
+  py.FS.mkdirTree('/work/input');
+  py.FS.writeFile('/work/input.bin', new Uint8Array(data.input));
+  py.FS.writeFile('/work/digitone.syx', new Uint8Array(data.digitone));
+  py.FS.writeFile('/work/reference.syx', new Uint8Array(data.reference));
+  py.runPython("import sys; sys.path.insert(0, '/app/core/internal')");
+  progress('Converting and verifying both Taktone files');
+  const build = py.pyimport('browser_bridge');
+  let result;
+  try { result = JSON.parse(build.browser_build(data.name, true)); }
+  finally { build.destroy(); }
+  if (result.error) throw new Error(result.error);
+  const outputs = result.files.map(f => ({ ...f, data: py.FS.readFile(f.path).slice().buffer }));
+  self.postMessage({ outputs, report: result.report }, outputs.map(f => f.data));
+}
+
 self.onmessage = async e => {
   const { id, cmd, args, data } = e.data;
   try {
+    if (cmd === 'taktone') return await convertTaktone(e.data);
     const result = await handle(id, cmd, args || {}, data ? new Uint8Array(data) : undefined);
     const moved = result && result.files ? result.files.map(f => f.data).filter(Boolean) : [];
     self.postMessage({ id, ok: true, result }, moved);
