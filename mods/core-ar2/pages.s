@@ -438,7 +438,7 @@ core_sample_draw:
         move.l  4(%sp),-(%sp)
         jsr     core_view_settle
         addq.l  #4,%sp
-        jmp     SAMPLE_DRAW
+        jmp     core_sample_marks_draw          | samples.c: a mod's STA and END lines, then stock's draw
 
         .globl  core_view_buf, core_view_len
         .bss

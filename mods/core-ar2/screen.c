@@ -33,6 +33,7 @@
 #define STRING_DEL ((void (*)(void *))0x401bb540)
 #define FONTS 0x417e381cu                                                    /* 17 x {vtable, data} */
 #define NFONTS 17
+#define FONT_LIST 0x4027aa28u      /* the menus' small font (SAMPLING, the +Drive browser): font 17 */
 #define KEYDISP ((int (*)(void *, void *))0x400a0336)                         /* Brain::key */
 
 /* the progress box: ProgressWindow (0x88 bytes), its shared_ptr's count
@@ -83,6 +84,8 @@ void core_bitmap_init(void *bmp, int w, int h, void *bits, void *mask)
 
 static const void *font_data(int font)
 {
+    if (font == NFONTS)
+        return (const void *)FONT_LIST;
     if ((unsigned)font >= NFONTS)
         return 0;
     return (const void *)FONT_DATA((const void *)(FONTS + 8u * (unsigned)font));
@@ -388,6 +391,25 @@ int core_stock_overlay(void)
     return bits;
 }
 
+/* the topmost view on the controller's list (the list runs bottom to top),
+ * a window included; 0 before the first ev_tick */
+void *core_top_view(void)
+{
+    const uint8_t *c = ctrl_seen;
+    const uint32_t *n;
+    void *top = 0;
+    int k;
+    if (!c)
+        return 0;
+    n = *(const uint32_t *const *)(c + CTRL_FIRST);
+    for (k = 0; k < 32 && n && (const uint8_t *)n != c + CTRL_END; k++) {
+        if (n[2])
+            top = (void *)n[2];
+        n = (const uint32_t *)n[0];
+    }
+    return top;
+}
+
 /* ============================ LEVEL readout =============================== */
 
 /* ev_enc, after every other handler: only a turn no mod took reaches here,
@@ -481,6 +503,19 @@ void core_progress_set(int h, int done, int total)
     PROGRESS_SET(win, done, total);
 }
 
+/* the box drawn again into bmp (ev_draw's): a mod that draws a full
+ * screen in ev_draw covers the box stock drew before it, and puts it back
+ * on top with this. The window's draw is its vtable's +0x10, as every
+ * view's (drawAll's call). */
+#define WIN_DRAW 0x10
+void core_progress_draw(int h, void *bmp)
+{
+    void *win;
+    if ((unsigned)h >= NBOX || !(win = box[h].win) || !bmp)
+        return;
+    (*(void (**)(void *, void *))(*(uint8_t *const *)win + WIN_DRAW))(win, bmp);
+}
+
 void core_progress_close(int h)
 {
     void *win;
@@ -499,4 +534,53 @@ void core_screen_tick(void *ctrl)
     ctrl_seen = ctrl;
     if (level_left > 0)
         level_left--;
+}
+
+/* ======================= the name popup (0.34) ====================== */
+
+/* 0x40037300(w, gfx) draws the popup at the bottom left that names a knob as
+ * it turns (pages.h, core_name_popups): while the header object *(w + 0x8c)
+ * is not showing UNDO POSSIBLE (0x40036512) and its timer runs
+ * (0x40036122), it clears (0, 0x37)..(0x43, 0x3f) (0x40070726 mode 0),
+ * draws the name, the std::string at w + 0xa0, from x 2, y 0x39 in the
+ * font at w + 0x9c, as many characters as fit in 0x42 pixels (0x40071cf4
+ * counts them), and XORs the box (mode -1). looks.s takes its entry; core
+ * calls stock's, then the entries with the name and the pixel width of the
+ * characters drawn (0x40071bf2 on a copy cut to that count), while the name
+ * is showing. */
+#define POPUP_UNDO ((int (*)(uint32_t))0x40036512)        /* a byte in %d0 */
+#define POPUP_TIMER ((int (*)(uint32_t))0x40036122)
+#define TEXT_FIT ((int (*)(const void *, int, const void *))0x40071cf4)    /* characters that fit */
+#define POPUP_NAME_MAX 0x42
+
+typedef void (*core_name_popup_t)(void *gfx, const char *name, int32_t width);
+
+extern const core_name_popup_t core_name_popups[];      /* zero-terminated */
+extern void core_name_popup_stock(void *w, void *gfx);   /* looks.s */
+
+void core_name_popup(void *w, void *gfx)
+{
+    const core_name_popup_t *p;
+    uint32_t hdr;
+    const char *name;
+    int width;
+    core_name_popup_stock(w, gfx);
+    if (!core_name_popups[0] || !w)
+        return;
+    hdr = *(const uint32_t *)((const uint8_t *)w + 0x8c);
+    name = *(const char *const *)((const uint8_t *)w + 0xa0);
+    if (!hdr || !name || (POPUP_UNDO(hdr) & 0xff) || !(POPUP_TIMER(hdr) & 0xff) ||
+        !*(const int32_t *)(name - 0xc))
+        return;
+    {
+        const void *font = *(const void *const *)((const uint8_t *)w + 0x9c);
+        int count = TEXT_FIT(font, POPUP_NAME_MAX, (const uint8_t *)w + 0xa0);
+        uintptr_t str;
+        char alloc;
+        STRING_NEW(&str, name, &alloc);
+        width = TEXT_WIDTH(font, count, &str);      /* cuts the copy to count */
+        STRING_DEL(&str);
+    }
+    for (p = core_name_popups; *p; p++)
+        (*p)(gfx, name, width);
 }

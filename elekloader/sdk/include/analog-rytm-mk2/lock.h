@@ -184,4 +184,18 @@ int core_param_value_h(int track, int handle, unsigned flags);
  * up at boot or on the first read, and never keep one in a project. */
 void core_param_values(int track, const int *handles, int n, unsigned flags, int *out);
 
+/* ---- core_lock_room (0.34) ------------------------------------------
+ * Before a mod writes stock p-locks into the current pattern (a print of
+ * trigs and locks onto a track, say): the rows the pattern's lock pool (71
+ * rows) would have left after a lock of the stock parameter record id (STA
+ * is 0x2b) on track, with that track's steps 1..cleared (0..64) emptied
+ * first. >= 0: it fits, with that many rows to spare; < 0: it does not;
+ * -1000 a bad argument or no pattern. A (code, track) pair with any lock
+ * takes one row, two with its fine byte set, as stock passes it; core's mod
+ * rows are not counted (stock's locks win, and they give way). Stock never
+ * asks first: a lock that does not fit shows LOCK MEM FULL! after the write,
+ * or is dropped when the pattern is saved. Counted from the live lock store,
+ * UI task, the pattern stopped or playing. */
+int core_lock_room(int track, int id, int cleared);
+
 #endif

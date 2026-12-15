@@ -1154,9 +1154,19 @@ int st_track_init(unsigned char *track, int a)
     return r;
 }
 
+extern volatile unsigned char core_range_plain;     /* looks.c */
+
+/* stock's body (0x400122b6) reads each parameter's default through range(id)
+ * (0x40012320), which core answers with a knob face's default for the
+ * current track's sound: while it runs, the records' own (a CREATE NEW from
+ * a track on a faced machine left that machine's defaults in the new
+ * sounds, found 2026-12-14) */
 int st_sound_init(unsigned char *sound, int a, int b, int c)
 {
-    int r = st_sound_init_body(sound, a, b, c), j;
+    int r, j;
+    core_range_plain++;
+    r = st_sound_init_body(sound, a, b, c);
+    core_range_plain--;
     if (sound)
         for (j = 0; j < SOUND_BYTES; j++)
             sound[SOUND_HOME + sound_at(j)] = 0;
