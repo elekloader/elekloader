@@ -563,11 +563,11 @@ test('Taktone converter enforcement, 2 MiB budget, badge, cpu2 conflict, and ext
       symbols: { core_fn: ['.boot', 0] }, exports: ['core_fn'],
       collections: { ev_x: { entry: 4 } },
     }
-    const epB64 = 'EjRWeJqc3g==' // 7 bytes: 12 34 56 78 9a bc de
+    const payload = [0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde]
     const modDoc = {
       elemod: 2, id: 'mnm', version: '1', target, converter: 'taktone', requires: ['core'],
       resources: { names: ['cpu2'] },
-      ext_payload: epB64,
+      ext_payload: Buffer.from(payload).toString('base64'),
       sections: { '.run': { align: 4, len: 8, parts: [['hex', '0000000000000000']] } },
       imports: ['core_fn', '__ext_payload_src', '__ext_payload_len'],
       relocs: [['.run', 0, 'abs32', 'sym:__ext_payload_src', 0], ['.run', 4, 'abs32', 'sym:__ext_payload_len', 0]],
@@ -580,9 +580,9 @@ test('Taktone converter enforcement, 2 MiB budget, badge, cpu2 conflict, and ext
     assert.deepEqual(check(withDevice([core, m], tSyn), image), [])
     const out = link(withDevice([core, m], tSyn), image)
     const src = out.map.get('__ext_payload_src')!, len = out.map.get('__ext_payload_len')!
-    assert.equal(len, 7)
+    assert.equal(len, payload.length)
     assert.equal(src % 4, 0)
-    assert.deepEqual([...out.image.subarray(src - dt.mainLoad, src - dt.mainLoad + len)], [0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde])
+    assert.deepEqual([...out.image.subarray(src - dt.mainLoad, src - dt.mainLoad + len)], payload)
     const store = new Store()
     store.write('/mods/mnm.elemod', new TextEncoder().encode(JSON.stringify(modDoc)))
     const model = new LoaderModel(store, '/mods')
