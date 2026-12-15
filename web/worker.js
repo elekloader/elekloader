@@ -101,6 +101,11 @@ async function handle(id, cmd, args, data) {
   const say = line => self.postMessage({ id, log: line, t: Math.round(performance.now() - t0) });
   const r = call('build', args, undefined, say);
   if (r.ok) {
+    if (args.converter === 'taktone') {
+      const stock = bridge.digitakt_reference();
+      try { r.reference = stock.toJs().slice().buffer; }
+      finally { stock.destroy(); }
+    }
     for (const f of r.files) f.data = py.FS.readFile(f.path).buffer;
   }
   r.ms = Math.round(performance.now() - t0);

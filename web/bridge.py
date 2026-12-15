@@ -122,6 +122,13 @@ def set_stock(args, data):
     return st
 
 
+def digitakt_reference():
+    """The verified SysEx, even when the user supplied Elektron's ZIP."""
+    if model.converter != 'taktone' or model.dev.key != 'digitakt-mk1':
+        raise ValueError('Expected a Taktone build')
+    return model._parsed.raw
+
+
 def add_mod(args, data):
     """Add a mod to the library, as Install from file does: it must load. From
     the shop, it must also be the file the shop lists (args['sha256'])."""

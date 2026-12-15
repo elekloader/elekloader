@@ -623,7 +623,9 @@ def main(argv=None):
         telos_ready.annotate([e for e, _ in items], a.telos, {e['sha256']: raw for e, raw in items if raw})
     if os.path.exists(a.out):
         shutil.rmtree(a.out)
+    import taktone
     site = page_files(a.web)
+    converter = taktone.stage(web_dir(a.web), site)
     for n in ('LICENSE', 'NOTICE'):
         with open(os.path.join(ROOT, n), 'rb') as fh:
             site[n + '.txt'] = fh.read()
@@ -672,6 +674,7 @@ def main(argv=None):
             == tree)
     from elekloader import __version__
     site['build.json'] = json.dumps({
+        'taktone': converter,
         'elekloader': __version__, 'commit': commit, 'site_version': token,
         # elekloader's repository, for the page's links to its commits: $ELEKLOADER_REPOSITORY when another
         # repository builds the site from a checkout of elekloader (elekloader/shop), else the workflow's

@@ -18,8 +18,8 @@ next. The TypeScript engine has the same (`forConverter` in
 On the web page ([WEB.md](WEB.md#how-it-works)) the converter is the profile's
 choice: **Build for**, under the stock file, and the TELOS page's device list,
 which offers the converter's unit beside its device. The check and the build
-then go for it (the bridge's `converter`), and the result says to convert the
-file and gives the converter's recovery. `devices.json` and the bridge list
+then use it (the bridge's `converter`). Pages with a pinned Taktone worker
+finish the conversion locally. Older pages link to the standalone converter. `devices.json` and the bridge list
 each device's `converters`; a page on an engine without them offers none.
 
 ## Taktone: Digitakt mk1 builds for an original Digitone
@@ -29,10 +29,32 @@ converts a stock or modified Digitakt 1.53 or 1.54 firmware so it runs on an
 original Digitone. It is the Digitakt mk1 profile's one converter
 (`converters`, `TAKTONE` in `digitakt_mk1.py`): a build for it is a Digitakt
 build (the same stock file, the same mods and cores), linked against
-`Device.for_converter('taktone', release)`, and the user converts the result
-with Taktone, which also needs the stock Digitakt OS and the Digitone OS 1.43.
+`Device.for_converter('taktone', release)`, and Taktone converts the result
+using the original Digitakt OS and stock Digitone OS 1.43.
 `elekloader.patch --converter taktone`, the window model's `converter` and the
 web page's **Build for** build it.
+
+### Browser builds and releases
+
+The shared shop page pins a full water-feature/taktone commit in
+`site/taktone.ref`. Both Pages builds stage that checkout's browser bundle
+under a revision-specific path. The build compares the converter's generated
+compatibility manifest with the device profiles before publication. A mismatch
+requires a profile review. To test locally, set `TAKTONE_REPOSITORY` to an
+absolute path to a clone containing the commit and optionally set
+`TAKTONE_CACHE` to the directory of hash-checked Pyodide runtime files.
+Run `python packaging/taktone.py /path/to/shop/site` to check the bundle alone.
+Use Node 24 for TypeScript profile verification.
+
+Selecting Taktone keeps the Digitakt input (including a SysEx extracted from
+an Elektron ZIP) and asks for the factory Digitone 1.43 SysEx. The second
+worker loads only after a successful Digitakt build. The two verified files
+share the same application. Use `-install.syx` from stock or the startup
+menu and `-update.syx` from running Taktone. Only the first switch from
+stock needs a +Drive format. The conversion report records the source commit
+and intermediate hash. The CLI and desktop still produce intermediates.
+
+### Linker contract
 
 What the converter profile adds, each found in Taktone's converter:
 
