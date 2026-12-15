@@ -5,7 +5,7 @@
  "category": "Examples",
  "license": "GPL-2.0-or-later",
  "author": "Iced-Cream",
- "description": "A test for core-a4mk2's held USB input gain on the Analog Four MKII, on screen. At the first tick it checks the hold's rules and the fine factor (C12 is all of them), then keeps holding USB TO MAIN's top step times +1.73 dB, the A4's return at the level it was sent. A line at the top of the main screen shows the step and factor in force, whether it is held, the checks passed and the setting's step at boot.",
+ "description": "A test for core-a4mk2's held USB input gain on the Analog Four MKII, on screen. At the first tick it checks the hold's rules (C10 is all of them), then keeps holding USB TO MAIN's top step (+18). A line on the main screen shows the step in force, whether it is held, the checks passed and the setting's step at boot.",
  "device": "analog-four-mk2",
  "os": "1.56",
  "sources": ["check.c"],

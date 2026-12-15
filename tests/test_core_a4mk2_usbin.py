@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """core-a4mk2's USB input gain (0.16): the calls (mods/core-a4mk2/usbin.c), built for the computer with
-tests/core_a4mk2_usbin_host.c against a made-up table: the hold's rules as core-ar2's, the fine factor's
-scaling and its limits; and the site (usbin.s, mod.json): one jsr at the USB mix's table load whose stub
+tests/core_a4mk2_usbin_host.c against a made-up table: the hold's rules as core-ar2's and the held table;
+and the site (usbin.s, mod.json): one jsr at the USB mix's table load whose stub
 uses no EMAC and changes only %a0.
 
     python tests/test_core_a4mk2_usbin.py
@@ -45,7 +45,7 @@ def run_host():
     with tempfile.TemporaryDirectory() as work:
         exe = os.path.join(work, 'usbin_host')
         subprocess.run(['cc', '-O1', '-Wall', '-Werror', '-I', INC, '-o', exe,
-                        os.path.join(HERE, 'core_a4mk2_usbin_host.c'), '-lm'], check=True)
+                        os.path.join(HERE, 'core_a4mk2_usbin_host.c')], check=True)
         r = subprocess.run([exe], capture_output=True, text=True)
         sys.stdout.write(r.stdout)
         return r.returncode

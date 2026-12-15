@@ -2,24 +2,20 @@
 /* usb-gain-check: core-a4mk2 0.16's held USB input gain on the Analog Four
  * MKII (OS 1.56), on screen.
  *
- *   - At the first tick, with nobody holding it, twelve checks of the hold's
- *     rules; each that passes adds 1 to C (C12 is all of them):
- *       1 a hold of CORE_USB_IN_NONE by A is taken     7 A's release is taken
- *       2 the holder is A                              8 nobody holds it
- *       3 the step in force is NONE                    9 the step in force is the setting's again
- *       4 a hold by B is refused, A still holds       10 a step of 4 is refused
- *       5 B's release is refused                      11 a fine of 0 or past x2 is refused
- *       6 a hold by 0 is refused                      12 a fine hold is taken, its factor in force
- *   - Then it keeps holding NONE times +1.73 dB (fine 79980): the A4's USB
- *     return at the level it was sent (core-a4mk2's README; AR1's measure).
- *   - A line at the top: "USB S<step> F<fine> H<held> C<checks> G<setting's
- *     step at boot>", only with nothing over the main screen.
+ *   - At the first tick, with nobody holding it, ten checks of the hold's
+ *     rules; each that passes adds 1 to C (C10 is all of them):
+ *       1 a hold of CORE_USB_IN_NONE by A is taken     6 a hold by 0 is refused
+ *       2 the holder is A                              7 A's release is taken
+ *       3 the step in force is NONE                    8 nobody holds it
+ *       4 a hold by B is refused, A still holds        9 the step in force is the setting's again
+ *       5 B's release is refused                      10 a step of 4 is refused
+ *   - Then it keeps holding NONE (+18) whatever the setting.
+ *   - A line on the main screen: "USB S<step> H<held> C<checks> G<setting's
+ *     step at boot>", only with nothing over it.
  */
 #include <stdint.h>
 #include "analog-four-mk2/usbin.h"
 #include "analog-four-mk2/screen.h"
-
-#define FINE 79980u
 
 static const char A = 'A', B = 'B';
 static int checked, passed, boot_step = -1;
@@ -39,12 +35,9 @@ void ug_tick(void *ctrl)
     passed += core_usb_in_gain(0, CORE_USB_IN_CUT6) == -1;
     passed += core_usb_in_gain(&A, CORE_USB_IN_RELEASE) == 0;
     passed += core_usb_in_holder() == 0;
-    passed += core_usb_in_step() == boot_step && core_usb_in_fine_now() == CORE_USB_IN_UNITY;
+    passed += core_usb_in_step() == boot_step;
     passed += core_usb_in_gain(&A, 4) == -1 && core_usb_in_holder() == 0;
-    passed += core_usb_in_fine(&A, CORE_USB_IN_NONE, 0) == -1 &&
-              core_usb_in_fine(&A, CORE_USB_IN_NONE, CORE_USB_IN_FINE_MAX + 1) == -1 && core_usb_in_holder() == 0;
-    passed += core_usb_in_fine(&A, CORE_USB_IN_NONE, FINE) == 0 && core_usb_in_fine_now() == FINE &&
-              core_usb_in_step() == CORE_USB_IN_NONE;
+    core_usb_in_gain(&A, CORE_USB_IN_NONE);
 }
 
 static char *put(char *o, const char *s)
@@ -77,8 +70,6 @@ void ug_draw(void *bmp, void *ctrl)
         return;
     o = put(o, "USB S");
     o = num(o, core_usb_in_step());
-    o = put(o, " F");
-    o = num(o, (int)core_usb_in_fine_now());
     o = put(o, " H");
     o = num(o, core_usb_in_holder() == &A);
     o = put(o, " C");

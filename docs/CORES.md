@@ -307,7 +307,7 @@ the one a mod that uses it names in `resources.core`.
   storage"). Byte blobs kept only on the eMMC, in an area of their own per
   project slot, with the project and its global slots (0.15; ADAPTING.md,
   "Cold blobs on the Analog Four MKII (core-a4mk2 0.15)"). The USB input's
-  gain held by a mod, finer and higher than the setting's steps (0.16;
+  gain, one of the setting's steps held by a mod (0.16;
   ADAPTING.md, "USB input gain (core-a4mk2 0.16, Analog Four MKII)").
 - **Octatrack** ([mods/core-ot](../mods/core-ot)): a source of its own. It
   takes the mods' RAM from the sample and recorder memory, only what they

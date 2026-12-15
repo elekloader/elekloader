@@ -3356,23 +3356,13 @@ mixed in louder than stock mixes it with the setting at its top.
 The Analog Four MKII multiplies the USB input by the coefficient AUDIO
 ROUTING's USB TO MAIN [dB] picks (0, +6, +12, +18) and adds it to its
 outputs, after the point its Overbridge MAIN stream is taken, with a
-24-bit clamp after the sum. A mod may hold a gain in its place
+24-bit clamp after the sum. A mod may hold one of those steps in its place
 (`analog-four-mk2/usbin.h`; the site in `mods/core-a4mk2/usbin.s`'s
-header). The calls are core-ar2's above, with the same steps (named from
-the top: `CORE_USB_IN_NONE` is +18), and one more:
-
-- **`core_usb_in_fine(who, step, fine)`**, UI task: hold stock's
-  coefficient for `step` times `fine` / 0x10000, `fine` from 1 to
-  `CORE_USB_IN_FINE_MAX` (0x20000, +6.02 dB); `core_usb_in_gain(who,
-  step)` is `fine` 0x10000. Call it again while holding to change the gain
-  from one block to the next. **`core_usb_in_fine_now()`** is the factor in
-  force.
-
-So the A4 can be held louder than stock's top step: a mod that returns a
-track it took out of the mix uses that to bring it back at the level it
-left. Above +18 the clamp is reached sooner (about 3 dB of a full-scale
-USB input fits over +18). As on the Rytm, a hold applies to whatever
-arrives on USB, and the setting is never written.
+header) with core-ar2's calls above: `core_usb_in_gain`,
+`core_usb_in_step` and `core_usb_in_holder`, the same steps (named from
+the top: `CORE_USB_IN_NONE` is +18) and the same rules. A hold that
+changes goes from one step to the next without passing through the
+setting's. `examples/usb-gain-check-a4mk2` uses each call.
 
 ### Routing holds (core-ar2 0.31, Analog Rytm MKII)
 
