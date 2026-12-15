@@ -97,6 +97,15 @@ static void irq_restore(unsigned short sr)
     __asm__ volatile("move.w %0,%%sr" : : "d"(sr) : "memory");
 }
 
+/* (0.33) core_boot_drive, after ev_boot_drive (the Drive Loader fills
+ * core_step_owners' spare entries there): byte 0 of rows.s's gate word,
+ * which starts at 1, says whether any mod keeps tags */
+extern volatile unsigned core_follow_flags;
+void core_steps_boot(void)
+{
+    ((volatile unsigned char *)&core_follow_flags)[0] = core_step_owners[0] != 0;
+}
+
 static int count_owners(void)
 {
     int n = 0;

@@ -1360,6 +1360,8 @@ static int layout_moved(void)
 typedef void (*ev_boot_drive_t)(void);
 extern const ev_boot_drive_t ev_boot_drive[];
 int core_boot_drive_machines(void);    /* machines.c (0.22) */
+void core_steps_boot(void);             /* steps.c (0.33) */
+void core_stepx_boot(void);             /* stepxio.c (0.33) */
 /* (live, stored, bool *upgraded): it writes *upgraded whenever that is not
  * 0; returns 1 when loaded (low byte) */
 #define PROJECT_CHECK_LOAD ((int (*)(void *, void *, unsigned char *))0x4000e846)
@@ -1399,6 +1401,8 @@ void core_boot_drive(void)
     machines = core_boot_drive_machines();
     relaid = core_ext_relayout();       /* (0.28) the +Drive mods' extension layout, then (0.29) their cold */
     relaid |= core_ext_cold_relayout(); /* layout, before the load reads either */
+    core_steps_boot();                  /* (0.33) rows.s's gate: step owners and per-step fields, */
+    core_stepx_boot();                  /* both final now */
     boot_wait = 0;
     if (!boot_loaded) {
         if (relaid)                     /* the boot made a new project: its records under the new layout */

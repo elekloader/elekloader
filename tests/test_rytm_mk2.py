@@ -164,7 +164,7 @@ def test_core_ar2_sites():
     assert d['SOUND_CHANGED'] == '0x' + vset['stock'][-8:]
     # each jmp stub's resume address: its site plus the bytes it displaces
     # (st_vel_get also does the read after them and resumes at the exit)
-    for k, t in (('VEL_PUSH_RET', 'st_vel_push'), ('VEL_SET_RET', 'st_vel_set'),
+    for k, t in (('VEL_SET_RET', 'st_vel_set'),
                  ('VEL_ROUTE_RET', 'st_vel_route'), ('AT_ROUTE_RET', 'st_at_route')):
         x = [x for x in mod['sites'] if x.get('target') == t][0]
         assert int(d[k], 16) == int(x['addr'], 16) + len(x['stock']) // 2, k
@@ -205,8 +205,8 @@ def test_core_ar2_sites():
     # mod storage's sites (core-ar2 0.3: 32 of the 40), the 4 page sites,
     # the 10 view sites, the step and the FX keep, 0.7's OS upgrade restart, the 13 lock
     # sites (0.8), the 18 lock row sites (0.8), the 7 scene and performance sites (0.8)
-    # and the NRPN and CC in sites (0.8), and the engine push's velocity and
-    # aftertouch index sites and the routes' knob label (0.9), the FX set's five vtable entries,
+    # and the NRPN and CC in sites (0.8), and the engine push's route entries (one site
+    # from 0.33) and the routes' knob label (0.9), the FX set's five vtable entries,
     # the FX words' save and the FX and sound edits' write into the stored kit (0.9),
     # the project save to a +Drive slot (0.10, ev_project_save), and the six
     # length and scale setters (0.11, ev_steps' LENGTH), and the five moments (0.11: the SysEx
@@ -230,7 +230,8 @@ def test_core_ar2_sites():
     # scene and performance lists' fourteen (0.28, scenekeep.s: copy, cut, paste, undo, clear
     # and clear all of each, and the host's two list writes), and the slot clear's and the slots'
     # reload's (0.30, slots.s) and the library's get and put (0.30, libkeep.s), and the routing
-    # holds' two and the Overbridge fetch's call (0.31, routehold.s)
+    # holds' two and the Overbridge fetch's call (0.31, routehold.s), and the Overbridge
+    # packers' two (0.33, rows.s), less the route entries' two of three (0.33, routes.s)
     assert len(mod['sites']) == 222
     # (0.17) the UI, MIDI and voice events' sites give "len" and "stock_sha256", no stock bytes,
     # the knob flags' and the sender's entry's too, and 0.30's libkeep.s and 0.31's routehold.s
@@ -243,7 +244,7 @@ def test_core_ar2_sites():
                   '0x40039d94': (12, 'core_flags_list_site')}, fl
     # the sound push's arguments, followed by its PC-relative jsr to 0x4011dace, which stays
     x = [x for x in mod['sites'] if x.get('target') == 'core_trig_sound'][0]
-    assert x['op'] == 'jsr' and x['addr'] == '0x4011f5f6', x
+    assert x['op'] == 'jmp' and x['addr'] == '0x4011f5f6', x
     o = 0x4011f5f6 - DEV.main_load
     assert img[o:o + 12].hex() == '2f02486a00144ebae4d0508f', x
     # 0.16: the UI skip's site is __dynamic_cast's link and movem, 8 bytes; its stock
@@ -292,13 +293,13 @@ def test_core_ar2_sites():
                          ('st_sound_through', 0x400bd412, '4fefffbc48d77c3c')):
         x = [x for x in mod['sites'] if x.get('target') == t][0]
         assert x['op'] == 'jmp' and int(x['addr'], 16) == addr and x['stock'] == was, x
-    # 0.9: each index site is the route's code load and its add, 6 bytes,
-    # rejoining at the index's store
-    for addr, target, want in ((0x4011f6b2, 'core_vel_index', '7729006fd680'),
-                                (0x4011f6d8, 'core_at_index', '752a008bd3c2')):
-        x = [x for x in mod['sites'] if x.get('target') == target][0]
-        assert (int(x["addr"], 16), x["op"], x["stock"]) == (addr, "jmp", want), x
-        assert img[addr - DEV.main_load:addr + 6 - DEV.main_load].hex() == want, x
+    # 0.9: the route entries; from 0.33 one site, the velocity loop's first instruction
+    # (the amount's copy), running both loops and rejoining at the push's exit
+    x = [x for x in mod['sites'] if x.get('target') == 'core_route_push'][0]
+    assert (x["addr"], x["op"], x["stock"]) == ('0x4011f6a8', 'jmp', '3169007004c0'), x
+    assert img[0x4011f6a8 - DEV.main_load:0x4011f6ae - DEV.main_load].hex() == x['stock'], x
+    assert img[0x4011f6e6 - DEV.main_load:0x4011f6e8 - DEV.main_load].hex() == '4280'   # clr.l %d0
+    assert not [x for x in mod['sites'] if x.get('target') in ('st_vel_push', 'core_vel_index', 'core_at_index')]
     x = [x for x in mod['sites'] if x.get('target') == 'core_route_label'][0]
     assert (x['addr'], x['op']) == ('0x4004b81a', 'jmp'), x
     assert img[0x4004b81a - DEV.main_load:0x4004b82a - DEV.main_load].hex() == x['stock'] == \
@@ -331,11 +332,13 @@ def test_core_ar2_sites():
                                    'core_lock_turn_vt', 'core_memset', 'core_new', 'core_new_array',
                                    'core_track_clear', 'core_step_clear', 'core_trig_list',
                                    'core_euclid_list', 'core_lock_paste', 'core_dump_out',
-                                   'core_dump_check')}
+                                   'core_dump_check', 'core_memcpy_stream')}
     assert rows == {0x40098bc0: ('jmp', 'core_memcpy', '226f0004206f0008'),
                     0x40098c08: ('jmp', 'core_memset', '206f000871af000b'),
                     0x40082a40: ('jmp', 'core_new', '4ef9400827c4'),
                     0x40082a46: ('jmp', 'core_new_array', '4ef9400827c4'),
+                    0x40005d06: ('keep2', 'core_memcpy_stream', '4bf940098bc0'),   # (0.33) the Overbridge
+                    0x40005f60: ('keep2', 'core_memcpy_stream', '4df940098bc0'),   # packers' lea of memcpy
                     0x4001197c: ('jmp', 'core_track_clear', '4feffff048d70c0c'),
                     0x400ac86e: ('jmp', 'core_step_clear', '4fefffe448d704fc'),
                     0x400c4d62: ('jmp', 'core_trig_list', '286effac202c0008'),

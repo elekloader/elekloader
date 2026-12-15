@@ -12,9 +12,10 @@
 | them (C). So the handlers' masks go into both the registers and the pushed
 | copies, and both routines see them. With no handler the site is stock's
 | call and one test.
-        .text
+| (0.35) In .text.core_hot, from a 16-byte line.
+        .section .text.core_hot, "ax", @progbits
         .globl  core_sample_intake_s
-        .align  2
+        .balign 16
 core_sample_intake_s:
         tst.l   ev_sample_intake
         beq.s   9f

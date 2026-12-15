@@ -71,6 +71,7 @@
 
 extern volatile uint8_t core_fx_skip_want, core_reverb_clear_want, core_delay_clear_want;
 extern volatile uint32_t core_fx_skip_hold;
+extern volatile uint32_t core_block;    /* load.s: the render's block count */
 
 #define DELAY ((void (*)(void))0x4010da24)
 #define REVERB ((void (*)(void))0x4010d434)
@@ -112,6 +113,19 @@ static uint8_t d_still, d_clearing, d_cleared, d_fails;
 
 static uint8_t r_mode, r_fails;
 static uint32_t r_count, r_off;
+
+/* 0.34: fx.s calls stock's delay and reverb itself while the skip is off, so
+ * these routines run only while it is on. Each resets its rules' state, as
+ * the off path did every block before, in the first block it runs after one
+ * it did not run in (the block count fx.c saw last, d_block and r_block) */
+static uint32_t d_block, r_block;
+
+static int resumed(uint32_t *last)
+{
+    uint32_t b = core_block, was = *last;
+    *last = b;
+    return b != was + 1;
+}
 
 static int on(void)
 {
@@ -172,15 +186,24 @@ static void d_clear_step(void)
     d_off += D_CLEAR_CHUNK;
 }
 
-/* 0x4010e7c4: in place of `jsr 0x4010da24` */
+/* the delay's rules from the start: what a block with input, or one with the
+ * skip off, leaves */
+static void d_reset(void)
+{
+    d_still = 0;
+    d_zero_blocks = 0;
+    d_quiet = 0;
+    d_fails = 0;
+    d_clearing = 0;
+}
+
+/* 0x4010e7c4: in place of `jsr 0x4010da24`, while the skip is on (fx.s) */
 void core_fx_delay(void)
 {
+    if (resumed(&d_block))
+        d_reset();
     if (!on() || !zero(DELAY_BUS, BUS_LONGS)) {
-        d_still = 0;
-        d_zero_blocks = 0;
-        d_quiet = 0;
-        d_fails = 0;
-        d_clearing = 0;
+        d_reset();
         DELAY();
         return;
     }
@@ -285,9 +308,14 @@ static void run(void)
     r_count = 0;
 }
 
-/* 0x4010e81e: in place of `jsr 0x4010d434` */
+/* 0x4010e81e: in place of `jsr 0x4010d434`, while the skip and the reverb
+ * clear are on (fx.s) */
 void core_fx_reverb(void)
 {
+    if (resumed(&r_block)) {
+        run();
+        r_fails = 0;
+    }
     if (!on() || !core_reverb_clear_want) {
         run();
         r_fails = 0;

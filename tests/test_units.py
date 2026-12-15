@@ -2595,8 +2595,8 @@ def test_core_ar2_0_23_sample_intake():
 def test_core_ar2_0_27_fx_sends():
     """core-ar2 0.27's ev_fx_sends (fx.s), Modwerk's Rytm base's event: the delay's site, core's
     since the FX skip, calls each entry with the delay's and the reverb's send buses before core's
-    delay routine, the whole MAC unit saved around them; a render table with spare room declares
-    it, fx.h gives the prototype and modwerk/fx-sends.h Modwerk's name for it.
+    delay routine (stock's delay itself while the skip is off, 0.34), the whole MAC unit saved
+    around them; a render table with spare room declares it, fx.h gives the prototype and modwerk/fx-sends.h Modwerk's name for it.
     tests/test_core_ar2_fx_sends.py runs it."""
     import re
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
@@ -2613,7 +2613,11 @@ def test_core_ar2_0_27_fx_sends():
     body = asm[asm.index('core_fx_delay_site:'):asm.index('core_fx_reverb_site:')]
     assert re.search(r'tst\.l\s+ev_fx_sends\n\s+beq\s+9f', body)
     assert re.search(r'pea\s+REVERB_BUS\n\s+pea\s+DELAY_BUS\n\s+jsr\s+\(%a0\)', body)
-    assert re.search(r'9:\s+jsr\s+core_fx_delay\n\s+move\.w\s+0x8000fbb6,%d3\n\s+rts', body)
+    # 0.34: core's delay while the skip is on, stock's itself while it is off
+    assert re.search(r'9:\s+tst\.b\s+core_fx_skip_want\n\s+beq\.s\s+8f\n\s+tst\.l\s+core_fx_skip_hold\n'
+                     r'\s+bne\.s\s+8f\n\s+jsr\s+core_fx_delay\n\s+move\.w\s+0x8000fbb6,%d3\n\s+rts', body)
+    assert re.search(r'8:\s+jsr\s+DELAY\s.*\n\s+move\.w\s+0x8000fbb6,%d3\n\s+rts', body)
+    assert re.search(r'\.equ\s+DELAY, 0x4010da24', asm) and re.search(r'\.equ\s+REVERB, 0x4010d434', asm)
     for reg in ('macsr', 'acc0', 'acc1', 'acc2', 'acc3', 'accext01', 'accext23', 'mask'):      # read, then put back
         assert re.search(r'move\.l\s+%' + reg + r',%d', body) and re.search(r'move\.l\s+%d[01],%' + reg + r'\n', body), reg
     assert re.search(r'\.equ\s+DELAY_BUS, 0x80007a44', asm) and re.search(r'\.equ\s+REVERB_BUS, 0x80007b44', asm)

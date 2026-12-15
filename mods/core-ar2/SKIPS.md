@@ -28,8 +28,9 @@ kit's values at its next check.
 
 Turned off either way, a slot that was skipped gets its machine call again
 from the next block, and its digital state still goes back to the boot's at
-its next SYN trig. Off, the site costs a few instructions more than stock's
-two.
+its next SYN trig. Off, the site is stock's two instructions and one test of
+a long in `core_skip_line` (below), with no store: every slot's watch is
+cleared once, in the first block after the skip turns off.
 
 **It changes the sound slightly.** At the next SYN trig of a slot that was
 skipped, just before stock's call for that note, the slot's digital state
@@ -58,7 +59,7 @@ SYN-off trig gives the slot back to stock without a reset, as stock does,
 from the frozen words.
 
 Each slot's cost at the site, per block, in the emulator's count: stock 2;
-off 11; on, a sounding voice 14, a skipped slot 110 to 160 (with its call
+off 5 (11 before 0.34); on, a sounding voice 14, a skipped slot 110 to 160 (with its call
 made and checked every 256th block), a watched slot about 120, against 1100
 to 1400 for an idle machine call. A checked call (core making the call and
 comparing the 0x3d8-byte frame) costs about 5 % of a block, so at most one
@@ -103,6 +104,15 @@ What still runs for every slot: the fetch and its DMA (shared by all
 slots in one pipeline), the per-slot rate (0x4011c1e0) and the amp envelope
 (0x40109940, not part of the sample layer). In the emulator the three steps
 the skip leaves out cost about 1 point of render load per idle slot.
+
+**One test when nothing is wanted (0.34).** `core_skip_line` is one 16-byte
+line holding every byte the voice and sample sites look at first:
+`core_sample_mute[8]`, `core_sample_skip_want` (and three bytes nobody
+writes), then `core_voice_skip_want`, `core_voice_due` and
+`core_voice_dirty`. h1 ORs its first three longs and the voice site tests
+the fourth; all 0, each site is stock's instructions after that test, with
+no store. A mute byte a mod sets is in the same test, so it needs no other
+switch. Mods keep writing the same symbols; only where they sit changed.
 
 ## The sample-layer mute (0.23)
 
@@ -203,6 +213,12 @@ from all 8 voice slots, and calls the delay (0x4010da24) and the reverb
 | delay skip | 0x4010e7c4 (10 bytes: its `jsr (pc)` and the `move.w 0x8000fbb6,%d3` after it) | the delay's and the reverb's buses are judged after the `ev_fx_sends` handlers (0.27), which run at this site first; no call while its bus is 0, its parameters (0x8000fbaa..0x8000fbbb) are those of its last call, that call changed none of its state (0x8000ca00..0x8000ca0f, 0x8000dff0..0x8000e12b) and wrote 0 to its output and its staging block, and no call has written anything but 0 into its 4 MB line for 16,400 blocks (a whole turn of the write position, about 11 s); the eDMA then moves zeros, as a call would |
 | delay clear | the same site | once fed, stock's delay never decays to exactly 0 either (its output keeps a few hundred of 2^31), so the skip alone ends the first time the delay is used. Input 0, and nothing at or above 1024 (4 LSB of 24 bits) written into the line or the output, for 16,400 blocks, so the whole line is that quiet: core clears 0x2000 bytes of the line (0x4b400000, 4 MB) a block, with the gate (0x8000dff0..0x8000e007), the tap's scratch and the filter (0x8000e01c..0x8000e12b), the staging block and the output, without the call (512 blocks); then the skip's rule takes over. A first call after a clear that writes anything but 0 is a failure; after 2, not until the input moves |
 | reverb clear and skip | 0x4010e81e (10 bytes: its `jsr (pc)` and the `move.l #0x1000,%d4` after it) | once excited, stock's reverb never decays to 0 (a limit cycle of about ±117 of 2^31, which leaves main L at -1). Input 0 for 1500 blocks (1 s) with the output below 256 (1 LSB of 24 bits) all along: core clears its state words and SRAM blocks every block and 0x2000 bytes of its lines (0x4b000000, 0x98000 bytes) a block, without the call (76 blocks); then calls it from the cleared state for 1024 blocks, which must leave the output exactly 0 (else stock again; after 2 failures, not until the input moves); then no call while its input is 0 |
+
+With the skip off (`core_fx_skip_want` 0 or a hold; for the reverb also
+`core_reverb_clear_want` 0), the delay's and the reverb's sites call stock's
+routine themselves (0.34): a few tests and the call, where before they went
+through `fx.c`, which reset its rules' state every block. `fx.c` now resets
+that state in the first block it runs after one it did not (`core_block`).
 
 Input that is not 0 gives each part back to stock in that block. After a
 clear, the next delay or reverb tail starts from silence, as after a power-on. Both routines leave

@@ -18,6 +18,12 @@
 | block, and its digital state still goes back to the boot's at its next
 | SYN trig (core_voice_off).
 |
+| 0.34: the site first tests one long of core_skip_line (sample.s):
+| core_voice_skip_want, core_voice_due and core_voice_dirty. All 0, the off
+| path is stock's two instructions and that test, with no store. On sets
+| core_voice_dirty; off with it set clears every slot's watch at once (what
+| 0.16..0.33 did one slot at a time, every block).
+|
 | On, the busy path, a voice whose machine gain is above 2^-19 of full scale
 | (|gain| >= 0x1000 in either of the slot's gain words, 0x80007000 + 8 x
 | slot), is a dozen instructions: it forgets the slot's watch and returns
@@ -30,12 +36,22 @@
         .globl  core_voice_site, core_voice_skip_hold_add, core_voice_skip_hold_release
         .globl  core_frame_save, core_frame_diff
         .align  2
+| (0.35) The site is in .text.core_hot from a 16-byte line: its off path
+| (the first five instructions) is that one line.
+        .section .text.core_hot, "ax", @progbits
+        .balign 16
 core_voice_site:
         movea.l (0,%a5,%d4.l),%a1
-        tst.b   core_voice_skip_want
+        tst.l   core_voice_skip_want    | the want, the due slots, the dirty flag
+        bne.s   2f
+        tst.l   %a1                     | nothing: stock
+        rts
+2:      tst.b   core_voice_skip_want
         beq.s   7f
         tst.l   core_voice_skip_hold
         bne.s   7f
+        moveq   #1,%d1
+        move.b  %d1,core_voice_dirty    | core_voice_state may be written
         tst.l   %a1
         beq.s   9f                      | no machine yet: stock's skip
         lea     GAINS,%a0
@@ -63,11 +79,18 @@ core_voice_site:
         tst.l   %a1
         rts
 
-| off: stock, the watch forgotten, a due slot's reset at its owner's trig
-7:      lea     core_voice_state,%a0
-        clr.l   (0,%a0,%d4.l*2)
-        clr.l   (4,%a0,%d4.l*2)
-        tst.b   core_voice_due
+| off: stock, every slot's watch forgotten once, a due slot's reset at its
+| owner's trig
+7:      tst.b   core_voice_dirty
+        beq.s   6f
+        lea     core_voice_state,%a0
+        moveq   #0,%d1
+        moveq   #16,%d6                 | 8 slots, two longs each
+5:      move.l  %d1,(%a0)+
+        subq.l  #1,%d6
+        bne.s   5b
+        move.b  %d1,core_voice_dirty
+6:      tst.b   core_voice_due
         beq.s   9b
         lea     TRACK_TRIG,%a0
         tst.l   (0,%a0,%d0.l*4)
@@ -82,6 +105,7 @@ core_voice_site:
         move.l  (%sp)+,%d0
         tst.l   %a1
         rts
+        .text
 
 | a mod that needs stock's exact render (one that reads a voice's machine
 | state, or measures stock's load) holds the skip off while it does; one
@@ -149,8 +173,8 @@ core_frame_diff:
 
         .bss
         .align  2
-        .globl  core_voice_skip_hold, core_voice_skip_want
+        .globl  core_voice_skip_hold
 core_voice_skip_hold:
         .space  4
-core_voice_skip_want:
-        .space  1
+| core_voice_skip_want, core_voice_due and core_voice_dirty are one long of
+| core_skip_line (hot.s, 0.35)

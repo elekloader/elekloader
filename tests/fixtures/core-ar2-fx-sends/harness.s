@@ -1,7 +1,9 @@
 | core-ar2 0.27's ev_fx_sends site (fx.s, core_fx_delay_site), run in unicorn
 | by tests/test_core_ar2_fx_sends.py: the FX block's side of 0x4010e7c4 with a
 | MAC unit the test fills, fx.c's two routines as stubs that note what they
-| find, and a handler in assembly that leaves the MAC unit as it likes.
+| find, and a handler in assembly that leaves the MAC unit as it likes. And
+| (0.34) both sites with the skip off: stock's delay and reverb, which the test
+| points at stock_delay and stock_reverb, called by the sites themselves.
         .equ    DELAY_BUS, 0x80007a44
         .equ    REVERB_BUS, 0x80007b44
 
@@ -83,7 +85,23 @@ core_fx_delay:
         bsr     mac_save
         rts
 core_fx_reverb:
+        addq.l  #1,reverb_calls
         rts
+        .globl  stock_delay, stock_reverb, reverb_start
+stock_delay:
+        addq.l  #1,stock_delay_calls
+        rts
+stock_reverb:
+        addq.l  #1,stock_reverb_calls
+        rts
+
+| the reverb's site, as the FX block calls it at 0x4010e81e
+reverb_start:
+        move.l  #0x4444,%d4
+        jsr     core_fx_reverb_site     | in place of jsr 0x4010d434; move.l #0x1000,%d4
+        move.l  %d4,out_d4
+        move.l  %sp,out_sp
+        bra     done
 
 | a handler that notes the MAC unit it starts with and leaves another: its own
 | MACSR and MASK, something in every accumulator
@@ -111,6 +129,7 @@ dirty:
         .balign 4
         .globl  in_mac, out_mac, delay_mac, dirty_mac, dirty_left, delay_saw, delay_calls, dirty_calls
         .globl  out_d2, out_d3, out_d4, out_a2, out_sp, ev_fx_sends
+        .globl  reverb_calls, stock_delay_calls, stock_reverb_calls
 in_mac:         .long 0, 0, 0, 0, 0, 0, 0, 0
 out_mac:        .long 0, 0, 0, 0, 0, 0, 0, 0
 delay_mac:      .long 0, 0, 0, 0, 0, 0, 0, 0
@@ -125,3 +144,6 @@ out_d4:         .long 0
 out_a2:         .long 0
 out_sp:         .long 0
 ev_fx_sends:    .long 0, 0, 0, 0        | the event's table, filled by the test
+reverb_calls:   .long 0
+stock_delay_calls:  .long 0
+stock_reverb_calls: .long 0
