@@ -17,6 +17,9 @@
 | A stock slot clears the track's mod code and goes on; a slot above 41 takes
 | the depth as stock would (0x4009eacc..0x4009eae2) and keeps the code and
 | the offset for core_lfo_offset, then skips the add as stock does.
+| (0.35) In .text.core_hot, on its own 16-byte line: 13 passes a block.
+        .section .text.core_hot, "ax", @progbits
+        .balign 16
 core_lfo_apply:
         move.l  %d4,32(%a2)
         moveq   #41,%d1
@@ -39,6 +42,7 @@ core_lfo_apply:
         movclr.l %acc0,%d0
         move.w  %d0,(%a0)
         jmp     0x4009eb20
+        .text
 
 | 0x40006ea8, a parameter id's sound slot: `move.l 4(%sp),%d1; cmpi.l #469,%d1`.
 | A pseudo id's slot is its code (lock.c).

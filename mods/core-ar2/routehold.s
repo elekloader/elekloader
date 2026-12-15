@@ -41,11 +41,13 @@
         .equ    OB_HEAD, 0x402d7394             | its place in the host's packets
         .equ    OB_AT, 0x402d7148               | and in the current one
 
-        .section .run, "ax"
+| (0.35) The three sites are in .text.core_hot, each from a 16-byte line;
+| core_route_bypass, the two masks and core_usb_stream_block are in core's
+| hot data (hot.s).
+        .section .text.core_hot, "ax", @progbits
         .globl  core_route_hold_site, core_route_hold_site2, core_usb_stream_site
         .globl  core_route_hold, core_route_release, core_route_holder
-        .globl  core_route_bypass, core_usb_stream_block
-        .align  2
+        .balign 16
 
 | 0x401212da, in the audio interrupt, with ROUTE TO MAIN in %d2 and SEND
 | TO FX in %d3. What follows sets the flags again before it reads them.
@@ -57,6 +59,7 @@ core_route_hold_site:
 1:      lea     VOICE_OUTS, %a0
         rts
 
+        .balign 16
 | 0x4010ecc6, 14 bytes: ROUTE TO MAIN into %d1, the kit's or the low word
 | of the setting.
 core_route_hold_site2:
@@ -68,6 +71,7 @@ core_route_hold_site2:
         or.l    route_out_main, %d1
 2:      rts
 
+        .balign 16
 | 0x4011fdac, in the audio interrupt: the call of the Overbridge fetch.
 | Its four arguments are on the stack above the return address; the caller
 | drops them. %d0, %d1, %a0 and %a1 are the call's to use.
@@ -89,6 +93,8 @@ core_usb_stream_site:
 1:      move.l  core_block, %d0
         move.l  %d0, core_usb_stream_block
 2:      rts
+        .section .run, "ax"
+        .align  2
 
 | int32_t core_route_hold(const void *who, uint32_t main_out, uint32_t fx_out)
 | Hold the two masks for who. 0 done, -1 refused: another holds them or
@@ -133,13 +139,5 @@ core_route_holder:
 
         .bss
         .align  2
-route_out_main:
-        .space  4
-route_out_fx:
-        .space  4
 route_holder:
-        .space  4
-core_route_bypass:
-        .space  4
-core_usb_stream_block:
         .space  4

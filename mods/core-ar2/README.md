@@ -773,8 +773,9 @@ true` has 0x400 in its code in `core_lock_codes`.
   velocity route's amount low byte (route.s, mod storage).
 - **The apply.** The engine push (0x4011f60a) writes each drum track's 8
   entries {s16 amount, s16 index} at 0x8000ea3c + 0x20 t, index =
-  t × 42 + 26 + code. `core_vel_index` (0x4011f6b2) and `core_at_index`
-  (0x4011f6d8) take each route's code there: up to 41 stock's add; above,
+  t × 42 + 26 + code. `core_route_push` (one site at 0x4011f6a8, the
+  velocity loop's first instruction) runs both loops and rejoins at the
+  push's exit: up to 41 stock's add; above,
   the entry gets index 25 and amount 0 (stock's empty entry, as its scene
   and performance builds give it) and core keeps {amount, code} in
   `core_routes`, laid out as the entries. The audio interrupt adds
@@ -947,11 +948,10 @@ store, and a pattern object's go with its handle. Core walks
 `core_step_moved` counts the moves. ADAPTING.md, "Extension storage", has
 `"scope": "step"`.
 
-rows.s sends a copy or clear of 88 bytes or more, or an allocation, to
-rows.c only when it meets the live patterns or the side store's key span
-(`core_stepx_slo`, `core_stepx_shi`); sending all of them costs about 10
-points of idle CPU on a unit and slows CREATE NEW several times (not seen
-in the emulator).
+rows.s sends a copy, clear or allocation of 88 bytes or more to rows.c
+only for a follower set in `core_follow_flags` whose span it meets; the
+Overbridge packers skip it (`core_memcpy_stream`). Sending all cost about
+10 points of idle CPU on a unit.
 
 ## Moments (0.11)
 

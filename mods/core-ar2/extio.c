@@ -121,7 +121,9 @@ unsigned core_ext_cold_ms;                      /* (0.29, stats) how long it too
 static unsigned mutex[3];
 static unsigned char ready;                     /* set up, with an extension */
 static unsigned char live;                      /* the RAM holds the live project's records */
-unsigned char core_ext_follow;                  /* ready, live and no load: rows.s calls core_ext_copied */
+extern volatile unsigned core_follow_flags;     /* (0.33) rows.s's gate word: byte 3 is core_ext_follow */
+#define core_ext_follow (((volatile unsigned char *)&core_follow_flags)[3])   /* ready, live and no load:
+                                                   rows.s calls core_ext_copied */
 static unsigned cur_id, cur_count;              /* the stamp those records are under */
 static unsigned phase;                          /* the UI tick's scan: the step it is at */
 static unsigned drain_tcb[0x54 / 4] __attribute__((aligned(4)));           /* the drain task's TCB (0x54 bytes, zeroed: the switch loads its registers) */

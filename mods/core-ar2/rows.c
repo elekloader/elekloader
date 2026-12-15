@@ -164,15 +164,22 @@ int core_stepx_paste(unsigned addr, int item, int value);
 
 static struct ledger *volatile led[REGIONS];
 /* (0.17) the live entries in every region's array (dead ones left out, so
- * it is back at 0 once every lock is gone): while it and
- * core_step_owners[0] are 0, rows.s's memcpy, memset and operator new go
- * straight to stock's (a copy can carry nothing then) */
+ * it is back at 0 once every lock is gone) */
 volatile unsigned core_rows_ents;
+/* (0.33) rows.s's gate word: byte 0 step owners present, byte 2 lock
+ * entries present (core_rows_ents non-zero, changed with it under the
+ * mask), bytes 1 and 3 stepxio.c's and extio.c's; while it is 0, rows.s's
+ * memcpy, memset and operator new go straight to stock's (a copy can carry
+ * nothing then) */
+extern volatile unsigned core_follow_flags;
+#define FOLLOW_OWNERS (((volatile unsigned char *)&core_follow_flags)[0])
+#define FOLLOW_ENTS (((volatile unsigned char *)&core_follow_flags)[2])
 /* (0.17) a span holding every entry's address, live or dead: it only grows
  * while entries exist (each array swapped in adds its first and last) and
  * starts again from empty at the first swap after core_rows_ents was 0; a
- * copy, a clear or a new block wholly outside it carries and drops nothing */
-volatile unsigned core_rows_lo = ~0u, core_rows_hi;
+ * copy, a clear or a new block wholly outside it carries and drops nothing.
+ * (0.33) In rows.s, on core_follow_flags's line. */
+extern volatile unsigned core_rows_lo, core_rows_hi;
 static volatile unsigned gen[REGIONS];          /* every change, to the array or in place */
 static volatile unsigned short dead[REGIONS];   /* entries marked DEAD since the last rebuild */
 
@@ -282,10 +289,13 @@ static void drop_r(int r, unsigned a, unsigned b)
     int i;
     for (i = l ? lower(l, a) : 0; l && i < l->n && l->e[i].addr < b; i++)
         if (l->e[i].code != DEAD) {
+            unsigned short sr = irq_mask();
             l->e[i].code = DEAD;
             dead[r]++;
             core_rows_ents--;
+            FOLLOW_ENTS = core_rows_ents != 0;  /* (0.33) with the count, under the mask */
             gen[r]++;
+            irq_restore(sr);
         }
 }
 
@@ -358,6 +368,7 @@ static int replace_r(int r, unsigned a, unsigned b, const struct ent *add, int k
                     core_rows_hi = n->e[n->n - 1].addr + 1;
             }
             core_rows_ents += (n ? n->n : 0) - (l ? l->n - dead[r] : 0);
+            FOLLOW_ENTS = core_rows_ents != 0;  /* (0.33) before the array is seen */
             led[r] = n;
             dead[r] = 0;
             gen[r]++;
