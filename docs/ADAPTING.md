@@ -3360,6 +3360,32 @@ whatever arrives on it, a DAW's audio as well as yours: hold it only while
 you need it. Only stock's own steps can be held, so the input is never
 mixed in louder than stock mixes it with the setting at its top.
 
+### USB return level (core-ar2 0.35, Analog Rytm MKII)
+
+The Rytm mixes the first two channels of its USB input (the host's MAIN
+L/R in Overbridge mode) into its digital main with one fixed coefficient,
+on every USB mode's path. In Overbridge mode no setting reaches it: USB TO
+MAIN [dB] acts only in USB AUDIO/MIDI mode, before this mix. A mod may hold
+a factor on that coefficient (`analog-rytm-mk2/usbmix.h`; the site in
+`mods/core-ar2/usbmix.s`'s header). `examples/usb-mix-check-ar2` uses each
+call.
+
+- **`core_usb_mix_gain(who, factor)`**, UI task: hold `factor` (16.16,
+  `CORE_USB_MIX_MIN` x1/16 .. `CORE_USB_MIX_MAX` x2, `CORE_USB_MIX_UNITY`
+  is stock's level) for `who`, any address of your mod's own, the same each
+  call; `CORE_USB_MIX_RELEASE` lets your hold go. 0 done, -1 refused:
+  another mod holds it, `who` is 0, the factor is out of range or the stock
+  instruction core reads the coefficient from is not there. Nothing is
+  written: when you let go, stock's level applies again. A changed factor
+  goes from the old coefficient to the new one in one block.
+- **`core_usb_mix_factor()`** is the factor in force (`CORE_USB_MIX_UNITY`
+  while nobody holds it), **`core_usb_mix_holder()`** who holds it.
+
+It applies to whatever arrives on those two channels, a DAW's audio as
+well as yours: hold it only while you need it. Above unity the return is
+louder than stock can mix it, and the mix saturates, so a host's
+full-scale return has less headroom than with stock.
+
 ### USB input gain (core-a4mk2 0.16, Analog Four MKII)
 
 The Analog Four MKII multiplies the USB input by the coefficient AUDIO

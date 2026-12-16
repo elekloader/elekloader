@@ -101,15 +101,17 @@ load_period:
         .space  4
 
 | line 3: the routing holds' masks (routehold.s), ORed in every block, and
-| the stream note, written in every block an Overbridge host sends
-        .globl  route_out_main, route_out_fx, core_usb_stream_block
-        .hidden route_out_main, route_out_fx
+| the stream note, written in every block an Overbridge host sends, and
+| (0.35) the held USB return coefficient (usbmix.s), tested every block
+        .globl  route_out_main, route_out_fx, core_usb_stream_block, usb_mix_held
+        .hidden route_out_main, route_out_fx, usb_mix_held
 route_out_main:
         .space  4
 route_out_fx:
         .space  4
 core_usb_stream_block:
         .space  4
+usb_mix_held:                           | usbmix.s: 0 while nobody holds it
         .space  4
 
 | line 4: core_lfo_apply's mod code per track (lock.s writes one byte for

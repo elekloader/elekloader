@@ -237,13 +237,13 @@ def test_core_ar2_sites():
     # sample services' two (0.34, samples.s: the span routine's entry and the sound setup menu's
     # row 1 add) and the slice and sample machines' eight (0.34: the sample rate set's call, page 2's
     # playhead, the SAMPLE view's knob draw, the knob name popup, FREEZE TRACK's bake, a faced
-    # knob's label, the trig's step and the knob key)
-    assert len(mod['sites']) == 232
+    # knob's label, the trig's step and the knob key), and the USB return level's (0.35, usbmix.s)
+    assert len(mod['sites']) == 233
     # (0.17) the UI, MIDI and voice events' sites give "len" and "stock_sha256", no stock bytes,
     # the knob flags' and the sender's entry's too, and 0.30's libkeep.s and 0.31's routehold.s,
-    # and every 0.34 site (with page 2's draw pointer, now hashed too)
+    # and every 0.34 site (with page 2's draw pointer, now hashed too), and 0.35's usbmix.s
     ui = [x for x in mod['sites'] if 'stock_sha256' in x]
-    assert len(ui) == 57 and all('stock' not in x for x in ui)
+    assert len(ui) == 58 and all('stock' not in x for x in ui)
     # the sample services (samples.s): the span routine's entry displaces its first two
     # instructions (8 bytes, resumed at +8), and the menu's row 1 add is the constructor's
     # call and its stack clean-up (6); the slot clear's entry is slots.s's (0.30)
@@ -760,6 +760,33 @@ def test_core_ar2_route_hold():
         app = sdkbuild.build(os.path.join(ROOT, 'examples', 'route-hold-check-ar2'), SYX, tmp)[0]
         patch.build(SYX, [core, app], version='1.74', log=lambda *a: None)
 
+
+
+def test_core_ar2_usb_mix():
+    """The USB return level (0.35, usbmix.s): one site by length and hash, the two stores after the
+    return mixer's coefficient load, which stays stock's `move.l #imm,%d6`; and usb-mix-check links
+    (the build needs the cross toolchain)."""
+    import hashlib
+    import shutil
+    import tempfile
+    from elekloader import patch
+    from elekloader.sdk import build as sdkbuild
+    with open(os.path.join(ROOT, 'mods', 'core-ar2', 'mod.json')) as fh:
+        j = json.load(fh)
+    sites = [x for x in j['sites'] if x.get('target') == 'core_usb_mix_site']
+    assert [(x['addr'], x['len'], x['op']) for x in sites] == [('0x4010edb4', 8, 'jsr')], sites
+    _r, _s, img = stock()
+    if REL.version != '1.74':
+        raise Skip('core-ar2 usbmix is for 1.74')
+    o = 0x4010edb4 - DEV.main_load
+    assert hashlib.sha256(img[o:o + 8]).hexdigest() == sites[0]['stock_sha256']
+    assert img[o - 6:o - 4].hex() == '2c3c'         # move.l #imm,%d6, read by usbmix.c
+    if not shutil.which(os.environ.get('ELEKLOADER_CROSS', DEV.toolchain['prefix']) + 'as'):
+        raise Skip('no cross assembler (ELEKLOADER_CROSS)')
+    with tempfile.TemporaryDirectory() as tmp:
+        core = sdkbuild.build(os.path.join(ROOT, 'mods', 'core-ar2'), SYX, tmp)[0]
+        app = sdkbuild.build(os.path.join(ROOT, 'examples', 'usb-mix-check-ar2'), SYX, tmp)[0]
+        patch.build(SYX, [core, app], version='1.74', log=lambda *a: None)
 
 # What Modwerk's Rytm mods (repeat98/modwerk 0c070e1, their .elemod files) take from its Rytm base: the
 # names each imports and the tables each adds to, which sendbus-ar2, voices-ar2 and amp-ar2 provide.

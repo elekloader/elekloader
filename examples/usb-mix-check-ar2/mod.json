@@ -1,0 +1,19 @@
+{
+ "id": "usb-mix-check",
+ "version": "0.1",
+ "title": "USB mix check",
+ "category": "Examples",
+ "license": "GPL-2.0-or-later",
+ "author": "Iced-Cream",
+ "description": "A test for core-ar2's held USB return level on the Analog Rytm MKII, on screen. At the first tick it checks the hold's rules (a second holder, a factor out of range, another's release and a 0 holder are refused; the holder's release comes back to stock's level) and shows them as a pass count; PLAYMODE then steps the hold: none (stock's level), +4.28 dB, x2, none again. A bottom bar on the main screen (none while a menu or window is up) shows the factor in force, whether it is held and the checks passed.",
+ "device": "analog-rytm-mk2",
+ "os": "1.74",
+ "sources": ["check.c"],
+ "subscribe": [
+  {"event": "ev_tick", "fn": "um_tick", "order": 60},
+  {"event": "ev_draw", "fn": "um_draw", "order": 60},
+  {"event": "ev_key", "fn": "um_key", "order": 60}
+ ],
+ "resources": {"core": "0.35"},
+ "requires": ["core"]
+}
