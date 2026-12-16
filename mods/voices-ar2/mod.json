@@ -12,7 +12,6 @@
  "resources": {"core": "0.13"},
  "sources": ["voice.c", "voice.s", "sections.c"],
  "cflags": [
-  "-fno-late-combine-instructions",
   "-DMACHINE_SECTION_AT=0x40257d70",
   "-DIS_KEY_HELD_AT=0x40081c28",
   "-DPROJECT_SINGLETON_AT=0x4017fa0a",
