@@ -42,11 +42,13 @@ Which machine a sound runs:
    is never offered in the row or the list: only its SRC machine runs it.
 2. **Chosen**: the sound's `smpl_choice`, picked in the sound setup menu's
    SMPL MACH row, under MACHINE, or in the list SMPL opens while TRK is
-   held: DEFAULT (stock's sample layer), then the machines the track's
-   voice may run, by group ("Groups", below). The list
-   is stock's SRC machine list with these rows: UP and DOWN choose as you
+   held (0.6; from any other page the SMPL page shows first, then the
+   list): DEFAULT (stock's sample layer), then the machines the track's
+   voice may run, by group ("Groups", below). The list is stock's SRC
+   machine list with these rows: UP and DOWN choose as you
    go, YES keeps the choice and NO puts the first one back, with the
-   knobs' values as they were. With a required machine, or no machines,
+   knobs' values as they were; a page key closes it as NO does and keeps
+   the page, as on stock's list (0.6). With a required machine, or no machines,
    TRK + SMPL is stock's (FUNC + SMPL and a double tap of SMPL are
    stock's own, so the list keeps TRK + SMPL).
 
