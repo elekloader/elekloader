@@ -2796,7 +2796,7 @@ static struct dmod *by_id(const char *id, struct dmod *self)
 }
 
 #ifdef DL_POOLS
-/* ---- id pools (docs/DRIVE.md, "Id pools on the +Drive") -----------------------------------------
+/* ---- id pools (docs/DRIVE-POOLS.md) -----------------------------------------
  * A +Drive mod may declare "id_pools" and ask ids of a pool with "pool_ids", as a flashed mod does
  * (docs/ADAPTING.md, "Id pools"). A pool is a flashed module's (claims of kind 5, "<name> <first>
  * <last>") or the first living +Drive mod's in id order that declares it. A +Drive mod's ids come

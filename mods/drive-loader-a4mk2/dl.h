@@ -38,7 +38,7 @@ typedef int s32;
  * /mods/.store; its entries' own ids follow link.py's rules (id_problems). The A4 profile's
  * param_ids and drive_knobs (elekloader/devices/analog_four_mk2.py). drive-loader-ar2's dlink.c is
  * built without it. */
-/* Id pools on the +Drive (docs/DRIVE.md, "Id pools on the +Drive"; decided 2026-12-06): a +Drive
+/* Id pools on the +Drive (docs/DRIVE-POOLS.md; decided 2026-12-06): a +Drive
  * mod may declare "id_pools" and ask ids of a pool with "pool_ids", as a flashed mod does; it gets
  * ids the flashed modules don't hold (the descriptor's claims of kind 6), from the pool's top down,
  * kept from boot to boot in /mods/.store. route.s exports drive_id_pools, so the descriptor says so. */

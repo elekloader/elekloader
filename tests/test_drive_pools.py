@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""+Drive id pools (docs/DRIVE.md, "Id pools on the +Drive"): the boot linker (dlink.c, both loaders) gives
+"""+Drive id pools (docs/DRIVE-POOLS.md): the boot linker (dlink.c, both loaders) gives
 each +Drive mod's "pool_ids" ids from a pool a flashed module or a living +Drive mod declares, from the
 pool's top down past the ids the flashed modules hold, kept from boot to boot in /mods/.store (the header's
 flags bit 0, after the knob runs), as store.pool_ids keeps a lockfile's. Its descriptor says so (F_POOLS, the loader's

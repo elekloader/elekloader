@@ -168,7 +168,7 @@ tables the link rewrites.
   clock) as it starts, after the checks, after the link and the flush, and as it ends. `/mods/.status` shows it as `boot: N us (checks N, link N, inits N)`
   (the skip key's query alone is 20 ms of the checks); a part the boot didn't reach is 0.
 
-- **std1**, **id pools** (0.20, `.store` flags bit 0): as drive-loader-a4mk2's ([std1](../drive-loader-a4mk2/README.md#std1), [id pools](../drive-loader-a4mk2/README.md#knob-ids)).
+- **std1**: as [drive-loader-a4mk2](../drive-loader-a4mk2/README.md#std1). **Id pools** (0.20): [DRIVE-POOLS.md](../../docs/DRIVE-POOLS.md).
 
 `tests/test_drive_link.py` checks the linker, built for the computer (`tests/drive_link_host.c`), on
 a made-up Rytm build, and the MODS page's `dl_check`.

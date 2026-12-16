@@ -35,7 +35,7 @@ into its string pool (UTF-8, NUL-terminated):
   "Knob ids on the +Drive"; bit 8, F_OFFSETS: its boot allocator places a storage field's "offset",
   a mod's export drive_offsets; docs/DRIVE.md, "+Drive storage"; bit 9, F_POOLS:
   +Drive mods may declare id pools and take ids from them, the claims of kinds 5 and 6 naming the flashed
-  pools and ids, a mod's export drive_id_pools; docs/DRIVE-STORE.md, "Id pools on the +Drive"); ABI 1.4: +0x64 u32 offset of the extension record (below; 0 without:
+  pools and ids, a mod's export drive_id_pools; docs/DRIVE-POOLS.md); ABI 1.4: +0x64 u32 offset of the extension record (below; 0 without:
   a core with no extension storage); zero to +0x68.
 
   module (16): name, version, u8 kind (0 core, 1 flashed mod, 2 a mod that imports core_desc),

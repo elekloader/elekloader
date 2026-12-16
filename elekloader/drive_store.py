@@ -84,7 +84,7 @@ is the Rytm's cold scopes (core-ar2 0.29); format 8, format 7 with format 6's co
 when the build keeps cold storage).
 
 Flags (the header's u16 at +6, 0 before), bit 0 (FLAG_POOLS): the +Drive mods' ids from id pools follow the
-knob runs (docs/DRIVE-STORE.md, "Id pools on the +Drive"; set only when the state holds any, in format 3, 4 or
+knob runs (docs/DRIVE-POOLS.md; set only when the state holds any, in format 3, 4 or
 later, the knob runs' part then always there): u16 ids, u16 freed ids, then each id (by pool, then id), then
 each freed id (freed longest ago first): u16 id, u16 the mod's index of it, u8 the pool's name's length, u8 the
 mod id's length, u16 0, the two names' bytes, zeros to 4. Not part of the layout ID. Another bit set, or bit 0

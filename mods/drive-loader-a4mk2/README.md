@@ -173,10 +173,10 @@ drive-loader-ar2 exports none (tests/test_drive_stock_shadow.py).
 ## Knob ids
 
 A +Drive mod's `"knobs"` gets a run of ids in 0x4000..0x7fff, kept in `/mods/.store` (format 3), and
-the ids its entries name are checked as the build's linker checks them (docs/DRIVE.md, "Knob ids on
+the ids its entries name are checked as the linker checks them (docs/DRIVE.md, "Knob ids on
 the +Drive"): `dlink.c` with `DL_KNOBS` (`dl.h`), the flashed ids from the descriptor's claims of
-kind 4. `F_KNOBS` (`drive_knobs` in `route.s`) tells host tools (tests/test_drive_knobs.py). Id pools
-likewise: `DL_POOLS`, `drive_id_pools`, claims 5 and 6, `.store` flags bit 0 (0.8; tests/test_drive_pools.py).
+kind 4. `F_KNOBS` (`drive_knobs` in `route.s`) tells host tools (tests/test_drive_knobs.py).
+Id pools (0.8): [DRIVE-POOLS.md](../../docs/DRIVE-POOLS.md).
 
 ## Extension storage
 
@@ -194,8 +194,8 @@ packed layout. `DS_COLD` is 128 here (64 is `DS_CV`).
 | `json.c`, `json.h`, `sha256.c` | unchanged (tests/test_drive_a4_store.py checks) | JSON, hashes |
 | `names.inc` | `.units` (drive-loader-ar2 0.15's) | the route's names |
 | `park.c`, `park.h` | `.store` formats 2, 3, 7 and 8 (tests/test_drive_a4_park.py) | parked mods, the build list's saved data `*` |
-| `dlink.c` | storage fields as the A4 takes them: `"track": "cv"`, `"mod"` on a kit field, no `"lfo"`; `abs16`; std1; +Drive collections with `DL_COLLECTIONS`; knob ids with `DL_KNOBS` and id pools with `DL_POOLS`; the payload skip is built only with `DL_PAYLOAD_SKIP` | the linker |
-| `dstore.c`, `dstore.h` | lock codes per track kind (0x70..0x7f each), the A4's CC pool, `.store` formats 2, 3, 7 and 8 and the pool ids' flag (tests/test_drive_a4_dstore_host.py) | +Drive storage |
+| `dlink.c` | storage fields as the A4 takes them: `"track": "cv"`, `"mod"` on a kit field, no `"lfo"`; `abs16`; std1; +Drive collections with `DL_COLLECTIONS`; knob ids, id pools; the payload skip is built only with `DL_PAYLOAD_SKIP` | the linker |
+| `dstore.c`, `dstore.h` | lock codes per track kind (0x70..0x7f each), the A4's CC pool, `.store` formats 2, 3, 7 and 8 (tests/test_drive_a4_dstore_host.py) | +Drive storage |
 | `dl.h`, `flush.s` | comments, `DL_PAYLOAD_SKIP` and `DL_COLLECTIONS` | the linker's interface; the site writes and cache push, by line address (the A4 sets the Rytm's CACR and ACR0) |
 | `skip.c`, `skip.h`, `payload.c` | `payload.c` checks the file's sector too | payload skip while staging (tests/test_drive_payload_skip.py), the Drive payload table, its API and reader (tests/test_drive_a4_payload.py) |
 | `page.c`, `page.s`, `clip.inc` | model kept, view new (std1; stock addresses only for the row's label and icon, `page.s`) | the MODS page ([PAGE.md](PAGE.md); tests/test_drive_a4_page.py) |
@@ -205,11 +205,11 @@ packed layout. `DS_COLD` is 128 here (64 is `DS_CV`).
 
 ## Still to prove
 
-In the emulator (elkbench on the PC), before any unit run: the route's list item layout (0x14 bytes
+In the emulator, before any unit run: the route's list item layout (0x14 bytes
 on the Rytm) and a whole upload, read, Clear, mkdir and move through kind-2 entries; the boot link
 of a test set; the crash guard; FORMAT +DRIVE keeping the store; a set with a payload mod (the
-table filled, `dl_payload_read` against the file's bytes; an upload over a file in use kept as
-`.new` and swapped in at the next boot); the library's migration at boot, a read of a pointer
+table filled, `dl_payload_read` against the file; an upload over a file in use kept as
+`.new` and swapped in at boot); the library's migration at boot, a read of a pointer
 streaming its entry (LIBRARY.md, "A pointer on the route"), and the page's MOVE. On a unit: the `60 00` mode
 switch, the card's own sector count, boot time with a full area.
 

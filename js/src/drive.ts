@@ -345,7 +345,7 @@ export class Build {
       const [a, b] = nm.split(' ')
       return [parseInt(a, 16), parseInt(b, 16), d.modules[mi].name] as [number, number, string]
     })
-    // +Drive id pools (F_POOLS, docs/DRIVE.md "Id pools on the +Drive"): the flashed pools and the ids flashed modules hold
+    // +Drive id pools (F_POOLS, docs/DRIVE-POOLS.md): the flashed pools and the ids flashed modules hold
     this.idPools = !!((d.flags ?? 0) & desc.F_POOLS)
     this.flashedPools = new Map(); this.poolHeld = new Map()
     for (const [kind, mi, nm] of this.idPools ? d.claims : []) {

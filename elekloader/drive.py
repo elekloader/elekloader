@@ -345,7 +345,7 @@ class Build:
             if kind == desc.CLAIM_KNOBS:
                 a, b = nm.split(' ')[:2]
                 self.knob_ids.append((int(a, 16), int(b, 16), d['modules'][mi]['name']))
-        # +Drive id pools (F_POOLS, docs/DRIVE.md "Id pools on the +Drive"): the flashed pools ({name: (first,
+        # +Drive id pools (F_POOLS, docs/DRIVE-POOLS.md): the flashed pools ({name: (first,
         # last, the declaring module)}, claims of kind 5) and the ids flashed modules hold ({name: [(first,
         # last, module)]}, claims of kind 6)
         self.id_pools = bool(d.get('flags', 0) & desc.F_POOLS)

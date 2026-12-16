@@ -41,7 +41,7 @@ typedef int s32;
  * (elekloader/devices/analog_rytm_mk2.py): stock's records are 0..468, core-ar2's lockable
  * parameters 469..554, a mod's own ids from 555 (pages.h CORE_PARAM_LOCK_FIRST), and the +Drive
  * runs 0x4000..0x7FFF, far past any flashed build's runs (as the A4's). */
-/* Id pools on the +Drive (docs/DRIVE.md, "Id pools on the +Drive"; decided 2026-12-06): a +Drive
+/* Id pools on the +Drive (docs/DRIVE-POOLS.md; decided 2026-12-06): a +Drive
  * mod may declare "id_pools" and ask ids of a pool with "pool_ids", as a flashed mod does; it gets
  * ids the flashed modules don't hold (the descriptor's claims of kind 6), from the pool's top down,
  * kept from boot to boot in /mods/.store. route.s exports drive_id_pools, so the descriptor says so. */
