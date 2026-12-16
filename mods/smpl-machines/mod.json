@@ -1,11 +1,11 @@
 {
  "id": "smpl-machines",
- "version": "0.5",
+ "version": "0.6",
  "title": "SMPL machines",
  "category": "Framework",
  "license": "GPL-2.0-or-later",
  "author": "Iced-Cream",
- "description": "SMPL machines: a second machine layer on the SMPL page. Mods add machines through smpl_machines and get their ids by count (an id pool the lockfile keeps); a sound runs the one its SRC machine requires, or the one picked in the sound setup menu's SMPL MACH row or the list TRK + SMPL opens (DEFAULT: stock's sample layer; machines listed by group, from the table smpl_groups), and a sound-locked step plays its pool sound's. For a sound that runs one, the SMPL page shows the machine's title, labels, names, looks, ranges and values on stock's records 39..46, so the values still store, p-lock, slide and take the LFO and MIDI; stock's sample layer stays silent on its voice (or, for a machine with SMPL_STOCK_PLAY, keeps playing, steered by the engine) and the machine's engine gets the words each block. On its own, or for a sound that runs none, it changes nothing but the menu row.",
+ "description": "SMPL machines: a second machine layer on the SMPL page. Mods add machines through smpl_machines and get their ids by count (an id pool the lockfile keeps); a sound runs the one its SRC machine requires, or the one picked in the sound setup menu's SMPL MACH row or the list TRK + SMPL opens on the SMPL page (DEFAULT: stock's sample layer; machines listed by group, from the table smpl_groups), and a sound-locked step plays its pool sound's. For a sound that runs one, the SMPL page shows the machine's title, labels, names, looks, ranges and values on stock's records 39..46, so the values still store, p-lock, slide and take the LFO and MIDI; stock's sample layer stays silent on its voice (or, for a machine with SMPL_STOCK_PLAY, keeps playing, steered by the engine) and the machine's engine gets the words each block. On its own, or for a sound that runs none, it changes nothing but the menu row.",
  "device": "analog-rytm-mk2",
  "os": "1.74",
  "id_pools": {"smpl_machines": [0, 29]},

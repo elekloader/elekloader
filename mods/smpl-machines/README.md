@@ -12,7 +12,7 @@ smpl-machines as a dependency, so they combine in one build.
 
 On its own, and for a sound that runs no SMPL machine, it changes nothing
 but one extra row, SMPL MACH, in the sound setup menu, and the machine
-list TRK + SMPL opens.
+list TRK + SMPL opens on the SMPL page.
 
 | | |
 |---|---|
@@ -42,9 +42,10 @@ Which machine a sound runs:
    is never offered in the row or the list: only its SRC machine runs it.
 2. **Chosen**: the sound's `smpl_choice`, picked in the sound setup menu's
    SMPL MACH row, under MACHINE, or in the list SMPL opens while TRK is
-   held: DEFAULT (stock's sample layer), then the machines the track's
-   voice may run, by group ("Groups", below). The list
-   is stock's SRC machine list with these rows: UP and DOWN choose as you
+   held on the SMPL page (0.6; on any other page TRK + SMPL is stock's):
+   DEFAULT (stock's sample layer), then the machines the track's voice may
+   run, by group ("Groups", below). The list is stock's SRC machine list
+   with these rows: UP and DOWN choose as you
    go, YES keeps the choice and NO puts the first one back, with the
    knobs' values as they were. With a required machine, or no machines,
    TRK + SMPL is stock's (FUNC + SMPL and a double tap of SMPL are

@@ -385,11 +385,13 @@ void smpl_wake(void)
 /* ev_tick: the pages and faces once, and the
  * track cache the render reads */
 static void enow_bump(void);
+static const uint8_t *ui_ctrl;          /* the view controller, from ev_tick (smpl_key) */
 
-void smpl_tick(void)
+void smpl_tick(void *ctrl)
 {
     const unsigned char *kit;
     int t;
+    ui_ctrl = (const uint8_t *)ctrl;
     if (n_machines < 0) {
         build();
     }
@@ -1171,6 +1173,28 @@ void *smpl_menu_row(void *view)
 #define WP_ALIVE ((uint32_t (*)(uint32_t *))0x40181af4)
 #define WP_RELEASE ((void (*)(uint32_t))0x401819cc)
 #define EMPTY_FN_MANAGER ((void *)0x400ee514)  /* stock's, for a functor that holds nothing */
+#define VT_SAMPLE_VIEW 0x401e3420u        /* the SMPL page (pages 1 and 2) */
+/* the view controller's list (from ev_tick's argument): nodes from +28 up
+ * to +20, each {next, -, view}; it holds the one parameter page shown,
+ * with stock's other views and windows (TRK held adds one on top) */
+#define CTRL_FIRST 28
+#define CTRL_END 20
+
+/* the SMPL page is the parameter page shown */
+static int smpl_page_shown(void)
+{
+    const uint32_t *n;
+    int k;
+    if (!ui_ctrl)
+        return 0;
+    n = *(const uint32_t *const *)(ui_ctrl + CTRL_FIRST);
+    for (k = 0; k < 32 && n && (const uint8_t *)n != ui_ctrl + CTRL_END; k++) {
+        if (n[2] && *(const uint32_t *)n[2] == VT_SAMPLE_VIEW)
+            return 1;
+        n = (const uint32_t *)n[0];
+    }
+    return 0;
+}
 #define KEY_TRK 0x86
 #define KEY_SMPL 0x32
 #define KEY_PRESS 0x01
@@ -1422,8 +1446,10 @@ static void list_open(void)
     SP_RELEASE(&sp[1]);
 }
 
-/* ev_key: SMPL while TRK is held opens the list; the SMPL key's events are
- * taken until it is let go, so stock's SMPL page doesn't open under it */
+/* ev_key: SMPL while TRK is held opens the list, only while the SMPL page
+ * is the page shown (0.6); on any other page the press is stock's. The
+ * SMPL key's events are taken until it is let go, so stock's SMPL page
+ * doesn't open under it */
 int smpl_key(void *brain, void *ev)
 {
     const uint8_t *e = (const uint8_t *)ev;
@@ -1444,6 +1470,8 @@ int smpl_key(void *brain, void *ev)
     }
     if (trk_down && (flags & KEY_PRESS) && !(flags & (KEY_REPEAT | KEY_RELEASE))) {
         unsigned char *s = core_current_sound_item();
+        if (!smpl_page_shown())
+            return 0;                               /* another page: stock's TRK + SMPL */
         if (n_machines <= 0 || !s || bound((signed char)s[SOUND_MACHINE], SMPL_REQUIRED))
             return 0;                               /* nothing to choose: stock's SMPL */
         smpl_taken = 1;
