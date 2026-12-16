@@ -47,7 +47,8 @@ Which machine a sound runs:
    voice may run, by group ("Groups", below). The list is stock's SRC
    machine list with these rows: UP and DOWN choose as you
    go, YES keeps the choice and NO puts the first one back, with the
-   knobs' values as they were. With a required machine, or no machines,
+   knobs' values as they were; a page key closes it as NO does and keeps
+   the page, as on stock's list (0.6). With a required machine, or no machines,
    TRK + SMPL is stock's (FUNC + SMPL and a double tap of SMPL are
    stock's own, so the list keeps TRK + SMPL).
 
