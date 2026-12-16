@@ -19,6 +19,9 @@ number at +2, its command | 0x80 at +4 and a status byte at +5 (1: done). The Da
   0x59 close a write   u32 job, u32 size -> u32 job, u32 size taken
   0x5c clear   path
 
+A Drive Loader from drive-loader-ar2 0.21 and drive-loader-a4mk2 0.9 has no `/mods` route:
+`elekloader mods` then goes over TELOS's SysEx (telos_unit.py), and what follows is an older one's.
+
 What goes through it is a data container (container.py). The Drive Loader's `/mods` route takes
 `.elemod` files and `active`, and serves `.build` (the build descriptor), `.status`, `.store` and `.units`
 (+Drive storage's places, read only). The router has
@@ -608,6 +611,10 @@ def run(a, mods, log=print):
         log('REFUSED: %s is unchanged' % mods.path('active'))
         return 1
     # no mods: a `#` line, as the MODS page writes one; an empty upload makes no file on the A4's store
+    if hasattr(mods, 'set_active'):             # TELOS (no /mods route): SET each, the others off
+        mods.set_active([n for n, _raw in chosen])
+        log('WROTE %s/active (%d mods)' % (mods.folder, len(chosen)))
+        return 0
     text = drive.active_text(chosen, build) or '# no mods chosen\n'
     mods.upload('active', text.encode('utf-8'), head)   # the route's note says whether it kept it
     log('WROTE %s (%d mods)' % (mods.path('active'), len(chosen)))
@@ -616,7 +623,10 @@ def run(a, mods, log=print):
 
 def main(a):
     try:
-        return run(a, Mods(Client(open_port(a.port)), a.folder))
+        port = open_port(a.port)
+        from .telos_unit import telos_mods     # drive-loader-ar2 0.21, -a4mk2 0.9: no /mods route
+        mods = telos_mods(port)
+        return run(a, mods or Mods(Client(port), a.folder))
     except (OSError, ModError) as e:
         print('REFUSED: %s' % e)
         return 2

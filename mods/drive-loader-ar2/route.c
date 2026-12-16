@@ -1498,3 +1498,9 @@ void dl_register_route(void *self, unsigned char *resolver)
         add(resolver + ENTRY_TABLE, entries[i], dl_entry_inv);
     }
 }
+
+/* TELOS READ (telos.c, 0.21): .status's text as of now, under dl_lock; 0 when the heap has no room */
+const char *dl_status_now(void)
+{
+    return status_text() ? dl_status_text : 0;
+}

@@ -9,36 +9,25 @@ and `drive_stage_top`, which sets the descriptor's `F_STAGE_TOP` (ABI 1.3). The 
 each file into the +Drive area itself, then the route and the MODS page use the area's free
 tail (STAGE.md), so a mod file may be as large as the area.
 
-It holds the `/mods` route, links the mods `/mods/active` names into the +Drive
-mods' area at boot, adds the MODS page in SETTINGS > GLOBAL, which writes `/mods/active`, and
+It links the mods `/mods/active` names into the +Drive mods' area at boot, adds the MODS page in SETTINGS > GLOBAL, which writes `/mods/active`, and
 answers TELOS's SysEx transfer ([TELOS.md](TELOS.md)). Mods are stored once, in the
 hidden library `/mods/.lib`, the folders holding pointers ([LIBRARY.md](LIBRARY.md)).
 What a +Drive mod may hold, the refusal codes and skip reasons are docs/FORMAT.md's,
 "+Drive mods"; the link's checks and order are docs/DRIVE.md's, "The boot link".
 
-## The /mods route
+## No /mods route
 
-Stock's Data router (the one Transfer and Elektroid use for `/projects` and `/soundbanks`) gets
-a third `RouteTypeHandler`, so the unit's Data root listing shows `mods`:
+Stock's Data router (the one Transfer and Elektroid use for `/projects` and `/soundbanks`) has no
+`/mods`: the Data root doesn't list it, so Transfer, Elektroid and the Data listing neither see nor
+hold the loader's files, and no open read there can keep the MODS page from staging
+(`dl_staging_take_idle`). TELOS's SysEx ([TELOS.md](TELOS.md)) is the only way in from a computer:
+INFO, ENTRY, BEGIN/DATA/END, SET, DELETE, FORMAT, RESTART and READ, which gives `.build` (the
+build descriptor), `.status` (the loader's status text), `.store`, `.units`, `active` and any
+listed mod. Folders and moves are the MODS page's.
 
-| path | what |
-|---|---|
-| `/mods` | the folders and files in the store's `/mods` (`DL_DIR` in `fs.h`; STORE.md), then `.build`, `.status`, `.store` and `.units` |
-| `/mods/<folder>`... | one folder's folders and files, to 3 folders below `/mods` (`DL_DEPTH`). A folder inside a third-level one (made over USB) is left out of its listing and off the MODS page, and no route reaches it or its files |
-| `/mods/<name>`, `/mods/<folder>/.../<name>` | read, upload or Clear one file, in `/mods` or a folder up to 3 deep. Uploads take `*.elemod` (at any depth) and `active` (in `/mods` only); an upload makes the folders it needs. An `.elemod` is a pointer (LIBRARY.md, "Who changes what"). A Clear of a folder removes it when it is empty, as SAMPLES' DELETE DIR |
-| `/mods/<folder>/.../.dir` | upload only: an upload (of nothing, `elekloader mods mkdir`) makes the folder and its parents, empty, up to 3 deep. No file is written, and a folder already there is kept |
-| `/mods/.mv` | upload only: an upload of `FROM\nTO` (paths below `/mods`; `elekloader mods mv`) moves or renames a `.elemod` file or a folder with everything in it, and rewrites `/mods/active`'s lines naming FROM or a file below it. No file is written |
-| `/mods/.build` | read only: the build descriptor, byte for byte (`python -m elekloader.desc dump`) |
-| `/mods/.status` | read only: plain text, the route's last commit, the MODS page's check, the boot's time, the library's migration, payloads, then the boot linker's records |
-| `/mods/.store` | read only, when there is one: docs/DRIVE.md, "+Drive storage" |
-| `/mods/.units` | read only: unit-wide CCs, knob runs (PROJECTS.md) |
-
-Each transfer goes through stock's data container (31-byte header, body, 12-byte footer with
-CRC-32). An upload's header must say family 2, file type `0x454d4f44` (`'EMOD'`), not
-compressed, and a payload no larger than the run reserved for it. Anything else is refused at the
-header. The router checks the CRC at the footer, and only a transfer that passes every check
-reaches the commit, which makes the written run the file (over a file in use, `<name>.new`:
-docs/DRIVE.md, "Payloads on the +Drive").
+`route.c` and `route.s` keep the staging buffer, the commit TELOS's END uses (`dl_commit_file`),
+`.status`'s text (`dl_status_now`) and the readers' bookkeeping; the Data router handler's code
+there has no caller and is not registered (no site at 0x400a005e).
 
 ### Files
 
@@ -52,58 +41,6 @@ A build for a unit test run sets `-DDL_TEST_DIR` (mod.json `cflags`), which make
 A unit test build may also set `-DDL_TEST_ARMED`, which lets the route take an upload of `.armed` too, so a
 test can plant the crash flag (`elekloader mods`' clients do this on purpose only). Without it, the name is
 refused like any other dot file. Neither flag is set by default.
-
-### How it hooks stock
-
-- The site `0x400a005e`, in the resolver's getter (`0x4009febc`): after stock adds its two
-  handlers, `dl_route_site` sets the getter's guard (the instruction it displaces) and adds the
-  loader's handler with stock's `0x4002da4a`, which takes a `shared_ptr` to it (never freed). That calls the handler's `register_route`, which
-  adds one pattern a depth to each table: `/mods` to `/mods/*/*/*` to the list table and
-  `/mods/*` to `/mods/*/*/*/*` to the entry table. Stock's matcher (`0x4002f29c`) takes only a
-  path of its pattern's segment count (each `*` one segment), as `/soundbanks` (`0x40030708`). The route joins
-  the captures into the path below `/mods`. A path is at most 127 bytes (`DL_NAME_MAX`), a
-  folder or file name at most 63 (`DL_SEG_MAX`), no folder name starts with `.`, and no
-  folder or file name starts with a space (`/mods/active`'s reader trims a
-  line's leading blanks, so such a name would save and not load; the MODS page doesn't list one).
-- A file below `/mods` (and `.store`, `.units`) resolves to an **eMMC entry (kind 2)**
-  over its own run in the store, with no RAM stage: reads stream from the run and uploads go
-  straight to a run `+0x3c` reserves (STORE.md, "The route on the store").
-- `.build`, `.status`, `.mv` and `FOLDER/.dir` stay RAM entries (kind 1): `+0x6c` checks the
-  container's header and `+0x4c` is stock's after-change call. WriteClose calls it with the
-  header after a successful upload; Clear calls it with no header.
-- A path that names a folder resolves for a Clear only: an empty folder gets an entry whose
-  after-change call removes it with stock's rmdir. That call can't report a failure, so a folder
-  with anything in it is refused when it resolves (`Folder not empty`), and `elekloader mods rm`
-  exits with that refusal.
-- The router has no request for a folder, so `FOLDER/.dir` (`DL_MKDIR`, names.inc's `mkdir_of`)
-  resolves to a write-only entry whose after-change call makes each missing level of FOLDER with
-  stock's mkdir (route.c's `make_folder`). It can't report a failure either, so a file of the
-  folder's name is refused when it resolves (`A file has that name`), and the clients read the
-  parent's listing afterwards to see the folder there (`Mods.mkdir`; `.status` notes `made` or
-  `mkdir failed:`). The `.dir` pattern is the entry table's own (`/mods/*/*/*/*` for a third-level
-  folder), so no pattern is added and a fourth level stays out of reach.
-- The route can't tell a read, an upload and a Clear apart when it resolves a path, so the
-  entry carries every function, each closure holding the file's name.
-- The router's own rename isn't offered (no Swap or Copy permission), so it doesn't reach `/mods`: a move or
-  rename is an upload of `FROM\nTO` to `.mv` (`DL_MOVE`), up to 256 bytes, whose after-change call
-  does it (route.c's `move`). It checks the names (names.inc's `move_why`: plain names, a file
-  stays a `.elemod` in a folder up to 3 deep; a folder with its deepest folder within 3 and its
-  longest path within 127 bytes, never into itself), that FROM is there, TO isn't (no overwrite)
-  and TO's folder is (none is made), and that folder's entry count (2000 at most, ekFS's limit
-  kept). A folder going to another parent is made there, its contents moved in one by one and
-  the emptied folder removed, as SAMPLES' MOVE (`0x400ea92a`), which ekFS's rename needed and
-  the store's still takes; a failure part way leaves what moved where it went. Then `/mods/active`'s lines
-  follow (`keep_active`, written as an upload's commit is), and the MODS page renames its own
-  files and open folder at its next tick (`dl_move_from`, `dl_move_to`); a next move waits for it
-  (`Busy: the MODS page`). The page also reads its folder again after any change the route makes
-  (`dl_fs_gen`: uploads, deletes, new folders, DELETE DIR), and goes up while its folder is gone.
-  The after-change call can't report a refusal: `.status` notes it (`move: ...`), and the clients
-  read both listings afterwards (`Mods.move`). A new upload under the same name replaces the
-  file.
-- One transfer at a time per Data handler: stock drops an open transfer when the next one
-  opens, and a dropped upload never commits.
-- Calls come from the SysEx receive tasks. The loader's mutex (`dl_lock`) covers the staging
-  buffer and each commit, delete and fill. The store takes its own mutex inside each call.
 
 ### Firmware calls
 

@@ -334,21 +334,21 @@ start to the layout's end), `tables/NAME.bin` for each table it rewrites
 patched bytes, "Sites" above), `status.txt` and `summary.json`. The same
 inputs give the same bytes.
 
-`elekloader mods` moves files over USB MIDI (`elekloader/datarpc.py`; on
-Windows through winmm, `elekloader/winmm.py`, as python-rtmidi drops SysEx
-over 1 KB there; elsewhere with `mido` and `python-rtmidi`): `ls [FOLDER]`, `get NAME` (also `.build`,
-`.status` and `.store`), `put FILES... [--into FOLDER]` (`check` runs them against the unit's `.build` first;
-nothing is uploaded if one is refused; the folders are made as needed; after each upload the
-`last:` line of `/mods/.status` must read `saved NAME`, as the route can't refuse a commit that
-fails, else it stops with that line and no `UPLOADED`), `rm NAME` (a file, or an empty
-folder; the route refuses a folder with anything in it, `Folder not empty`) and `active NAMES...` (writes `/mods/active` when the set loads, checked against `last:` as an upload is; with no NAMES, a `#` line, as the A4's store keeps no empty file). A NAME is a path below
-`/mods`, in up to 3 folders (`fx/delays/x.elemod`); the route lists a folder as an item whose
-children byte is 1, as stock's `/soundbanks` lists its banks, and `Mods.walk` lists every folder. `--folder` names the route's
-folder (`/mods`). `room` prints the most bytes one upload or read takes on
-the unit now: the `room:` line of `/mods/.status`, the largest free run of the
-loader's sector store, where an upload goes straight in (the A4 MKII's loader, the Rytm's from
-0.21); an older Rytm loader's `stage:` line, its live stage, which changes with each boot's set;
-`put` refuses a file over it before sending anything. Reads count the bytes they
+`elekloader mods` moves files over USB MIDI (`elekloader/telos_unit.py` on a
+loader with no `/mods` route, drive-loader-ar2 0.21 and drive-loader-a4mk2 0.9:
+TELOS's SysEx, READ included; `elekloader/datarpc.py`, the Data router, on an
+older one; on Windows through winmm, `elekloader/winmm.py`, as python-rtmidi
+drops SysEx over 1 KB there; elsewhere with `mido` and `python-rtmidi`):
+`ls`, `get NAME` (also `.build`, `.status`, `.store`, `.units` and `active`),
+`put FILES...` (`check` runs them against the unit's `.build` first; nothing is
+uploaded if one is refused), `rm NAME` and `active NAMES...` (each switched on
+in order with TELOS's SET, which checks the set on the unit, the others off).
+Over TELOS the unit lists its mods flat, by name: `mkdir`, `mv`, `--into` and
+folder paths are refused, as folders and moves are the MODS page's. On an older
+loader's route a NAME is a path below `/mods`, in up to 3 folders, and `mkdir`
+and `mv` work there (`Mods.mkdir`, `Mods.move`). `room` prints the most bytes
+one upload takes on the unit now: INFO's largest free run (the store's) over
+TELOS, else the `room:` or `stage:` line of `/mods/.status`; `put` refuses a file over it before sending anything. Reads count the bytes they
 get and never use the router's per-mille progress, which wraps past
 4,294,967 bytes. Each read reply must be for the job asked for and at
 least as long as it says (its word at +10 is not the chunk: the Rytm's
@@ -359,7 +359,7 @@ last in 768-byte chunks, and each damaged one is kept in
 `Client.damaged` with its bytes. The TypeScript engine has `check` (`js/src/drive.ts`),
 the container and the same requests (`container.ts`, `datarpc.ts`, over any
 port: Web MIDI on a page), with the same results and bytes
-(`js/test/drive.test.ts`).
+(`js/test/drive.test.ts`), and TELOS's READ (`telos.ts`, `Unit.readFile`).
 
 ## +Drive storage
 

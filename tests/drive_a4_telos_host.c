@@ -198,7 +198,8 @@ int dl_parse_active(const char *text, u32 len, struct dl_choice *out)
 /* the stage (store.c keeps the floor; the test's stage is the floor) */
 u8 dl_stage_top;
 int dl_area(u32 desc, u32 *lo, u32 *hi) { (void)desc; *lo = 0; *hi = 0; return -1; }
-const unsigned char core_desc[4];
+const unsigned char core_desc[16] = {'E', 'L', 'K', 'D', 0, 0, 0, 1, 0, 0, 0, 16, 1, 2, 3, 4};   /* its size at +8 */
+const char *dl_status_now(void) { return "drive-loader route\nhost status\n"; }   /* route.c's */
 
 static char heldp[16][DL_NAME_MAX + 8];
 static int nheld;

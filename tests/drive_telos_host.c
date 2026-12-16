@@ -182,6 +182,17 @@ int dl_fs_read(dl_file *f, void *buf, unsigned n)
     h->at += k;
     return (int)k;
 }
+int dl_fs_size(dl_file *f)
+{
+    struct hf *h = (struct hf *)(void *)f;
+    return h->i < 0 ? -1 : (int)fsn[h->i].n;
+}
+void dl_fs_seek(dl_file *f, unsigned at)
+{
+    struct hf *h = (struct hf *)(void *)f;
+    h->at = h->i >= 0 && at > fsn[h->i].n ? fsn[h->i].n : at;
+}
+const char *dl_status_now(void) { return "drive-loader route\nhost status\n"; }   /* route.c's */
 int dl_fs_mkdir(const char *p)
 {
     const char *r = rel_of(p);
@@ -306,7 +317,7 @@ int dl_staging_take_idle(unsigned now, unsigned stall)
 void dl_staging_give(void) { staging = 0; }
 u8 dl_stage_top;
 int dl_area(u32 desc, u32 *lo, u32 *hi) { (void)desc; *lo = 0; *hi = 0; return -1; }
-const unsigned char core_desc[4];
+const unsigned char core_desc[16] = {'E', 'L', 'K', 'D', 0, 0, 0, 1, 0, 0, 0, 16, 1, 2, 3, 4};   /* its size at +8 */
 
 /* the commit (route.c's dl_commit_file): over <rel>, or <rel>.new when held */
 static char heldp[16][DL_NAME_MAX + 8];
