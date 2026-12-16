@@ -141,8 +141,8 @@ room in the area. The `.elemod` stays one JSON file.
   to end on a card sector, so the store reads whole sectors straight into
   `out`: a 4 KB read takes 7 to 10 card reads, not 64 to 80);
   it refuses (-2) when the file's sector
-  or size changed since the boot (on the Rytm's ekFS, which has no sector,
-  the size alone: `sector` is 0), so a reader still checks the sha256 of
+  or size changed since the boot (on the Rytm the size alone, `sector` 0,
+  as when it was on ekFS), so a reader still checks the sha256 of
   what it ships. A file staged twice (pass 2) counts once.
 - **The API** (drive-loader-ar2 0.12, drive-loader-a4mk2 0.2;
   `analog-rytm-mk2/drivepay.h`, `analog-four-mk2/drivepay.h`, the same calls). The
@@ -169,11 +169,10 @@ room in the area. The `.elemod` stays one JSON file.
   its line's old CRC back. On the Rytm, an `active.tmp` a cut left with no
   `active` goes in at the next boot. A name below `/mods` with no
   room for `.new` in the A4 store's paths (over 118 bytes) refuses an upload
-  over a file in use (`In use: restart first`). On the Rytm, stock's
-  SAMPLES browser and Transfer can still change such a file:
-  `dl_payload_read`'s -2 is the backstop; on the A4 nothing else reaches the
-  store, not even FORMAT +DRIVE (drive-loader-a4mk2 0.5), so -2 is only a
-  backstop there. `.status` lists `payloads: N
+  over a file in use (`In use: restart first`). Nothing else reaches
+  either loader's store (the Rytm's from drive-loader-ar2 0.21), so
+  `dl_payload_read`'s -2 is a backstop: on the A4 it follows only a
+  FORMAT +DRIVE while mods run. `.status` lists `payloads: N
   kept`, `updates at boot: N applied, M failed` after a boot that
   had any, a `payload ID LEN PATH` line per entry and a `pending PATH` line
   per waiting update.
@@ -346,9 +345,10 @@ folder; the route refuses a folder with anything in it, `Folder not empty`) and 
 `/mods`, in up to 3 folders (`fx/delays/x.elemod`); the route lists a folder as an item whose
 children byte is 1, as stock's `/soundbanks` lists its banks, and `Mods.walk` lists every folder. `--folder` names the route's
 folder (`/mods`). `room` prints the most bytes one upload or read takes on
-the unit now: the `stage:` line of `/mods/.status`, the Drive Loader's live
-stage ([STAGE.md](../mods/drive-loader-ar2/STAGE.md)), which changes with each boot's set; `put`
-refuses a file over it before sending anything. Reads count the bytes they
+the unit now: the `room:` line of `/mods/.status`, the largest free run of the
+loader's sector store, where an upload goes straight in (the A4 MKII's loader, the Rytm's from
+0.21); an older Rytm loader's `stage:` line, its live stage, which changes with each boot's set;
+`put` refuses a file over it before sending anything. Reads count the bytes they
 get and never use the router's per-mille progress, which wraps past
 4,294,967 bytes. Each read reply must be for the job asked for and at
 least as long as it says (its word at +10 is not the chunk: the Rytm's

@@ -517,7 +517,7 @@ def add_arguments(p):
     q = sub.add_parser('ls', help='list /mods, or one of its folders')
     q.add_argument('folder_path', nargs='?', help='a folder below /mods (default: /mods itself)')
     sub.add_parser('room', help='the most bytes one upload or read takes on the unit now '
-                   '(/mods/.status, stage: the +Drive area\'s free tail, or the loader\'s buffer)')
+                   '(/mods/.status, room: the store\'s largest free run; an older Rytm loader\'s stage)')
     q = sub.add_parser('get', help='download a file (also .build, .status, .store and .units)')
     q.add_argument('name')
     q.add_argument('--out', help='where to write it (default: its name)')
@@ -582,7 +582,7 @@ def run(a, mods, log=print):
         if not all(c.state == drive.LOADED for c in r.choices):
             log('REFUSED: nothing was uploaded')
             return 1
-        room = mods.room(build)                 # the live stage: it changes with each boot's set
+        room = mods.room(build)                 # the store's largest free run, or an older loader's stage
         over = [(n, raw) for n, raw in files if room and len(drive.staged(build, raw)) > room]
         if over:
             for n, raw in over:

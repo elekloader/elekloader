@@ -9,18 +9,18 @@ decided 2026-11-30). The route, boot link and page are in [README.md](README.md)
 Every mod is stored once, in the hidden flat folder `/mods/.lib` (`DL_LIB`). The folders below
 `/mods` hold **pointers**: small files with the mod's file name that name a library entry.
 
-- A pointer's data (after the loader's 16-byte header, README.md, "Files on the +Drive") is
+- A pointer's data (the whole file; before 0.21, after ekFS's 16-byte header: STORE.md) is
   `LIB:` (`DL_LIB_TAG`), then the entry's file name. When the entry has the pointer's own file
   name the name is left out, so the usual pointer is 4 bytes and a folder listing's sizes alone
-  tell it, with no file opened (`dl_list_dir` gives each file's size from its node, `0x4007d9ec`).
+  tell it, with no file opened (`dl_list_dir` gives each file's size from the store's directory).
 - An entry keeps its mod's file name, so a same-name upload replaces the one entry every folder
   points to.
 - `/mods/active` names entries (`.lib/<name>.elemod CRC`), so the boot link, the payload table,
   the `.new` swap and the MODS page's checks read entries as they read any file below `/mods`.
-- An `.elemod` below `/mods` that is no pointer (one from before the library, or one SAMPLES
-  copied there) is its own entry until the next boot moves it in.
-- `.lib` is a dot folder, so the route's listings and the MODS page leave it out; SAMPLES shows
-  it as any folder (README.md, "Files on the +Drive").
+- An `.elemod` below `/mods` that is no pointer (one from before the library) is its own entry
+  until the next boot moves it in.
+- `.lib` is a dot folder, so the route's listings and the MODS page leave it out (SAMPLES never
+  sees the store: STORE.md).
 
 ## Who changes what
 

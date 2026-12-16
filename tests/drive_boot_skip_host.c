@@ -58,6 +58,7 @@ int dl_fs_delete(const char *path)
     return 0;
 }
 void dl_payload_reset(void) {}
+int dl_migrate(void) { return 0; }    /* migrate.c: nothing on ekFS to move */
 int dl_list_dir(const char *rel, struct dl_ent *out, int max) { (void)rel, (void)out, (void)max; longjmp(past, 1); }
 int dl_fs_file_size(const char *path)    /* a read of .store or .units: the layout's link, past */
 {
