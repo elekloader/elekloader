@@ -102,11 +102,36 @@ test('knob ids: runs and the ids entries name, on a build with F_KNOBS, as drive
   }
 })
 
+test('id pools: a build with F_POOLS, as drive.py checks it, and .stores with ids', () => {
+  const P = V.pools
+  ANALOG_FOUR_MK2.releases.push({ ...P.release, binSha256: '' })
+  try {
+    const blk = fromHex(P.build)!
+    assert.deepEqual(desc.decode(blk).claims, P.claims)
+    const build = drive.loadBuild(blk)
+    assert.ok(build.idPools)
+    for (const c of P.cases) {
+      const r = drive.check(build, c.files.map(([n, f]: [string, any]) => [n, file(f)]))
+      assert.deepEqual(drive.summary(r), c.summary, c.name)
+      assert.equal(drive.statusText(r), c.status, c.name)
+      assert.deepEqual(drive.resultLines(r), c.lines, c.name)
+    }
+    for (const [hex, want, reserve] of P.stores) {   // /mods/.store with ids (format 6; the Rytm's 5), as the twin writes it
+      const st = drivestore.decode(fromHex(hex)!)!
+      assert.deepEqual({ pool_ids: st.pool_ids, freed_pool_ids: st.freed_pool_ids }, want)
+      assert.equal(toHex(drivestore.encode(st)), hex)
+      assert.deepEqual(drivestore.reserve(st), reserve)
+    }
+  } finally {
+    ANALOG_FOUR_MK2.releases.pop()
+  }
+})
+
 test('every host refusal code has a case refused with it and one that loads', () => {
   const host = Object.values(drive.CODES).map(([n]) => n)
     .filter(n => !['ok', 'missing', 'changed', 'range', 'busy', 'site', 'flashed', 'early', 'stock', 'region', 'outside',
       'payloads'].includes(n))   // payloads: tests/test_drive_payload_skip.py has its cases
-  const cases = [...V.cases, ...V.knobs.cases]   // ids: on the A4's build
+  const cases = [...V.cases, ...V.knobs.cases, ...V.pools.cases]   // ids and pool: on the A4's builds
   for (const code of host) {
     assert.ok(cases.some((c: any) => c.name === `${code}: refused` && c.summary.choices.some((x: any) => x.reason === code)), code)
     assert.ok(cases.some((c: any) => c.name === `${code}: loads` && c.summary.choices.every((x: any) => x.state === 'loaded')), code)

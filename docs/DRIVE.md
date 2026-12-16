@@ -242,6 +242,8 @@ the A4's are given here, the Rytm's are the core's 469..554, own ids from
   `/mods/.store` (format 3 on the A4, format 4 on the Rytm). A link that never settles keeps the old ones;
   FORGET DATA keeps them too.
 
+Id pools for +Drive mods (drive-loader-ar2 0.20, -a4mk2 0.8): [DRIVE-POOLS.md](DRIVE-POOLS.md).
+
 ## Sites
 
 On a build whose descriptor has a site map (ABI 1.2), a +Drive mod may

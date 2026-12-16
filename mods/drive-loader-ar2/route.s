@@ -129,3 +129,7 @@ drive_staging:
 | The boot allocator places a storage field's "offset" (F_OFFSETS; dstore.c, DS_W_OFFSET).
         .globl  drive_offsets
         .set    drive_offsets, 1
+| the build descriptor's flags bit 9: the boot linker gives +Drive mods ids from id pools ("id_pools",
+| "pool_ids"; dl.h DL_POOLS), and the descriptor lists the flashed pools and ids (claims of kinds 5, 6)
+        .globl  drive_id_pools
+        .set    drive_id_pools, 1

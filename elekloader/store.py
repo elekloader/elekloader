@@ -213,13 +213,17 @@ asks for (or whose mod leaves the build) moves to "freed_pool_ids" and comes
 back when it returns; new ones take the lowest never-used id of the pool, and
 only when none is left are freed ids given out again (lowest first). Without
 a lockfile the ids are given out the same way, in the order of the mods' ids.
+What the unit's +Drive holds of a pool (the "drive" key's "pool_ids", below)
+a new id skips, and a freed id is given out again only when it is not one of
+them; only when nothing else is left does a mod take one, with a note.
 What the +Drive keeps (docs/DRIVE.md, "+Drive storage"). The Drive Loader
 places +Drive mods' fields in the bits, lock codes and CCs the flashed build
 leaves free, from the top down, and keeps where in the unit's /mods/.store. A
 build given that file (`--drive-store`, drive_store.reserve) keeps it in one
 more key, which later builds read too until another .store replaces it:
 
-     "drive": {"id": "0x...", "low": {"sound": 56, ...}, "codes": [127], "ccs": [119]}
+     "drive": {"id": "0x...", "low": {"sound": 56, ...}, "codes": [127], "ccs": [119],
+               "pool_ids": {"smpl_machines": [29]}}
 
 On a device that numbers lock codes per track kind (the Analog Four MKII),
 "codes" gives them per kind: {"synth": [127], "fx": [], "cv": [126]}, and a
@@ -227,7 +231,8 @@ field skips only its own kind's.
 
 "low" is each scope's low mark (the +Drive's lowest bit; nothing below it is
 the +Drive's), "codes" and "ccs" the codes and CCs its fields and parked
-fields hold. A new lockable field's code skips the +Drive's codes, and a
+fields hold, "pool_ids" (only where it holds any) the ids its mods hold and
+freed in each id pool. A new lockable field's code skips the +Drive's codes, and a
 code freed longest ago is given out again only when it is not one of them;
 a CC likewise. Only when nothing else is left does a field take one, with a
 note: the loader then gives the +Drive field another at its next boot. Bits
@@ -962,48 +967,63 @@ def _check_pool_ids(lock):
                 ids.add((r['pool'], r['id']))
 
 
-def pool_ids(lock, pool, want, span):
+def pool_ids(lock, pool, want, span, taken=(), avoid=(), down=False):
     """Give each mod in want ({mod id: n}) n ids of the pool named pool, span = [first, last],
-    in lock (changed in place; {} for a build without a lockfile). -> ({mod id: [id, ...]},
-    [notes]). Raises ModError."""
+    in lock (changed in place; {} for a build without a lockfile). Never an id in taken (the ids
+    flashed modules hold, for the +Drive's); a new id skips those in avoid (the unit's +Drive's,
+    for a flashed build) until no other is left. down: new ids from the top down (the +Drive's).
+    -> ({mod id: [id, ...]}, [notes]). Raises ModError, with .mod the mod that got none."""
     first, last = span
+    taken = frozenset(taken)
+    avoid = frozenset(avoid) - taken
+    ids = range(last, first - 1, -1) if down else range(first, last + 1)
     mine = [r for r in lock.get('pool_ids', []) if r['pool'] == pool]
     freed0 = [r for r in lock.get('freed_pool_ids', []) if r['pool'] == pool]
     if not want and not mine and not freed0:
         return {}, []
     notes, held, freed = [], [], []
     for r in mine:
-        if r['index'] < want.get(r['mod'], 0) and first <= r['id'] <= last:
+        if r['index'] < want.get(r['mod'], 0) and first <= r['id'] <= last and r['id'] not in taken:
             held.append(dict(r))
+        elif r['id'] in taken:
+            notes.append('%s: id %d of pool %s given up: a flashed mod holds it' % (r['mod'], r['id'], pool))
         else:
             freed.append(dict(r))
             notes.append('%s: id %d of pool %s freed, kept for it until the unused ids run out'
                          % (r['mod'], r['id'], pool))
-    freed += [dict(r) for r in freed0 if first <= r['id'] <= last]
+    freed += [dict(r) for r in freed0 if first <= r['id'] <= last and r['id'] not in taken]
     kept = {(r['mod'], r['index']) for r in held}
+    hint = ', which the +Drive holds: the Drive Loader gives its mod another'
     for mod in sorted(want):
         for i in range(want[mod]):
             if (mod, i) in kept:
                 continue
-            taken = {r['id'] for r in held}
-            back = [r for r in freed if (r['mod'], r['index']) == (mod, i) and r['id'] not in taken]
+            held_ids = {r['id'] for r in held} | taken
+            back = [r for r in freed if (r['mod'], r['index']) == (mod, i) and r['id'] not in held_ids]
             freed = [r for r in freed if (r['mod'], r['index']) != (mod, i)]
             if back:
                 at = back[-1]['id']
-                notes.append('%s: id %d of pool %s back' % (mod, at, pool))
+                notes.append('%s: id %d of pool %s back%s' % (mod, at, pool, hint if at in avoid else ''))
             else:
-                busy = taken | {r['id'] for r in freed}
-                fit = [v for v in range(first, last + 1) if v not in busy]
+                busy = held_ids | avoid | {r['id'] for r in freed}
+                fit = [v for v in ids if v not in busy]
                 if not fit and freed:
                     notes.append('pool %s: ids freed by %s given out again'
                                  % (pool, ', '.join(sorted({r['mod'] for r in freed}))))
                     freed = []
-                    fit = [v for v in range(first, last + 1) if v not in taken]
+                    fit = [v for v in ids if v not in held_ids | avoid]
                 if not fit:
-                    raise ModError('%s asks for more ids from the pool %s than it has free (%d..%d)'
-                                   % (mod, pool, first, last))
+                    fit = [v for v in ids if v not in held_ids]
+                    if fit:
+                        notes.append('%s: id %d of pool %s%s; no other is left' % (mod, fit[0], pool, hint))
+                if not fit:
+                    e = ModError('%s asks for more ids from the pool %s than it has free (%d..%d)'
+                                 % (mod, pool, first, last))
+                    e.mod = mod                 # the +Drive linker refuses that mod (drive.py)
+                    raise e
                 at = fit[0]
-                notes.append('%s: id %d of pool %s' % (mod, at, pool))
+                if not avoid or at not in avoid:
+                    notes.append('%s: id %d of pool %s' % (mod, at, pool))
             held.append({'pool': pool, 'mod': mod, 'index': i, 'id': at})
     lock['pool_ids'] = sorted([r for r in lock.get('pool_ids', []) if r['pool'] != pool] + held,
                               key=lambda r: (r['pool'], r['id']))
@@ -1095,8 +1115,8 @@ def check_drive(d, dev_key):
     """Validate what the +Drive keeps (the lockfile's "drive"). Raises ModError."""
     first, last = code_range(dev_key) if supports(dev_key) else (0, -1)
     pool = _spec(dev_key).get('ccs', ())
-    if not isinstance(d, dict) or set(d) != {'id', 'low', 'codes', 'ccs'}:
-        raise ModError('lockfile: "drive" gives id, low, codes and ccs')
+    if not isinstance(d, dict) or set(d) - {'pool_ids'} != {'id', 'low', 'codes', 'ccs'}:
+        raise ModError('lockfile: "drive" gives id, low, codes and ccs (and pool_ids)')
     _idval(d['id'], 'drive id')
     low = d['low']
     if not isinstance(low, dict) or set(low) != set(SCOPES) or \
@@ -1116,6 +1136,9 @@ def check_drive(d, dev_key):
         raise ModError('lockfile: "drive" "codes" is a sorted list of the device\'s codes')
     if not sorted_in(d['ccs'], lambda c: c in pool):
         raise ModError('lockfile: "drive" "ccs" is a sorted list of the device\'s ccs')
+    if 'pool_ids' in d and (not isinstance(d['pool_ids'], dict) or not all(
+            isinstance(k, str) and sorted_in(v, lambda c: 0 <= c <= 0xFFFF) for k, v in d['pool_ids'].items())):
+        raise ModError('lockfile: "drive" "pool_ids" maps a pool\'s name to a sorted list of ids')
 
 
 def drive_codes(d):

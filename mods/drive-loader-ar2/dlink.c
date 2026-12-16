@@ -84,6 +84,10 @@ struct dmod {
 #ifdef DL_REGIONS
     u16 reg_first, reg_n;                /* its regions in L.regs */
 #endif
+#ifdef DL_POOLS
+    u16 ip_first, ip_n;                  /* the pools it declares and asks of, in L.ip */
+    u16 ip_ids;                          /* the ids it asks for, in all */
+#endif
 #ifdef DL_KNOBS
     u16 knobs;                           /* its "knobs": how many ids it asks for */
     u16 kfix_first, kfix_n;              /* the ids its entries name, in L.kfix */
@@ -108,6 +112,15 @@ struct tsite {
     u32 addr;
     u16 len, mod;
     u32 data;                            /* offset in L.tsdata */
+};
+#endif
+
+#ifdef DL_POOLS
+struct ipool {                           /* an id pool a +Drive mod declares, or asks ids of */
+    u16 mod;
+    u16 name;                            /* in the arena */
+    u16 a, b;                            /* declared: its first and last id; asked: the count in a */
+    u8 ask, pad;
 };
 #endif
 
@@ -251,6 +264,17 @@ static struct {
     struct ds_knob *krun, *kfree;        /* knob_runs' runs and freed runs */
     u32 nkrun, nkfree;
     struct ds_knobset kset;              /* what ds_allocate writes (ds_knobs_in) */
+#endif
+#ifdef DL_POOLS
+    int idp;                             /* the build gives +Drive mods ids from id pools (F_POOLS) */
+    struct ipool *ip;                    /* the pools every file pass 1 read declares and asks of */
+    u32 nip, IPOOLS, npoolids;
+    struct ds_pid *ph, *pf, *pnh, *pnf;  /* pool_alloc's held and freed ids, and one pool's */
+    u32 nph;
+    u8 *pbusy;                           /* one pool's ids taken, a bit each */
+    const char **pnames;                 /* the pools there, by name */
+    char *pname_buf;
+    struct ds_poolset pset;              /* what ds_allocate writes (ds_pools_in) */
 #endif
     u32 crc_table[256];
 } L;
@@ -428,6 +452,7 @@ static u32 o_pre(u32 i) { return D32(0x54) + 12 * i; }
 static u32 d_flags(void) { return D16(4 + 2) >= 3 ? D32(0x60) : 0; }
 #define F_CLAIMS 32
 #define F_KNOBS 128                      /* bit 7: +Drive mods' knob ids (knob_start) */
+#define F_POOLS 512                      /* bit 9: +Drive mods' id pools (pool_start) */
 #define MAP_CLAIM 7
 /* An entry's order: ABI 1.1's orders array, else (1.0) the key's, 0xFFFF the linker's own */
 static s32 table_order(u32 i, u32 k)
@@ -620,11 +645,11 @@ static int version_cmp(const char *a, const char *b)
 /* The top-level values pass 1 and pass 2 read, found once per file. */
 enum { K_ELEMOD, K_ID, K_VERSION, K_TARGET, K_SECTIONS, K_SYMBOLS, K_EXPORTS, K_IMPORTS, K_WEAK,
        K_RELOCS, K_SITES, K_COLLECTIONS, K_CONTRIBUTE, K_COPIED, K_STORAGE, K_SHARC,
-       K_RESOURCES, K_REQUIRES, K_CONFLICTS, K_EVENTS, K_KNOBS, K_N };
+       K_RESOURCES, K_REQUIRES, K_CONFLICTS, K_EVENTS, K_KNOBS, K_ID_POOLS, K_POOL_IDS, K_N };
 static const char *const KEYS[K_N] = {
     "elemod", "id", "version", "target", "sections", "symbols", "exports", "imports", "weak",
     "relocs", "sites", "collections", "contribute", "copied", "storage", "sharc",
-    "resources", "requires", "conflicts", "events", "knobs",
+    "resources", "requires", "conflicts", "events", "knobs", "id_pools", "pool_ids",
 };
 
 static int top(const u8 *buf, u32 len, const char **at)
@@ -1685,7 +1710,7 @@ static int place_sites(struct dmod *m, const char *p, const u8 *buf, u32 len, co
                     js_next(&j, ']', &f4);
                     if (off < 0 || (u32)off + (type == R_PC16 || type == R_ABS16 ? 2 : 4) > x->len)
                         return DL_R_FORMAT;
-                    if (!put(L.tsdata + x->data + off, type, sv + (u32)add, x->addr + (u32)off))
+                    if (!put(L.tsdata + x->data + off, type, rv(m, sv, add), x->addr + (u32)off))
                         return DL_R_RANGE;
                 }
             } else {
@@ -1808,6 +1833,10 @@ static int declarer(const char *name)
 
 #ifdef DL_KNOBS
 static int knob_scan(struct dmod *m, const char **k, const u8 *buf, u32 len);
+#endif
+#ifdef DL_POOLS
+static int id_pools(struct dmod *m, const char *dp, const char *ap, const u8 *buf, u32 len);
+static int pool_scan(struct dmod *m, const char **k, const u8 *buf, u32 len);
 #endif
 
 static int scan(struct dmod *m, const u8 *buf, u32 len, const char **what)
@@ -2185,6 +2214,10 @@ static int scan(struct dmod *m, const u8 *buf, u32 len, const char **what)
     if ((i = (u32)collections(m, k[K_COLLECTIONS], buf, len, what)) != 0)
         return (int)i;
 #endif
+#ifdef DL_POOLS
+    if (L.idp && (i = (u32)id_pools(m, k[K_ID_POOLS], k[K_POOL_IDS], buf, len)) != 0)
+        return (int)i;
+#endif
     {
         int code = scan_sites(m, k, buf, len, what);
         if (!code)
@@ -2194,6 +2227,10 @@ static int scan(struct dmod *m, const u8 *buf, u32 len, const char **what)
     }
 #ifdef DL_KNOBS
     if (L.knobs && (i = (u32)knob_scan(m, k, buf, len)) != 0)
+        return (int)i;
+#endif
+#ifdef DL_POOLS
+    if (L.idp && (i = (u32)pool_scan(m, k, buf, len)) != 0)
         return (int)i;
 #endif
     m->init_sec = 0xFF;
@@ -2758,6 +2795,579 @@ static struct dmod *by_id(const char *id, struct dmod *self)
     return 0;
 }
 
+#ifdef DL_POOLS
+/* ---- id pools (docs/DRIVE-POOLS.md) -----------------------------------------
+ * A +Drive mod may declare "id_pools" and ask ids of a pool with "pool_ids", as a flashed mod does
+ * (docs/ADAPTING.md, "Id pools"). A pool is a flashed module's (claims of kind 5, "<name> <first>
+ * <last>") or the first living +Drive mod's in id order that declares it. A +Drive mod's ids come
+ * from the pool's top down, never one a flashed module holds (claims of kind 6), kept from boot to
+ * boot in /mods/.store (flags bit 0) by store.pool_ids' rules; a relocation to __pool_<name>
+ * with addend i is the mod's i-th id, not a sum. */
+#define POOL_NAME_MAX 32
+#define POOL_HELD_MAX (2 * DS_MAX_POOL_IDS)
+#define POOL_FREED_MAX (2 * DS_MAX_POOL_IDS)
+
+static char pool_why[48];
+
+/* "<name> <tail>" in pool_why */
+static const char *pool_detail(const char *name, const char *tail)
+{
+    char *p = pool_why;
+    while (*name && p < pool_why + POOL_NAME_MAX)
+        *p++ = *name++;
+    *p++ = ' ';
+    while (*tail)
+        *p++ = *tail++;
+    *p = 0;
+    return pool_why;
+}
+
+/* The pool state for a build with F_POOLS: the .store's ids. -> 0 when the heap has no room. */
+static int pool_start(void)
+{
+    ds_pools_in = 0;
+    if (!(d_flags() & F_POOLS))
+        return 1;
+    L.idp = 1;
+    L.ph = dl_alloc(POOL_HELD_MAX * sizeof *L.ph);
+    L.pf = dl_alloc(POOL_FREED_MAX * sizeof *L.pf);
+    L.pnh = dl_alloc(DS_MAX_POOL_IDS * sizeof *L.pnh);
+    L.pnf = dl_alloc(POOL_FREED_MAX * sizeof *L.pnf);
+    L.pbusy = dl_alloc(DL_POOL_IDS_MAX / 8);
+    L.pnames = dl_alloc((n_claims() + L.IPOOLS + 1) * sizeof *L.pnames);
+    if (!L.ph || !L.pf || !L.pnh || !L.pnf || !L.pbusy || !L.pnames)
+        return 0;
+#ifdef DL_KNOBS
+    if (!L.kprev && dl_store_prev)
+        L.kprev = ds_decode(dl_store_prev, dl_store_prev_n);   /* 0: none the allocator takes */
+#endif
+    return 1;
+}
+
+/* A pool's name: 1 to 32 ASCII letters, digits or _ (link._pool_name), the raw JSON string s
+ * (n bytes) unescaped into nm. -> its length, or 0 when it isn't one. */
+static u32 pool_name(const char *s, u32 n, char *nm)
+{
+    s32 k = js_unescape(s, n, nm, POOL_NAME_MAX + 1);
+    s32 q;
+    if (k <= 0 || k > POOL_NAME_MAX)
+        return 0;
+    for (q = 0; q < k; q++) {
+        char c = nm[q];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'))
+            return 0;
+    }
+    return (u32)k;
+}
+
+/* Pass 1's part for id pools, after the collections: "id_pools" (each [first, last], ids 0..65535,
+ * at most DL_POOL_IDS_MAX) and "pool_ids" (each 1..DL_POOL_IDS_MAX), in the file's order, into
+ * L.ip; the loader's room for them (DL_POOL_IDPOOLS, DS_MAX_POOL_IDS ids asked in all). -> 0, or a
+ * refusal code. */
+static int id_pools(struct dmod *m, const char *dp, const char *ap, const u8 *buf, u32 len)
+{
+    js_t j;
+    const char *s;
+    u32 n, kk, asked = 0;
+    int first, pass;
+    char nm[POOL_NAME_MAX + 2];
+    m->ip_first = (u16)L.nip;
+    m->ip_n = 0;
+    m->ip_ids = 0;
+    for (pass = 0; pass < 2; pass++) {   /* each an object or null */
+        const char *p = pass ? ap : dp;
+        if (p) {
+            at(&j, p, buf, len);
+            if (js_peek(&j) != '{' && js_peek(&j) != 'n')
+                return DL_R_FORMAT;
+        }
+    }
+    for (pass = 0; pass < 2; pass++) {
+        const char *p = pass ? ap : dp;
+        if (!p)
+            continue;
+        at(&j, p, buf, len);
+        if (js_peek(&j) == 'n')
+            continue;
+        first = 1;
+        js_open(&j, '{');
+        while (js_next(&j, '}', &first)) {
+            s32 a = 0, b = 0;
+            u16 o;
+            struct ipool *r;
+            if (!js_key(&j, &s, &n) || !(kk = pool_name(s, n, nm)))
+                goto bad;
+            if (!pass) {                 /* [first, last] */
+                int f2 = 1;
+                if (!js_open(&j, '[') || !js_next(&j, ']', &f2) || !js_int(&j, &a) || !js_next(&j, ']', &f2)
+                    || !js_int(&j, &b) || js_next(&j, ']', &f2) || j.err)
+                    goto bad;
+                if (a < 0 || a > b || b > 0xFFFF || b - a >= DL_POOL_IDS_MAX)
+                    goto bad;
+            } else if (!js_int(&j, &a) || a < 1 || a > DL_POOL_IDS_MAX) {
+                goto bad;
+            }
+            if (L.nip >= L.IPOOLS || (pass && L.npoolids + asked + (u32)a > DS_MAX_POOL_IDS)
+                || (o = keep(s, n)) == NONE)
+                return DL_R_LIMIT;
+            r = &L.ip[L.nip++];
+            r->mod = (u16)(m - L.mods);
+            r->name = o;
+            r->a = (u16)a;
+            r->b = (u16)b;
+            r->ask = (u8)pass;
+            m->ip_n++;
+            if (pass)
+                asked += (u32)a;
+            continue;
+bad:
+            return DL_R_FORMAT;
+        }
+        if (j.err)
+            return DL_R_FORMAT;
+    }
+    m->ip_ids = (u16)asked;
+    L.npoolids += asked;
+    return 0;
+}
+
+/* How many ids m asks of the pool name (0: none). */
+static u32 pool_asked(const struct dmod *m, const char *name, u32 n)
+{
+    u32 q;
+    for (q = m->ip_first; q < (u32)m->ip_first + m->ip_n; q++)
+        if (L.ip[q].ask && js_eq(name, n, L.arena + L.ip[q].name))
+            return L.ip[q].a;
+    return 0;
+}
+
+/* Relocations at p ([[..., type, target, addend], ...]) to __pool_<name>: each abs32 or abs16, its
+ * addend below what the mod asks of that pool (link.check). -> 0 when one is not. */
+static int pool_refs_ok(const struct dmod *m, const char *p, const u8 *buf, u32 len)
+{
+    js_t j;
+    int first = 1;
+    if (!p)
+        return 1;
+    at(&j, p, buf, len);
+    if (!js_open(&j, '['))
+        return 1;                        /* its form is checked elsewhere */
+    while (js_next(&j, ']', &first)) {
+        const char *s, *typ = 0, *tgt = 0;
+        u32 n, tn = 0, gn = 0;
+        s32 add = 0, x;
+        int f2 = 1;
+        if (!js_open(&j, '['))
+            return 1;
+        while (js_next(&j, ']', &f2)) {
+            if (js_peek(&j) == '"') {
+                if (!js_str(&j, &s, &n))
+                    return 1;
+                typ = tgt;
+                tn = gn;
+                tgt = s;
+                gn = n;
+            } else if (js_int(&j, &x)) {
+                add = x;
+            } else if (!js_skip(&j)) {
+                return 1;
+            }
+        }
+        if (tgt && gn > 11 && same(tgt, "sym:__pool_", 11)
+            && (!typ || !(js_eq(typ, tn, "abs32") || js_eq(typ, tn, "abs16")) || add < 0
+                || (u32)add >= pool_asked(m, tgt + 11, gn - 11)))
+            return 0;
+    }
+    return 1;
+}
+
+/* The same for each object's "relocs" in a list of objects (sites, contributions). */
+static int pool_list_ok(const struct dmod *m, const char *p, const u8 *buf, u32 len)
+{
+    js_t j;
+    const char *s;
+    u32 n;
+    int first = 1;
+    if (!p)
+        return 1;
+    at(&j, p, buf, len);
+    if (!js_open(&j, '['))
+        return 1;
+    while (js_next(&j, ']', &first)) {
+        int f2 = 1;
+        if (!js_open(&j, '{'))
+            return 1;
+        while (js_next(&j, '}', &f2)) {
+            if (!js_key(&j, &s, &n))
+                return 1;
+            if (js_eq(s, n, "relocs") && !pool_refs_ok(m, j.p, buf, len))
+                return 0;
+            if (!js_skip(&j))
+                return 1;
+        }
+    }
+    return 1;
+}
+
+/* Pass 1's last part for id pools: no symbol of the mod's named __pool_..., and every reference to
+ * one an abs32 or abs16 below what it asks (link.check). -> 0, or a refusal code. */
+static int pool_scan(struct dmod *m, const char **k, const u8 *buf, u32 len)
+{
+    js_t j;
+    const char *s;
+    u32 n;
+    int first = 1;
+    if (k[K_SYMBOLS]) {
+        at(&j, k[K_SYMBOLS], buf, len);
+        if (js_open(&j, '{'))
+            while (js_next(&j, '}', &first)) {
+                if (!js_key(&j, &s, &n))
+                    break;
+                if (n >= 7 && same(s, "__pool_", 7))
+                    return DL_R_FORMAT;
+                if (!js_skip(&j))
+                    break;
+            }
+    }
+    if (!pool_refs_ok(m, k[K_RELOCS], buf, len) || !pool_list_ok(m, k[K_SITES], buf, len)
+        || !pool_list_ok(m, k[K_CONTRIBUTE], buf, len))
+        return DL_R_FORMAT;
+    return 0;
+}
+
+/* The flashed pool name (claims of kind 5): -> 1 with its first and last id, else 0. */
+static int flashed_pool(const char *name, u32 *first, u32 *last)
+{
+    u32 i, q, nl = dl_strlen(name);
+    for (i = 0; i < n_claims(); i++) {
+        const char *p = pool(D32(o_claim(i) + 4));
+        s32 a = 0, b = 0;
+        if (D16(o_claim(i)) != 5)
+            continue;
+        for (q = 0; q < nl && p[q] == name[q]; q++)
+            ;
+        if (q != nl || p[q] != ' ')
+            continue;
+        p += q + 1;
+        for (q = 0; p[q] && p[q] != ' '; q++)
+            ;
+        js_parse_int(p, q, &a);
+        p += q + (p[q] == ' ');
+        for (q = 0; p[q] && p[q] != ' '; q++)
+            ;
+        js_parse_int(p, q, &b);
+        if (first)
+            *first = (u32)a;
+        if (last)
+            *last = (u32)b;
+        return 1;
+    }
+    return 0;
+}
+
+/* Is id v of the pool name one a flashed module holds (claims of kind 6, "<name> <first> <last>")? */
+static int pool_taken(const char *name, u32 v)
+{
+    u32 i, q, nl = dl_strlen(name);
+    for (i = 0; i < n_claims(); i++) {
+        const char *p = pool(D32(o_claim(i) + 4));
+        s32 a = 0, b = 0;
+        if (D16(o_claim(i)) != 6)
+            continue;
+        for (q = 0; q < nl && p[q] == name[q]; q++)
+            ;
+        if (q != nl || p[q] != ' ')
+            continue;
+        p += q + 1;
+        for (q = 0; p[q] && p[q] != ' '; q++)
+            ;
+        js_parse_int(p, q, &a);
+        p += q + (p[q] == ' ');
+        for (q = 0; p[q] && p[q] != ' '; q++)
+            ;
+        js_parse_int(p, q, &b);
+        if ((s32)v >= a && (s32)v <= b)
+            return 1;
+    }
+    return 0;
+}
+
+/* The living mod that declares the +Drive pool name: the first in id order. -> its record in L.ip, or 0. */
+static const struct ipool *pool_declarer(const char *name)
+{
+    int i;
+    u32 q;
+    for (i = 0; i < L.nmods; i++) {
+        const struct dmod *o = &L.mods[L.order[i]];
+        if (!o->alive)
+            continue;
+        for (q = o->ip_first; q < (u32)o->ip_first + o->ip_n; q++)
+            if (!L.ip[q].ask && !dl_strcmp(L.arena + L.ip[q].name, name))
+                return &L.ip[q];
+    }
+    return 0;
+}
+
+/* A +Drive mod's id pools against the flashed build's and the earlier living mods' (the mod at id
+ * order i): a pool it declares that one of those declares, then a pool it asks that nothing
+ * declares. -> a refusal's detail, or 0. */
+static const char *pool_problem(int i, const struct dmod *m)
+{
+    u32 q, x;
+    int k;
+    for (q = m->ip_first; q < (u32)m->ip_first + m->ip_n; q++) {
+        const char *nm = L.arena + L.ip[q].name;
+        if (L.ip[q].ask)
+            continue;
+        if (flashed_pool(nm, 0, 0))
+            return pool_detail(nm, "taken");
+        for (k = 0; k < i; k++) {
+            const struct dmod *o = &L.mods[L.order[k]];
+            if (!o->alive)
+                continue;
+            for (x = o->ip_first; x < (u32)o->ip_first + o->ip_n; x++)
+                if (!L.ip[x].ask && !dl_strcmp(L.arena + L.ip[x].name, nm))
+                    return pool_detail(nm, "taken");
+        }
+    }
+    for (q = m->ip_first; q < (u32)m->ip_first + m->ip_n; q++) {
+        const char *nm = L.arena + L.ip[q].name;
+        if (L.ip[q].ask && !flashed_pool(nm, 0, 0) && !pool_declarer(nm))
+            return pool_detail(nm, "undeclared");
+    }
+    return 0;
+}
+
+/* Is the pool name there this boot: a flashed one, or a living mod's? -> its first and last id. */
+static int pool_live(const char *name, u32 *first, u32 *last)
+{
+    const struct ipool *d;
+    if (flashed_pool(name, first, last))
+        return 1;
+    d = pool_declarer(name);
+    if (!d)
+        return 0;
+    *first = d->a;
+    *last = d->b;
+    return 1;
+}
+
+static int pid_cmp(const struct ds_pid *a, const struct ds_pid *b)
+{
+    int c = dl_strcmp(a->pool, b->pool);
+    return c ? c : (int)a->id - (int)b->id;
+}
+
+/* store.pool_ids for one pool, its ids from the top down past those taken: L.ph and L.pf changed in
+ * place. -> 0, or the mod that got none. */
+static struct dmod *pool_one(const char *P, u32 first, u32 last, u32 *nh, u32 *nf)
+{
+    u32 x, y, nnh = 0, nnf = 0, any = 0, i;
+    int k;
+    u8 *busy = L.pbusy;
+    for (k = 0; k < L.nmods; k++)        /* anything to do: an asker, or ids held or freed */
+        if (L.mods[L.order[k]].alive && pool_asked(&L.mods[L.order[k]], P, dl_strlen(P)))
+            any = 1;
+    for (x = 0; x < *nh && !any; x++)
+        if (!dl_strcmp(L.ph[x].pool, P))
+            any = 1;
+    for (x = 0; x < *nf && !any; x++)
+        if (!dl_strcmp(L.pf[x].pool, P))
+            any = 1;
+    if (!any)
+        return 0;
+    for (x = 0; x < *nh; x++) {          /* mine: held while its mod asks for it, in span, not taken */
+        const struct ds_pid *r = &L.ph[x];
+        const struct dmod *o;
+        if (dl_strcmp(r->pool, P))
+            continue;
+        o = by_id(r->mod, 0);
+        if (o && r->index < pool_asked(o, P, dl_strlen(P)) && r->id >= first && r->id <= last
+            && !pool_taken(P, r->id))
+            L.pnh[nnh++] = *r;
+        else if (!pool_taken(P, r->id))
+            L.pnf[nnf++] = *r;
+    }
+    for (x = 0; x < *nf; x++) {          /* freed0, in span and not taken */
+        const struct ds_pid *r = &L.pf[x];
+        if (!dl_strcmp(r->pool, P) && r->id >= first && r->id <= last && !pool_taken(P, r->id))
+            L.pnf[nnf++] = *r;
+    }
+    for (k = 0; k < L.nmods; k++) {      /* the askers in id order */
+        struct dmod *o = &L.mods[L.order[k]];
+        const char *id = astr(o->id);
+        u32 n = o->alive ? pool_asked(o, P, dl_strlen(P)) : 0;
+        for (i = 0; i < n; i++) {
+            s32 at_ = -1, back = -1;
+            for (x = 0; x < nnh && (L.pnh[x].index != i || dl_strcmp(L.pnh[x].mod, id)); x++)
+                ;
+            if (x < nnh)                 /* kept */
+                continue;
+            for (x = 0; x < nnf; x++) {  /* back where it was: the latest, if no one holds it */
+                const struct ds_pid *r = &L.pnf[x];
+                if (r->index == i && !dl_strcmp(r->mod, id)) {
+                    for (y = 0; y < nnh && L.pnh[y].id != r->id; y++)
+                        ;
+                    if (y == nnh && !pool_taken(P, r->id))
+                        back = (s32)r->id;
+                }
+            }
+            for (x = y = 0; x < nnf; x++)
+                if (L.pnf[x].index != i || dl_strcmp(L.pnf[x].mod, id))
+                    L.pnf[y++] = L.pnf[x];
+            nnf = y;
+            if (back >= 0) {
+                at_ = back;
+            } else {
+                int again;
+                for (again = 0; again < 2 && at_ < 0; again++) {
+                    u32 v;
+                    if (again) {         /* the never-used ids are gone: the freed ones go out again */
+                        if (!nnf)
+                            break;
+                        nnf = 0;
+                    }
+                    dl_memset(busy, 0, (last - first) / 8 + 1);
+                    for (x = 0; x < nnh + nnf; x++) {
+                        u32 v = x < nnh ? L.pnh[x].id : L.pnf[x - nnh].id;
+                        if (v >= first && v <= last)
+                            busy[(v - first) >> 3] |= (u8)(1 << ((v - first) & 7));
+                    }
+                    for (v = last + 1; v-- > first;)
+                        if (!(busy[(v - first) >> 3] & (1 << ((v - first) & 7))) && !pool_taken(P, v)) {
+                            at_ = (s32)v;
+                            break;
+                        }
+                }
+                if (at_ < 0)
+                    return o;
+            }
+            L.pnh[nnh].pool = P;
+            L.pnh[nnh].mod = id;
+            L.pnh[nnh].index = (u16)i;
+            L.pnh[nnh].id = (u16)at_;
+            nnh++;
+        }
+    }
+    for (x = y = 0; x < *nh; x++)        /* the held: the other pools', then these, by (pool, id) */
+        if (dl_strcmp(L.ph[x].pool, P))
+            L.ph[y++] = L.ph[x];
+    for (x = 0; x < nnh; x++)
+        L.ph[y++] = L.pnh[x];
+    *nh = y;
+    for (x = 1; x < *nh; x++) {          /* an insertion sort */
+        struct ds_pid r = L.ph[x];
+        for (y = x; y > 0 && pid_cmp(&L.ph[y - 1], &r) > 0; y--)
+            L.ph[y] = L.ph[y - 1];
+        L.ph[y] = r;
+    }
+    for (x = y = 0; x < *nf; x++)        /* the freed: the other pools', then these */
+        if (dl_strcmp(L.pf[x].pool, P))
+            L.pf[y++] = L.pf[x];
+    for (x = 0; x < nnf; x++)
+        L.pf[y++] = L.pnf[x];
+    *nf = y;
+    return 0;
+}
+
+/* Each living mod's ids from the pools it asks (store.pool_ids from the .store's ids): L.ph, and
+ * L.pset for the new .store. A pool no longer there frees its ids; a mod with no id left is
+ * refused. -> 1 when it refused one. */
+static int pool_alloc(void)
+{
+    const struct ds_state *p = 0;
+    u32 x, y, nh = 0, nf = 0, nn = 0, first, last;
+    int k;
+    if (!L.idp)
+        return 0;
+#ifdef DL_KNOBS
+    p = L.kprev;
+#endif
+    ds_pools_in = 0;
+    for (x = 0; p && x < p->npid; x++)   /* held, in a pool that is there */
+        if (pool_live(p->pid[x].pool, &first, &last))
+            L.ph[nh++] = p->pid[x];
+    for (x = 0; p && x < p->nfpid; x++)
+        L.pf[nf++] = p->fpid[x];
+    for (x = 0; p && x < p->npid; x++)   /* a pool that is not there: its ids freed */
+        if (!pool_live(p->pid[x].pool, &first, &last))
+            L.pf[nf++] = p->pid[x];
+    for (x = 0; x < n_claims(); x++)     /* the pools there, by name */
+        if (D16(o_claim(x)) == 5) {
+            const char *s = pool(D32(o_claim(x) + 4));
+            for (y = 0; y < POOL_NAME_MAX && s[y] && s[y] != ' '; y++)
+                ;
+            if (s[y] == ' ')
+                L.pnames[nn++] = s;      /* the name ends at its space: copied below */
+        }
+    for (k = 0; k < L.nmods; k++) {
+        const struct dmod *o = &L.mods[L.order[k]];
+        if (!o->alive)
+            continue;
+        for (x = o->ip_first; x < (u32)o->ip_first + o->ip_n; x++)
+            if (!L.ip[x].ask)
+                L.pnames[nn++] = L.arena + L.ip[x].name;
+    }
+    for (x = 0; x < nn; x++) {           /* each name once, sorted */
+        static char a[POOL_NAME_MAX + 1];
+        const char *s = L.pnames[x];
+        u32 q;
+        int dup = 0;
+        for (q = 0; q < POOL_NAME_MAX && s[q] && s[q] != ' '; q++)
+            a[q] = s[q];
+        a[q] = 0;
+        for (y = 0; y < x; y++)
+            if (L.pnames[y] && !dl_strcmp(L.pnames[y], a))
+                dup = 1;
+        L.pnames[x] = 0;
+        if (!dup) {
+            char *c = L.pname_buf + x * (POOL_NAME_MAX + 1);
+            dl_memcpy(c, a, q + 1);
+            L.pnames[x] = c;
+        }
+    }
+    for (;;) {                           /* the lowest name not done, again until none */
+        const char *P = 0;
+        struct dmod *o;
+        for (x = 0; x < nn; x++)
+            if (L.pnames[x] && (!P || dl_strcmp(L.pnames[x], P) < 0))
+                P = L.pnames[x];
+        if (!P)
+            break;
+        for (x = 0; x < nn; x++)
+            if (L.pnames[x] == P)
+                L.pnames[x] = 0;
+        if (!pool_live(P, &first, &last))
+            continue;
+        o = pool_one(P, first, last, &nh, &nf);
+        if (o) {
+            refuse(o, DL_R_POOL, 0, pool_detail(P, "full"));
+            return 1;
+        }
+    }
+    L.nph = nh;
+    L.pset.n = nh;
+    L.pset.pid = L.ph;
+    L.pset.nf = nf > DS_MAX_POOL_IDS ? DS_MAX_POOL_IDS : nf;
+    L.pset.fpid = L.pf + (nf - L.pset.nf);   /* the latest */
+    ds_pools_in = &L.pset;
+    return 0;
+}
+
+/* Pass 2: the i-th id m holds in the pool name (n bytes). -> 1 with it, else 0. */
+static int pool_id(const struct dmod *m, const char *name, u32 n, u32 i, u32 *v)
+{
+    u32 x;
+    const char *id = astr(m->id);
+    for (x = 0; x < L.nph; x++)
+        if (L.ph[x].index == i && js_eq(name, n, L.ph[x].pool) && !dl_strcmp(L.ph[x].mod, id)) {
+            *v = L.ph[x].id;
+            return 1;
+        }
+    return 0;
+}
+#endif
+
 static int name_claimed(const char *name, const struct dmod *self)
 {
     u32 i;
@@ -2956,6 +3566,16 @@ static int check_round(void)
             }
         }
 #endif
+#ifdef DL_POOLS
+        if (L.idp) {                     /* id pools: each declared once, each asked declared */
+            const char *why = pool_problem(i, m);
+            if (why) {
+                refuse(m, DL_R_POOL, 0, why);
+                refused++;
+                continue;
+            }
+        }
+#endif
 #ifdef DL_REGIONS
         {
             const char *who = region_clash(m);
@@ -2971,6 +3591,10 @@ static int check_round(void)
             if (!known_global(nm) && !in_list(&m->weak, nm)
 #ifdef DL_KNOBS
                 && !(L.knobs && m->knobs && !dl_strcmp(nm, "__knobs"))   /* its run's first id */
+#endif
+#ifdef DL_POOLS
+                && !(L.idp && dl_strlen(nm) > 7 && same(nm, "__pool_", 7)   /* its ids of that pool */
+                     && pool_asked(m, nm + 7, dl_strlen(nm + 7)))
 #endif
                 )
                 break;
@@ -3185,9 +3809,17 @@ static int layout(void)
 }
 
 /* ---- pass 2 ----------------------------------------------------------------------------- */
+#ifdef DL_POOLS
+static const char *pool_ref;             /* the last resolve()'s pool, for rv(); 0: none */
+static u32 pool_ref_n;
+#endif
+
 /* A relocation's target -> S. -> 1, or 0 when nothing defines it. */
 static int resolve(struct dmod *m, const char *s, u32 n, u32 *v)
 {
+#ifdef DL_POOLS
+    pool_ref = 0;
+#endif
     if (js_eq(s, n, "abs")) {
         *v = 0;
         return 1;
@@ -3212,6 +3844,14 @@ static int resolve(struct dmod *m, const char *s, u32 n, u32 *v)
             return 1;
         }
 #endif
+#ifdef DL_POOLS
+        if (L.idp && n > 11 && same(s, "sym:__pool_", 11) && pool_asked(m, s + 11, n - 11)) {
+            pool_ref = s + 11;           /* rv() writes the addend-th id, not a sum */
+            pool_ref_n = n - 11;
+            *v = 0;
+            return 1;
+        }
+#endif
         for (i = 0; i < L.nlocals; i++)
             if (L.locals[i].hash == h) {
                 u32 off = L.locals[i].val, sec = L.locals[i].sec;
@@ -3233,6 +3873,18 @@ static int resolve(struct dmod *m, const char *s, u32 n, u32 *v)
             }
     }
     return 0;
+}
+
+/* S + A after resolve(); for __pool_<name>, the mod's A-th id of that pool. */
+static u32 rv(const struct dmod *m, u32 sv, s32 add)
+{
+#ifdef DL_POOLS
+    u32 v;
+    if (pool_ref && add >= 0 && pool_id(m, pool_ref, pool_ref_n, (u32)add, &v))
+        return v;
+#endif
+    (void)m;
+    return sv + (u32)add;
 }
 
 static int put(u8 *at_, int type, u32 value, u32 p)
@@ -3360,7 +4012,7 @@ static int place(struct dmod *m, const u8 *buf, u32 len, const char **what)
             js_next(&j, ']', &f2);
             js_int(&j, &add);
             js_next(&j, ']', &f2);
-            if (!put(DL_MEM(m->run_base + off), type, sv + (u32)add, m->run_base + off))
+            if (!put(DL_MEM(m->run_base + off), type, rv(m, sv, add), m->run_base + off))
                 return DL_R_RANGE;
 
         }
@@ -3437,7 +4089,7 @@ static int place(struct dmod *m, const u8 *buf, u32 len, const char **what)
                                            > (u32)c->nent * ctr_entry(c))
                             return DL_R_FORMAT;
                         r->off = (u16)off;
-                        r->value = sv + (u32)add;
+                        r->value = rv(m, sv, add);
                         L.nerel++;
                         e->rel_n++;
                     }
@@ -3503,7 +4155,7 @@ static int place(struct dmod *m, const u8 *buf, u32 len, const char **what)
                     js_next(&q, ']', &f4);
                     js_int(&q, &add);
                     js_next(&q, ']', &f4);
-                    if (!put(dst + off, type, sv + (u32)add, d->lo + (u32)off))
+                    if (!put(dst + off, type, rv(m, sv, add), d->lo + (u32)off))
                         return DL_R_RANGE;
                 }
             }
@@ -3695,6 +4347,9 @@ static void *take(u32 n) { return dl_alloc(n ? n : 4); }
 #ifdef DL_KNOBS
 static int knob_start(void);
 #endif
+#ifdef DL_POOLS
+static int pool_start(void);
+#endif
 
 static void finish(void)
 {
@@ -3712,6 +4367,10 @@ static void finish(void)
 #ifdef DL_KNOBS
                                (void **)&L.kfix, (void **)&L.kflash, (void **)&L.krun, (void **)&L.kfree,
 #endif
+#ifdef DL_POOLS
+                               (void **)&L.ip, (void **)&L.pname_buf, (void **)&L.ph, (void **)&L.pf,
+                               (void **)&L.pnh, (void **)&L.pnf, (void **)&L.pbusy, (void **)&L.pnames,
+#endif
                                };
     u32 i;
     for (i = 0; i < sizeof p / sizeof p[0]; i++) {
@@ -3722,6 +4381,9 @@ static void finish(void)
     ds_state_free(L.kprev);
     L.kprev = 0;
     ds_knobs_in = 0;
+#endif
+#ifdef DL_POOLS
+    ds_pools_in = 0;
 #endif
 }
 
@@ -3764,6 +4426,13 @@ static int pools(int n)
         L.MERGE = L.EDATA / 4 + 1;
     L.coll = take(L.COLLS * sizeof *L.coll);
     if (!L.coll)
+        return 0;
+#endif
+#ifdef DL_POOLS
+    L.IPOOLS = pool_n(DL_POOL_IDPOOLS, mb, 0);
+    L.ip = take(L.IPOOLS * sizeof *L.ip);
+    L.pname_buf = take((n_claims() + L.IPOOLS + 1) * (POOL_NAME_MAX + 1));
+    if (!L.ip || !L.pname_buf)
         return 0;
 #endif
     L.mods = take((u32)n * sizeof *L.mods);
@@ -4022,7 +4691,9 @@ static void settle(void)
     do
         while (check_round())
             ;
-#ifdef DL_KNOBS
+#if defined(DL_KNOBS) && defined(DL_POOLS)
+    while (fit_round() || knob_runs() || pool_alloc());
+#elif defined(DL_KNOBS)
     while (fit_round() || knob_runs());
 #else
     while (fit_round());
@@ -4146,6 +4817,10 @@ static int begin_start(u32 desc, int n, u8 *buf, u32 max, struct dl_status *st_o
     if (!knob_start())
         return -1;
 #endif
+#ifdef DL_POOLS
+    if (!pool_start())
+        return -1;
+#endif
     L.arena_n = 1;                       /* offset 0 holds "" */
 
     /* the flashed build's names: exports, tables and their counts, core_desc */
@@ -4210,6 +4885,12 @@ static void begin_line(const struct dl_choice *ch, int i, s32 have, int why)
 #ifdef DL_COLLECTIONS
         if (m->coll_n)
             L.ncoll = m->coll_first;
+#endif
+#ifdef DL_POOLS
+        if (m->ip_n)
+            L.nip = m->ip_first;
+        L.npoolids -= m->ip_ids;
+        m->ip_n = m->ip_ids = 0;
 #endif
         if (m->site_n) {
             L.nsite = m->site_first;
@@ -4582,6 +5263,9 @@ static int link_set(u32 desc, const struct dl_choice *choice, int n, u8 *buf, u3
             dl_memset(DL_MEM(L.area_lo), 0, dirty_hi - L.area_lo);
 #ifdef DL_KNOBS
         ds_knobs_in = 0;                 /* and the knob runs stay the old .store's */
+#endif
+#ifdef DL_POOLS
+        ds_pools_in = 0;                 /* and the pool ids */
 #endif
         L.xneed = 0;
         if (place_store()) {             /* nothing loads: every field parks */

@@ -29,6 +29,9 @@
 #define DS_FORMAT_COLD 8                 /* (0.6) format 7 with the cold scopes (written when the build keeps them) */
 #define DS_MAX_KNOBS 512                 /* knob runs, and again freed runs, a .store keeps */
 #define DS_KNOB_TOP 0xFFFF               /* store.KNOB_TOP */
+#define DS_FLAG_POOLS 1                 /* the header's flags (+6) bit 0: the +Drive mods' pool ids follow the
+                                          * knob runs (format 3 or later; written only when it has any) */
+#define DS_MAX_POOL_IDS 512              /* pool ids, and again freed ones, a .store keeps */
 #define DS_MAX_IDS 15                    /* ancestors kept */
 #define DS_MAX_INITS 63                  /* core_field_inits' slots 1..63 */
 #define DS_MAX_BITS 32
@@ -157,6 +160,10 @@ struct ds_knob {                         /* a mod's run of knob ids (store.knobs
     const char *mod;
     u32 first, count;
 };
+struct ds_pid {                          /* an id a mod holds in an id pool (store.pool_ids) */
+    const char *pool, *mod;
+    u16 id, index;
+};
 struct ds_state {
     u32 flashed_id, id;
     u8 next_code[DS_KINDS];              /* each kind's next never-used code, top down */
@@ -171,6 +178,8 @@ struct ds_state {
     struct ds_tag cd[DS_MAX_TAGS], fcd[DS_MAX_TAGS], cc[DS_MAX_TAGS], fcc[DS_MAX_TAGS];
     u32 nkn, nfkn, next_knob;            /* format 3: the knob runs, the freed runs, the next id */
     struct ds_knob kn[DS_MAX_KNOBS], fkn[DS_MAX_KNOBS];
+    u32 npid, nfpid;                     /* flags bit 0: the pool ids, the freed ones */
+    struct ds_pid pid[DS_MAX_POOL_IDS], fpid[DS_MAX_POOL_IDS];
     char *names;                         /* the decoded names (dl_alloc), 0 for none */
 };
 /* The knob runs the boot link gives (dlink.c knob_runs): ds_allocate writes them into the new
@@ -180,6 +189,13 @@ struct ds_knobset {
     const struct ds_knob *kn, *fkn;
 };
 extern const struct ds_knobset *ds_knobs_in;
+/* The pool ids the boot link gives (dlink.c pool_alloc): ds_allocate writes them into the new .store in
+ * place of the old one's; 0 keeps the old one's. */
+struct ds_poolset {
+    u32 n, nf;
+    const struct ds_pid *pid, *fpid;
+};
+extern const struct ds_poolset *ds_pools_in;
 
 /* .store bytes -> a state from the heap, 0 for a file the allocator does not take (missing, cut
  * short, another format, a wrong CRC, a bad record, past the loader's room) or no memory. */

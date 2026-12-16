@@ -2,7 +2,7 @@
 """Parked data on the A4's MODS page: mods/drive-loader-a4mk2/park.c, built for the computer by
 tests/drive_a4_park_host.c, reads /mods/.store in the A4's formats 2 and 3 (lock codes per track kind,
 elekloader/drive_store.py FORMAT_KINDS), 7 (with the extension scopes) and 8 (and the cold scopes,
-core-a4mk2 0.15) as drive_store.decode does, and FORGET DATA rewrites it byte
+core-a4mk2 0.15), with the pool ids' flag, as drive_store.decode does, and FORGET DATA rewrites it byte
 for byte as drive_store.forget then encode. A format 1 file is one the A4's boot drops (dstore.c
 DS_FORMAT), so nothing in it is parked. tests/drive_a4_page_host.c stubs park.c; this is its test.
 
@@ -171,6 +171,56 @@ class Park(unittest.TestCase):
                     want, _ch = ds.forget(want, m)
                 self.assertEqual(g, 'FORGET ' + ds.encode(want).hex(), (fmt, a))
                 self.assertIsNotNone(ds.decode(bytes.fromhex(g[7:])))
+
+    def test_a_store_with_pool_ids_keeps_them(self):
+        """With +Drive pool ids (the header's flags bit 0; the GD1K gate bug, 2026-12-06): the same mods listed, and FORGET
+        DATA as drive_store's, the runs and pool ids kept."""
+        pooled = dict(pool_ids=[{'pool': 'smpl_machines', 'mod': 'gridslice', 'index': 0, 'id': 29}],
+                      freed_pool_ids=[{'pool': 'smpl_machines', 'mod': 'a-gone-mod', 'index': 0, 'id': 28}])
+        for st in (dict(state(), **pooled), dict(state(), knobs=[{'mod': 'ka', 'first': 0x4000, 'count': 4}],
+                                                 freed_knobs=[], next_knob=0x4004, **pooled)):
+            raw = ds.encode(st)
+            self.assertEqual(raw[4:8], bytes([0, ds.FORMAT_KNOBS, 0, ds.FLAG_POOLS]))
+            mods = parked_mods(st)
+            self.assertEqual(self.ask(raw, 'count')[0], 'COUNT %d' % len(mods))
+            g = self.ask(raw, 'forget ' + '|'.join(mods))[0]
+            want = st
+            for m in mods:
+                want, _ch = ds.forget(want, m)
+            self.assertEqual(g, 'FORGET ' + ds.encode(want).hex())
+            out = ds.decode(bytes.fromhex(g[7:]))
+            self.assertEqual((out['pool_ids'], out['freed_pool_ids']), (st['pool_ids'], st['freed_pool_ids']))
+
+    def test_formats_7_and_8_with_pool_ids_keep_them(self):
+        """Pool ids ride on the extension and cold formats (the header's flags bit 0): listed and forgotten
+        as drive_store's, the ids kept whole."""
+        pooled = dict(pool_ids=[{'pool': 'smpl_machines', 'mod': 'temposlice', 'index': 0, 'id': 29}],
+                      freed_pool_ids=[{'pool': 'smpl_machines', 'mod': 'a-gone-mod', 'index': 0, 'id': 28}])
+        for cold, fmt in ((False, ds.FORMAT_EXT_KINDS), (True, ds.FORMAT_COLD_KINDS)):
+            st = dict(far_state(cold), **pooled)
+            raw = ds.encode(st)
+            self.assertEqual(raw[4:8], bytes([0, fmt, 0, ds.FLAG_POOLS]))
+            self.assertEqual(ds.encode(ds.decode(raw)), raw)
+            mods = parked_mods(st)
+            self.assertEqual(self.ask(raw, 'list')[0], 'LIST %d' % len(mods))
+            g = self.ask(raw, 'forget ' + '|'.join(mods))[0]
+            want = st
+            for m in mods:
+                want, _ch = ds.forget(want, m)
+            self.assertEqual(g, 'FORGET ' + ds.encode(want).hex(), fmt)
+            out = ds.decode(bytes.fromhex(g[7:]))
+            self.assertEqual((out['pool_ids'], out['freed_pool_ids']), (st['pool_ids'], st['freed_pool_ids']))
+
+    def test_an_unknown_flag_reads_as_none(self):
+        """A flag bit other than 0, or the pool ids' flag in a format without the knob runs, reads as no file."""
+        import struct
+        import zlib
+        for st, flags in ((dict(far_state(True), pool_ids=[], freed_pool_ids=[]), 2), (state(), 1)):
+            raw = bytearray(ds.encode(st))
+            struct.pack_into('>H', raw, 6, flags)
+            struct.pack_into('>I', raw, 0x0c, 0)
+            struct.pack_into('>I', raw, 0x0c, zlib.crc32(bytes(raw)) & 0xFFFFFFFF)
+            self.assertIsNone(ds.decode(bytes(raw)), flags)
 
     def test_nothing_parked_after_forgetting_all(self):
         st = state()
