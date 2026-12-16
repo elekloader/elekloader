@@ -3952,8 +3952,8 @@ const struct smpl_machine my_smpl = {
 - `voices`: bit v lets voice v run it (`CORE_VOICE_*`). A track whose voice
   is left out is not offered it.
 - `bind`, `src`: `SMPL_FREE` is chosen in the sound setup menu's SMPL
-  MACH row or the list TRK + SMPL opens on the SMPL page (DEFAULT there is
-  stock's sample layer, choice 0); `SMPL_REQUIRED` always runs for sounds of SRC machine
+  MACH row or the list TRK + SMPL opens (DEFAULT there is stock's sample
+  layer, choice 0); `SMPL_REQUIRED` always runs for sounds of SRC machine
   `src`, is never offered, and the row doesn't turn.
   `src` is a slot, `CORE_MACHINE(i)` for a mod's own SRC machine.
 - `engine`: called in the audio interrupt once a block for each voice that
