@@ -774,6 +774,7 @@ static int32_t marks_col(int32_t frame, int32_t frames, int32_t scale)
 typedef void (*core_sample_overdraw_t)(void *view, void *gfx);
 extern const core_sample_overdraw_t core_sample_overdraw[];
 int core_wave_begin(void *view, int32_t *w);    /* wave.c */
+int32_t core_sample_wave_range(void *view, uint32_t *start, uint32_t *end);   /* wave.c */
 
 void core_sample_marks_draw(void *view, void *gfx)
 {
