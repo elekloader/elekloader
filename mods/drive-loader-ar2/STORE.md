@@ -61,7 +61,7 @@ A4 loader's line, which `elekloader mods room` reads), and `moved from ekFS:` th
 ## The route on the store
 
 A file below `/mods` (and `.store`, `.units`) is an eMMC entry (kind 2) over its own run, with no
-RAM stage, as on the A4 (README, "The /mods route", for the rest).
+RAM stage, as on the A4 (the A4 README's "No /mods route").
 Stock's kind-2 reader and writer (`0x40032034`) take `+0x0c` as an absolute byte address on the
 card and bound nothing, so the route only ever gives them the store's own sectors: a file's run,
 a run it reserved, or the store's scratch sector (above).
