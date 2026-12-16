@@ -2256,8 +2256,10 @@ void dl_page_select(void **f)
     int i = (int)*f, r;
     if (!view)
         return;
-    if (job.what && i >= I_ACT && !(mode == M_BUILD && i == I_ACT + 3)) {   /* a save is running: no other
-                                                                    * action until it ends (INFO reads only) */
+    if (job.what && i >= I_ACT && i < I_LEFT && !(mode == M_BUILD && i == I_ACT + 3)) {   /* a save is
+                                          * running: no other action until it ends (INFO reads only;
+                                          * VIEW BUILD / VIEW +DRIVE only switches the list, as on the
+                                          * A4's page: decided 2026-12-16) */
         show_box("BUSY: TRY AGAIN");
         return;
     }
