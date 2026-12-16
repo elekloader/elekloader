@@ -74,11 +74,20 @@ core_route_push:
 | %d0,-(%sp); jsr 0x40007296`, the id's category name, in %d0, with the two
 | arguments left on the stack for the caller's later pop. A pseudo id's knob
 | shows its category (MOD when it has none) and its short name, where stock
-| would show record 0's (ERR, ERR).
+| would show record 0's (ERR, ERR); (0.34) a faced stock id its face's
+| label (core_dst_face_label).
         .globl  core_route_label
 core_route_label:
         cmp.l   #469,%d6
-        bcs.s   1f
+        bcc.s   3f
+        move.l  %d6,-(%sp)
+        jsr     core_dst_face_label
+        addq.l  #4,%sp
+        tst.l   %d0
+        beq.s   1f
+        move.l  %d0,44(%sp)
+        bra.s   1f
+3:
         move.l  %d6,-(%sp)
         jsr     core_pseudo_short
         addq.l  #4,%sp

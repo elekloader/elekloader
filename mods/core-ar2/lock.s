@@ -91,10 +91,22 @@ core_dst_list_end:
 | 0x4004a7e8, the destination menu's item label (the id in %d3, the owner's
 | short name in %d0, the string in %d2): `cmpi.l #469,%d3`. A pseudo id's
 | label is its category (MOD when it has none), a colon and its name,
-| through stock's own format.
+| through stock's own format; (0.34) a faced stock id's is its
+| category and its face's name (core_dst_face_name).
 core_dst_label:
         cmp.l   #PSEUDO,%d3
-        bcs.s   1f
+        bcc.s   3f
+        move.l  %d0,-(%sp)              | the category
+        move.l  %d3,-(%sp)
+        jsr     core_dst_face_name
+        addq.l  #4,%sp
+        tst.l   %d0
+        beq.s   2f
+        move.l  (%sp)+,%d1
+        move.l  %d0,-(%sp)              | the name
+        move.l  %d1,-(%sp)              | the category
+        jmp     0x4004a806
+3:
         move.l  %d0,-(%sp)
         move.l  %d3,-(%sp)
         jsr     core_pseudo_name
@@ -113,10 +125,20 @@ core_dst_label:
         jmp     0x4004a7ee
 
 | 0x400ffab2, the DST value's text (the id in %d0): `lea 0x401bfbc8,%a0`.
-| A pseudo id shows its short name.
+| A pseudo id shows its short name, a faced stock id its face's label.
 core_dst_text:
         cmp.l   #PSEUDO,%d0
-        bcs.s   1f
+        bcc.s   3f
+        move.l  %d0,-(%sp)              | (0.34) a faced stock id: its face's label
+        jsr     core_dst_face_label
+        tst.l   %d0
+        beq.s   4f
+        addq.l  #4,%sp
+        move.l  %d0,%a2
+        jmp     0x400fface
+4:      move.l  (%sp)+,%d0
+        bra.s   1f
+3:
         move.l  %d0,-(%sp)
         jsr     core_pseudo_short
         addq.l  #4,%sp

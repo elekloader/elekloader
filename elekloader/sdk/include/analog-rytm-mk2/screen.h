@@ -32,6 +32,10 @@ void core_bitmap_init(void *bmp, int w, int h, void *bits, void *mask);
  * 15: 11, 16: 5. */
 #define CORE_FONTS 17
 #define CORE_FONT_MAIN 16
+/* font 17: not in stock's table, the small font stock's menus and lists
+ * draw with (the SAMPLING screen, the +Drive browser, the sound setup
+ * menu's values); 5 rows, narrower than font 16 */
+#define CORE_FONT_LIST 17
 
 /* str at (x, y) in font: align CORE_ALIGN_LEFT starts at x, _CENTRE
  * centres on x, _RIGHT ends at x; | CORE_TEXT_INVERT inverts the text's box
@@ -78,6 +82,11 @@ int core_stock_key(void *ev);
 #define CORE_OVERLAY_SCREEN 4
 int core_stock_overlay(void);
 
+/* the topmost stock view or window now (the view controller's list runs
+ * bottom to top), to tell when stock pushes something over the screen a mod
+ * holds; 0 until the first ev_tick */
+void *core_top_view(void);
+
 /* ---- the TRK LEVEL readout ----
  * After a LEVEL turn, stock shows TRK LEVEL <v> in the header's left field
  * (glass rows 0..8, columns 0..69) for about 2.4 s. core_level_readout is
@@ -109,5 +118,9 @@ void core_level_field_put(void *bmp, const void *keep);
 int core_progress_open(const char *title);
 void core_progress_set(int handle, int done, int total);
 void core_progress_close(int handle);
+/* (0.34) the box drawn again into ev_draw's bmp, on top of what the
+ * mod drew there: stock draws its windows before ev_draw, so a mod's
+ * full-screen view would cover it. */
+void core_progress_draw(int handle, void *bmp);
 
 #endif

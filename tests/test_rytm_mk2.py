@@ -149,6 +149,8 @@ def test_core_ar2_sites():
             ptrs.update({0x401e84f8 + 0x30: 0x400e4db6, 0x401e71cc + 0x30: 0x400e4db6})
             # (0.15) the SAMPLE view's draw (vtable 0x401e3420 +0x10), for a page that went away
             ptrs[0x401e3420 + 0x10] = 0x400d2004
+            # and its knob draw (+0x94), for core_knob_draws (looks.s, core_knob_draw_site)
+            ptrs[0x401e3420 + 0x94] = 0x40037a56
             assert a in ptrs and want == ptrs[a].to_bytes(4, 'big'), s
             continue
         ok, note = elemod.insn_check(img, a, len(want), DEV)
@@ -231,12 +233,27 @@ def test_core_ar2_sites():
     # and clear all of each, and the host's two list writes), and the slot clear's and the slots'
     # reload's (0.30, slots.s) and the library's get and put (0.30, libkeep.s), and the routing
     # holds' two and the Overbridge fetch's call (0.31, routehold.s), and the Overbridge
-    # packers' two (0.33, rows.s), less the route entries' two of three (0.33, routes.s)
-    assert len(mod['sites']) == 222
+    # packers' two (0.33, rows.s), less the route entries' two of three (0.33, routes.s), and the
+    # sample services' two (0.34, samples.s: the span routine's entry and the sound setup menu's
+    # row 1 add) and the slice and sample machines' eight (0.34: the sample rate set's call, page 2's
+    # playhead, the SAMPLE view's knob draw, the knob name popup, FREEZE TRACK's bake, a faced
+    # knob's label, the trig's step and the knob key)
+    assert len(mod['sites']) == 232
     # (0.17) the UI, MIDI and voice events' sites give "len" and "stock_sha256", no stock bytes,
-    # the knob flags' and the sender's entry's too, and 0.30's libkeep.s and 0.31's routehold.s
+    # the knob flags' and the sender's entry's too, and 0.30's libkeep.s and 0.31's routehold.s,
+    # and every 0.34 site (with page 2's draw pointer, now hashed too)
     ui = [x for x in mod['sites'] if 'stock_sha256' in x]
-    assert len(ui) == 46 and all('stock' not in x for x in ui)
+    assert len(ui) == 57 and all('stock' not in x for x in ui)
+    # the sample services (samples.s): the span routine's entry displaces its first two
+    # instructions (8 bytes, resumed at +8), and the menu's row 1 add is the constructor's
+    # call and its stack clean-up (6); the slot clear's entry is slots.s's (0.30)
+    sm = {x['addr']: (x['len'], x['op'], x['target']) for x in mod['sites']
+          if x.get('target') in ('core_span_site', 'core_sample_clear_site', 'core_sound_rows_site')}
+    assert sm == {'0x4011bf44': (8, 'jmp', 'core_span_site'),
+                  '0x400b730c': (6, 'jmp', 'core_sample_clear_site'),
+                  '0x400ef184': (6, 'jsr', 'core_sound_rows_site')}, sm
+    assert mod['collections']['ev_sample_slot'] == mod['collections']['core_sound_rows'] == \
+        {'entry': 4, 'spare': 256}
     # (0.17) the knob flags' sites (flags.s), their stock bytes checked by sha256 above
     fl = {x['addr']: (x['len'], x['target']) for x in mod['sites'] if x.get('target', '').startswith('core_flags_')}
     assert fl == {'0x40007234': (10, 'core_flags_hook'), '0x40039fbe': (10, 'core_flags_turn_site'),
@@ -729,7 +746,7 @@ def test_core_ar2_route_hold():
     sites = {x['target']: x for x in j['sites'] if x.get('target') in want}
     assert {t: (x['addr'], x['len']) for t, x in sites.items()} == want, sites
     assert all(x['op'] == 'jsr' and 'stock' not in x for x in sites.values()), sites
-    assert j['sources'][-1] == 'routehold.s'
+    assert 'routehold.s' in j['sources']
     _r, _s, img = stock()
     if REL.version != '1.74':
         raise Skip('core-ar2 routehold is for 1.74')
@@ -824,6 +841,39 @@ def test_modwerk_companions():
         if len(files) == len(MW_MODS):
             patch.build(SYX, [core] + list(built.values()) + list(files.values()), version='1.74',
                         log=lambda *a: None)
+
+
+# core-ar2 0.34's tables, each open to +Drive mods (spare entries in a build with the Drive Loader)
+CORE_034_TABLES = ('ev_sample_slot', 'core_sound_rows', 'core_sample_marks', 'core_sample_overdraw',
+                   'core_sample_ranges', 'ev_knob_key', 'ev_euclid_bake', 'core_param_guards',
+                   'core_knob_draws', 'core_knob_overdraws', 'core_name_popups')
+
+
+def test_core_ar2_034_links():
+    """core-ar2 0.34 builds and links with the Drive Loader and prompt-check, and the build
+    descriptor gives each of its new tables room for +Drive mods"""
+    import shutil
+    import tempfile
+    from elekloader import desc, patch
+    from elekloader.sdk import build as sdkbuild
+    with open(os.path.join(ROOT, 'mods', 'core-ar2', 'mod.json')) as fh:
+        cols = json.load(fh)['collections']
+    for t in CORE_034_TABLES:
+        assert cols[t] == {'entry': 4, 'spare': 256}, (t, cols.get(t))
+    _r, _s, _img = stock()
+    if REL.version != '1.74':
+        raise Skip('core-ar2 0.34 is for 1.74')
+    if not shutil.which(os.environ.get('ELEKLOADER_CROSS', DEV.toolchain['prefix']) + 'as'):
+        raise Skip('no cross assembler (ELEKLOADER_CROSS)')
+    with tempfile.TemporaryDirectory() as tmp:
+        mods = [sdkbuild.build(os.path.join(ROOT, d), SYX, os.path.join(tmp, os.path.basename(d)))[0]
+                for d in ('mods/core-ar2', 'mods/drive-loader-ar2', 'examples/prompt-check-ar2')]
+        out, _man = patch.build(SYX, mods, version='T034', log=lambda *a: None)
+        img = desc._main_image(out['syx'], DEV.key)
+        d = desc.decode(img, desc.find(img)[0])
+        tables = {t['name']: t for t in d['tables']}
+        for t in CORE_034_TABLES:
+            assert tables[t]['capacity'] > tables[t]['count'], tables[t]
 
 
 if __name__ == '__main__':

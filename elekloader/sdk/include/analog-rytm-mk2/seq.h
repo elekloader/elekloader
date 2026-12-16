@@ -67,6 +67,67 @@ int core_track_length(int track);
 #define CORE_STEP_LOCK 2
 int core_step_trig(int pattern, int track, int step);
 
+/* ---- (0.34) the step a trig plays ----
+ * core_trig_step: the step of the trig track's voice took last, from the
+ * audio interrupt's trig queue intake (0x40120028), which runs before the
+ * block's voices: so a machine's engine with a trig this block reads its
+ * own. pattern is the pattern the step is in (0..127), step the step the
+ * trig plays (0..63, after stock's remap and per-track wrap, the landing
+ * step in euclidean mode, not the data step), speed the track's speed
+ * there (0..6, as core_track_speed). 1 known; 0 not: a pad's or a trig
+ * key's play, or nothing taken yet. Any context; one word, read whole.
+ * Microtiming moves a trig, not its step: a trig delayed past the next
+ * step boundary still reads its own step, as each queue slot keeps its own. */
+struct core_trig_step {
+    int8_t pattern, step, speed, known;
+};
+int core_trig_step(int track, struct core_trig_step *out);
+
+/* step's delay in pattern's track, as stock times the trig it makes there:
+ * micro timing (the hit's data step's in euclidean mode, after stock's
+ * quantize) plus swing where the step's trig word swings, in 1/65536 of a
+ * step (signed). 0 out of range or for a euclidean step with no hit. Any
+ * context. */
+int core_step_delay(int pattern, int track, int step);
+
+/* a key for core_step_delay(pattern, track, step), from the bytes it reads,
+ * without its divides: equal keys give equal delays, so a delay kept with
+ * its key still holds while the key is unchanged. 0xffffffff where the
+ * delay is 0 for a euclidean step with no hit or out of range. Any context. */
+unsigned core_step_delay_key(int pattern, int track, int step);
+
+/* the euclidean sequencer's settings of pattern's track: on (1 euclidean
+ * mode), the pulses PL1 and PL2, op 0..3 OR, XOR, AND, SUB (gen 1 and not
+ * gen 2), the rotations RO1, RO2 and TRO as shown (-63..+63), the length
+ * the generators run over (the track's in per-track scale mode, else the
+ * pattern's) and the track's speed (0..6). Stock clamps the rotations to
+ * +-(length - 1) and the pulses to 0..length when it generates. Answers on;
+ * 0 too for out of range. Any context. */
+struct core_euclid {
+    uint8_t on, pl1, pl2, op;
+    int8_t ro1, ro2, tro;
+    uint8_t length, speed;
+};
+int core_euclid(int pattern, int track, struct core_euclid *e);
+/* (0.34) whether pattern's track has EUC on, reading that byte only:
+ * for an audio-side test before core_euclid's whole read */
+int core_euclid_on(int pattern, int track);
+
+/* FREEZE TRACK (FUNC + EUC off on the TRIG page) bakes the euclidean
+ * sequence into trigs: each sounding hit step gets a copy of the step whose
+ * data it played (trig, note, flags with that step's swing bit, micro
+ * timing, condition, every lock), every other step is cleared. A handler in
+ * ev_euclid_bake gets f(track, 0) just before the bake, while
+ * core_euclid_data_step still answers for the euclidean map, and f(track, 1)
+ * just after it (a mod may then rewrite the track, with core_track_edit).
+ * UI task. (0.34; mods/core-ar2/eucbake.c) */
+typedef void (*ev_euclid_bake_t)(int track, int after);
+
+/* the step whose data the current pattern's track plays on step (a hit's,
+ * in euclidean mode; stock's map), -1 none (no hit there, or out of
+ * range). UI task. */
+int core_euclid_data_step(int track, int step);
+
 /* audio blocks: core_block in analog-rytm-mk2/load.h */
 
 #endif
