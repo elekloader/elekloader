@@ -281,6 +281,9 @@ the one a mod that uses it names in `resources.core`.
   Keys held while one of stock's wait popups (DELETING...,
   CLEARING..., WAIT) covers a background job, so NO can't close the popup
   and the view under it before the job's done step calls that view (0.32).
+  A factor a mod holds on the level the host's MAIN L/R return is mixed
+  in at, which no setting reaches in Overbridge mode (0.35; ADAPTING.md,
+  "USB return level (core-ar2 0.35, Analog Rytm MKII)").
   Its companions with Modwerk's Rytm base's names, so Modwerk's
   Rytm mods link on it (ADAPTING.md, "Modwerk's Rytm names"):
   - [sendbus-ar2](../mods/sendbus-ar2): the send bus and its effects
