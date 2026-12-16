@@ -205,6 +205,21 @@ class BuildRows(unittest.TestCase):
         self.assertEqual(info, ['<' + ('/mods/' + 'a' * 40)[-29:], 'n' * 30, 'n' * 20 + '.elemod'])
 
 
+    def test_the_checking_box_stays_until_the_save_ends_then_its_result_follows(self):
+        """Stock's box closes by itself: the job's box is shown again while the job runs, and the
+        result's box waits until it has closed (TL01, 2026-12-16)."""
+        out = self.lines(['jobstart CHECKING 2 MODS', 'jobtick', 'boxgone', 'jobtick', 'jobtick',
+                          'jobend BUILD UPDATED', 'jobtick', 'boxgone', 'jobtick', 'jobtick'], 'WINBOX')
+        self.assertEqual(out, ['CHECKING 2 MODS', 'CHECKING 2 MODS', 'BUILD UPDATED'])
+
+    def test_a_save_that_changes_the_build_asks_restart_to_apply(self):
+        r = subprocess.run([self.exe], capture_output=True, text=True, check=True,
+                           input='\n'.join(FCR_TREE + ['--'] + FCR_ACTIVE + ['--', 'jobstart CHECKING 1 MOD',
+                                                                              'jobend -', 'jobtick', 'boxgone',
+                                                                              'jobtick', 'pending']) + '\n')
+        out = [l for l in r.stdout.splitlines() if l.startswith(('WIN', 'PENDING'))]
+        self.assertEqual(out, ['WINBOX CHECKING 1 MOD', 'WINCONFIRM RESTART TO APPLY?', 'PENDING 7'])
+
 class Parked(unittest.TestCase):
     """Parked data on the MODS page (decided 2026-11-10, +Drive v2 item 6): park.c reads /mods/.store
     as elekloader/drive_store.py writes it and FORGET DATA rewrites it byte for byte as

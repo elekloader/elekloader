@@ -102,11 +102,11 @@ class Page(unittest.TestCase):
         self.assertEqual(states[0]['active'], '')
 
     def test_the_build_list_after_a_load(self):
-        frames, _takes, _states = self.run_page('oyrddyyTnlyf', 'a.elemod', 'b.elemod')
+        frames, _takes, _states = self.run_page('oyrddyyTnnlyf', 'a.elemod', 'b.elemod')
         self.assertEqual(self.texts(frames[-1]), ['+ON', 'a'])
 
     def test_saved_data_marks_a_build_row_with_a_star_in_its_own_column(self):
-        frames, _takes, _states = self.run_page('oyrddyyTnlyf', 'a.elemod', '@store=a', '@park=dist')
+        frames, _takes, _states = self.run_page('oyrddyyTnnlyf', 'a.elemod', '@store=a', '@park=dist')
         rows = [(x, y, t) for x, y, _inv, t in frames[-1]]
         self.assertIn((106, 0, '+ON'), rows)                # the build list's word (0.4: TELOS's)
         star = [(x, y) for x, y, t in rows if t == '*']
@@ -115,11 +115,11 @@ class Page(unittest.TestCase):
         self.assertNotIn('PARK', [t for _x, _y, t in rows])
 
     def test_no_star_without_saved_data(self):
-        frames, _takes, _states = self.run_page('oyrddyyTnlyf', 'a.elemod', '@store=b')
+        frames, _takes, _states = self.run_page('oyrddyyTnnlyf', 'a.elemod', '@store=b')
         self.assertEqual(self.texts(frames[-1]), ['+ON', 'a'])
 
     def test_a_parked_mod_back_in_the_build_has_one_row_and_forget_data_reaches_it(self):
-        frames, _takes, states = self.run_page('oyrddyyTnlyfyrddddys', 'a.elemod', '@park=a')
+        frames, _takes, states = self.run_page('oyrddyyTnnlyfyrddddys', 'a.elemod', '@park=a')
         self.assertEqual(self.texts(frames[-1]), ['+ON', '*', 'a'])   # no second row for its parked data
         self.assertEqual(states[-1]['pending'], '6')        # FORGET DATA? on the ticked build row
 
@@ -228,22 +228,47 @@ class Page(unittest.TestCase):
         frames, _takes, _states = self.run_page('olyrf', 'a.elemod')          # nothing saved or loaded
         self.assertNotIn('APPLY & RESTART', self.texts(frames[-1]))
         self.assertIn('FORGET DATA', self.texts(frames[-1]))
-        frames, _takes, _states = self.run_page('oyrddyyTnlyrf', 'a.elemod')  # a.elemod saved: ADD
+        frames, _takes, _states = self.run_page('oyrddyyTnnlyrf', 'a.elemod')  # a.elemod saved: ADD
         self.assertEqual(self.texts(frames[-1])[-1], 'APPLY & RESTART')
 
     def test_no_on_the_restart_confirm_does_nothing(self):
-        frames, _takes, states = self.run_page('oyrddyyTnlyrdddddyfntTs', 'a.elemod')
+        frames, _takes, states = self.run_page('oyrddyyTnnlyrdddddyfntTs', 'a.elemod')
         self.assertEqual(self.texts(frames[-1])[-2:], ['RESTART NOW?', 'CONFIRM Y/N'])
         self.assertEqual(states[-1]['pending'], '0')
         self.assertEqual(self.restarts, [])
 
     def test_yes_on_the_restart_confirm_says_so_keeps_the_project_then_restarts_without_the_guard(self):
-        frames, takes, states = self.run_page('oyrddyyTnlyrdddddyystnfstt', 'a.elemod')
+        frames, takes, states = self.run_page('oyrddyyTnnlyrdddddyystnfstt', 'a.elemod')
         self.assertEqual(states[-2]['box'], 'RESTARTING')   # 1 s on: not yet
         self.assertEqual(states[-2]['panel'], '0')
         self.assertEqual(states[-1]['box'], 'RESTARTING')   # NO after YES: the box stays
         self.assertIn('RESTARTING', self.texts(frames[-1]))
         self.assertEqual(self.restarts, ['kept=1 locked=1 guard_off=1 box=RESTARTING'])
+
+
+    def test_a_save_that_changes_the_build_asks_restart_to_apply(self):
+        frames, _takes, states = self.run_page('oyrddyyTfs', 'a.elemod')
+        self.assertEqual(self.texts(frames[-1])[-2:], ['RESTART TO APPLY?', 'CONFIRM Y/N'])
+        self.assertEqual(states[-1]['pending'], '7')       # APPLY & RESTART's, in place of BUILD UPDATED
+        self.assertEqual(states[-1]['box'], '-')
+        _frames, _takes, states = self.run_page('oyrddyyTystt', 'a.elemod')
+        self.assertEqual(states[-1]['box'], 'RESTARTING')
+        self.assertEqual(self.restarts, ['kept=1 locked=1 guard_off=1 box=RESTARTING'])
+
+    def test_the_checking_box_stays_until_the_save_ends_and_a_key_goes_past_it(self):
+        _frames, _takes, states = self.run_page('oyrddyysnsTs', 'a.elemod')
+        self.assertEqual(states[0]['box'], 'CHECKING_1_MOD')
+        self.assertEqual(states[1]['box'], 'CHECKING_1_MOD')   # NO closed the panel, not the box
+        self.assertEqual(states[1]['panel'], '0')
+        self.assertEqual(states[2]['box'], '-')                # the save ended: the restart question
+        self.assertEqual(states[2]['pending'], '7')
+
+    def test_opening_the_page_during_a_save_finishes_it(self):
+        _frames, _takes, states = self.run_page('oyrddyynnsos', 'a.elemod')
+        self.assertEqual(states[0]['open'], '0')               # the page left while CHECKING
+        self.assertEqual(states[0]['active'], '')
+        self.assertEqual(states[1]['active'], "#_chosen_on_the_unit's_MODS_page\\na.elemod_12345678\\n")
+        self.assertEqual(states[1]['pending'], '7')            # its result asks on the new page
 
 
 if __name__ == '__main__':

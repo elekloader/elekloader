@@ -133,9 +133,9 @@ SAMPLES:
 - **A save in steps.** LOAD TO BUILD, UPDATE BUILD, UNLOAD and CLEAR BUILD check the new set
   one file a tick (`dl_check_start`, `dl_check_step`, `dl_check_finish`: the same check as
   `dl_check`), taking the staging buffer and the mutex for one file at a time, so the key path
-  and USB stay free between files. A box says `CHECKING n MODS`, and the result's box follows. Until it ends, the
-  page's actions answer `BUSY: TRY AGAIN` and its background check waits. FORGET DATA runs
-  the same way, and waits 1 s after a key as the save does.
+  and USB stay free between files. `CHECKING n MODS` shows until it ends, then `RESTART TO
+  APPLY?` if the build now differs, else the result's box. Meanwhile actions answer `BUSY: TRY AGAIN`;
+  reopening the page finishes it. FORGET DATA runs the same way.
 - **Keys first.** Work in the UI task holds stock's UI event queue. Reading a whole 481 KB
   file every 2 ticks lets it grow about 40 events a second, and past 16 queued analoghealth
   refuses a remote key as busy until it expires at 2 s; the refused key never reaches

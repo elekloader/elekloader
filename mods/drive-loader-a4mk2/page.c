@@ -1412,11 +1412,42 @@ static struct {
 } job;
 #define JOB_BUSY 600                     /* ticks (30 s) of a busy buffer before the save gives up */
 
-static void job_end(const char *box)
+/* The job's box (decided 2026-12-16, as the Rytm's page): "CHECKING n MODS" (or "FORGETTING
+ * DATA") stays until the job ends, its result's box replacing it; a key goes past it to the page
+ * (whose actions answer BUSY: TRY AGAIN meanwhile), and the box comes back after any other box.
+ * A job that ends while the page is closed keeps its result for the page's next opening. */
+static char job_text[24];                /* the running job's box, "" none */
+static char result_text[sizeof msg];     /* a result the closed page didn't show ("" RESTART TO APPLY?) */
+static u8 result_due;
+static void ask_restart(void);
+
+static void job_box_show(const char *s)
+{
+    copy_str(job_text, s, sizeof job_text);
+    result_due = 0;
+    box_show(job_text, 1);
+}
+
+static int job_box_up(void)
+{
+    return job.what && job_text[0] && box[0] && !dl_strcmp(box, job_text);
+}
+
+/* text: the result's box, or 0 for RESTART TO APPLY? */
+static void job_end(const char *text)
 {
     job.what = J_NONE;
     set_free();
-    show_box(box);
+    job_text[0] = 0;
+    if (page_on && text)
+        show_box(text);                  /* over the job's box */
+    else if (page_on) {
+        box[0] = 0;                      /* the job's box goes: the window asks */
+        ask_restart();
+    } else {
+        copy_str(result_text, text ? text : "", sizeof result_text);
+        result_due = 1;
+    }
 }
 
 /* the save done: the ticks are the build again, the rows, the lists and the box, as each
@@ -1434,6 +1465,11 @@ static void job_saved(void)
         cursor_to(0);                    /* as stock after LOAD TO PROJ */
     if (what == J_LOAD && job.c < job.m) {   /* a big file in the set: only the boot checks it */
         job_end("SAVED: BIG FILE\nCHECKED AT NEXT BOOT");
+        return;
+    }
+    if (set_differs()) {                 /* saved, and not the running build: RESTART TO APPLY?
+                                          * in place of the box (decided 2026-12-16) */
+        job_end(0);
         return;
     }
     job_end(what == J_LOAD ? (job.first ? count_msg(job.n, "LOADED") : "BUILD UPDATED")
@@ -1564,7 +1600,7 @@ static int save_set(u8 what, int n, int k)
     if (m) {                             /* "CHECKING 18 MODS": the box the result replaces */
         char *end = msg + sizeof msg;
         cat(num(cat(msg, end, "CHECKING "), end, (u32)m), end, m == 1 ? " MOD" : " MODS");
-        show_box(msg);
+        job_box_show(msg);
     } else {
         while (job.what)                 /* an empty set: no file to read, done at once */
             save_step();
@@ -1699,6 +1735,25 @@ static void job_step(void)
         save_step();
 }
 
+/* A save or FORGET DATA still running when the MODS page opens again: it ends here, on the
+ * page's arrays as they were, and the opening shows its result. It used to be dropped with no box,
+ * and the build stayed the old one (the Rytm's TL01, 2026-12-16). A busy buffer ends it as on the
+ * page ("BUSY: TRY AGAIN", JOB_BUSY tries); JOB_SPINS steps at most, then it is dropped with a
+ * box that says so. */
+#define JOB_SPINS 100000
+
+static void job_finish(void)
+{
+    u32 spins = 0;
+    while (job.what && spins++ < JOB_SPINS)
+        job_step();
+    if (!job.what)
+        return;
+    if (job.what != J_FORGET && job.phase == JP_STEPS)
+        dl_check_cancel();
+    job_end(job.what == J_FORGET ? "NOT SAVED: FORGET DATA STOPPED" : "NOT SAVED: CHECK STOPPED");
+}
+
 /* FORGET DATA in the build list: the ticked parked mods (decided 2026-11-10), after its confirm */
 static int forget_marks(void)
 {
@@ -1749,7 +1804,7 @@ static void do_forget(void)
     job.what = J_FORGET;
     job.phase = FP_READ;
     job.n = n;
-    show_box("FORGETTING DATA");
+    job_box_show("FORGETTING DATA");
 }
 
 static void keep_none(void)
@@ -1965,6 +2020,15 @@ static void do_restart(void)
     restart_asked = ticks;
     panel = PN_NONE;
     box_show("RESTARTING", 1);
+}
+
+/* A save that left the saved build unlike the running one asks at once, in place of its box
+ * (decided 2026-12-16, as the Rytm's page): YES is APPLY & RESTART's, NO keeps the page, APPLY &
+ * RESTART staying in the build list's action panel */
+static void ask_restart(void)
+{
+    pending = P_RESTART;                 /* the working project is kept (restart_tick) */
+    confirm("RESTART TO APPLY?");
 }
 
 static void page_yes(int yes)
@@ -2233,7 +2297,7 @@ static void page_close(void)
 }
 
 /* The MODS row's select: a new page each time, on DL_DIR itself. A save left running when the page
- * closed is dropped here (its arrays are the page's), as the Rytm's page does. */
+ * closed ends here first (job_finish), as the Rytm's page does. */
 static void mods_open(void **f)
 {
     static const char *const skip[] = {
@@ -2242,12 +2306,7 @@ static void mods_open(void **f)
     int busy;
     (void)f;                             /* the row's functor: its payload is the menu */
     read_stop();                         /* a read left running when its page closed */
-    if (job.what) {                      /* a save left running when its page closed */
-        if (job.what != J_FORGET && job.phase == JP_STEPS)
-            dl_check_cancel();
-        job.what = J_NONE;
-        set_free();
-    }
+    job_finish();                        /* a save left running when its page closed */
     busy = scan();
     mode = M_DRIVE;
     pending = P_NONE;
@@ -2258,7 +2317,13 @@ static void mods_open(void **f)
     drawn_at = ticks;
     if (busy)
         show_box("NO MEMORY");
-    else if (dl_skip_reason && dl_skip_reason < sizeof skip / sizeof skip[0])
+    else if (result_due) {               /* a save that ended while the page was closed */
+        result_due = 0;
+        if (result_text[0])
+            show_box(result_text);
+        else
+            ask_restart();
+    } else if (dl_skip_reason && dl_skip_reason < sizeof skip / sizeof skip[0])
         show_box(skip[dl_skip_reason]);
     else if (pj_not_loaded)              /* NO at LOAD PROJECT MODS (proj.h; decided 2026-12-01) */
         show_box("PROJECT MODS NOT LOADED\nSAVES KEEP ITS MOD DATA");
@@ -2305,7 +2370,7 @@ static void page_key(unsigned key, unsigned flags)
 {
     if (restarting)                      /* the box stays until the reset */
         return;
-    if (box[0]) {                        /* any key closes the box, as stock's NO */
+    if (box[0] && !job_box_up()) {       /* any key closes the box, as stock's NO */
         box[0] = 0;
         redraw = 1;
         return;
@@ -2778,6 +2843,8 @@ void dl_page_tick(void *ctrl)
         rest_until = ticks + 1 + (us > 10 * TICK_US ? 10 * TICK_US : us) * (WORK_SHARE - 1) / TICK_US;
     }
     publish_check();
+    if (page_on && job.what && job_text[0] && !box[0])
+        box_show(job_text, 1);           /* the job's box again, after another box */
     if (page_on && box[0] && box_until && (s32)(ticks - box_until) >= 0) {
         box[0] = 0;                      /* a box closes by itself */
         redraw = 1;

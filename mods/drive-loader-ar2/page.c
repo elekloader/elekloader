@@ -1302,9 +1302,9 @@ void dl_page_draw(void **f, void *item, void *canvas, int x, int y)
         TEXT(canvas, FONT_LIST, x + star_x(), y, 2, 0, "X", "%s", "*");
 }
 
-static void show_box(const char *s)
+static void *show_box(const char *s)
 {
-    dl_win_box(*(void **)((char *)view + 0x64), s);
+    return dl_win_box(*(void **)((char *)view + 0x64), s);
 }
 
 void dl_page_yes(void **f, int yes);
@@ -1426,11 +1426,60 @@ static struct {
 } job;
 #define JOB_BUSY 600                     /* ticks (30 s) of a busy buffer before the save gives up */
 
+/* The job's boxes (decided 2026-12-16). Stock's message box closes by itself after a few seconds,
+ * and a save of large files takes longer: its "CHECKING n MODS" (or "FORGETTING DATA") is shown
+ * again each time it closes while the job runs, so it stays until the job ends. The result's box
+ * waits until that box has closed and the page shows: one pushed while the CHECKING box was up
+ * was not seen (TL01 on the unit, 2026-12-16: a save that wrote /mods/active ended with no box),
+ * and one for a job that ended while the page was closed shows when it opens again. job_boxes
+ * runs each tick (dl_page_tick). */
+int dl_page_shown(void);
+static void *job_box;                    /* the running job's box, while it may be up; 0 none */
+static char job_text[24];                /* its text: "CHECKING 256 MODS" at most */
+static char result_text[sizeof msg];     /* the ended job's result, not shown yet ("" RESTART TO APPLY?) */
+static u8 result_due;
+static void ask_restart(void);
+
+static void job_box_show(const char *s)
+{
+    copy_str(job_text, s, sizeof job_text);
+    result_due = 0;                      /* an older result not shown yet: this job's replaces it */
+    job_box = show_box(job_text);
+}
+
+static void job_boxes(void)
+{
+    void *ctrl = view ? *(void **)((char *)view + 0x64) : 0;
+    if (!ctrl)
+        return;
+    if (job_box) {
+        if (dl_win_up(ctrl, job_box))
+            return;                      /* still up: the result waits for it */
+        job_box = 0;
+    }
+    if (job.what) {
+        if (job_text[0] && dl_page_shown())
+            job_box = show_box(job_text);
+        return;
+    }
+    if (result_due && dl_page_shown()) {
+        result_due = 0;
+        if (result_text[0])
+            show_box(result_text);
+        else
+            ask_restart();
+    }
+}
+
+/* box: the result's box, or 0 for RESTART TO APPLY? */
 static void job_end(const char *box)
 {
     job.what = J_NONE;
     set_free();
-    show_box(box);
+    job_text[0] = 0;
+    copy_str(result_text, box ? box : "", sizeof result_text);
+    result_due = 1;
+    job_boxes();                         /* at once when no job box is up */
 }
 
 /* the save done: the ticks are the build again, the rows, the lists and the box, as each
@@ -1448,6 +1497,11 @@ static void job_saved(void)
         cursor_to(0);                    /* as stock after LOAD TO PROJ */
     if (what == J_LOAD && job.c < job.m) {   /* a big file in the set: only the boot checks it */
         job_end("SAVED: BIG FILE\nCHECKED AT NEXT BOOT");
+        return;
+    }
+    if (set_differs()) {                 /* saved, and not the running build: RESTART TO APPLY?
+                                          * in place of the box (decided 2026-12-16) */
+        job_end(0);
         return;
     }
     job_end(what == J_LOAD ? (job.first ? count_msg(job.n, "LOADED") : "BUILD UPDATED")
@@ -1577,7 +1631,7 @@ static int save_set(u8 what, int n, int k)
     if (m) {                             /* "CHECKING 18 MODS": the box the result replaces */
         char *end = msg + sizeof msg;
         cat(num(cat(msg, end, "CHECKING "), end, (u32)m), end, m == 1 ? " MOD" : " MODS");
-        show_box(msg);
+        job_box_show(msg);
     } else {
         while (job.what)                 /* an empty set: no file to read, done at once */
             save_step();
@@ -1712,6 +1766,27 @@ static void job_step(void)
         save_step();
 }
 
+/* A save or FORGET DATA still running when the MODS page opens again: it ends here, on the last
+ * page's files (the page holds its view until this opening), and its result's box shows on the
+ * new page (job_boxes). It used to be dropped with no box, and the build stayed the old one
+ * (TL01, 2026-12-16: TempoSlice ticked, UPDATE BUILD, the page left and opened again while
+ * CHECKING, and only smpl-machines stayed ticked). A busy buffer ends it as on the page
+ * ("BUSY: TRY AGAIN", JOB_BUSY tries); JOB_SPINS steps at most, then it is dropped with a box
+ * that says so. */
+#define JOB_SPINS 100000
+
+static void job_finish(void)
+{
+    u32 spins = 0;
+    while (job.what && spins++ < JOB_SPINS)
+        job_step();
+    if (!job.what)
+        return;
+    if (job.what != J_FORGET && job.phase == JP_STEPS)
+        dl_check_cancel();
+    job_end(job.what == J_FORGET ? "NOT SAVED: FORGET DATA STOPPED" : "NOT SAVED: CHECK STOPPED");
+}
+
 /* FORGET DATA in the build list: the ticked parked mods (decided 2026-11-10), after its confirm */
 static int forget_marks(void)
 {
@@ -1762,7 +1837,7 @@ static void do_forget(void)
     job.what = J_FORGET;
     job.phase = FP_READ;
     job.n = n;
-    show_box("FORGETTING DATA");
+    job_box_show("FORGETTING DATA");
 }
 
 static void keep_none(void)
@@ -1979,6 +2054,15 @@ static void do_restart(void)
     restarting = 1;
     restart_asked = ticks;
     show_box("RESTARTING");
+}
+
+/* A save that left the saved build unlike the running one asks at once, in place of its box
+ * (decided 2026-12-16): YES is APPLY & RESTART's, NO keeps the page, APPLY & RESTART staying in
+ * the build list's action panel */
+static void ask_restart(void)
+{
+    pending = P_RESTART;                 /* the working project is kept (restart_tick) */
+    confirm("RESTART TO APPLY?");
 }
 
 void dl_page_yes(void **f, int yes)
@@ -2289,11 +2373,8 @@ void dl_mods_open(void **f)
     unsigned sp[2] = {0, 0};
     int busy;
     read_stop();                         /* a read left running when its page closed */
-    if (job.what) {                      /* a save left running when its page closed */
-        if (job.what != J_FORGET && job.phase == JP_STEPS)
-            dl_check_cancel();
-        job.what = J_NONE;
-    }
+    job_finish();                        /* a save left running when its page closed */
+    job_box = 0;                         /* the last page's box went with it */
     view = 0;                            /* the last page (not showing: GLOBAL is) goes */
     if (held[1])
         SP_RELEASE(&held[1]);
@@ -2584,6 +2665,7 @@ void dl_page_tick(void *ctrl)
         rest_until = ticks + 1 + (us > 10 * TICK_US ? 10 * TICK_US : us) * (WORK_SHARE - 1) / TICK_US;
     }
     publish_check();
+    job_boxes();
     if (redraw) {
         redraw = 0;
         *((volatile u8 *)ctrl + 0x20) = 1;

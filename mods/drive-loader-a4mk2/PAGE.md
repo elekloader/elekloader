@@ -85,8 +85,10 @@ As the Rytm's page, with these differences:
   this page draws its own rows, and keeps the placeholder so an empty page acts the same on
   both units.
 - **Closing.** NO closes the page; a background read gives the buffer back to the route at
-  once. A save that is running goes on to its end with the page closed (its result box is not
-  shown); opening the page again drops a save still running, as on the Rytm.
+  once. A save goes on with the page closed, and the next opening shows its result; opening
+  the page during one finishes it first. Its box (`CHECKING n MODS`, `FORGETTING DATA`) stays
+  until it ends, keys going past it to the page; then `RESTART TO APPLY?` (YES: APPLY &
+  RESTART) for a save leaving the build unlike the running one, else the result's box.
 - **Background work** is the Rytm's: one file a check, a stretch a tick, quiet for 1 s after any
   key or turn, at most a quarter of the UI task (`WORK_SHARE`, timed with DTIM0's count), and
   only while the page shows and its frames are drawn. `/mods/.status`'s `check: n/N` line is
