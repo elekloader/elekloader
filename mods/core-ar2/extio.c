@@ -412,25 +412,41 @@ static void stored_named(struct ext *x)
 unsigned core_ext_layout[CORE_EXT_LAYOUT_WORDS];
 static unsigned built_layout[CORE_EXT_LAYOUT_WORDS];
 
+/* (0.37) a mod subscribed to ev_ext (flashed, or +Drive from ev_boot_drive
+ * on) keys things of its own on the stamp and the handles, so with one every
+ * sound, kit and pattern has a handle, no field declared (ext_geo_handles):
+ * a layout with no record is its header sector alone, whose smap is here,
+ * as the linker gives such a build's __ext_ram no bytes */
+static unsigned char handles_on;                /* setup's has_ev() */
+static unsigned char bare_ram[16] __attribute__((aligned(16)));
+
 static void setup(void)
 {
     struct ext_geo g;
     const unsigned *w = core_ext_layout;
+    unsigned char *ram = __ext_ram;
     ext_geo_from(&g, w[0], w[1], w[2], w[3], w[4], w[5]);
+    handles_on = (unsigned char)has_ev();
+    if (handles_on) {
+        if (!g.sectors)
+            ram = bare_ram;
+        ext_geo_handles(&g);
+    }
     ready = g.sectors != 0 || cold_ready;       /* (0.29) cold fields alone keep the stamp and the hooks too */
     if (ready) {
-        ext_setup(&X, __ext_ram, &g);
+        ext_setup(&X, ram, &g);
         X.named = stored_named;
         X.freed = on_freed;             /* (0.37) ev_ext */
         /* the clipboard's stash: the linker's 'clip' bytes after the records and smap (store.ext_geometry) */
-        stash = __ext_ram + ext_ram_bytes(&g);
+        stash = ram + ext_ram_bytes(&g);
         stash_n = g.rec[XS_SOUND];
         if (g.rec[XS_KIT] + 12 * g.rec[XS_SOUND] > stash_n)
             stash_n = g.rec[XS_KIT] + 12 * g.rec[XS_SOUND];
         if (g.rec[XS_PATTERN] + EXT_TRACKS * g.rec[XS_TRACK] > stash_n)
             stash_n = g.rec[XS_PATTERN] + EXT_TRACKS * g.rec[XS_TRACK];
-        /* the write runs' staging after the clip (store.ext_geometry's 'ram') */
-        X.run = stash + ((stash_n + 15) & ~15u);
+        /* the write runs' staging after the clip (store.ext_geometry's 'ram'); none in bare_ram, where
+         * the header goes out a sector at a time */
+        X.run = ram == bare_ram ? 0 : stash + ((stash_n + 15) & ~15u);
     }
     follow();
 }
@@ -455,7 +471,7 @@ void core_ext_boot_init(void)
 }
 
 /* core_boot_drive, after ev_boot_drive: the layout again if the Drive Loader
- * changed it (1), before the boot's load reads the working extension under
+ * changed it (1), or (0.37) only whether a mod subscribes to ev_ext (2), before the boot's load reads the working extension under
  * it. Nothing has read or written the extension since .boot: the boot's
  * load waits for ev_boot_drive, and the tick waits for a live project. A
  * saved extension's header names the layout its records are in, so
@@ -466,8 +482,12 @@ int core_ext_relayout(void)
     for (k = 0; k < CORE_EXT_LAYOUT_WORDS; k++)
         if (core_ext_layout[k] != built_layout[k])
             break;
-    if (k == CORE_EXT_LAYOUT_WORDS)
-        return 0;
+    if (k == CORE_EXT_LAYOUT_WORDS) {
+        if (handles_on == has_ev())
+            return 0;
+        setup();                        /* (0.37) a +Drive mod subscribed to ev_ext: the handles, the */
+        return 2;                       /* fields where they were */
+    }
     for (k = 0; k < CORE_EXT_LAYOUT_WORDS; k++)
         built_layout[k] = core_ext_layout[k];
     setup();

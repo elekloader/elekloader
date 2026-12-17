@@ -210,7 +210,11 @@ void core_project_edited(void);
  *                   a the scope, b the handle
  *   CORE_EXT_LOST   the queue was full and events were lost: read again
  * The scope is STORE_SOUND, STORE_KIT or STORE_PATTERN. A SPLIT or GIVEN of
- * a handle drops its FREED not yet told. */
+ * a handle drops its FREED not yet told. A build with an ev_ext handler
+ * (flashed, or a +Drive mod's) has the stamp and every sound, kit and
+ * pattern a handle with no storage field declared: a scope with no field
+ * has records of 0 bytes, and with no field at all the extension on the
+ * card is its header sector alone. */
 #define CORE_EXT_WHAT(w) ((w) & 255)
 #define CORE_EXT_WHY(w) ((w) >> 8 & 255)
 #define CORE_EXT_ID 1
@@ -228,7 +232,8 @@ void core_project_edited(void);
 /* core-ar2 0.37: item's record handle in scope (STORE_SOUND, STORE_KIT,
  * STORE_PATTERN), 0 for none; with make, the item first gets a record of
  * its own as a field's set does (a GIVEN or SPLIT told), so it has a handle
- * to key on. 0 also when the scope has none left. Any context. */
+ * to key on. 0 also when the scope has none left. Any context. With no
+ * ev_ext handler in the build, a scope without a field has no handles. */
 unsigned core_ext_handle(unsigned scope, void *item, int make);
 
 #endif

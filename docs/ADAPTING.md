@@ -3470,6 +3470,14 @@ interrupts masked. **`core_ext_handle(scope, item, make)`** is an item's
 handle, 0 for none; with `make` the item first gets a record of its own as a
 field's set does, so an item with no fields set yet has a key too.
 
+Subscribing to `ev_ext` is enough: a build with a handler, flashed or a
++Drive mod's, keeps the stamp and gives every sound, kit and pattern a
+handle even when no mod declares a storage field. A scope with no field has
+records of 0 bytes (no RAM, no card sectors), and with no field at all the
+project's extension on the card is its header sector alone, which carries
+the stamp the records are read back under. Without a handler, a scope with
+no field has no handles.
+
 ### USB input gain (core-a4mk2 0.16, Analog Four MKII)
 
 The Analog Four MKII multiplies the USB input by the coefficient AUDIO
