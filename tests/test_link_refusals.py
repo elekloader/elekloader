@@ -638,6 +638,11 @@ def test_shared_literal_data():
         def combine(second):
             return b.run([b.core(), b.mod(sites=[site]), b.other(sites=[second])])
         assert combine(site) is None
+        duplicate = b.mod(sites=[site, b.site(at, new='00000000')])
+        assert 'overlap' in b.run([b.core(), duplicate, b.other(sites=[site])])
+        claim = b.mod()
+        claim['contribute'][0]['claims'] = [[at, at+4]]
+        assert 'overlap' in b.run([b.core(), claim, b.other(sites=[site])])
         for second in (b.site(at, new='00000000'), b.site(at+2),
                        b.site(at, relocs=[[0, 'abs32', 'sym:fn_n', 0]])):
             assert 'overlap' in combine(second)

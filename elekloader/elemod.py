@@ -360,20 +360,22 @@ def common_checks(mods, image, spans):
         for c in m.conflicts:
             if c in ids:
                 bad.append('%s conflicts with %s' % (m.label(), c))
-    def _same_data_site(m1, m2, lo, hi):
-        s1 = next((s for s in m1.sites if s['addr'] == lo and s['addr'] + s['len'] == hi), None)
-        s2 = next((s for s in m2.sites if s['addr'] == lo and s['addr'] + s['len'] == hi), None)
-        return (s1 is not None and s2 is not None
-                and s1.get('kind') == 'data' and s2.get('kind') == 'data'
-                and not s1['relocs'] and not s2['relocs']
-                and s1.get('new') is not None and s1.get('new') == s2.get('new'))
+
+    def literal(m, lo, hi):
+        # Only one unambiguous, final write may be shared. Relocation
+        # placeholders can compare equal before resolving to different bytes.
+        matches = [s for s in m.sites if s['addr'] == lo and s['len'] == hi - lo]
+        if len(matches) == 1 and matches[0]['kind'] == 'data' and not matches[0]['relocs']:
+            return matches[0]['new']
+        return None
 
     for a, b in overlaps(spans):
         if a[2] is b[2] and a[3] == b[3]:
             continue
-        if (a[:2] == b[:2] and a[3] == b[3] == 'site 0x%08x' % a[0]
-                and _same_data_site(a[2], b[2], a[0], a[1])):
-            continue
+        if a[:2] == b[:2] and a[3] == b[3] == 'site 0x%08x' % a[0]:
+            data = literal(a[2], a[0], a[1])
+            if data is not None and data == literal(b[2], b[0], b[1]):
+                continue
         bad.append('%s %s and %s %s overlap (0x%08x-0x%08x)'
                    % (a[2].label(), a[3], b[2].label(), b[3], b[0], min(a[1], b[1])))
     owner = {}
