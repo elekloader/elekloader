@@ -163,7 +163,7 @@ static void irq_restore(unsigned short sr)
     __asm__ volatile("move.w %0,%%sr" : : "d"(sr) : "memory");
 }
 
-/* ---- (0.36) ev_ext: what happens to the records, delivered at the UI tick ----
+/* ---- (0.37) ev_ext: what happens to the records, delivered at the UI tick ----
  * For a mod that keeps something of its own per item elsewhere (expander-core:
  * its records on the box, keyed on core_x_id, the scope and the item's
  * handle): f(what, a, b, c), in the UI task, from core_ext_tick.
@@ -409,7 +409,7 @@ static void setup(void)
     if (ready) {
         ext_setup(&X, __ext_ram, &g);
         X.named = stored_named;
-        X.freed = on_freed;             /* (0.36) ev_ext */
+        X.freed = on_freed;             /* (0.37) ev_ext */
         /* the clipboard's stash: the linker's 'clip' bytes after the records and smap (store.ext_geometry) */
         stash = __ext_ram + ext_ram_bytes(&g);
         stash_n = g.rec[XS_SOUND];
@@ -705,7 +705,7 @@ static void clip_rehome(void)
             h = ext_alloc(&X, kept[k].xs);
             if (h) {
                 item_bytes(kept[k].xs, h, stash + at, 1);
-                ev_handle(EXT_EV_GIVEN, kept[k].xs, 0, h);   /* (0.36) */
+                ev_handle(EXT_EV_GIVEN, kept[k].xs, 0, h);   /* (0.37) */
             }
             at += item_size(kept[k].xs);
         }
@@ -982,7 +982,7 @@ void core_ext_tick(void *ctrl)
     (void)ctrl;
     unsigned short sr;
     if (ready)
-        ev_deliver();                    /* (0.36) the events since the last tick */
+        ev_deliver();                    /* (0.37) the events since the last tick */
     if (!ready || !live)
         return;
     sr = irq_mask();                     /* a job holds it: this tick does nothing, the UI keeps running */
@@ -1148,7 +1148,7 @@ static unsigned char *record(unsigned scope, unsigned char *item, int index, int
         if (!n)
             return 0;                    /* none left: the write is dropped (X.dropped) */
         core_store_set(hf, item, 0, n);
-        ev_handle(h ? EXT_EV_SPLIT : EXT_EV_GIVEN, xs, h, n);   /* (0.36) */
+        ev_handle(h ? EXT_EV_SPLIT : EXT_EV_GIVEN, xs, h, n);   /* (0.37) */
         h = n;
     }
     if (!h)
@@ -1156,7 +1156,7 @@ static unsigned char *record(unsigned scope, unsigned char *item, int index, int
     return scope == SC_XTRACK ? ext_track(&X, h, index) : ext_rec(&X, xs, h);
 }
 
-/* (0.36) item's handle in scope (STORE_SOUND, STORE_KIT, STORE_PATTERN), 0
+/* (0.37) item's handle in scope (STORE_SOUND, STORE_KIT, STORE_PATTERN), 0
  * for none; with make, the item first gets a record of its own as a
  * field's set does (a copy of a shared one, or one at defaults, told by
  * ev_ext), so a mod can key something of its own on the handle. 0 also
@@ -1514,7 +1514,7 @@ int core_ext_sound_give(void *sound, const unsigned char *in, unsigned n)
     h = ext_alloc(&X, XS_SOUND);
     if (h) {
         core_store_set((unsigned)core_xh_sound, sound, 0, h);
-        ev_handle(EXT_EV_GIVEN, XS_SOUND, 0, h);   /* (0.36) */
+        ev_handle(EXT_EV_GIVEN, XS_SOUND, 0, h);   /* (0.37) */
         r = ext_rec(&X, XS_SOUND, h);
         for (i = 0; i < size; i++)
             r[i] = i < n ? in[i] : 0;

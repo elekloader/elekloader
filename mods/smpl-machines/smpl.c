@@ -1086,7 +1086,7 @@ void smpl_src_after(void *sound, int32_t track, int32_t before)
         write_defaults(s, (int)track, after);
 }
 
-/* (0.7) core-ar2 0.36's ev_machine_set, around stock's SRC machine setter
+/* (0.7) core-ar2 0.37's ev_machine_set, around stock's SRC machine setter
  * (0x400bd1ba): the SMPL machine the sound ran before, then its defaults
  * written if the setter changed it. */
 static int32_t src_before = -1;

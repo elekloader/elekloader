@@ -1445,7 +1445,7 @@ static void t_read_fragmented(void)
     printf("ok %s\n", name);
 }
 
-/* (0.36) x->freed: what ev_ext's FREED tells */
+/* (0.37) x->freed: what ev_ext's FREED tells */
 static unsigned freed_seen[EXT_HMAX];
 static void note_freed(struct ext *x, unsigned scope, unsigned h)
 {

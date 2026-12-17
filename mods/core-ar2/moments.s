@@ -37,19 +37,19 @@ core_kit_push_body:                     | 0x4011f90a (kit data)
         lea     -24(%sp),%sp
         movem.l %d2-%d3/%a2-%a5,(%sp)
         jmp     0x4011f912
-core_kit_save_body:                     | (0.36) 0x400b1208 (app, kit, name)
+core_kit_save_body:                     | (0.37) 0x400b1208 (app, kit, name)
         lea     -60(%sp),%sp
         movem.l %d2-%d7/%a2-%a6,(%sp)
         jmp     0x400b1210
-core_kit_reload_body:                   | (0.36) 0x400af13e (app)
+core_kit_reload_body:                   | (0.37) 0x400af13e (app)
         lea     -20(%sp),%sp
         movem.l %d2-%d4/%a2-%a3,(%sp)
         jmp     0x400af146
-core_kit_reload_all_body:               | (0.36) 0x400b1386 (app)
+core_kit_reload_all_body:               | (0.37) 0x400b1386 (app)
         lea     -28(%sp),%sp
         movem.l %d2-%d4/%a2-%a5,(%sp)
         jmp     0x400b138e
-| (0.36) 0x400bd1ba, the SRC machine setter (sound, machine, track, flag),
+| (0.37) 0x400bd1ba, the SRC machine setter (sound, machine, track, flag),
 | UI task: ev_machine_set's handlers with pre 1, stock's body as a call,
 | then the handlers with pre 0. The setter's result stays in %d0.
 core_machine_set_site:
@@ -82,7 +82,7 @@ core_machine_set_body:                  | 0x400bd1ba's first two
         link.w  %a6,#-0x28
         movem.l %d2-%d6/%a2-%a4,(%sp)
         jmp     0x400bd1c2
-| (0.36) 0x400b464c, live recording's trig write (this, track, note, vel,
+| (0.37) 0x400b464c, live recording's trig write (this, track, note, vel,
 | step): ev_live_rec's handlers first (core_live_rec_tell); one that takes
 | the trig and stock records nothing (its caller ignores %d0). %d0, %d1,
 | %a0 and %a1 are free at the entry.
@@ -99,14 +99,14 @@ core_live_rec_site:
 1:      link.w  %a6,#-48
         moveq   #12,%d0
         jmp     0x400b4652
-| (0.36) 0x40034a54(store, slot), the project manager's DELETE of a slot:
+| (0.37) 0x40034a54(store, slot), the project manager's DELETE of a slot:
 | its first three instructions, then the rest of stock's.
 core_slot_delete_body:
         move.l  %d2,-(%sp)
         moveq   #-1,%d0
         move.l  12(%sp),%d2
         jmp     0x40034a5c
-| (0.36) 0x400519a2, the rename job's `jsr 0x40034e98` (keep2), the slot
+| (0.37) 0x400519a2, the rename job's `jsr 0x40034e98` (keep2), the slot
 | write (store, slot, name): the write, then core_slot_renamed(slot, its
 | result); %d0 comes back as stock's.
 core_slot_rename_site:

@@ -184,7 +184,7 @@ int32_t core_sample_rate_set(int32_t track, int32_t mode, int32_t value);
 
 /* ---- core_sound_rows ------------------------------------------------------
  * A core_sound_rows entry is a function core calls as the sound setup menu
- * is built (each time stock builds it; from 0.36 through the menu rows,
+ * is built (each time stock builds it; from 0.37 through the menu rows,
  * menus.h, before core_menu_rows' entries for the same place), after its
  * MACHINE row, in the entries' order: it
  * returns a row to add, a 0x54-byte item made with stock's item

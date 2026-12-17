@@ -182,7 +182,7 @@ core_stack_pop_site:
         movem.l %d2/%a2-%a3,(%sp)
         jmp     0x400796f4
 
-| (0.36) ev_clip's further routines: each body is the routine's first
+| (0.37) ev_clip's further routines: each body is the routine's first
 | two instructions, then a jump to its third; ui.c's wrapper sits at the
 | routine's entry (mod.json, op jmp) and calls it like stock.
         .globl  core_ed_pundo_body, core_ed_tundo_body, core_ed_gcopy_body, core_ed_gpaste_body, core_ed_gclear_body, core_ed_gundo_body, core_ed_rcopy_body, core_ed_rpaste_body, core_ed_preload_body, core_ed_psave_body, core_ed_treload_body, core_ed_tsave_body

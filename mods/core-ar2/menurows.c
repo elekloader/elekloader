@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
 /* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
-/* core-ar2 0.36: rows mods add to stock's menus (docs/ADAPTING.md, "Menu
- * rows (core-ar2 0.36, Analog Rytm MKII)";
+/* core-ar2 0.37: rows mods add to stock's menus (docs/ADAPTING.md, "Menu
+ * rows (core-ar2 0.37, Analog Rytm MKII)";
  * elekloader/sdk/include/analog-rytm-mk2/menus.h). Every address is OS
  * 1.74's; nothing of stock's code or tables is copied.
  *

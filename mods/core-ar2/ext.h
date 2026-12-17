@@ -103,7 +103,7 @@ struct ext {
     /* a full scope's retry: marks with ext_keep each record a copy outside the
      * scan names (the stored project a recall restores), or 0 */
     void (*named)(struct ext *x);
-    /* (0.36) a record no item names was zeroed or made free to give again
+    /* (0.37) a record no item names was zeroed or made free to give again
      * (ext_cleanup, ext_settle, a full scope's retry), or 0 */
     void (*freed)(struct ext *x, unsigned scope, unsigned h);
 };

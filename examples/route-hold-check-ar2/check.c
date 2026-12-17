@@ -16,7 +16,7 @@
  *     C<checks> U<blocks>", U the audio blocks since an Overbridge host
  *     last sent audio (999 for none since boot or longer ago). Only on
  *     the main screen with nothing over it (core_stock_overlay 0), so a
- *     menu's rows (AUDIO ROUTING's) stay readable. Then (0.2, core 0.36)
+ *     menu's rows (AUDIO ROUTING's) stay readable. Then (0.2, core 0.37)
  *     "<main>/<fx>": core_route_masks, the tracks the audio code leaves
  *     out of each, in hex (track 1 is 001).
  */

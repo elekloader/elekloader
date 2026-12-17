@@ -38,7 +38,7 @@ int32_t core_route_release(const void *who);
 /* Who holds them, 0 while nobody does. */
 const void *core_route_holder(void);
 
-/* core-ar2 0.36: the two masks the audio code uses this block, the tracks
+/* core-ar2 0.37: the two masks the audio code uses this block, the tracks
  * left out: stock's choice (the kit's routing when the kit has its own,
  * else the global setting) with the held masks added unless
  * core_route_bypass is set. For a mod that mixes a track itself and must

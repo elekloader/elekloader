@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
  * Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
- * core-ar2 0.36: rows mods add to stock's menus (mods/core-ar2/menurows.c;
- * docs/ADAPTING.md, "Menu rows (core-ar2 0.36, Analog Rytm MKII)").
+ * core-ar2 0.37: rows mods add to stock's menus (mods/core-ar2/menurows.c;
+ * docs/ADAPTING.md, "Menu rows (core-ar2 0.37, Analog Rytm MKII)").
  *
  * A core_menu_rows entry puts a row into one of the stock menus below,
  * after its stock row `after` (counting from 1; 0 puts it before the

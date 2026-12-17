@@ -33,7 +33,7 @@
  *     0x400bcd6a names a slot in the sound setup menu; the RAM name the
  *     load kept (0x4009cfea, 16 bytes) when the reference is stale.
  *   - core_sound_rows: the mods' rows after the sound setup menu's row 1
- *     (its constructor 0x400eef2e); from 0.36 core adds them through the
+ *     (its constructor 0x400eef2e); from 0.37 core adds them through the
  *     menu rows (menurows.c), which see every stock menu's adds.
  *     smpl-machines' SMPL MACH row is such an entry.
  *
@@ -728,7 +728,7 @@ void core_samples_tick(void *ctrl)
     }
 }
 
-/* core_sound_rows: menurows.c (0.36), after the sound setup menu's row 1 */
+/* core_sound_rows: menurows.c (0.37), after the sound setup menu's row 1 */
 
 /* ============================ core_sample_marks =========================== */
 

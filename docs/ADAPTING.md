@@ -3072,17 +3072,17 @@ sites, with `analog-rytm-mk2/moments.h`:
   current kit changes or is chosen again, `CORE_KIT_PUSHED` when a kit's
   whole data went to the engine (RELOAD KIT, a project load, CREATE NEW, a
   SysEx kit). A select doesn't reach the engine at once: each track takes
-  the new kit at its next trig. `CORE_KIT_SAVED` (core 0.36) when the
+  the new kit at its next trig. `CORE_KIT_SAVED` (core 0.37) when the
   working kit is saved into a kit's saved copy (SAVE KIT, a SysEx kit to a
   slot) and `CORE_KIT_RELOADED` when a kit's working copy is set back to
   its saved copy (RELOAD KIT; kit -1 for the reload of every kit).
-- `ev_machine_set` (core 0.36), `f(pre, sound, machine, track)` in the UI
+- `ev_machine_set` (core 0.37), `f(pre, sound, machine, track)` in the UI
   task, before (pre 1) and after (pre 0) stock's SRC machine setter, every
   route to a new SRC machine: the SRC page, MIDI CC 15 and NRPN, a page's
   paste and clear, Overbridge. One site for every mod that follows a
   machine change (smpl-machines 0.7 uses it). Read the sound after: stock
   can return without writing.
-- `ev_live_rec` (core 0.36), `int32_t f(track, note, vel, step)`: a trig
+- `ev_live_rec` (core 0.37), `int32_t f(track, note, vel, step)`: a trig
   live recording is about to write into the current pattern, before stock
   writes it; nonzero takes it (stock writes nothing).
 - `my_slot(slot, how)` at `ev_tick`, for a +Drive slot written outside a
@@ -3090,7 +3090,7 @@ sites, with `analog-rytm-mk2/moments.h`:
   project in the slot), `CORE_SLOT_INIT` (the live project initialized in
   place through Transfer's clear; `ev_project` 0 came first; LOAD
   PROJECT's CREATE NEW has no slot event), `CORE_SLOT_PASTED`,
-  `CORE_SLOT_RENAMED` and `CORE_SLOT_DELETED` (core 0.36), with
+  `CORE_SLOT_RENAMED` and `CORE_SLOT_DELETED` (core 0.37), with
   `CORE_SLOT_FAILED`.
 - A storage field declared `"handle": true` holds a handle on something the
   mod keeps elsewhere, 0 for none (no `"lock"`, no `"init"`).
@@ -3144,17 +3144,17 @@ note): keep them short, never wait, and send MIDI only with
   sound, `CORE_STEP_LOCK` a trigless lock trig, 0 none; euclid-aware; pass
   `core_pattern_next()` for a step past a pattern change); the audio block count is
   `core_block` (`analog-rytm-mk2/load.h`).
-- `ev_trig_vel` (core 0.36), `int32_t f(track, vel)`: the velocity a
+- `ev_trig_vel` (core 0.37), `int32_t f(track, vel)`: the velocity a
   sequencer trig plays, in the clock's interrupt; each handler gets the one
   before's and returns the velocity to play.
-- `ev_param_block` (core 0.36), `void f(pre)`: around stock's LFO pass over
+- `ev_param_block` (core 0.37), `void f(pre)`: around stock's LFO pass over
   the tracks' parameter words, once an audio block, in the audio interrupt;
   a mod that moves stock's own parameters for a block writes them with
   pre 0, after the LFO and before the voices read them.
-- `ev_analog_frame` (core 0.36), `void f(uint32_t *frame)`: the analog
+- `ev_analog_frame` (core 0.37), `void f(uint32_t *frame)`: the analog
   voices' control frame, once an audio block, before stock sends it;
   `ev_voice_start` and `ev_voice_end` say which track owns each voice.
-- `core_track_words(t)` (core 0.36): track t's (0..12) 42 parameter words
+- `core_track_words(t)` (core 0.37): track t's (0..12) 42 parameter words
   after its p-locks and before the LFO, as `ev_param_block`'s pre 1 sees
   them (the send levels among them).
 
@@ -3412,7 +3412,7 @@ well as yours: hold it only while you need it. Above unity the return is
 louder than stock can mix it, and the mix saturates, so a host's
 full-scale return has less headroom than with stock.
 
-### Menu rows (core-ar2 0.36, Analog Rytm MKII)
+### Menu rows (core-ar2 0.37, Analog Rytm MKII)
 
 A mod may add rows to stock's menus (`analog-rytm-mk2/menus.h`; the site in
 `mods/core-ar2/menurows.s`, the logic in `menurows.c`). Every stock menu
@@ -3435,7 +3435,7 @@ added before that place's `core_menu_rows` entries. `ev_settings`
 (`core_setting_add`) still adds SETTINGS's rows after its last row, at its
 own site: that place is not a stock row's count.
 
-### Record events (core-ar2 0.36, Analog Rytm MKII)
+### Record events (core-ar2 0.37, Analog Rytm MKII)
 
 For a mod that keeps something of its own per item outside the project,
 keyed on the project's stamp `core_x_id`, a scope and the item's extension
@@ -3499,7 +3499,7 @@ processor on a USB host, so that the track is not heard twice.
   written, so nothing of a hold is saved, and when you let go the user's
   routing applies alone. A hold only takes tracks out: it cannot put back
   one the user's routing leaves out.
-- **`core_route_masks(&main_out, &fx_out)`** (0.36), any task or interrupt:
+- **`core_route_masks(&main_out, &fx_out)`** (0.37), any task or interrupt:
   the two masks the audio code uses, the user's routing with the held
   tracks added (unless the bypass below is set), for a mod that mixes a
   track itself and must leave out what the main mix or the send leaves out.
@@ -3582,7 +3582,7 @@ slots (`analog-rytm-mk2/samples.h`; the internals in
   `void *f(void *view)`, called each time the menu is built, after its
   MACHINE row, in order: return a row (stock's 0x54-byte menu item, as
   smpl-machines builds its SMPL MACH row) or 0. One entry a row. From
-  core-ar2 0.36 it is a place of the menu rows below.
+  core-ar2 0.37 it is a place of the menu rows below.
 - **`core_sample_marks`**: a mod's own STA and END lines on the SMPL
   page's waveform (page 2). An entry is
   `int32_t f(void *view, int32_t *start, int32_t *end, int32_t *frames)`,

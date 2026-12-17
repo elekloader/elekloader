@@ -128,7 +128,7 @@ typedef void (*ev_euclid_bake_t)(int track, int after);
  * range). UI task. */
 int core_euclid_data_step(int track, int step);
 
-/* (core 0.36) ev_trig_vel: int32_t f(int32_t track, int32_t vel), the
+/* (core 0.37) ev_trig_vel: int32_t f(int32_t track, int32_t vel), the
  * velocity a sequencer trig plays, each handler given the one before's; in
  * the clock's interrupt. ev_param_block: void f(uint32_t pre), before
  * (pre 1) and after (pre 0) stock's per-block LFO pass over the tracks'

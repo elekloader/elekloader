@@ -17,7 +17,7 @@
  *   - the UI's current kit, track and pattern, with their items for
  *     core_store_get and core_store_set, and the live project's name;
  *   - ev_kit: a kit select (0x400a65f6) and a whole kit pushed to the
- *     engine (0x4011f90a), at the next ev_tick; (0.36) a kit saved from the
+ *     engine (0x4011f90a), at the next ev_tick; (0.37) a kit saved from the
  *     working kit (SAVE KIT, 0x400b1208) and a working kit reloaded from its
  *     saved copy (RELOAD KIT 0x400af13e, all kits 0x400b1386);
  *   - ev_project_slot: a +Drive slot cleared, initialized or pasted outside
@@ -412,7 +412,7 @@ extern const ev_project_slot_t ev_project_slot[];
 static volatile int selected = -1;              /* the last select's kit, -1: none */
 static volatile unsigned pushed[4];             /* the kits pushed since the last tick */
 static volatile unsigned pushed_other;          /* a push of data in no kit slot */
-static volatile unsigned saved[4], reloaded[4];  /* (0.36) */
+static volatile unsigned saved[4], reloaded[4];  /* (0.37) */
 static volatile unsigned reloaded_all;
 #define SLOTS 16
 static volatile short slot_ev[SLOTS];
@@ -467,7 +467,7 @@ void core_kit_push(const unsigned char *kit)
     irq_restore(sr);
 }
 
-/* (0.36) The KIT menu's kit routines, each (app, ...): stock's own test
+/* (0.37) The KIT menu's kit routines, each (app, ...): stock's own test
  * (the app's virtual +0x28, a project to work on) decides whether they do
  * anything, so core asks it too, before the body. UI task.
  *   0x400b1208(app, kit, name): SAVE KIT, the working kit into kit's saved
@@ -521,7 +521,7 @@ void core_kit_reload_all(void *app)
         reloaded_all = 1;
 }
 
-/* (0.36) ev_machine_set: f(pre, sound, machine, track), before (pre 1)
+/* (0.37) ev_machine_set: f(pre, sound, machine, track), before (pre 1)
  * and after (pre 0) stock's SRC machine setter (0x400bd1ba: the SRC page's
  * MACHINE, a sound's machine set in the sound browser, the machine list),
  * one site for every mod that follows a machine change. UI task. */
@@ -535,7 +535,7 @@ void core_machine_set_tell(uint32_t pre, void *sound, int32_t machine, int32_t t
         (*f)(pre, sound, machine, track);
 }
 
-/* (0.36) ev_live_rec: f(track, note, vel, step), at live recording's trig
+/* (0.37) ev_live_rec: f(track, note, vel, step), at live recording's trig
  * write (0x400b464c; its one caller 0x400a138a, the trig a pad or key plays
  * while RECORD + PLAY), before stock writes the trig, its note and its
  * velocity into the current pattern's step. Nonzero takes it: stock writes
@@ -570,7 +570,7 @@ unsigned core_slot_clear(void *store, int slot)
     return r;
 }
 
-/* (0.36) the project manager's RENAME (its job's slot write, 0x400519a2)
+/* (0.37) the project manager's RENAME (its job's slot write, 0x400519a2)
  * and its DELETE (0x40034a54). Job or MIDI task. */
 void core_slot_renamed(int slot, unsigned r)
 {

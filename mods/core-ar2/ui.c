@@ -434,7 +434,7 @@ uint32_t core_clip_kclear(uint32_t a, uint32_t b, uint32_t c)
     return clip_op(KIT_CLEAR, CLIP_KIT, CLIP_CLEAR, CLIP_NONE, clip_kit(b), a, b, c);
 }
 
-/* (0.36) The rest of the pattern and track edits, each at its routine's
+/* (0.37) The rest of the pattern and track edits, each at its routine's
  * entry (ui.s's bodies), so every caller is reported: pattern undo
  * 0x400abf2c(pattern, kind), track undo 0x400c3874(tp, kind), page copy
  * 0x400c468c(tp), paste 0x400c33ae(tp, flag), clear 0x400c44ba(tp, flag),

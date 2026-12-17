@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* menu-rows-check: a test for core-ar2 0.36 on the Analog Rytm MKII.
+/* menu-rows-check: a test for core-ar2 0.37 on the Analog Rytm MKII.
  *
  * core_menu_rows: rows before the KIT menu's first row (after 0), after its
  * row 2, and after the TRACK menu's row 1. Each maker adds its row itself
@@ -11,9 +11,9 @@
  * so far: I stamp changes (then the last one's reason, 1..4, after a dot),
  * S splits, G records given, F records freed, and an L when events were
  * lost. Counts wrap at 100. Selecting a row (YES) does nothing but
- * redraw. K2 shows ev_kit's counts instead (core-ar2 0.36): V kits
+ * redraw. K2 shows ev_kit's counts instead (core-ar2 0.37): V kits
  * saved, R reloaded, P pushed: K2 M1 V0 R0 P1. T1 shows
- * ev_machine_set's (0.36): B calls before the setter, A after, N the
+ * ev_machine_set's (0.37): B calls before the setter, A after, N the
  * machine last asked for, R ev_live_rec's calls, S the last one's step.
  * K3, after the KIT menu's row 3, shows std_clip's (ev_clip's) posts: C
  * their count, L the last as kind * 10 + op (ui.h: 0 pattern, 1 track,
@@ -58,7 +58,7 @@ void *mr_t1(void *menu) { return make(menu, 2); }
 void *mr_k3(void *menu) { return make(menu, 3); }
 void *mr_p2(void *menu) { return make(menu, 4); }
 
-/* (0.36) ev_trig_vel (velocity unchanged), ev_param_block and
+/* (0.37) ev_trig_vel (velocity unchanged), ev_param_block and
  * ev_analog_frame, counted */
 static volatile unsigned mr_vels, mr_vel_on, mr_vel_max, mr_blocks[2], mr_frames;
 
@@ -85,8 +85,8 @@ void mr_param_block(uint32_t pre)
     mr_blocks[pre != 0]++;
 }
 
-/* (0.36) std_clip, ev_clip without std1: the posts, the last two (kind, op) */
-/* (0.36) ev_project_slot: the events, the last one's how */
+/* (0.37) std_clip, ev_clip without std1: the posts, the last two (kind, op) */
+/* (0.37) ev_project_slot: the events, the last one's how */
 static volatile unsigned mr_slots, mr_slot_how;
 
 void mr_project_slot(int32_t slot, uint32_t how)

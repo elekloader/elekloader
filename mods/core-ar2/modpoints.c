@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
 /* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
-/* core-ar2 0.36: three points where a mod changes what stock plays
+/* core-ar2 0.37: three points where a mod changes what stock plays
  * (modpoints.s; analog-rytm-mk2/seq.h):
  *   - ev_trig_vel: f(track, vel) returns the velocity a sequencer trig
  *     plays, each handler given the one before's; in the sequencer clock's

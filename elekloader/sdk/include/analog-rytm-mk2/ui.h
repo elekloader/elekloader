@@ -56,26 +56,26 @@ extern volatile uint32_t core_ui_skip_misses;
  * save or a reload always). Not reported yet on the Rytm: sounds, songs and
  * chains, scenes, performances, projects. */
 #define CLIP_PATTERN 0                  /* a pattern: the pattern view's COPY, PASTE, CLEAR, and the
-                                         * pattern select's, once per selected pattern; (0.36) its
+                                         * pattern select's, once per selected pattern; (0.37) its
                                          * UNDO, and the PATTERN menu's RELOAD and SAVE */
 #define CLIP_TRACK 1                    /* the active track's sequence, in grid record; track says which;
-                                         * (0.36) its UNDO, and the TRACK menu's RELOAD and SAVE */
+                                         * (0.37) its UNDO, and the TRACK menu's RELOAD and SAVE */
 #define CLIP_KIT 2                      /* a kit in the kit list, on YES (paste and clear); slot says which */
-#define CLIP_PAGE 3                     /* (0.36) the active track's page: COPY, PASTE, CLEAR, UNDO */
-#define CLIP_TRIGS 4                    /* (0.36) the held trigs: COPY, PASTE */
+#define CLIP_PAGE 3                     /* (0.37) the active track's page: COPY, PASTE, CLEAR, UNDO */
+#define CLIP_TRIGS 4                    /* (0.37) the held trigs: COPY, PASTE */
 #define CLIP_COPY 0
 #define CLIP_PASTE 1
 #define CLIP_CLEAR 2
-#define CLIP_UNDO 3                     /* (0.36) undo says of what */
-#define CLIP_RELOAD 4                   /* (0.36) back to the saved copy */
-#define CLIP_SAVE 5                     /* (0.36) the working copy into the saved one */
+#define CLIP_UNDO 3                     /* (0.37) undo says of what */
+#define CLIP_RELOAD 4                   /* (0.37) back to the saved copy */
+#define CLIP_SAVE 5                     /* (0.37) the working copy into the saved one */
 #define CLIP_NONE 0xffu
 struct core_clip {
     uint8_t kind;                       /* CLIP_PATTERN .. CLIP_TRIGS */
     uint8_t op;                         /* CLIP_COPY .. CLIP_SAVE */
     uint8_t track;                      /* CLIP_TRACK, CLIP_PAGE, CLIP_TRIGS: params.h's track; else CLIP_NONE */
     uint8_t slot;                       /* CLIP_KIT: 0..127; else CLIP_NONE */
-    uint8_t undo;                       /* (0.36) CLIP_UNDO: CLIP_PASTE or CLIP_CLEAR undone; else CLIP_NONE */
+    uint8_t undo;                       /* (0.37) CLIP_UNDO: CLIP_PASTE or CLIP_CLEAR undone; else CLIP_NONE */
     uint8_t spare;
 };
 

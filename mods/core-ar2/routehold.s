@@ -37,9 +37,9 @@
         .equ    VOICE_OUTS, 0x401f888c          | the address the first site's place loads
         .equ    KIT_MAIN, 0x8000ed6c            | the kit's ROUTE TO MAIN, negative for none
         .equ    SET_MAIN_LOW, 0x8000ee5a        | the low word of the global ROUTE TO MAIN
-        .equ    SET_MAIN, 0x8000ee58            | (0.36) the global ROUTE TO MAIN
-        .equ    KIT_FX, 0x8000ed70              | (0.36) the kit's SEND TO FX, negative for none
-        .equ    SET_FX, 0x8000ee5c              | (0.36) the global SEND TO FX
+        .equ    SET_MAIN, 0x8000ee58            | (0.37) the global ROUTE TO MAIN
+        .equ    KIT_FX, 0x8000ed70              | (0.37) the kit's SEND TO FX, negative for none
+        .equ    SET_FX, 0x8000ee5c              | (0.37) the global SEND TO FX
         .equ    OB_FETCH, 0x40005e9c            | the Overbridge fetch, four arguments
         .equ    OB_HEAD, 0x402d7394             | its place in the host's packets
         .equ    OB_AT, 0x402d7148               | and in the current one
@@ -141,7 +141,7 @@ core_route_holder:
         movea.l %d0, %a0
         rts
 
-| (0.36) uint32_t core_route_masks(uint32_t *main_out, uint32_t *fx_out)
+| (0.37) uint32_t core_route_masks(uint32_t *main_out, uint32_t *fx_out)
 | The two masks the audio code uses, the tracks left out: stock's choice
 | (the kit's when it has one, else the global setting; as the interrupt
 | reads them just before the first site) with the held masks ORed in

@@ -16,7 +16,7 @@ list TRK + SMPL opens.
 
 | | |
 |---|---|
-| needs | core-ar2 0.36 or later (0.7; 0.6 needs 0.34): `ev_machine_set`, knob faces (`core_knob_faces`), `core_param_set`, `ev_sample_intake`, the sound setup rows (`core_sound_rows`) and the sample services |
+| needs | core-ar2 0.37 or later (0.7; 0.6 needs 0.34): `ev_machine_set`, knob faces (`core_knob_faces`), `core_param_set`, `ev_sample_intake`, the sound setup rows (`core_sound_rows`) and the sample services |
 | sites | 1: the entry of the audio side's routine that puts a sound on a track, 0x4011f60a (the kit's sound, or a sound lock's pool sound) |
 | events | `ev_sample_intake` (order 50), where it calls each machine's engine and holds back the trigs of voices a machine runs; `ev_tick` and `ev_key` (order 40); `ev_machine_set` (order 50) |
 | contributes | the SMPL MACH row to `core_sound_rows` (core adds it after the MACHINE row, at the sound setup menu's build) |

@@ -1,6 +1,6 @@
 # menu-rows-check (Analog Rytm MKII)
 
-A check of core-ar2 0.36's menu rows and record events (docs/ADAPTING.md,
+A check of core-ar2 0.37's menu rows and record events (docs/ADAPTING.md,
 "Menu rows" and "Record events"). It adds three rows through
 `core_menu_rows`: K0 before the KIT menu's first row, K2 after its second
 (LOAD KIT), and T1 after the TRACK menu's first (TRIGS SETUP). Each row's

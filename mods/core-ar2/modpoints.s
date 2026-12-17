@@ -1,7 +1,7 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
 | Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
 | Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
-| core-ar2 0.36: three points where a mod changes what stock plays, OS 1.74
+| core-ar2 0.37: three points where a mod changes what stock plays, OS 1.74
 | (modpoints.c; analog-rytm-mk2/seq.h).
         .text
         .globl  core_trig_vel_site, core_param_block_site, core_analog_frame_site

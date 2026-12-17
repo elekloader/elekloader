@@ -181,9 +181,9 @@ int core_ext_cold_clear(unsigned a);
  * parameter's CC or NRPN, and RANDOMIZE and RELOAD PAGE. */
 void core_project_edited(void);
 
-/* core-ar2 0.36: ev_ext, what happens to the extension's records
+/* core-ar2 0.37: ev_ext, what happens to the extension's records
  * (mods/core-ar2/extio.c; docs/ADAPTING.md, "Record events (core-ar2
- * 0.36)"), for a mod that keeps something of its own per item elsewhere,
+ * 0.37)"), for a mod that keeps something of its own per item elsewhere,
  * keyed on the project's core_x_id, a scope and the item's record handle
  * (core_xh_sound, core_xh_kit, core_xh_pattern). Handlers
  * void f(uint32_t what, uint32_t a, uint32_t b, uint32_t c), subscribed in
@@ -216,7 +216,7 @@ void core_project_edited(void);
 #define CORE_EXT_SAVE_AS 3
 #define CORE_EXT_SAVE 4
 
-/* core-ar2 0.36: item's record handle in scope (STORE_SOUND, STORE_KIT,
+/* core-ar2 0.37: item's record handle in scope (STORE_SOUND, STORE_KIT,
  * STORE_PATTERN), 0 for none; with make, the item first gets a record of
  * its own as a field's set does (a GIVEN or SPLIT told), so it has a handle
  * to key on. 0 also when the scope has none left. Any context. */
