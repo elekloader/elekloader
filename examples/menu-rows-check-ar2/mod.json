@@ -4,7 +4,7 @@
  "title": "Menu rows check",
  "category": "Examples",
  "license": "GPL-2.0-or-later",
- "description": "A test for core-ar2 0.36 on the Analog Rytm MKII: through core_menu_rows it adds rows before the KIT menu's first row, after its second, and after the TRACK menu's first; each row's label counts its maker's calls and what ev_ext has told (stamp changes, splits, records given and freed); the second KIT row counts ev_kit's saves, reloads and pushes instead, and the TRACK row ev_machine_set's calls.",
+ "description": "A test for core-ar2 0.36 on the Analog Rytm MKII: through core_menu_rows it adds rows before the KIT menu's first row, after its second, and after the TRACK menu's first; each row's label counts its maker's calls and what ev_ext has told (stamp changes, splits, records given and freed); the second KIT row counts ev_kit's saves, reloads and pushes instead, the TRACK row ev_machine_set's calls, and a third KIT row ev_clip's.",
  "device": "analog-rytm-mk2",
  "os": "1.74",
  "sources": [
@@ -33,6 +33,11 @@
   {
    "event": "ev_machine_set",
    "fn": "mr_machine_set",
+   "order": 60
+  },
+  {
+   "event": "std_clip",
+   "fn": "mr_clip",
    "order": 60
   }
  ],
@@ -72,6 +77,19 @@
      4,
      "abs32",
      "sym:mr_t1",
+     0
+    ]
+   ]
+  },
+  {
+   "to": "core_menu_rows",
+   "order": 50,
+   "data": "0002000300000000",
+   "relocs": [
+    [
+     4,
+     "abs32",
+     "sym:mr_k3",
      0
     ]
    ]

@@ -14,7 +14,10 @@
  * redraw. K2 shows ev_kit's counts instead (core-ar2 0.36): V kits
  * saved, R reloaded, P pushed: K2 M1 V0 R0 P1. T1 shows
  * ev_machine_set's (0.36): B calls before the setter, A after, N the
- * machine last asked for.
+ * machine last asked for. K3, after the KIT menu's row 3, shows std_clip's
+ * (ev_clip's) posts: C their count, L the last as kind * 10 + op, P the one
+ * before (ui.h: 0 pattern, 1 track, 3 page, 4 trigs; 3 undo, 4 reload,
+ * 5 save).
  *
  * ev_ext needs the extension in the build: this mod keeps one 8-bit sound
  * field there (mr_x, never read).
@@ -22,18 +25,19 @@
 #include <stdint.h>
 
 extern void core_additem(void *menu, const void *row);
-extern void mr_label_k0(void), mr_label_k2(void), mr_label_t1(void);
+extern void mr_label_k0(void), mr_label_k2(void), mr_label_t1(void), mr_label_k3(void);
 
-static volatile unsigned mr_n[6], mr_why, mr_made[3], mr_kit[5], mr_mset[2], mr_mlast;
+static volatile unsigned mr_n[6], mr_why, mr_made[4], mr_kit[5], mr_mset[2], mr_mlast;
 char mr_buf[32];
 
 static void mr_select(void) {}
 static int mr_nothing(void) { return 0; }
 
-static const void *const mr_rows[3][4] = {
+static const void *const mr_rows[4][4] = {
     {(const void *)mr_label_k0, (const void *)mr_select, (const void *)mr_nothing, (const void *)mr_nothing},
     {(const void *)mr_label_k2, (const void *)mr_select, (const void *)mr_nothing, (const void *)mr_nothing},
     {(const void *)mr_label_t1, (const void *)mr_select, (const void *)mr_nothing, (const void *)mr_nothing},
+    {(const void *)mr_label_k3, (const void *)mr_select, (const void *)mr_nothing, (const void *)mr_nothing},
 };
 
 static void *make(void *menu, unsigned which)
@@ -46,6 +50,21 @@ static void *make(void *menu, unsigned which)
 void *mr_k0(void *menu) { return make(menu, 0); }
 void *mr_k2(void *menu) { return make(menu, 1); }
 void *mr_t1(void *menu) { return make(menu, 2); }
+void *mr_k3(void *menu) { return make(menu, 3); }
+
+/* (0.36) std_clip, ev_clip without std1: the posts, the last two (kind, op) */
+struct mr_clip { uint8_t kind, op, track, slot, undo, spare; };
+static volatile unsigned mr_clips, mr_clip_last[2];
+
+int mr_clip(unsigned pre, const struct mr_clip *c)
+{
+    if (!pre) {
+        mr_clips++;
+        mr_clip_last[1] = mr_clip_last[0];
+        mr_clip_last[0] = (unsigned)c->kind * 10 + c->op;
+    }
+    return 0;
+}
 
 void mr_ext(uint32_t what, uint32_t a, uint32_t b, uint32_t c)
 {
@@ -83,10 +102,10 @@ static char *put(char *p, char tag, unsigned n)
 
 void mr_fill(unsigned which)
 {
-    static const char names[3][2] = {{'K', '0'}, {'K', '2'}, {'T', '1'}};
+    static const char names[4][2] = {{'K', '0'}, {'K', '2'}, {'T', '1'}, {'K', '3'}};
     char *p = mr_buf;
-    if (which > 2)
-        which = 2;
+    if (which > 3)
+        which = 3;
     *p++ = names[which][0];
     *p++ = names[which][1];
     p = put(p, 'M', mr_made[which]);
@@ -94,6 +113,13 @@ void mr_fill(unsigned which)
         p = put(p, 'V', mr_kit[3]);
         p = put(p, 'R', mr_kit[4]);
         p = put(p, 'P', mr_kit[2]);
+        *p = 0;
+        return;
+    }
+    if (which == 3) {                   /* K3: std_clip's posts, the last two kind*10+op */
+        p = put(p, 'C', mr_clips);
+        p = put(p, 'L', mr_clip_last[0]);
+        p = put(p, 'P', mr_clip_last[1]);
         *p = 0;
         return;
     }

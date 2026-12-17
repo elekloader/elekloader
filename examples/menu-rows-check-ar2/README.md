@@ -9,7 +9,9 @@ then what `ev_ext` told: I stamp changes and, after the dot, the last
 one's reason (2 is a load), S splits, G records given, F records freed,
 L when events were lost. K2 shows `ev_kit`'s counts instead: V kits
 saved, R reloaded, P pushed. T1 shows `ev_machine_set`'s: B calls before
-the SRC machine setter, A after, N the machine last asked for.
+the SRC machine setter, A after, N the machine last asked for. K3, after
+the KIT menu's third row, shows `ev_clip`'s (as `std_clip`): C the posts,
+L the last as kind * 10 + op, P the one before.
 
 The KIT menu is FUNC + PLAYMODE, the TRACK menu FUNC + CHRO.
 
