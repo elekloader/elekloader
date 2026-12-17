@@ -337,6 +337,7 @@ def shop(path, folder, with_thumbs=True):
                                 if 'commit' in it else
                                 'https://github.com/%s/releases/tag/%s' % (it['repo'], it['tag'])),
                 'summary': it.get('summary', ''), 'needs_core': it.get('needs_core'),
+                'converter': it.get('converter'), 'badge': it.get('badge'),
                 'on_unit': it.get('on_unit', '')}
         png = thumb(it, folder) if with_thumbs else None
         if png:
@@ -377,6 +378,9 @@ def shop(path, folder, with_thumbs=True):
                          requires=list(m.requires), conflicts=list(m.conflicts),
                          ram=(m.size('.run') + m.size('.bss')) if v2 else 0,
                          fast=m.size('.fast') if v2 else 0, sites=len(m.sites),
+                         converter=m.converter,
+                         badge=('Taktone only \u00b7 uses CPU 2'
+                                if m.converter == 'taktone' and 'cpu2' in m.names else it.get('badge')),
                          footprint=footprint(m)), raw))
     return cs, out, pictures
 

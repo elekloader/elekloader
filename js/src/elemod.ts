@@ -381,8 +381,17 @@ export function commonChecks(mods: AnyMod[], image: Uint8Array, spans: Span<AnyM
     for (const r of m.requires) if (!ids.includes(r)) bad.push(`${m.label()} requires ${r}`)
     for (const c of m.conflicts) if (ids.includes(c)) bad.push(`${m.label()} conflicts with ${c}`)
   }
+  const sameDataSite = (m1: AnyMod, m2: AnyMod, lo: number, hi: number): boolean => {
+    const s1 = m1.sites.find(s => s.addr === lo && s.addr + s.len === hi)
+    const s2 = m2.sites.find(s => s.addr === lo && s.addr + s.len === hi)
+    if (!s1 || !s2 || s1.kind !== 'data' || s2.kind !== 'data') return false
+    if ((s1.op ?? 'bytes') !== 'bytes' || (s2.op ?? 'bytes') !== 'bytes') return false
+    if (!s1.new || !s2.new || s1.new.length !== s2.new.length) return false
+    return s1.new.every((v, i) => v === s2.new![i])
+  }
   for (const [a, b] of overlaps(spans)) {
     if (a[2] === b[2] && a[3] === b[3]) continue
+    if (a[0] === b[0] && a[1] === b[1] && a[2] && b[2] && sameDataSite(a[2], b[2], a[0], a[1])) continue
     bad.push(`${a[2]!.label()} ${a[3]} and ${b[2]!.label()} ${b[3]} overlap (${hex8(b[0])}-${hex8(Math.min(a[1], b[1]))})`)
   }
   const owner = new Map<string, AnyMod>()
