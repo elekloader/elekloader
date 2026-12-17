@@ -2009,7 +2009,7 @@ static void do_rmdir(void)
     cursor_to(i < nlrows ? i - 1 : nlrows - 1);   /* about where the folder was */
 }
 
-/* APPLY & RESTART's YES: the page says RESTARTING and takes no more keys; dl_page_tick reboots
+/* APPLY & RESTART's YES: the page says RESTARTING... and takes no more keys; dl_page_tick reboots
  * once that frame is drawn (restart_tick) */
 static u8 restarting;
 static u32 restart_asked;
@@ -2019,7 +2019,7 @@ static void do_restart(void)
     restarting = 1;
     restart_asked = ticks;
     panel = PN_NONE;
-    box_show("RESTARTING", 1);
+    box_show("RESTARTING...", 1);
 }
 
 /* A save that left the saved build unlike the running one asks at once, in place of its box

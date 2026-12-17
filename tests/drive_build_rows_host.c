@@ -438,6 +438,15 @@ int main(void)
                 restart_tick();
             }
             printf("WAITING kept=%d locked=%d guard_off=%d\n", kept, locked, guard_off);
+        } else if (!strcmp(line, "restartyes")) {   /* YES on its confirm, as the page takes it */
+            static char vbuf[0x80];
+            *(void **)(vbuf + 0x64) = fake_ctrl;
+            view = vbuf;
+            do_restart();
+        } else if (!strcmp(line, "restarttick")) {  /* a tick of the page: shown, restart_tick */
+            ticks++;
+            drawn_at = ticks;
+            restart_tick();
         } else if (!strcmp(line, "build")) {
             mode = M_BUILD;
             park_rows();                 /* as page_rows makes them with the list's rows */

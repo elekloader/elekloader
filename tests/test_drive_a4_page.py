@@ -239,11 +239,11 @@ class Page(unittest.TestCase):
 
     def test_yes_on_the_restart_confirm_says_so_keeps_the_project_then_restarts_without_the_guard(self):
         frames, takes, states = self.run_page('oyrddyyTnnlyrdddddyystnfstt', 'a.elemod')
-        self.assertEqual(states[-2]['box'], 'RESTARTING')   # 1 s on: not yet
+        self.assertEqual(states[-2]['box'], 'RESTARTING...')   # 1 s on: not yet
         self.assertEqual(states[-2]['panel'], '0')
-        self.assertEqual(states[-1]['box'], 'RESTARTING')   # NO after YES: the box stays
-        self.assertIn('RESTARTING', self.texts(frames[-1]))
-        self.assertEqual(self.restarts, ['kept=1 locked=1 guard_off=1 box=RESTARTING'])
+        self.assertEqual(states[-1]['box'], 'RESTARTING...')   # NO after YES: the box stays
+        self.assertIn('RESTARTING...', self.texts(frames[-1]))
+        self.assertEqual(self.restarts, ['kept=1 locked=1 guard_off=1 box=RESTARTING...'])
 
 
     def test_a_save_that_changes_the_build_asks_restart_to_apply(self):
@@ -252,8 +252,8 @@ class Page(unittest.TestCase):
         self.assertEqual(states[-1]['pending'], '7')       # APPLY & RESTART's, in place of BUILD UPDATED
         self.assertEqual(states[-1]['box'], '-')
         _frames, _takes, states = self.run_page('oyrddyyTystt', 'a.elemod')
-        self.assertEqual(states[-1]['box'], 'RESTARTING')
-        self.assertEqual(self.restarts, ['kept=1 locked=1 guard_off=1 box=RESTARTING'])
+        self.assertEqual(states[-1]['box'], 'RESTARTING...')
+        self.assertEqual(self.restarts, ['kept=1 locked=1 guard_off=1 box=RESTARTING...'])
 
     def test_the_checking_box_stays_until_the_save_ends_and_a_key_goes_past_it(self):
         _frames, _takes, states = self.run_page('oyrddyysnsTs', 'a.elemod')

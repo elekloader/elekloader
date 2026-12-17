@@ -220,6 +220,22 @@ class BuildRows(unittest.TestCase):
         out = [l for l in r.stdout.splitlines() if l.startswith(('WIN', 'PENDING'))]
         self.assertEqual(out, ['WINBOX CHECKING 1 MOD', 'WINCONFIRM RESTART TO APPLY?', 'PENDING 7'])
 
+    def test_restarting_stays_until_the_reset(self):
+        """APPLY & RESTART's YES (and RESTART TO APPLY?'s): stock's box closes by itself, so
+        RESTARTING... is shown again until the reset, and the reset waits 2 ticks for a box shown
+        again to be drawn (decided 2026-12-17)."""
+        def run(requests):
+            r = subprocess.run([self.exe], capture_output=True, text=True, check=True,
+                               input='\n'.join(FCR_TREE + ['--'] + FCR_ACTIVE + ['--'] + requests) + '\n')
+            return [l for l in r.stdout.splitlines() if l.startswith(('WIN', 'RESTART '))]
+        box, reset = 'WINBOX RESTARTING...', 'RESTART kept=1 locked=1 guard_off=1'
+        self.assertEqual(run(['restartyes'] + ['restarttick'] * 30 + ['boxgone'] + ['restarttick'] * 10),
+                         [box, box, reset])
+        self.assertEqual(run(['restartyes'] + ['restarttick'] * 39 + ['boxgone'] + ['restarttick'] * 2),
+                         [box, box])         # shown again at 2 s: not reset yet
+        self.assertEqual(run(['restartyes'] + ['restarttick'] * 39 + ['boxgone'] + ['restarttick'] * 3),
+                         [box, box, reset])
+
 class Parked(unittest.TestCase):
     """Parked data on the MODS page (decided 2026-11-10, +Drive v2 item 6): park.c reads /mods/.store
     as elekloader/drive_store.py writes it and FORGET DATA rewrites it byte for byte as

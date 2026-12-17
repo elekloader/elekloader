@@ -2044,16 +2044,21 @@ static void do_rmdir(void)
     cursor_to(i < nlrows ? i - 1 : nlrows - 1);   /* about where the folder was */
 }
 
-/* APPLY & RESTART's YES: a box says RESTARTING and the page takes no more keys (dl_key);
- * dl_page_tick reboots RESTART_TICKS later (restart_tick) */
+/* APPLY & RESTART's YES (and RESTART TO APPLY?'s): a box says RESTARTING... and the page takes no
+ * more keys (dl_key); dl_page_tick reboots RESTART_TICKS later (restart_tick). Stock's box closes
+ * by itself, so restart_tick shows it again until the reset, as the job's box (decided
+ * 2026-12-17) */
 static u8 restarting;
 static u32 restart_asked;
+static void *restart_box;                /* its box, while it may be up */
+static u32 restart_shown;                /* the tick it was last shown */
+#define RESTART_TEXT "RESTARTING..."
 
 static void do_restart(void)
 {
     restarting = 1;
-    restart_asked = ticks;
-    show_box("RESTARTING");
+    restart_asked = restart_shown = ticks;
+    restart_box = show_box(RESTART_TEXT);
 }
 
 /* A save that left the saved build unlike the running one asks at once, in place of its box
@@ -2640,13 +2645,22 @@ static u32 rest_until;                   /* the tick the background may work aga
  * which waits for the +Drive and the panel link and UART, and resets. An upload the route hasn't
  * committed is dropped, as at a power cut. As the A4 loader's (decided 2026-11-16). */
 #define RESTART_TICKS 40                 /* 2 s */
+#define RESTART_DRAWN 2                  /* ticks a box shown again gets to be drawn before the reset */
 
 void dl_guard_off(void);
 
 static void restart_tick(void)
 {
-    if (!restarting || ticks - restart_asked < RESTART_TICKS)
+    void *ctrl;
+    if (!restarting)
         return;
+    ctrl = view ? *(void **)((char *)view + 0x64) : 0;
+    if (ctrl && !dl_win_up(ctrl, restart_box) && dl_page_shown()) {
+        restart_box = show_box(RESTART_TEXT);   /* closed by itself: RESTARTING... until the reset */
+        restart_shown = ticks;
+    }
+    if (ticks - restart_asked < RESTART_TICKS || ticks - restart_shown < RESTART_DRAWN)
+        return;                          /* the last frame drawn, the one the reset leaves, has the box */
     core_project_keep();
     dl_lock();
     dl_guard_off();
