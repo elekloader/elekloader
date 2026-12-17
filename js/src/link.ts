@@ -1206,6 +1206,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
   }
   // machine slots: each "machine_knobs" mod's, past the slots mods claim by number
   let machineSlots = new Map<string, number[]>(), machineNotes: string[] = []
+  let machineLock: Partial<store.Lock> = newLock ?? {}
   if (dev.machineSlots && (order.some(m => m.machines.length) || newLock?.machines?.length || newLock?.freed_machines?.length)) {
     const table = dev.machineSlots[0]
     const prefix = dev.slotClaims.find(([t]) => t === table)![3] + ':'
@@ -1213,7 +1214,8 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
       .map(nm => parseInt(nm.slice(prefix.length), 10))))
     const held: Partial<store.Lock> = newLock ?? {}
     ;[machineSlots, machineNotes] = store.machines(held, new Map(order.filter(m => m.machines.length).map(m => [m.id, m.machines])),
-      machineSlotsFor(dev, core.version), direct)
+      machineSlotsFor(dev, core.version), direct, (held as Record<string, any>)[store.DRIVE_KEY]?.machines ?? [])
+    machineLock = held
   }
   // id pools: each "pool_ids" mod's ids from the pool another mod declares
   const poolMap = new Map<string, Map<string, number[]>>(), poolNotes: string[] = []
@@ -1362,6 +1364,19 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
       `${p} 0x${m.idPools.get(p)![0].toString(16)} 0x${m.idPools.get(p)![1].toString(16)}`] as [number, number, string])),
     ...order.flatMap(m => [...m.poolIds.keys()].sort(cmp).flatMap(p => idRuns(poolMap.get(p)?.get(m.id) ?? [])
       .map(([a, b]) => [desc.CLAIM_POOL_IDS, index.get(m.id)!, `${p} 0x${a.toString(16)} 0x${b.toString(16)}`] as [number, number, string])))]
+  // the loader gives +Drive mods machine slots (F_MACHINES): each slot the flashed build leaves them, with its knobs,
+  // goes into a claim of kind 7: not one a mod claims by number, nor one the lockfile holds or keeps freed
+  const driveMachines = !!dev.machineSlots && order.some(m => m.exports.includes(desc.MACHINES))
+  let driveMachineFree: [number, number][] = []
+  if (driveMachines) {
+    const mprefix = dev.slotClaims.find(([t]) => t === dev.machineSlots![0])![3] + ':'
+    const mused = new Set(order.flatMap(m => m.names.filter(nm => nm.startsWith(mprefix) && /^[0-9]+$/.test(nm.slice(mprefix.length)))
+      .map(nm => parseInt(nm.slice(mprefix.length), 10))))
+    for (const r of [...(machineLock.machines ?? []), ...(machineLock.freed_machines ?? [])]) mused.add(r.slot)
+    driveMachineFree = [...machineSlotsFor(dev, core.version)].filter(([v]) => !mused.has(v)).sort((a, b) => a[0] - b[0])
+  }
+  const machineClaims = (): [number, number, string][] => driveMachineFree.map(([v, k]) =>
+    [desc.CLAIM_MACHINE, index.get(core.id)!, `0x${v.toString(16)} 0x${k.toString(16)}`])
   const descFields = (where: Where | null): desc.DescFields => {
     const w: Where = where ?? (() => 0)
     const modules = order.map(m => ({
@@ -1404,7 +1419,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
         ...order.flatMap(m => m.regions.map(g => [desc.CLAIM_REGION, index.get(m.id)!,
           `0x${g.lo.toString(16)} 0x${g.hi.toString(16)} ${g.name}`] as [number, number, string])),
         ...[...core.std.keys()].sort(cmp).filter(() => stdMap).map(ev => [desc.CLAIM_STD, index.get(core.id)!, `${ev} ${core.std.get(ev)}`] as [number, number, string]),
-        ...knobClaims(), ...poolClaims()],
+        ...knobClaims(), ...poolClaims(), ...machineClaims()],
       area: [w('bss_end'), ...area, w('glob', desc.STAGING[0]), w('glob', desc.STAGING[1])],
       storage: { trailer: [w('trailer'), trailerLen], scopes },
       ext: extRecord(w),
@@ -1415,7 +1430,8 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
         | (stockShadow ? desc.F_STOCK_SHADOW : 0)
         | (driveKnobs ? desc.F_KNOBS : 0)
         | (w('glob', desc.OFFSETS) ? desc.F_OFFSETS : 0)
-        | (drivePools ? desc.F_POOLS : 0),
+        | (drivePools ? desc.F_POOLS : 0)
+        | (driveMachines ? desc.F_MACHINES : 0),
       sites: siteMap(w), prelink: (rel.prelink ?? []).map(([lo, hi, k]) => [lo, hi, k] as [number, number, number]),
       // the stock bytes of every range the flashed build writes, where the profile asks for them (driveShadow) or the
       // loader does (drive_stock_shadow): a loader on the unit copies a mod's stock parts from the running OS, and lays

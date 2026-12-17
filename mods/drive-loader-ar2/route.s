@@ -133,3 +133,7 @@ drive_staging:
 | "pool_ids"; dl.h DL_POOLS), and the descriptor lists the flashed pools and ids (claims of kinds 5, 6)
         .globl  drive_id_pools
         .set    drive_id_pools, 1
+| the build descriptor's flags bit 10: the boot linker gives +Drive mods hidden machine slots ("machine_knobs";
+| dl.h DL_MACHINES), and the descriptor lists the slots the flashed build leaves them (claims of kind 7)
+        .globl  drive_machines
+        .set    drive_machines, 1

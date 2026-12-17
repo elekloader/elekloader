@@ -127,11 +127,36 @@ test('id pools: a build with F_POOLS, as drive.py checks it, and .stores with id
   }
 })
 
+test('machine slots: a build with F_MACHINES, as drive.py checks it, and .stores with slots', () => {
+  const M = V.machines
+  ANALOG_RYTM_MK2.releases.push({ ...M.release, binSha256: '' })
+  try {
+    const blk = fromHex(M.build)!
+    assert.deepEqual(desc.decode(blk).claims, M.claims)
+    const build = drive.loadBuild(blk), plain = drive.loadBuild(fromHex(M.noMachines)!)
+    assert.ok(build.machines && !plain.machines)
+    for (const c of M.cases) {
+      const r = drive.check(c.nomachines ? plain : build, c.files.map(([n, f]: [string, any]) => [n, file(f)]))
+      assert.deepEqual(drive.summary(r), c.summary, c.name)
+      assert.equal(drive.statusText(r), c.status, c.name)
+      assert.deepEqual(drive.resultLines(r), c.lines, c.name)
+    }
+    for (const [hex, want, reserve] of M.stores) {   // /mods/.store with slots (flags bit 1), as the twin writes it
+      const st = drivestore.decode(fromHex(hex)!)!
+      assert.deepEqual({ machines: st.machines, freed_machines: st.freed_machines }, want)
+      assert.equal(toHex(drivestore.encode(st)), hex)
+      assert.deepEqual(drivestore.reserve(st), reserve)
+    }
+  } finally {
+    ANALOG_RYTM_MK2.releases.pop()
+  }
+})
+
 test('every host refusal code has a case refused with it and one that loads', () => {
   const host = Object.values(drive.CODES).map(([n]) => n)
     .filter(n => !['ok', 'missing', 'changed', 'range', 'busy', 'site', 'flashed', 'early', 'stock', 'region', 'outside',
       'payloads'].includes(n))   // payloads: tests/test_drive_payload_skip.py has its cases
-  const cases = [...V.cases, ...V.knobs.cases, ...V.pools.cases]   // ids and pool: on the A4's builds
+  const cases = [...V.cases, ...V.knobs.cases, ...V.pools.cases, ...V.machines.cases]   // ids and pool: on the A4's builds; machines: the Rytm's
   for (const code of host) {
     assert.ok(cases.some((c: any) => c.name === `${code}: refused` && c.summary.choices.some((x: any) => x.reason === code)), code)
     assert.ok(cases.some((c: any) => c.name === `${code}: loads` && c.summary.choices.every((x: any) => x.state === 'loaded')), code)
