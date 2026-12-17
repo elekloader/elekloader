@@ -16,9 +16,9 @@ list TRK + SMPL opens.
 
 | | |
 |---|---|
-| needs | core-ar2 0.34 or later: knob faces (`core_knob_faces`), `core_param_set`, `ev_sample_intake`, the sound setup rows (`core_sound_rows`) and the sample services |
-| sites | 2: the entry of the audio side's routine that puts a sound on a track, 0x4011f60a (the kit's sound, or a sound lock's pool sound); and stock's SRC machine setter's entry, 0x400bd1ba, which it wraps |
-| events | `ev_sample_intake` (order 50), where it calls each machine's engine and holds back the trigs of voices a machine runs; `ev_tick` and `ev_key` (order 40) |
+| needs | core-ar2 0.37 or later (0.7; 0.6 needs 0.34): `ev_machine_set`, knob faces (`core_knob_faces`), `core_param_set`, `ev_sample_intake`, the sound setup rows (`core_sound_rows`) and the sample services |
+| sites | 1: the entry of the audio side's routine that puts a sound on a track, 0x4011f60a (the kit's sound, or a sound lock's pool sound) |
+| events | `ev_sample_intake` (order 50), where it calls each machine's engine and holds back the trigs of voices a machine runs; `ev_tick` and `ev_key` (order 40); `ev_machine_set` (order 50) |
 | contributes | the SMPL MACH row to `core_sound_rows` (core adds it after the MACHINE row, at the sound setup menu's build) |
 | exports | `smpl_track_machine`, `smpl_trig_drop`, `smpl_sample_restart`, `smpl_trig_join`; `smpl_face`, `smpl_text`, `smpl_c_get` and `smpl_c_delta` for smpl-knob-c |
 | imports | `smpl_knob_c`, weakly: smpl-knob-c's record (below) |
@@ -168,7 +168,7 @@ the sound snaps it to the nearer end.
 - **SRC machine changes.** Stock's SRC machine setter (0x400bd1ba: sound,
   machine, track, flag) is every route to a new SRC machine: its stepper
   and list, MIDI CC 15 and NRPN, a page's paste and clear, Overbridge.
-  smpl-machines wraps it: it notes the SMPL machine the sound runs, runs
-  stock's body as a call (its link and movem, then 0x400bd1c2), and writes
-  the new SMPL machine's defaults if the change changed it. It reads the
-  machine after the call, since stock can return without writing.
+  Before it (`ev_machine_set`, pre 1; to 0.6 its own site there)
+  smpl-machines notes the SMPL machine the sound runs, and after it (pre 0)
+  writes the new SMPL machine's defaults if the change changed it. It reads
+  the machine after the call, since stock can return without writing.

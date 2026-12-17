@@ -181,4 +181,59 @@ int core_ext_cold_clear(unsigned a);
  * parameter's CC or NRPN, and RANDOMIZE and RELOAD PAGE. */
 void core_project_edited(void);
 
+/* core-ar2 0.37: ev_ext, what happens to the extension's records
+ * (mods/core-ar2/extio.c; docs/ADAPTING.md, "Record events (core-ar2
+ * 0.37)"), for a mod that keeps something of its own per item elsewhere,
+ * keyed on the project's core_x_id, a scope and the item's record handle
+ * (core_xh_sound, core_xh_kit, core_xh_pattern). Handlers
+ * void f(uint32_t what, uint32_t a, uint32_t b, uint32_t c), subscribed in
+ * mod.json ({"event": "ev_ext", "fn": ...}), in the UI task at its tick: the
+ * events queued since the last tick in order, then the records freed.
+ * CORE_EXT_WHAT(what) is the kind:
+ *   CORE_EXT_ID     the stamp changed, or a project loaded (told after every
+ *                   load, the stamp changed or not): a the id, b the count,
+ *                   c the id before; CORE_EXT_WHY(what) CORE_EXT_NEW (CREATE
+ *                   NEW, the reset, a load of a project with no stamp),
+ *                   CORE_EXT_LOAD (a LOAD PROJECT: the records as saved in
+ *                   its slot, so edits since its last save are gone),
+ *                   CORE_EXT_KEEP (the boot's load of the working state, or a
+ *                   recall of the project in hand: the records as they were),
+ *                   CORE_EXT_BARE (a load without records: another source,
+ *                   no extension, or a layout this build can't read),
+ *                   CORE_EXT_SAVE_AS (a save into a slot not the records'
+ *                   home: a new id) or CORE_EXT_SAVE (into its home: count+1)
+ *   CORE_EXT_SPLIT  an item about to write a record it shared got a copy:
+ *                   a the scope, b the handle copied, c the copy's
+ *   CORE_EXT_GIVEN  an item got a record: a the scope, b the handle (at
+ *                   defaults, or from the clipboard or the sound library)
+ *   CORE_EXT_FREED  a record no item names was zeroed or may be given again:
+ *                   a the scope, b the handle
+ *   CORE_EXT_LOST   the queue was full and events were lost: read again
+ * The scope is STORE_SOUND, STORE_KIT or STORE_PATTERN. A SPLIT or GIVEN of
+ * a handle drops its FREED not yet told. A build with an ev_ext handler
+ * (flashed, or a +Drive mod's) has the stamp and every sound, kit and
+ * pattern a handle with no storage field declared: a scope with no field
+ * has records of 0 bytes, and with no field at all the extension on the
+ * card is its header sector alone. */
+#define CORE_EXT_WHAT(w) ((w) & 255)
+#define CORE_EXT_WHY(w) ((w) >> 8 & 255)
+#define CORE_EXT_ID 1
+#define CORE_EXT_SPLIT 2
+#define CORE_EXT_GIVEN 3
+#define CORE_EXT_FREED 4
+#define CORE_EXT_LOST 5
+#define CORE_EXT_NEW 1
+#define CORE_EXT_LOAD 2
+#define CORE_EXT_SAVE_AS 3
+#define CORE_EXT_SAVE 4
+#define CORE_EXT_KEEP 5
+#define CORE_EXT_BARE 6
+
+/* core-ar2 0.37: item's record handle in scope (STORE_SOUND, STORE_KIT,
+ * STORE_PATTERN), 0 for none; with make, the item first gets a record of
+ * its own as a field's set does (a GIVEN or SPLIT told), so it has a handle
+ * to key on. 0 also when the scope has none left. Any context. With no
+ * ev_ext handler in the build, a scope without a field has no handles. */
+unsigned core_ext_handle(unsigned scope, void *item, int make);
+
 #endif

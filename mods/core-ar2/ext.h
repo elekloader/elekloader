@@ -103,6 +103,9 @@ struct ext {
     /* a full scope's retry: marks with ext_keep each record a copy outside the
      * scan names (the stored project a recall restores), or 0 */
     void (*named)(struct ext *x);
+    /* (0.37) a record no item names was zeroed or made free to give again
+     * (ext_cleanup, ext_settle, a full scope's retry), or 0 */
+    void (*freed)(struct ext *x, unsigned scope, unsigned h);
 };
 
 /* ext_load's answers */
@@ -112,6 +115,7 @@ struct ext {
 
 void ext_geo_from(struct ext_geo *g, unsigned xsz1, unsigned xszg, unsigned xszp, unsigned xsz3, unsigned xgen1,
                   unsigned xgen2);
+void ext_geo_handles(struct ext_geo *g);
 void ext_setup(struct ext *x, unsigned char *ram, const struct ext_geo *g);
 unsigned ext_ram_bytes(const struct ext_geo *g);
 unsigned char *ext_rec(struct ext *x, unsigned scope, unsigned h);

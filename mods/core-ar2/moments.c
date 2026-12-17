@@ -17,7 +17,9 @@
  *   - the UI's current kit, track and pattern, with their items for
  *     core_store_get and core_store_set, and the live project's name;
  *   - ev_kit: a kit select (0x400a65f6) and a whole kit pushed to the
- *     engine (0x4011f90a), at the next ev_tick;
+ *     engine (0x4011f90a), at the next ev_tick; (0.37) a kit saved from the
+ *     working kit (SAVE KIT, 0x400b1208) and a working kit reloaded from its
+ *     saved copy (RELOAD KIT 0x400af13e, all kits 0x400b1386);
  *   - ev_project_slot: a +Drive slot cleared, initialized or pasted outside
  *     a save (0x40034bd2, 0x400351d2), at the next ev_tick.
  */
@@ -398,14 +400,20 @@ extern const ev_project_slot_t ev_project_slot[];
 
 #define KIT_SELECTED 1
 #define KIT_PUSHED 2
+#define KIT_SAVED 3
+#define KIT_RELOADED 4
 #define SLOT_CLEARED 1
 #define SLOT_INIT 2
 #define SLOT_PASTED 3
+#define SLOT_RENAMED 4
+#define SLOT_DELETED 5
 #define SLOT_FAILED 0x10000
 
 static volatile int selected = -1;              /* the last select's kit, -1: none */
 static volatile unsigned pushed[4];             /* the kits pushed since the last tick */
 static volatile unsigned pushed_other;          /* a push of data in no kit slot */
+static volatile unsigned saved[4], reloaded[4];  /* (0.37) */
+static volatile unsigned reloaded_all;
 #define SLOTS 16
 static volatile short slot_ev[SLOTS];
 static volatile unsigned slot_how[SLOTS];
@@ -459,6 +467,91 @@ void core_kit_push(const unsigned char *kit)
     irq_restore(sr);
 }
 
+/* (0.37) The KIT menu's kit routines, each (app, ...): stock's own test
+ * (the app's virtual +0x28, a project to work on) decides whether they do
+ * anything, so core asks it too, before the body. UI task.
+ *   0x400b1208(app, kit, name): SAVE KIT, the working kit into kit's saved
+ *     copy (kit clamped to 0..127), then the kit selected; a SysEx kit to a
+ *     slot comes this way too.
+ *   0x400af13e(app): RELOAD KIT, the current kit's saved copy back into
+ *     the working kit, then pushed.
+ *   0x400b1386(app): every kit's saved copy back, then the current pushed. */
+void core_kit_save_body(void *app, int kit, const char *name);
+void core_kit_reload_body(void *app);
+void core_kit_reload_all_body(void *app);
+
+static int app_ready(void *app)
+{
+    return app && (*(int (**)(void *))(*(unsigned *)app + 0x28))(app) != 0;
+}
+
+void core_kit_save(void *app, int kit, const char *name)
+{
+    int ok = app_ready(app), k = kit < 0 ? 0 : kit > 127 ? 127 : kit;
+    unsigned short sr;
+    core_kit_save_body(app, kit, name);
+    if (ok) {
+        sr = irq_mask();
+        saved[k / 32] |= 1u << (k % 32);
+        irq_restore(sr);
+    }
+}
+
+void core_kit_reload(void *app)
+{
+    int ok = app_ready(app), k;
+    unsigned short sr;
+    core_kit_reload_body(app);
+    k = core_current_kit();
+    if (ok) {
+        sr = irq_mask();
+        if (k >= 0 && k < 128)
+            reloaded[k / 32] |= 1u << (k % 32);
+        else
+            reloaded_all = 1;
+        irq_restore(sr);
+    }
+}
+
+void core_kit_reload_all(void *app)
+{
+    int ok = app_ready(app);
+    core_kit_reload_all_body(app);
+    if (ok)
+        reloaded_all = 1;
+}
+
+/* (0.37) ev_machine_set: f(pre, sound, machine, track), before (pre 1)
+ * and after (pre 0) stock's SRC machine setter (0x400bd1ba: the SRC page's
+ * MACHINE, a sound's machine set in the sound browser, the machine list),
+ * one site for every mod that follows a machine change. UI task. */
+typedef void (*ev_machine_set_t)(uint32_t pre, void *sound, int32_t machine, int32_t track);
+extern const ev_machine_set_t ev_machine_set[];
+
+void core_machine_set_tell(uint32_t pre, void *sound, int32_t machine, int32_t track)
+{
+    const ev_machine_set_t *f;
+    for (f = ev_machine_set; *f; f++)
+        (*f)(pre, sound, machine, track);
+}
+
+/* (0.37) ev_live_rec: f(track, note, vel, step), at live recording's trig
+ * write (0x400b464c; its one caller 0x400a138a, the trig a pad or key plays
+ * while RECORD + PLAY), before stock writes the trig, its note and its
+ * velocity into the current pattern's step. Nonzero takes it: stock writes
+ * nothing. */
+typedef int32_t (*ev_live_rec_t)(int32_t track, int32_t note, int32_t vel, int32_t step);
+extern const ev_live_rec_t ev_live_rec[];
+
+int32_t core_live_rec_tell(int32_t track, int32_t note, int32_t vel, int32_t step)
+{
+    const ev_live_rec_t *f;
+    for (f = ev_live_rec; *f; f++)
+        if ((*f)(track, note, vel, step))
+            return 1;
+    return 0;
+}
+
 /* 0x40034bd2(store, slot): the project manager's CLEAR and INIT NEW (and
  * Transfer's clear), a new project written to the slot; slot -1 (Transfer)
  * initializes the live project (CREATE NEW on it, after which no slot is
@@ -474,6 +567,24 @@ unsigned core_slot_clear(void *store, int slot)
         slot_event((unsigned)active < 128 ? active : 255, SLOT_INIT | ((r & 255) ? 0 : SLOT_FAILED));
     else if ((unsigned)slot < 128)
         slot_event(slot, SLOT_CLEARED | ((r & 255) ? 0 : SLOT_FAILED));
+    return r;
+}
+
+/* (0.37) the project manager's RENAME (its job's slot write, 0x400519a2)
+ * and its DELETE (0x40034a54). Job or MIDI task. */
+void core_slot_renamed(int slot, unsigned r)
+{
+    if ((unsigned)slot < 128)
+        slot_event(slot, SLOT_RENAMED | ((r & 255) ? 0 : SLOT_FAILED));
+}
+
+unsigned core_slot_delete_body(void *store, int slot);
+
+unsigned core_slot_delete(void *store, int slot)
+{
+    unsigned r = core_slot_delete_body(store, slot);
+    if ((unsigned)slot < 128)
+        slot_event(slot, SLOT_DELETED | ((r & 255) ? 0 : SLOT_FAILED));
     return r;
 }
 
@@ -515,7 +626,7 @@ void core_moments_tick(void *ctrl)
 {
     const ev_kit_t *f;
     const ev_project_slot_t *g;
-    unsigned p[4], other, i, how;
+    unsigned p[4], other, i, how, sv[4], rl[4], all;
     unsigned short sr;
     int k, s;
     (void)ctrl;
@@ -530,10 +641,29 @@ void core_moments_tick(void *ctrl)
     }
     other = pushed_other;
     pushed_other = 0;
+    for (i = 0; i < 4; i++) {
+        sv[i] = saved[i];
+        saved[i] = 0;
+        rl[i] = reloaded[i];
+        reloaded[i] = 0;
+    }
+    all = reloaded_all;
+    reloaded_all = 0;
     irq_restore(sr);
     if (k >= 0)
         for (f = ev_kit; *f; f++)
             (*f)(k, KIT_SELECTED);
+    for (i = 0; i < 128; i++)
+        if (sv[i / 32] >> (i % 32) & 1)
+            for (f = ev_kit; *f; f++)
+                (*f)((int32_t)i, KIT_SAVED);
+    if (all)
+        for (f = ev_kit; *f; f++)
+            (*f)(-1, KIT_RELOADED);
+    for (i = 0; i < 128; i++)
+        if (rl[i / 32] >> (i % 32) & 1)
+            for (f = ev_kit; *f; f++)
+                (*f)((int32_t)i, KIT_RELOADED);
     for (i = 0; i < 128; i++)
         if (p[i / 32] >> (i % 32) & 1)
             for (f = ev_kit; *f; f++)

@@ -1053,7 +1053,7 @@ int32_t smpl_choose(int32_t track, const struct smpl_machine *m)
     return 0;
 }
 
-/* gate.s, around stock's SRC machine setter 0x400bd1ba (sound, machine,
+/* Around stock's SRC machine setter 0x400bd1ba (sound, machine,
  * track, flag), whose callers are the SRC machine's stepper, its list, MIDI
  * CC 15 and NRPN, a page's paste and clear, and Overbridge. sound is an
  * object whose vtable +0x28 answers the live sound item (stock writes the
@@ -1084,6 +1084,22 @@ void smpl_src_after(void *sound, int32_t track, int32_t before)
     after = machine_of(s, (int)track);
     if (index_of(after) + 1 != before)
         write_defaults(s, (int)track, after);
+}
+
+/* (0.7) core-ar2 0.37's ev_machine_set, around stock's SRC machine setter
+ * (0x400bd1ba): the SMPL machine the sound ran before, then its defaults
+ * written if the setter changed it. */
+static int32_t src_before = -1;
+
+void smpl_machine_set(uint32_t pre, void *sound, int32_t machine, int32_t track)
+{
+    (void)machine;
+    if (pre)
+        src_before = smpl_src_before(sound, track);
+    else {
+        smpl_src_after(sound, track, src_before);
+        src_before = -1;
+    }
 }
 
 static void choice_turn(int delta)
