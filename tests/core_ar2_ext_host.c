@@ -1445,6 +1445,60 @@ static void t_read_fragmented(void)
     printf("ok %s\n", name);
 }
 
+/* (0.36) x->freed: what ev_ext's FREED tells */
+static unsigned freed_seen[EXT_HMAX];
+static void note_freed(struct ext *x, unsigned scope, unsigned h)
+{
+    (void)x;
+    if (scope == XS_SOUND && h < EXT_HMAX)
+        freed_seen[h]++;
+}
+
+static void t_freed(void)
+{
+    const char *name = "freed: settle and cleanup tell each record nobody names";
+    struct ext_geo g;
+    struct ext *x, *y;
+    unsigned h, n;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    x = fresh(&g);
+    fill(x, 10, 1);
+    ext_write_all(x, &io, SLOT, 5, 3);
+    y = fresh(&g);
+    ext_load(y, &io, SLOT, 5, 3);
+    y->freed = note_freed;
+    memset(freed_seen, 0, sizeof freed_seen);
+    ext_scan_begin(y);
+    for (h = 1; h <= 5; h++)
+        ext_scan_mark(y, XS_SOUND, h);
+    ext_scan_end(y);
+    ext_settle(y);
+    n = 0;
+    for (h = 1; h <= 10; h++)
+        n += freed_seen[h] == (h > 5);
+    CHECK(n == 10, "settle: 6..10 zeroed and told, 1..5 not");
+    memset(freed_seen, 0, sizeof freed_seen);
+    ext_scan_begin(y);
+    for (h = 1; h <= 5; h++)
+        ext_scan_mark(y, XS_SOUND, h);
+    ext_scan_end(y);
+    ext_cleanup(y);
+    n = 0;
+    for (h = 1; h <= 10; h++)
+        n += freed_seen[h] == (h > 5);
+    CHECK(n == 10, "cleanup: the held ones free again and told");
+    memset(freed_seen, 0, sizeof freed_seen);
+    ext_cleanup(y);
+    n = 0;
+    for (h = 1; h <= 10; h++)
+        n += freed_seen[h];
+    CHECK(n == 0, "a second cleanup tells nothing");
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 8 && !strcmp(argv[1], "geo")) {
@@ -1469,6 +1523,7 @@ int main(int argc, char **argv)
     t_generation();
     t_stamps();
     t_handles();
+    t_freed();
     t_fewer_records();
     t_copy();
     t_patterns();

@@ -3386,6 +3386,59 @@ well as yours: hold it only while you need it. Above unity the return is
 louder than stock can mix it, and the mix saturates, so a host's
 full-scale return has less headroom than with stock.
 
+### Menu rows (core-ar2 0.36, Analog Rytm MKII)
+
+A mod may add rows to stock's menus (`analog-rytm-mk2/menus.h`; the site in
+`mods/core-ar2/menurows.s`, the logic in `menurows.c`). Every stock menu
+adds its rows one by one through one routine (0x400727f2, also the base
+menu's virtual add); core takes its entry and knows the menu by the
+constructor the call comes from. A `core_menu_rows` entry is
+`{menu, after, make}`: while stock builds menu `CORE_MENU_*`, right after its
+stock row `after` (counting from 1; 0 is before the first), core calls
+`make(menu)`, which returns a row (stock's 0x54-byte item) for core to add,
+or 0, having added rows itself with `core_additem` or none. Rows a mod or
+core adds are not counted as stock's. A menu built again counts from 0
+again, and `make` runs again: build the row anew each time. UI task.
+`examples/menu-rows-check-ar2` adds two rows to the KIT menu and one to
+the TRACK menu.
+
+The menus: SETTINGS's rows, KIT, PATTERN, PROJECT, the sound setup menu,
+TRACK, SONG, SEQUENCER and MIDI CONFIG (the constructors in `menus.h`).
+`core_sound_rows` (0.34) are the sound setup menu's rows after its row 1,
+added before that place's `core_menu_rows` entries. `ev_settings`
+(`core_setting_add`) still adds SETTINGS's rows after its last row, at its
+own site: that place is not a stock row's count.
+
+### Record events (core-ar2 0.36, Analog Rytm MKII)
+
+For a mod that keeps something of its own per item outside the project,
+keyed on the project's stamp `core_x_id`, a scope and the item's extension
+record handle (`core_xh_sound`, `core_xh_kit`, `core_xh_pattern`; "Extension
+storage" above), core tells what happens to those keys (`analog-rytm-mk2/store.h`;
+`mods/core-ar2/extio.c`). `ev_ext` handlers, `f(what, a, b, c)`, run in the
+UI task at its tick, with the events queued since the last tick in order and
+then the records freed:
+
+- **`CORE_EXT_ID`**: the stamp changed: `a` the id, `b` the count, `c` the
+  id before, and why: CREATE NEW, a load (at boot too), a save into another
+  slot (a new id, count 1) or a save into the records' home (the count goes
+  up).
+- **`CORE_EXT_SPLIT`**: an item about to write a record it shared (a copy
+  not yet saved apart) got a copy of its own: `a` the scope, `b` the handle
+  copied, `c` the copy's.
+- **`CORE_EXT_GIVEN`**: an item got a record: at defaults on its first
+  write, or with the clipboard's or the sound library's bytes.
+- **`CORE_EXT_FREED`**: a record no item names was zeroed (after a load, or
+  at a save) or may be given again; a later `SPLIT` or `GIVEN` of that handle
+  in the same tick drops it.
+- **`CORE_EXT_LOST`**: the queue (64 events) was full: read the state again.
+
+The scope is `STORE_SOUND`, `STORE_KIT` or `STORE_PATTERN`. Splits and gives
+can come from the audio interrupt (a field's set); the queue is filled with
+interrupts masked. **`core_ext_handle(scope, item, make)`** is an item's
+handle, 0 for none; with `make` the item first gets a record of its own as a
+field's set does, so an item with no fields set yet has a key too.
+
 ### USB input gain (core-a4mk2 0.16, Analog Four MKII)
 
 The Analog Four MKII multiplies the USB input by the coefficient AUDIO
@@ -3495,9 +3548,10 @@ slots (`analog-rytm-mk2/samples.h`; the internals in
   `core_sample_span_set` takes), 0 while it isn't playing or isn't the
   track's own, as stock's SMPL page playhead reads it.
 - **`core_sound_rows`**: rows for the sound setup menu. An entry is
-  `void *f(void *view)`, called as the menu is built at boot, after its
+  `void *f(void *view)`, called each time the menu is built, after its
   MACHINE row, in order: return a row (stock's 0x54-byte menu item, as
-  smpl-machines builds its SMPL MACH row) or 0. One entry a row.
+  smpl-machines builds its SMPL MACH row) or 0. One entry a row. From
+  core-ar2 0.36 it is a place of the menu rows below.
 - **`core_sample_marks`**: a mod's own STA and END lines on the SMPL
   page's waveform (page 2). An entry is
   `int32_t f(void *view, int32_t *start, int32_t *end, int32_t *frames)`,

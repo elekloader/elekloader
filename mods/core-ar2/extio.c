@@ -163,6 +163,143 @@ static void irq_restore(unsigned short sr)
     __asm__ volatile("move.w %0,%%sr" : : "d"(sr) : "memory");
 }
 
+/* ---- (0.36) ev_ext: what happens to the records, delivered at the UI tick ----
+ * For a mod that keeps something of its own per item elsewhere (expander-core:
+ * its records on the box, keyed on core_x_id, the scope and the item's
+ * handle): f(what, a, b, c), in the UI task, from core_ext_tick.
+ *   CORE_EXT_ID     the project's stamp changed: a the id, b the count, c the
+ *                   id before; what's bits 8..15 why (CREATE NEW, a load, a
+ *                   save into another slot, a save into its home)
+ *   CORE_EXT_SPLIT  an item about to write a record it shared got a copy of
+ *                   its own: a the scope, b the handle copied, c the copy's
+ *   CORE_EXT_GIVEN  an item got a record at defaults, or one of a clipboard
+ *                   or library copy: a the scope, b the handle
+ *   CORE_EXT_FREED  a record no item names was zeroed, or may be given again:
+ *                   a the scope, b the handle
+ *   CORE_EXT_LOST   events were lost (the queue was full): read again
+ * The scope is STORE_SOUND, STORE_KIT or STORE_PATTERN. Each tick gives the
+ * queued events in order, then the handles freed; an event that gives a
+ * handle drops a FREED of that handle not yet given, since the handle's
+ * old contents are gone either way. Splits and gives can come from the
+ * audio interrupt (a field's set); the queue is filled with interrupts
+ * masked. */
+typedef void (*ev_ext_t)(unsigned what, unsigned a, unsigned b, unsigned c);
+extern const ev_ext_t ev_ext[];
+
+#define EXT_EV_ID 1
+#define EXT_EV_SPLIT 2
+#define EXT_EV_GIVEN 3
+#define EXT_EV_FREED 4
+#define EXT_EV_LOST 5
+#define EXT_ID_NEW 1                            /* bits 8..15 of EXT_EV_ID */
+#define EXT_ID_LOAD 2
+#define EXT_ID_SAVE_AS 3
+#define EXT_ID_SAVE 4
+
+#define EVQ 64
+static unsigned evq[EVQ][4];
+static volatile unsigned evq_in, evq_out;
+static volatile unsigned char evq_lost;
+static unsigned char freed_map[EXT_HMAX / 8];
+static volatile unsigned char freed_any;
+static unsigned ev_id, ev_count;                /* the stamp ev_ext last told */
+static const unsigned char xs_store[XS_N] = {0, 0, 1, 2, 5, 0};   /* STORE_SOUND, STORE_KIT, STORE_PATTERN */
+static const unsigned short xs_hbase[XS_N] = {0, 0, EXT_HSOUND, EXT_HKIT, EXT_HPATTERN, 0};
+
+static int has_ev(void)
+{
+    return ev_ext[0] != 0;
+}
+
+static void ev_push(unsigned what, unsigned a, unsigned b, unsigned c)
+{
+    unsigned short sr;
+    if (!has_ev())
+        return;
+    sr = irq_mask();
+    if (evq_in - evq_out < EVQ) {
+        unsigned *e = evq[evq_in % EVQ];
+        e[0] = what, e[1] = a, e[2] = b, e[3] = c;
+        evq_in++;
+    } else
+        evq_lost = 1;
+    irq_restore(sr);
+}
+
+/* an item's record (xs, h) is now new contents: no FREED for it pending */
+static void ev_handle(unsigned what, unsigned xs, unsigned from, unsigned h)
+{
+    unsigned b = xs_hbase[xs] + h;
+    if (!has_ev() || !xs_store[xs] || !h || b >= EXT_HMAX)
+        return;
+    freed_map[b >> 3] &= ~(1 << (b & 7));
+    ev_push(what, xs_store[xs], what == EXT_EV_SPLIT ? from : h, what == EXT_EV_SPLIT ? h : 0);
+}
+
+/* X.freed (ext.c, with interrupts masked or under core's mutex) */
+static void on_freed(struct ext *x, unsigned xs, unsigned h)
+{
+    unsigned b = xs_hbase[xs] + h;
+    unsigned short sr;
+    (void)x;
+    if (!has_ev() || !xs_store[xs] || !h || b >= EXT_HMAX)
+        return;
+    sr = irq_mask();
+    freed_map[b >> 3] |= 1 << (b & 7);
+    freed_any = 1;
+    irq_restore(sr);
+}
+
+/* after the stamp may have changed (cur_id, cur_count) */
+static void ev_stamp(unsigned why)
+{
+    if (cur_id == ev_id && cur_count == ev_count)
+        return;
+    ev_push(EXT_EV_ID | why << 8, cur_id, cur_count, ev_id);
+    ev_id = cur_id;
+    ev_count = cur_count;
+}
+
+/* core_ext_tick: the queued events, then the handles freed */
+static void ev_deliver(void)
+{
+    const ev_ext_t *f;
+    unsigned e[4], k, h, n, b, lost;
+    unsigned short sr;
+    if (!has_ev())
+        return;
+    while (evq_out != evq_in) {
+        sr = irq_mask();
+        e[0] = evq[evq_out % EVQ][0], e[1] = evq[evq_out % EVQ][1];
+        e[2] = evq[evq_out % EVQ][2], e[3] = evq[evq_out % EVQ][3];
+        evq_out++;
+        irq_restore(sr);
+        for (f = ev_ext; *f; f++)
+            (*f)(e[0], e[1], e[2], e[3]);
+    }
+    sr = irq_mask();
+    lost = evq_lost;
+    evq_lost = 0;
+    irq_restore(sr);
+    if (lost)
+        for (f = ev_ext; *f; f++)
+            (*f)(EXT_EV_LOST, 0, 0, 0);
+    if (!freed_any)
+        return;
+    freed_any = 0;
+    for (k = XS_SOUND; k <= XS_PATTERN; k++)
+        for (h = 1, n = ext_handles(&X, k); h <= n; h++) {
+            b = xs_hbase[k] + h;
+            if (b >= EXT_HMAX || !(freed_map[b >> 3] >> (b & 7) & 1))
+                continue;
+            sr = irq_mask();
+            freed_map[b >> 3] &= ~(1 << (b & 7));
+            irq_restore(sr);
+            for (f = ev_ext; *f; f++)
+                (*f)(EXT_EV_FREED, xs_store[k], h, 0);
+        }
+}
+
 static int io_read(void *c, unsigned s, unsigned char *b)
 {
     (void)c;
@@ -272,6 +409,7 @@ static void setup(void)
     if (ready) {
         ext_setup(&X, __ext_ram, &g);
         X.named = stored_named;
+        X.freed = on_freed;             /* (0.36) ev_ext */
         /* the clipboard's stash: the linker's 'clip' bytes after the records and smap (store.ext_geometry) */
         stash = __ext_ram + ext_ram_bytes(&g);
         stash_n = g.rec[XS_SOUND];
@@ -565,8 +703,10 @@ static void clip_rehome(void)
         h = 0;
         if (kept_has >> k & 1) {
             h = ext_alloc(&X, kept[k].xs);
-            if (h)
+            if (h) {
                 item_bytes(kept[k].xs, h, stash + at, 1);
+                ev_handle(EXT_EV_GIVEN, kept[k].xs, 0, h);   /* (0.36) */
+            }
             at += item_size(kept[k].xs);
         }
         core_store_set(kept[k].field, kept[k].item, 0, h);
@@ -640,6 +780,7 @@ void core_ext_new(int boot_wait)
     cur_id = mint();
     cur_count = 0;
     stamp(cur_id, cur_count);
+    ev_stamp(EXT_ID_NEW);
     ext_clear(&X);
     X.home = EXT_NOHOME;
     phase = 0;
@@ -700,6 +841,7 @@ void core_ext_finish(int boot, int slot)
         ext_clear(&X);
         C.live = 0;                      /* (0.29) no cold reads or writes either */
         cur_id = cur_count = 0;
+        ev_stamp(EXT_ID_LOAD);
         live = 0;
         follow();
         log_replay(0);
@@ -743,6 +885,7 @@ void core_ext_finish(int boot, int slot)
         cold_finish(boot, slot, id, count);
     cur_id = id;
     cur_count = count;
+    ev_stamp(EXT_ID_LOAD);
     core_ext_last = r + 1;
     core_ext_bad = X.bad;
     core_ext_hf[0] = (unsigned)core_xh_sound, core_ext_hn[0] = ext_handles(&X, XS_SOUND);
@@ -796,6 +939,7 @@ void core_ext_save(int slot)
         cur_id = id;
         cur_count = n;
         stamp(id, n);
+        ev_stamp((unsigned)slot == was ? EXT_ID_SAVE : EXT_ID_SAVE_AS);
     } else
         X.home = was;
     unlock();
@@ -837,6 +981,8 @@ void core_ext_tick(void *ctrl)
 {
     (void)ctrl;
     unsigned short sr;
+    if (ready)
+        ev_deliver();                    /* (0.36) the events since the last tick */
     if (!ready || !live)
         return;
     sr = irq_mask();                     /* a job holds it: this tick does nothing, the UI keeps running */
@@ -1002,11 +1148,48 @@ static unsigned char *record(unsigned scope, unsigned char *item, int index, int
         if (!n)
             return 0;                    /* none left: the write is dropped (X.dropped) */
         core_store_set(hf, item, 0, n);
+        ev_handle(h ? EXT_EV_SPLIT : EXT_EV_GIVEN, xs, h, n);   /* (0.36) */
         h = n;
     }
     if (!h)
         return 0;
     return scope == SC_XTRACK ? ext_track(&X, h, index) : ext_rec(&X, xs, h);
+}
+
+/* (0.36) item's handle in scope (STORE_SOUND, STORE_KIT, STORE_PATTERN), 0
+ * for none; with make, the item first gets a record of its own as a
+ * field's set does (a copy of a shared one, or one at defaults, told by
+ * ev_ext), so a mod can key something of its own on the handle. 0 also
+ * when the scope has none left. Any task, the audio interrupt too. */
+unsigned core_ext_handle(unsigned scope, void *item, int make)
+{
+    unsigned sc, xs, hf, h = 0;
+    unsigned short sr;
+    switch (scope) {
+    case 1:
+        sc = SC_XSOUND, xs = XS_SOUND, hf = (unsigned)core_xh_sound;
+        break;
+    case 2:
+        sc = SC_XKIT, xs = XS_KIT, hf = (unsigned)core_xh_kit;
+        break;
+    case 5:
+        sc = SC_XPATTERN, xs = XS_PATTERN, hf = (unsigned)core_xh_pattern;
+        break;
+    default:
+        return 0;
+    }
+    if (!item || !hf)
+        return 0;
+    sr = irq_mask();
+    if (ready && live) {
+        if (make)
+            record(sc, item, 0, 1);
+        h = core_store_get(hf, item, 0);
+        if (h > ext_handles(&X, xs))
+            h = 0;
+    }
+    irq_restore(sr);
+    return h;
 }
 
 /* per-step fields (stepxio.c): track t's record of the live pattern object
@@ -1331,6 +1514,7 @@ int core_ext_sound_give(void *sound, const unsigned char *in, unsigned n)
     h = ext_alloc(&X, XS_SOUND);
     if (h) {
         core_store_set((unsigned)core_xh_sound, sound, 0, h);
+        ev_handle(EXT_EV_GIVEN, XS_SOUND, 0, h);   /* (0.36) */
         r = ext_rec(&X, XS_SOUND, h);
         for (i = 0; i < size; i++)
             r[i] = i < n ? in[i] : 0;

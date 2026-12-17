@@ -258,6 +258,7 @@ void ext_setup(struct ext *x, unsigned char *ram, const struct ext_geo *g)
     x->dropped = 0;
     x->reused = 0;
     x->named = 0;
+    x->freed = 0;
     x->bad = 0;
     x->home = EXT_NOHOME;
     ext_clear(x);
@@ -471,6 +472,8 @@ unsigned ext_alloc(struct ext *x, unsigned scope)
             if (bit(x->held, b) && !bit(x->used, b) && !bit(x->keep, b) && !(x->scanning && bit(x->sused, b))) {
                 clr(x->held, b);
                 x->reused++;
+                if (x->freed)
+                    x->freed(x, scope, h);
             }
         }
         h = free_one(x, scope, n);
@@ -529,8 +532,13 @@ static void release(struct ext *x, int keep)
                     set(x->held, b);
                 else
                     clr(x->held, b);
-            } else if (!keep)
+                if (x->freed)
+                    x->freed(x, k, h);
+            } else if (!keep && bit(x->held, b)) {
                 clr(x->held, b);
+                if (x->freed)
+                    x->freed(x, k, h);
+            }
         }
 }
 

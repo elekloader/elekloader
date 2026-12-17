@@ -1,0 +1,79 @@
+{
+ "id": "menu-rows-check",
+ "version": "0.1",
+ "title": "Menu rows check",
+ "category": "Examples",
+ "license": "GPL-2.0-or-later",
+ "description": "A test for core-ar2 0.36 on the Analog Rytm MKII: through core_menu_rows it adds rows before the KIT menu's first row, after its second, and after the TRACK menu's first; each row's label counts its maker's calls and what ev_ext has told (stamp changes, splits, records given and freed).",
+ "device": "analog-rytm-mk2",
+ "os": "1.74",
+ "sources": [
+  "check.c",
+  "label.s"
+ ],
+ "storage": [
+  {
+   "sym": "mr_x",
+   "scope": "sound",
+   "bits": 8,
+   "inline": false
+  }
+ ],
+ "subscribe": [
+  {
+   "event": "ev_ext",
+   "fn": "mr_ext",
+   "order": 60
+  }
+ ],
+ "contribute": [
+  {
+   "to": "core_menu_rows",
+   "order": 50,
+   "data": "0002000000000000",
+   "relocs": [
+    [
+     4,
+     "abs32",
+     "sym:mr_k0",
+     0
+    ]
+   ]
+  },
+  {
+   "to": "core_menu_rows",
+   "order": 50,
+   "data": "0002000200000000",
+   "relocs": [
+    [
+     4,
+     "abs32",
+     "sym:mr_k2",
+     0
+    ]
+   ]
+  },
+  {
+   "to": "core_menu_rows",
+   "order": 50,
+   "data": "0006000100000000",
+   "relocs": [
+    [
+     4,
+     "abs32",
+     "sym:mr_t1",
+     0
+    ]
+   ]
+  }
+ ],
+ "resources": {
+  "core": "0.36"
+ },
+ "requires": [
+  "core"
+ ],
+ "defsym": {
+  "STRING_CTOR": "0x401bcff0"
+ }
+}

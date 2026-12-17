@@ -32,9 +32,9 @@
  *     (0x40080060) and the node to its path (0x4007c640), as stock's
  *     0x400bcd6a names a slot in the sound setup menu; the RAM name the
  *     load kept (0x4009cfea, 16 bytes) when the reference is stale.
- *   - core_sound_rows: the sound setup menu's constructor (0x400eef2e)
- *     adds its row 1 at 0x400ef184 (samples.s); core adds the mods' rows
- *     after it, so mods that add rows share that site through core.
+ *   - core_sound_rows: the mods' rows after the sound setup menu's row 1
+ *     (its constructor 0x400eef2e); from 0.36 core adds them through the
+ *     menu rows (menurows.c), which see every stock menu's adds.
  *     smpl-machines' SMPL MACH row is such an entry.
  *
  * How:
@@ -728,21 +728,7 @@ void core_samples_tick(void *ctrl)
     }
 }
 
-/* ============================= core_sound_rows ============================ */
-
-typedef void *(*core_sound_row_t)(void *view);
-extern const core_sound_row_t core_sound_rows[];
-
-/* samples.s, as the sound setup menu is built, after its row 1: add
- * (stock's 0x400727f2, the constructor's %a5) each mod's row */
-void core_sound_rows_add(void (*add)(void *, void *), void *view)
-{
-    const core_sound_row_t *f;
-    void *row;
-    for (f = core_sound_rows; *f; f++)
-        if ((row = (*f)(view)))
-            add(view, row);
-}
+/* core_sound_rows: menurows.c (0.36), after the sound setup menu's row 1 */
 
 /* ============================ core_sample_marks =========================== */
 
