@@ -68,9 +68,10 @@
  *   - six tracks a pattern, and the pattern-track scope is 129 x 6 items;
  *   - stock's own pattern record of the working pattern (stored +0x18) is
  *     index 0, the 128 patterns 1..128, as on the Rytm;
- *   - stock writes each parameter edit of the current kit straight into the
- *     stored project's copy of it, so core_store_set writes a field of that
- *     kit or its sounds through to the copy too (write_through);
+ *   - stock writes each of its edits straight into the stored project, so
+ *     core_store_set writes a field through to its item's stored copy too,
+ *     in every scope from 0.17 (field_through; before, only the current
+ *     kit and its sounds);
  *   - SAVE PROJECT AS writes only the project's name into the stored
  *     project (stock's data is already there, edit by edit), so after a
  *     whole save of the live project into another image core copies its own
@@ -1277,40 +1278,6 @@ static volatile unsigned char *field_byte(unsigned scope, volatile unsigned char
     return scope == SC_PROJECT ? store_byte(S, PROJECT_AT + k) : base + k;
 }
 
-/* Stock writes each parameter edit of the current kit both into the live kit
- * and into the stored project's copy of that kit (S +0x1989c6, the kit whose
- * index is at S +0x199330), which is what a power cycle brings back: the
- * kit's other copies reach the stored project only through kit saves. A
- * field set in that kit or in one of its sounds is written through to the
- * copy the same way, with its layout ID and generation. */
-
-static void write_through(unsigned scope, unsigned char *item)
-{
-    unsigned k = rd32(WORKING_KIT_INDEX), j, t;
-    unsigned char *kit, *dst;
-    if (k >= 128 || !item || guard || item == adopting)   /* (0.12) the guard; an adopted item */
-        return;
-    kit = LIVE_KITS + LIVE_KIT_SIZE * k;
-    if (scope == SC_KIT && item == kit) {
-        for (j = 0; j < KIT_BYTES; j++)
-            WORKING_KIT[KIT_SPARE + j] = kit[KIT_HOME + j];
-        wr32(WORKING_KIT + KIT_SPARE + KIT_BYTES, core_store_ids[0]);
-        WORKING_KIT[KIT_SPARE + KIT_BYTES + 4] = gen(SC_KIT);
-        return;
-    }
-    if (scope != SC_SOUND)
-        return;
-    for (t = 0; t < 4; t++)
-        if (item == kit + KIT_SOUNDS + 0x152 * t) {
-            dst = WORKING_KIT + STORED_KIT_SOUNDS + 0x15e * t;
-            for (j = 0; j < SOUND_BYTES; j++)
-                dst[sound_at(j) + SOUND_STORED] = item[sound_at(j)];
-            for (j = 0; j < 4; j++)
-                dst[sound_id_at[j]] = core_store_ids[0] >> (24 - 8 * j);
-            dst[SOUND_GEN] = gen(SC_SOUND);
-        }
-}
-
 /* ---- (0.14) the stage replayed (core-ar2 0.28's, with the A4's copies) ----
  * extio.c's core_ext_finish (under its lock, loading over): the stage into
  * the loaded project's records, or (keep 0) nowhere. The stored project's
@@ -1352,7 +1319,7 @@ static void kit_out(unsigned char *dst, const unsigned char *live)
 static void stage_through(unsigned scope, unsigned char *item, int index)
 {
     unsigned off, k, t, cur = rd32(WORKING_KIT_INDEX), j;
-    if (guard || !item)
+    if (guard || (!item && scope != SC_GLOBAL))   /* (0.17) a global slot is named by index alone */
         return;
     switch (scope) {
     case SC_KIT:
@@ -1394,6 +1361,45 @@ static void stage_through(unsigned scope, unsigned char *item, int index)
         pattern_out(S, (int)(off / X_LIVE_PATTERN), item, store_ok(S, SC_TRACK), store_ok(S, SC_PATTERN));
         return;
     }
+}
+
+/* (0.17) Stock writes each edit of its own into the stored project as it
+ * happens (the current kit's parameters into the working kit's copy, a
+ * pattern's trigs and length, a pool sound, a global slot, the tempo), so a
+ * power cycle with no save keeps them: its power-fail handler writes only the
+ * stored project. A field set with core_store_set is written through the same
+ * way, in every scope, as core-ar2's since 0.7: a kit or sound of the current
+ * kit as edited (to the working kit), a kit as last saved (to its stored
+ * kit), a pool sound, a global slot (each small enough to copy whole, with its
+ * layout ID and generation, as stage_through does), and a track or pattern of
+ * the working pattern or of the 128, where only the bytes the field spans go
+ * to its slot in the stored project's store, when that store is this
+ * layout's (as it is after every load core doesn't guard). Other items (a
+ * kit as edited that isn't the current one, a buffer outside the live
+ * project) reach the stored project by stock's saves, as their stock data
+ * does. Not while the guard is on, nor for an item ev_store_adopt sets.
+ * Called with interrupts masked. */
+static void field_through(unsigned scope, unsigned char *item, int index, unsigned o, unsigned w)
+{
+    unsigned off, n, k, T = SPLIT_T, P = SPLIT_P;
+    if (guard || (item && item == adopting))
+        return;
+    if (scope != SC_TRACK && scope != SC_PATTERN) {
+        if (scope != SC_PROJECT)                    /* the project's fields are in the stored project */
+            stage_through(scope, item, index);
+        return;
+    }
+    off = (unsigned)(item - X_LIVE_WPATTERN);
+    if (!item || item < X_LIVE_WPATTERN || off % X_LIVE_PATTERN || (n = off / X_LIVE_PATTERN) > 128 ||
+        (scope == SC_TRACK && (unsigned)index >= TRACKS_A_PATTERN) || !store_ok(S, scope))
+        return;
+    for (k = o >> 3; k <= (o + w - 1) >> 3; k++)
+        if (scope == SC_PATTERN) {
+            if (k < P)
+                B(store_byte(S, PATTERNS_AT + P * n + k)) = item[PATTERN_HOME + k];
+        } else if (k < T)
+            B(store_byte(S, HEADER + (TRACKS_A_PATTERN * n + index) * T + k)) =
+                item[LIVE_TRACK * index + TRACK_HOME + k];
 }
 
 void core_store_stage_replay(int keep)
@@ -1644,8 +1650,7 @@ void core_store_set(unsigned field, void *item, int index, unsigned value)
         else
             *p &= ~bit;
     }
-    if (scope == SC_SOUND || scope == SC_KIT)
-        write_through(scope, item);
+    field_through(scope, item, index, field & 0xffff, w);   /* (0.17) every scope, as stock's own edits */
     irq_restore(sr);
     if (scope == SC_SOUND || scope == SC_KIT)
         core_lock_cancel(field, item);         /* no slide of it now (rows.c, 0.5) */
