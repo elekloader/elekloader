@@ -53,6 +53,10 @@ for (const file of [
   'tests/test_sdk_alpha.py', 'tests/sdk_alpha_harness.py', 'tests/sdk_alpha_devices.py',
   'tests/test_sdk_alpha_render.py', 'tests/test_sdk_alpha_host.py',
   'tests/fixtures/sharc.json',
+  // test_units reads these by path: core-a4mk2 0.14's keep sites, and the TypeScript device profiles
+  ...readdirSync(join(HERE, '../mods/core-a4mk2')).filter(n => /\.(c|h|s|json)$/.test(n))
+    .map(n => 'mods/core-a4mk2/' + n),
+  'js/src/devices.ts',
   'examples/sharc-sine/sine.sharc.json', 'examples/sharc-sine/build.py',
   'examples/sharc-sine-probe/execute.py', 'examples/sharc-sine-probe/h1_spills.py',
   'examples/sharc-sine-probe/qualify.py',
