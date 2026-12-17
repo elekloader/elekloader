@@ -195,6 +195,8 @@ extern const ev_ext_t ev_ext[];
 #define EXT_ID_LOAD 2
 #define EXT_ID_SAVE_AS 3
 #define EXT_ID_SAVE 4
+#define EXT_ID_KEEP 5                           /* a load that kept the records as they were */
+#define EXT_ID_BARE 6                           /* a load that came without its records: all at defaults */
 
 #define EVQ 64
 static unsigned evq[EVQ][4];
@@ -255,6 +257,16 @@ static void ev_stamp(unsigned why)
 {
     if (cur_id == ev_id && cur_count == ev_count)
         return;
+    ev_push(EXT_EV_ID | why << 8, cur_id, cur_count, ev_id);
+    ev_id = cur_id;
+    ev_count = cur_count;
+}
+
+/* after every project load, the stamp changed or not: a load of the same project
+ * can still put its records back to the last save (decided 2026-12-17, for the
+ * Expander's saved and working records), so a mod is told what the load did */
+static void ev_stamp_load(unsigned why)
+{
     ev_push(EXT_EV_ID | why << 8, cur_id, cur_count, ev_id);
     ev_id = cur_id;
     ev_count = cur_count;
@@ -832,7 +844,7 @@ static void cold_finish(int boot, int slot, unsigned id, unsigned count)
  * every record at defaults and writes no extension. */
 void core_ext_finish(int boot, int slot)
 {
-    unsigned id, count;
+    unsigned id, count, why;
     int r, b;
     if (!ready)
         return;
@@ -841,7 +853,7 @@ void core_ext_finish(int boot, int slot)
         ext_clear(&X);
         C.live = 0;                      /* (0.29) no cold reads or writes either */
         cur_id = cur_count = 0;
-        ev_stamp(EXT_ID_LOAD);
+        ev_stamp_load(EXT_ID_BARE);
         live = 0;
         follow();
         log_replay(0);
@@ -853,6 +865,7 @@ void core_ext_finish(int boot, int slot)
     count = core_store_get((unsigned)core_x_count, 0, 0);
     if (!boot && slot < 0 && live && id && id == cur_id && count == cur_count) {
         log_replay(1);                   /* the same project's records: kept */
+        ev_stamp_load(EXT_ID_KEEP);
         unlock();
         return;
     }
@@ -867,16 +880,20 @@ void core_ext_finish(int boot, int slot)
         ext_clear(&X);
         X.home = EXT_NOHOME;
         r = EXT_DEFAULTS;
+        why = EXT_ID_NEW;
     } else if (boot) {
+        why = EXT_ID_KEEP;
         b = BOOT_STATE;
         r = EXT_DEFAULTS;
         if (b == 0 || b == 1)
             r = ext_load(&X, &io, STATE_SECTOR(b), id, count);
         if (r == EXT_DEFAULTS)           /* the other mirror: the same stamp, maybe older records of its own */
             r = ext_load(&X, &io, work_sector(), id, count);
-    } else if (slot >= 0 && slot < 128)
+    } else if (slot >= 0 && slot < 128) {
+        why = EXT_ID_LOAD;
         r = ext_load(&X, &io, SLOT_SECTOR(slot), id, count);
-    else {
+    } else {
+        why = EXT_ID_BARE;
         ext_clear(&X);
         X.home = EXT_NOHOME;
         r = EXT_DEFAULTS;
@@ -885,7 +902,9 @@ void core_ext_finish(int boot, int slot)
         cold_finish(boot, slot, id, count);
     cur_id = id;
     cur_count = count;
-    ev_stamp(EXT_ID_LOAD);
+    /* what the load did to the records (0.37): a new stamp, the boot's working
+     * copy kept, a slot's records as saved there, or none at all */
+    ev_stamp_load(why == EXT_ID_NEW ? why : r != EXT_LOADED ? EXT_ID_BARE : why);
     core_ext_last = r + 1;
     core_ext_bad = X.bad;
     core_ext_hf[0] = (unsigned)core_xh_sound, core_ext_hn[0] = ext_handles(&X, XS_SOUND);

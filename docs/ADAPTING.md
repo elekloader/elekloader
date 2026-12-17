@@ -3445,10 +3445,15 @@ storage" above), core tells what happens to those keys (`analog-rytm-mk2/store.h
 UI task at its tick, with the events queued since the last tick in order and
 then the records freed:
 
-- **`CORE_EXT_ID`**: the stamp changed: `a` the id, `b` the count, `c` the
-  id before, and why: CREATE NEW, a load (at boot too), a save into another
-  slot (a new id, count 1) or a save into the records' home (the count goes
-  up).
+- **`CORE_EXT_ID`**: the stamp changed, or a project loaded (told after
+  every load, even with the stamp unchanged): `a` the id, `b` the count, `c`
+  the id before, and why: `CORE_EXT_NEW` (CREATE NEW, or a project with no
+  stamp), `CORE_EXT_LOAD` (LOAD PROJECT: the records as saved in the slot, so
+  a reload without a save drops what changed since), `CORE_EXT_KEEP` (the
+  boot's working state, or a recall of the project in hand: the records as
+  they were), `CORE_EXT_BARE` (a load that came without its records, all at
+  defaults), `CORE_EXT_SAVE_AS` (a save into another slot: a new id, count 1)
+  or `CORE_EXT_SAVE` (a save into the records' home: the count goes up).
 - **`CORE_EXT_SPLIT`**: an item about to write a record it shared (a copy
   not yet saved apart) got a copy of its own: `a` the scope, `b` the handle
   copied, `c` the copy's.
