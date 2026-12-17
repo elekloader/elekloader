@@ -107,7 +107,7 @@ int dl_fs_rename(const char *a, const char *b)
 }
 int dl_fs_open(dl_file *f, const char *p, int write)
 {
-    int *s = (int *)f->raw, i = find(p);
+    int *s = (int *)(void *)f, i = find(p);
     if (write && change())
         i = -1;
     else if (write) {                    /* made, or emptied */
@@ -123,10 +123,10 @@ int dl_fs_open(dl_file *f, const char *p, int write)
     s[1] = 0;
     return i < 0 ? -1 : 0;
 }
-void dl_fs_seek(dl_file *f, unsigned at) { ((int *)f->raw)[1] = (int)at; }
+void dl_fs_seek(dl_file *f, unsigned at) { ((int *)(void *)f)[1] = (int)at; }
 int dl_fs_read(dl_file *f, void *buf, unsigned n)
 {
-    int *s = (int *)f->raw;
+    int *s = (int *)(void *)f;
     unsigned left;
     if (s[0] < 0)
         return -1;
@@ -140,7 +140,7 @@ int dl_fs_read(dl_file *f, void *buf, unsigned n)
 }
 int dl_fs_write(dl_file *f, const void *buf, unsigned n)
 {
-    int i = ((int *)f->raw)[0];
+    int i = ((int *)(void *)f)[0];
     if (i < 0 || change())
         return -1;
     fsn[i].data = realloc(fsn[i].data, fsn[i].n + n + 1);
@@ -149,7 +149,7 @@ int dl_fs_write(dl_file *f, const void *buf, unsigned n)
     return 0;
 }
 void dl_fs_close(dl_file *f) { (void)f; }
-int dl_fs_size(dl_file *f) { int i = ((int *)f->raw)[0]; return i < 0 ? -1 : (int)fsn[i].n; }
+int dl_fs_size(dl_file *f) { int i = ((int *)(void *)f)[0]; return i < 0 ? -1 : (int)fsn[i].n; }
 void *dl_alloc(u32 n) { return calloc(1, n); }
 void dl_free(void *p) { free(p); }
 static unsigned char stage[64];          /* small: a file staged past it still gives its CRC */

@@ -11,29 +11,26 @@
  *   mv FROM|TO     an upload of "FROM\nTO" to .mv     -> "ok" or the refusal
  *   mkdir FOLDER   an upload to FOLDER/.dir           -> "ok" or "failed"
  *   entry NAME     a file's entry (file_perm)          -> "ok SIZE read write clear" or the refusal
- *   stage N        the live stage: N bytes inside a guarded arena (route.c dl_stage_at, dl_stage_len)
+ *   room N         the store's free room (ds_room) is N bytes
  *   pre SIZE       an upload's +0x1c with SIZE in the entry (dl_pre)   -> "ok" or the refusal
  *   hdr SIZE       its +0x6c with a header of SIZE payload bytes (dl_hdr) -> "ok" or the refusal
- *   read NAME      a read's fill (dl_fill)                -> "read N" (bytes the file put in the stage)
- *   put NAME SIZE  an upload's commit of SIZE bytes from the stage (dl_hdr, dl_change) -> what .status
- *                  notes, and the file's size
- *   status         .status's stage line
- *   clear NAME     a Clear as stock 1.74 does it (0x4002d0b4): zero the entry's size from the stage,
- *                  then +0x4c with no header (entry_size, dl_change) -> "SIZE" (the entry's), the note
- *   readpre NAME   a read's +0x1c on the file's entry (entry_size, dl_pre) -> "ok" or the refusal
+ *   put NAME SIZE  an upload in stock's order (dl_pre, dl_reserve, the writer, dl_hdr, dl_change;
+ *                  ds_reserve and ds_commit over the made-up ekFS) -> what .status notes, and the
+ *                  file's size
+ *   status         .status's room line
+ *   clear NAME     a Clear as stock 1.74 does it for an eMMC entry: +0x3c, then +0x4c with no header
+ *                  (dl_reserve, dl_change) -> "SIZE" (the closure's), the note
+ *   readpre NAME   a read's +0x1c on the file's entry (dl_pre) -> "ok" or the refusal
  *   inuse NAME     the Drive payload table keeps NAME's payload (drive-loader 0.12: in use,
  *                  skip.h dl_payload_held, a file or anything in a folder) -> "ok"
  *   ops REL        the listing of folder REL ("-" DL_DIR itself) with each file's operations (walk)
  *                  -> "OPS name=rwc ..." ("-" for an operation it lacks)
- * Each of the last seven ends its line in " GUARD ok" when no byte around the stage changed (" GUARD
- * bad" when one did); nothing with the stage left at the floor.
  * A tree line "NAME=@N" is a file of N bytes.
  * After each, the tree: "TREE p1 ; p2 ; ..." sorted, and "ACTIVE text" with "|" for newlines. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define DL_HOST_FS
 static void *host_new(unsigned n) { return calloc(1, n ? n : 1); }
 #define NEW host_new
 #define DELETE free
@@ -42,32 +39,39 @@ static void host_str_new(void *slot, const char *s, void *a) { (void)slot, (void
 #define STR_NEW host_str_new
 #include "../mods/drive-loader-ar2/route.c"
 
-/* the arena the stage command puts the stage in, with GUARD bytes of 0xa5 around it */
-#define GUARD 4096
-#define ARENA_MAX (1u << 21)
-static unsigned char arena[GUARD + ARENA_MAX + GUARD];
+/* the store's room and the move off ekFS, as .status reads them (store.c, migrate.c) */
+unsigned ds_gen;
+unsigned char dl_mig_result;
+unsigned dl_mig_files, dl_mig_skipped;
+char dl_mig_fail[DL_PATH_MAX];
+static unsigned room = 1u << 24;          /* the store's free room ("room N" sets it) */
+void ds_room(unsigned *largest, unsigned *total) { *largest = *total = room; }
 
-static void stage(unsigned n)
+/* the store's straight-to-sector upload over the made-up ekFS (store.c ds_reserve, ds_commit): a
+ * reservation is a token and a size; its commit writes the body "put" streamed, `body`, as path */
+static unsigned res_token, res_size, tokens;
+static unsigned char *body;
+int dl_fs_open(dl_file *f, const char *p, int write);
+int dl_fs_write(dl_file *f, const void *buf, unsigned n);
+unsigned ds_reserve(unsigned size, unsigned *token)
 {
-    memset(arena, 0xa5, sizeof arena);
-    dl_stage_at = arena + GUARD;
-    dl_stage_len = n;
+    if (!size || size > room) {
+        *token = 0;
+        return 0;
+    }
+    res_token = *token = ++tokens;
+    res_size = size;
+    return 0x100000;                      /* any sector: the test's writer is the "put" command's */
 }
-
-static void guard(void)
+int ds_commit(const char *path, unsigned token, unsigned size)
 {
-    const unsigned char *lo, *hi, *p;
-    if (dl_stage_at == drive_staging)
-        return;
-    lo = dl_stage_at;
-    hi = dl_stage_at + dl_stage_len;
-    for (p = arena; p < arena + sizeof arena; p++)
-        if ((p < lo || p >= hi) && *p != 0xa5) {
-            printf(" GUARD bad");
-            return;
-        }
-    printf(" GUARD ok");
+    dl_file f;
+    if (!token || token != res_token || size > res_size || dl_fs_open(&f, path, 1))
+        return -1;
+    res_token = 0;
+    return dl_fs_write(&f, body, size);
 }
+int ds_file(const char *path, unsigned *sector, unsigned *size) { (void)path, (void)sector, (void)size; return -1; }
 
 /* a C_FILE closure for name, as dl_entry makes it */
 static struct clo *file_clo(const char *name)
@@ -77,11 +81,13 @@ static struct clo *file_clo(const char *name)
     int size;
     memset(&c, 0, sizeof c);
     c.what = C_FILE;
+    c.serial = ++dl_serial;
     strcpy(c.name, name);
     if (!dl_lib_entry(name, -1, c.entry))    /* a pointer reads its library entry, as dl_entry */
         c.entry[0] = 0;
     path_of(path, c.entry[0] ? c.entry : name, "");
     size = dl_fs_file_size(path);
+    c.exists = size >= 0;
     c.size = size < 0 ? 0 : (unsigned)size;
     return &c;
 }
@@ -221,7 +227,7 @@ int dl_fs_file_size(const char *p)
 int dl_fs_open(dl_file *f, const char *p, int write)
 {
     int i = find(p);
-    int *s = (int *)f->raw;
+    int *s = (int *)(void *)f;
     s[0] = -1;
     s[1] = 0;
     if (write) {
@@ -243,7 +249,7 @@ int dl_fs_open(dl_file *f, const char *p, int write)
 
 int dl_fs_read(dl_file *f, void *buf, unsigned n)
 {
-    int *s = (int *)f->raw;
+    int *s = (int *)(void *)f;
     unsigned left;
     if (s[0] < 0)
         return -1;
@@ -257,7 +263,7 @@ int dl_fs_read(dl_file *f, void *buf, unsigned n)
 
 int dl_fs_write(dl_file *f, const void *buf, unsigned n)
 {
-    int *s = (int *)f->raw;
+    int *s = (int *)(void *)f;
     if (s[0] < 0)
         return -1;
     fsn[s[0]].data = realloc(fsn[s[0]].data, fsn[s[0]].n + n + 1);
@@ -288,7 +294,7 @@ int dl_list_dir(const char *rel, struct dl_ent *out, int max)
         }
         k++;
     }
-    return out ? (k < max ? k : max) : k + 2;   /* the count: an upper bound, with . and .. */
+    return out ? (k < max ? k : max) : k;       /* the count, without . and .. (the store, 0.21) */
 }
 
 /* what lib.c (the library, lib.h) takes from the boot side */
@@ -422,8 +428,8 @@ int main(void)
                        perm & P_CLEAR ? " clear" : "");
         } else if (!strncmp(line, "mkdir ", 6)) {
             printf("%s\n", make_folder(line + 6) ? "failed" : "ok");
-        } else if (!strncmp(line, "stage ", 6)) {
-            stage((unsigned)strtoul(line + 6, 0, 0));
+        } else if (!strncmp(line, "room ", 5)) {
+            room = (unsigned)strtoul(line + 5, 0, 0);
             printf("ok\n");
         } else if (!strncmp(line, "pre ", 4) || !strncmp(line, "hdr ", 4)) {
             unsigned char res[12], ent[ENTRY_SIZE], h[31];
@@ -437,59 +443,47 @@ int main(void)
                 dl_pre(res, &f, ent);
             else
                 dl_hdr(res, &f, h);
-            printf("%s", res[0] ? "ok" : host_str);
-            guard();
-            printf("\n");
-        } else if (!strncmp(line, "read ", 5)) {
-            struct clo *c = file_clo(line + 5);
-            void *f = c;
-            unsigned k, n = 0;
-            dl_fill(&f);
-            for (k = 0; k < c->size && k < dl_stage_len; k++)
-                n += dl_stage_at[k] != 0;
-            printf("read %u", n);
-            guard();
-            printf("\n");
+            printf("%s\n", res[0] ? "ok" : host_str);
         } else if (!strncmp(line, "put ", 4)) {
             char *sp = strrchr(line, ' ');
-            unsigned char res[12], h[31];
+            unsigned char res[12], h[31], ent[ENTRY_SIZE];
             unsigned size = (unsigned)strtoul(sp + 1, 0, 0), k;
             struct clo *c;
             void *f;
             *sp = 0;
             c = file_clo(line + 4);
             f = c;
+            memset(ent, 0, sizeof ent);       /* the upload's copy, its size the header's */
+            *(unsigned *)(ent + E_SIZE) = size;
+            dl_pre(res, &f, ent);
+            dl_reserve(&f);
+            body = realloc(body, size + 1);   /* stock's writer, to the run +0x0c names */
+            for (k = 0; k < size; k++)
+                body[k] = (unsigned char)(k % 251 + 1);
             header(h, size);
             dl_hdr(res, &f, h);
-            for (k = 0; k < size && k < dl_stage_len; k++)
-                dl_stage_at[k] = (unsigned char)(k % 251 + 1);
             dl_change(&f, h);
             {
                 char ent[DL_NAME_MAX + 1];       /* the size of what the name reads: its entry's */
                 dl_lib_entry(line + 4, -1, ent);
                 path_of(path, ent, "");
             }
-            printf("%s %d", dl_note, dl_fs_file_size(path));
-            guard();
-            printf("\n");
+            printf("%s %d\n", dl_note, dl_fs_file_size(path));
         } else if (!strncmp(line, "clear ", 6) || !strncmp(line, "readpre ", 8)) {
             const char *name = strchr(line, ' ') + 1;
             unsigned char res[12], ent[ENTRY_SIZE];
             struct clo *c = file_clo(name);
             void *f = c;
-            int esize = entry_size(c, (int)c->size);
             memset(ent, 0, sizeof ent);
-            *(unsigned *)(ent + E_SIZE) = (unsigned)esize;
-            if (line[0] == 'c') {
-                memset(dl_stage_at, 0, (unsigned)esize);   /* stock's fill, unbounded */
+            *(unsigned *)(ent + E_SIZE) = c->size;
+            if (line[0] == 'c') {             /* +0x3c, the writer on the file's own run, then +0x4c */
+                dl_reserve(&f);
                 dl_change(&f, 0);
-                printf("%d %s", esize, dl_note);
+                printf("%u %s\n", c->size, dl_note);
             } else {
                 dl_pre(res, &f, ent);
-                printf("%s", res[0] ? "ok" : host_str);
+                printf("%s\n", res[0] ? "ok" : host_str);
             }
-            guard();
-            printf("\n");
         } else if (!strncmp(line, "inuse ", 6) && ninuse < 8) {
             path_of(inuse_p[ninuse++], line + 6, "");
             printf("ok\n");
@@ -515,10 +509,8 @@ int main(void)
         } else if (!strcmp(line, "status")) {
             const char *t;
             status_text();
-            t = strstr(dl_status_text, "stage: ");
-            printf("%.*s", (int)strcspn(t, "\n"), t);
-            guard();
-            printf("\n");
+            t = strstr(dl_status_text, "room: ");
+            printf("%.*s\n", (int)strcspn(t, "\n"), t);
         }
         show();
     }

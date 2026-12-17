@@ -1136,8 +1136,8 @@ export function check(build: Build, files: [string, Uint8Array | null][]): Resul
   return r
 }
 
-/** `/mods/.status`'s text -> the most bytes one upload or read takes (the Rytm loader's `stage:` line, or the
- * A4 MKII loader's `room:` line, its sector store's largest free run), or null for a loader without the line.
+/** `/mods/.status`'s text -> the most bytes one upload or read takes (the `room:` line, the loader's sector
+ * store's largest free run, or an older Rytm loader's `stage:` line), or null for a loader without the line.
  * drive.stage_of. */
 export function stageOf(status: string): number | null {
   for (const ln of status.split('\n')) {
@@ -1147,7 +1147,7 @@ export function stageOf(status: string): number | null {
   return null
 }
 
-/** The most bytes one upload or read takes on the unit now: the .status `stage:` line, else the build's staging
+/** The most bytes one upload or read takes on the unit now: the .status `room:` or `stage:` line, else the build's staging
  * buffer (only the floor with the stage at the top). drive.upload_room. */
 export function uploadRoom(build: Build, status: string | null): number | null {
   const n = status !== null ? stageOf(status) : null

@@ -2028,9 +2028,9 @@ def active_text(entries, build=None):
 
 def stage_of(status):
     """`/mods/.status`'s text -> the most bytes one upload or read takes on that boot, or None for
-    a loader without the line: the Rytm loader's `stage:` line (its live stage), or the A4 MKII
-    loader's `room:` line (`room: N bytes in one run, M free; ...`: the largest free run of its
-    sector store, which an upload goes straight into)."""
+    a loader without the line: the `room:` line (`room: N bytes in one run, M free; ...`: the
+    largest free run of the loader's sector store, which an upload goes straight into; the A4
+    MKII's loader, the Rytm's from 0.21), or an older Rytm loader's `stage:` line (its live stage)."""
     for ln in status.split('\n'):
         w = ln.split()
         if len(w) >= 3 and w[0] in ('stage:', 'room:') and w[1].isdigit() and w[2] == 'bytes':
@@ -2039,8 +2039,8 @@ def stage_of(status):
 
 
 def upload_room(build, status):
-    """The most bytes one upload or read takes on the unit now: the `stage:` line of its .status,
-    else what the build says (the staging buffer, which with the stage at the area's top is only
+    """The most bytes one upload or read takes on the unit now: the `room:` or `stage:` line of its
+    .status (stage_of), else what the build says (the staging buffer, which with the stage at the area's top is only
     the floor, so it never allows more than the unit takes)."""
     n = stage_of(status) if status is not None else None
     return n if n is not None else build.staging_size or None

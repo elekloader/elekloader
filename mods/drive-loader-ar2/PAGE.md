@@ -160,7 +160,7 @@ SAMPLES:
 - **Reading files.** The page reads each file into the stage (STAGE.md), which it
   takes only while it reads that one file. The route answers `busy` then, and only then. A
   separate buffer for the UI task would cost area, or limit what the page can check. Every
-  ekFS call is made under `dl_lock`.
+  store call is made under `dl_lock`.
 - **Keeping off reads.** Stock streams a read out of the buffer after the route fills it, so
   a page check during a read would hand the client the page's bytes under a good CRC.
   ReadOpen (`0x4008b4a0`) makes a reader that copies the entry, its functions included, after

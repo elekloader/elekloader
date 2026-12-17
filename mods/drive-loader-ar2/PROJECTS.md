@@ -141,6 +141,6 @@ guard, converter, the pasted slot's source), so a change of that API changes onl
 `tests/test_drive_proj.py` (the pure half, `tests/drive_proj_host.c`, against
 `tests/drive_projects_model.py`; the `.store`/`.units` split against `drive_store.py`;
 `js/test/drivestore.test.ts` the port) and
-`tests/test_drive_projunit.py` (the unit's half over a made-up ekFS and core,
+`tests/test_drive_projunit.py` (the unit's half over a made-up file store and core,
 `tests/drive_projunit_host.c`: migration, saves, slot events, prompts, YES and NO, stale entries,
 the converter, image records, the sweep, FORGET DATA).

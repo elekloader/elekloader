@@ -407,9 +407,8 @@ def test_the_bytes_mod_storage_uses_are_stocks_spare():
 
 
 def test_drive_loader_a4mk2_site_and_build():
-    """drive-loader-a4mk2's two sites, the /mods route at 0x40095ec8 (the resolver's guard set, after
-    stock's two handlers are added, as the Rytm's 0x400a005e) and the +Drive block writer's take
-    bound at 0x4001da16, and, with the cross compiler, a build
+    """drive-loader-a4mk2's one site, the +Drive block writer's take bound at 0x4001da16 (from 0.9
+    the /mods route's site at 0x40095ec8 is gone: TELOS SysEx is the only way in), and, with the cross compiler, a build
     of core and the loader whose descriptor maps every site, the loader's too, and the A4's pre-link
     ranges, and whose ev_boot_drive and ev_drive_format each call the loader."""
     import shutil
@@ -419,19 +418,15 @@ def test_drive_loader_a4mk2_site_and_build():
     _r, _s, img = stock()
     with open(os.path.join(ROOT, 'mods', 'drive-loader-a4mk2', 'mod.json')) as fh:
         j = json.load(fh)
-    route, clamp = j['sites']
+    [clamp] = j['sites']
     import hashlib
-    # the sites give their stock bytes by length and hash (the manifest holds none)
-    assert (route['addr'], route['len'], route['op'], route['target']) == ('0x40095ec8', 8, 'jsr', 'dl_route_site')
-    assert hashlib.sha256(at(img, 0x40095ec8, 8)).hexdigest() == route['stock_sha256']
+    # the site gives its stock bytes by length and hash (the manifest holds none)
     # the +Drive block writer's take bound (README, "Uploads in more than one chunk"), given by
     # length and hash: the conditional branch becomes an unconditional one to the same place
     assert (clamp['addr'], clamp['len'], clamp['op'], clamp['kind']) == ('0x4001da16', 2, 'bytes', 'code')
     was = at(img, 0x4001da16, 2)
     assert hashlib.sha256(was).hexdigest() == clamp['stock_sha256']
     assert bytes.fromhex(clamp['new']) == bytes([0x60]) + was[1:]
-    assert hashlib.sha256(at(img, 0x40095ed0, 4)).hexdigest() == \
-        '33d8a59f5abc7a2d24beae63293feee81fe9b16620106a871d5937d16a09ccf8'          # then the getter's movem and return
     subs = {(x['event'], x['fn']) for x in j['subscribe']}
     # from 0.5 FORMAT +DRIVE leaves the loader's store alone: no ev_drive_format
     assert ('ev_boot_drive', 'dl_boot') in subs and not any(e == 'ev_drive_format' for e, _f in subs)
@@ -459,7 +454,7 @@ def test_drive_loader_a4mk2_site_and_build():
     names = [m['name'] for m in d['modules']]
     assert names == ['core', 'drive-loader']
     sites = {(lo, hi, k, m) for lo, hi, k, m in d['sites']}
-    assert (0x40095ec8, 0x40095ed0, desc.SITE_SITE, 1) in sites
+    assert not any(lo <= 0x40095ec8 < hi for lo, hi, _k, _m in sites)      # no /mods route (0.9)
     assert (0x4001da16, 0x4001da18, desc.SITE_SITE, 1) in sites
     assert (0x401061e8, 0x401061ee, desc.SITE_SITE, 0) in sites and (0x40074af6, 0x40074afc, desc.SITE_SITE, 0) in sites
     assert len(d['prelink']) == len(REL.prelink) == 164

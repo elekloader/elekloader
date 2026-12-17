@@ -510,7 +510,7 @@ void dl_lib_boot(void)
     int i;
     for (i = 0; i < 5; i++)
         dl_lib_stats[i] = 0;
-    if (dl_list_dir("", 0, 0) <= 2)      /* no DL_DIR, or an empty one ("." and ".."): nothing to do */
+    if (dl_list_dir("", 0, 0) <= 0)      /* an empty DL_DIR: nothing to do */
         return;
     path_of(path, DL_LIB);
     if (dl_list_dir(DL_LIB, 0, 0) <= 0)

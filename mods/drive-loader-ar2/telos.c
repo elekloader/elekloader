@@ -6,7 +6,8 @@
  *   request  F0 7D 54 4C <cmd> <seq> <body, Elektron's 7-bit groups> F7
  *   reply    F0 7D 54 4C <cmd | 0x40> <seq> <status, then the reply's body, 7-bit groups> F7
  *
- * Here the same commands map onto /mods; the Data router's /mods route stays as it is. The
+ * Here the same commands map onto /mods, the loader's own store (STORE.md); from 0.21 there is no
+ * Data router /mods route, so TELOS SysEx is the only way in from a computer. The
  * computer sees a flat list of mods (decision 4): the hidden library's entries, DL_DIR "/" DL_LIB
  * (lib.h, LIBRARY.md), by file name, so each name lists once; a name longer than TELOS's 31 bytes
  * isn't listed. An upload goes to the library entry of its name: a new one gets a pointer in
@@ -34,6 +35,10 @@
  *   09 ABORT    drops an upload in progress
  *   0A FORMAT   refused (S_RUNNING) while any +Drive mod runs; else everything under DL_DIR goes:
  *               folders, files, active, .store (decision 7)
+ *   0B READ     u32 offset, name -> u32 total, u32 offset, then up to 384 bytes from offset (0.21,
+ *               protocol 2): .build (the build descriptor), .status (the loader's status text),
+ *               .store, .units, active, or a listed entry's name. With no /mods route (0.21), the
+ *               computer's only way to read them; S_NOT_FOUND for a name that isn't there
  *
  * A name is 32 bytes and a title 16, NUL-padded; words big-endian. A failure's reply carries no
  * body, except S_NO_FIT: u8 code, u8 0, u16 arg, 32 bytes detail (docs/FORMAT.md, "+Drive refusal
@@ -70,8 +75,11 @@ int core_midi_din_try_send(int len, const unsigned char *msg);
 #define TL_TRANSFERS "transfers"         /* decision 1: at the top of /mods, made when missing */
 #endif
 
-#define PROTO 1
+#define PROTO 2                          /* 0.21: READ */
 #define CHUNK 512
+#define READ_MAX 384                     /* READ's bytes a reply: packed to 7 bits, a reply of 8 +
+                                            * 384 stays under core_midi_try_send's 512 bytes (464) */
+#define BODY_MAX (8 + READ_MAX)          /* a reply's body at most: READ's */
 #define TL_MAX DL_MAX_MODS               /* entries listed: ENTRY's index is one byte */
 #define TL_NAME 32
 #define TL_TITLE 16
@@ -83,7 +91,7 @@ int core_midi_din_try_send(int len, const unsigned char *msg);
 #define READ_STALL 600                   /* page.c's: a read standing still that long doesn't count */
 #define WIPE_STEP 16                     /* FORMAT: ekFS removals a tick */
 
-enum { C_INFO = 1, C_ENTRY, C_BEGIN, C_DATA, C_END, C_SET, C_DELETE, C_RESTART, C_ABORT, C_FORMAT };
+enum { C_INFO = 1, C_ENTRY, C_BEGIN, C_DATA, C_END, C_SET, C_DELETE, C_RESTART, C_ABORT, C_FORMAT, C_READ };
 enum { S_OK, S_BUSY, S_BAD, S_NO_STORE, S_EXISTS, S_DIR_FULL, S_NO_ROOM, S_ORDER, S_CRC, S_WRITE,
        S_NOT_FOUND, S_NO_UPLOAD,
        S_NO_FIT,                         /* SET: the MODS page's check refused the set (body: why) */
@@ -101,6 +109,7 @@ int dl_page_busy(void);                  /* page.c: a save or FORGET DATA runs *
 void dl_page_yield(void);                /* page.c: a background read gives the stage back */
 void dl_guard_off(void);                 /* boot.c */
 int dl_commit_file(const char *rel, const u8 *src, u32 n, int *pending);   /* route.c */
+const char *dl_status_now(void);         /* route.c: .status's text, under dl_lock; 0 for no memory */
 extern int dl_payload_held(const char *path, int dir) __attribute__((weak));
 
 /* ---- small helpers ---- */
@@ -147,7 +156,7 @@ static int held(const char *rel)
 
 /* ---- the reply: one slot, sent now or at the next ticks ---- */
 
-static u8 out[16 + 2 * 96];
+static u8 out[8 + (BODY_MAX + 1 + 6) / 7 * 8];   /* header, cmd, seq, 7-bit groups, F7 */
 static int out_len, out_port, out_ticks;
 static volatile u8 out_waiting;
 
@@ -165,11 +174,12 @@ static int send_now(void)
 
 static void reply(u8 cmd, u8 seq, u8 status, const u8 *body, int n, int port)
 {
-    u8 plain[1 + 96];
-    int k = 0, i, j, m = n + 1;
+    static u8 plain[1 + BODY_MAX];       /* under dl_lock */
+    int k = 0, i, j, m;
     dl_lock();
-    if (n > 96)
-        n = 0, m = 1;
+    if (n > BODY_MAX)
+        n = 0;
+    m = n + 1;
     plain[0] = status;
     for (i = 0; i < n; i++)
         plain[1 + i] = body[i];
@@ -820,7 +830,69 @@ static void copy_name(char *d, const u8 *s, int n)
 static u8 restarting;
 static unsigned restart_tick;
 
-/* a request the list must be ready for: INFO, ENTRY, BEGIN, SET, DELETE */
+/* READ (0.21): a name's bytes from an offset, under dl_lock. The list is ready (a listed entry's
+ * name reads its library file). */
+static void read_named(void)
+{
+    static u8 body[BODY_MAX];
+    char name[TL_NAME], path[DL_PATH_MAX];
+    const u8 *src = 0;
+    u32 off, total = 0, k = 0;
+    int r, st = S_OK;
+    if (pend.len < 4 + TL_NAME) {
+        answer(S_BAD, 0, 0);
+        return;
+    }
+    off = rd32(pend.req);
+    copy_name(name, pend.req + 4, TL_NAME);
+    path[0] = 0;
+    dl_lock();
+    if (!dl_strcmp(name, ".build")) {
+        src = core_desc;
+        total = rd32(core_desc + 8);
+    } else if (!dl_strcmp(name, ".status")) {
+        src = (const u8 *)dl_status_now();
+        if (!src)
+            st = S_NO_ROOM;
+        else
+            total = dl_strlen((const char *)src);
+    } else if (!dl_strcmp(name, DL_STORE) || !dl_strcmp(name, DL_UNITS) || !dl_strcmp(name, "active")) {
+        path_of(path, name);
+    } else if (name[0] != '.' && (r = ix_find(name)) >= 0) {
+        path_of(path, ix[r].rel);
+    } else {
+        st = S_NOT_FOUND;
+    }
+    if (!st && path[0]) {
+        dl_file f;
+        r = dl_fs_open(&f, path, 0);
+        if (r < 0)
+            st = S_NOT_FOUND;
+        else {
+            total = (u32)dl_fs_size(&f);
+            if (off < total) {
+                k = total - off > READ_MAX ? READ_MAX : total - off;
+                dl_fs_seek(&f, off);
+                if (dl_fs_read(&f, body + 8, k) != (int)k)
+                    st = S_WRITE;
+            }
+        }
+        dl_fs_close(&f);
+    } else if (!st && off < total) {
+        k = total - off > READ_MAX ? READ_MAX : total - off;
+        dl_memcpy(body + 8, src + off, k);
+    }
+    dl_unlock();
+    if (st) {
+        answer((u8)st, 0, 0);
+        return;
+    }
+    dl_wr32(body, total);
+    dl_wr32(body + 4, off);
+    answer(S_OK, body, (int)(8 + k));
+}
+
+/* a request the list must be ready for: INFO, ENTRY, BEGIN, SET, DELETE, READ */
 static void carry_out(void)
 {
     u8 body[64];
@@ -850,6 +922,9 @@ static void carry_out(void)
         answer(S_OK, body, 26);
         return;
     }
+    case C_READ:
+        read_named();
+        return;
     case C_ENTRY: {
         const struct tl_ent *e;
         const char *b;
@@ -1143,6 +1218,7 @@ static s32 telos_in(const unsigned char *msg, s32 len, s32 iface)
         up_drop();
         break;
     case C_INFO: case C_ENTRY: case C_BEGIN: case C_SET: case C_DELETE: case C_RESTART: case C_FORMAT:
+    case C_READ:
         if (n > (int)sizeof pend.req)
             n = sizeof pend.req;
         dl_memcpy(pend.req, req, (u32)n);

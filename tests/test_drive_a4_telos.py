@@ -27,7 +27,7 @@ INC = os.path.join(ROOT, 'elekloader', 'sdk', 'include')
 DS_DATA, DS_END = 0x3000 + 2 * 320 + 8, 0x7a000      # fs.h: the store's data sectors
 
 HDR = bytes((0xF0, 0x7D, 0x54, 0x4C))
-INFO, ENTRY, BEGIN, DATA, END, SET, DELETE, RESTART, ABORT, FORMAT = range(1, 11)
+INFO, ENTRY, BEGIN, DATA, END, SET, DELETE, RESTART, ABORT, FORMAT, READ = range(1, 12)
 OK, BUSY, BAD, NO_STORE, EXISTS, DIR_FULL, NO_ROOM, ORDER, CRC, WRITE, NOT_FOUND, NO_UPLOAD = range(12)
 NO_FIT, IN_USE, RUNNING = 12, 13, 14
 
@@ -86,7 +86,7 @@ class TelosTest(unittest.TestCase):
 
     def run_(self, *lines):
         r = subprocess.run([self.exe], capture_output=True, text=True, check=True, input='\n'.join(lines) + '\n')
-        for bad in ('NOSTAGE', 'PUT FAILED'):
+        for bad in ('TOO LONG', 'NOSTAGE', 'PUT FAILED'):
             self.assertNotIn(bad, r.stdout)
         return r.stdout.splitlines()
 
@@ -114,7 +114,7 @@ class TelosTest(unittest.TestCase):
         cmd, seq, st, body = out[0]
         self.assertEqual((cmd, seq, st), (INFO, 1, OK))
         proto, store, n, most, secs, free, largest = struct.unpack_from('>BBHHIII', body)
-        self.assertEqual((proto, store, n, most), (1, 1, 4, 256))
+        self.assertEqual((proto, store, n, most), (2, 1, 4, 256))   # protocol 2: READ (0.9)
         # the store's data sectors, its free ones and its largest free run
         self.assertEqual((secs, free, largest), (DS_END - DS_DATA, int(room[2]) // 512, int(room[1]) // 512))
         self.assertLess(free, secs)
@@ -132,6 +132,41 @@ class TelosTest(unittest.TestCase):
             'c.elemod': (0, 0, 0, (1, 0), 'c'),
             'a-2.elemod': (0, 0, 0, (3, 0), 'a-2'),
         })
+
+    def read(self, nm, off=0, *extra):
+        out = self.replies(*self.TREE, *extra, req(READ, 9, struct.pack('>I', off) + name(nm)), 'tick 30')
+        cmd, seq, st, body = out[-1]
+        self.assertEqual((cmd, seq), (READ, 9))
+        if st != OK:
+            return st, None, None
+        total, at = struct.unpack_from('>II', body)
+        self.assertEqual(at, off)
+        return st, total, body[8:]
+
+    def test_read_gives_the_build_status_files_and_entries(self):
+        """READ (0.9, protocol 2): with no /mods route, TELOS is the only way to read them"""
+        self.assertEqual(self.read('.build'), (OK, 16, b'ELKD\0\0\0\x01\0\0\0\x10\x01\x02\x03\x04'))
+        self.assertEqual(self.read('.status'), (OK, 31, b'drive-loader route\nhost status\n'))
+        st, total, data = self.read('active')
+        self.assertEqual((st, data), (OK, ('.lib/a.elemod %08x\n' % zlib.crc32(b'AAAA')).encode()))
+        self.assertEqual(self.read('b.elemod'), (OK, 6, b'BBBBBB'))           # a listed entry: its library file
+        self.assertEqual(self.read('b.elemod', 4), (OK, 6, b'BB'))
+        self.assertEqual(self.read('b.elemod', 6), (OK, 6, b''))              # at the end: the size only
+        self.assertEqual(self.read('.store', 0, 'file .store SSSS'), (OK, 4, b'SSSS'))
+        self.assertEqual(self.read('.store')[0], NOT_FOUND)
+        self.assertEqual(self.read('notes.txt')[0], NOT_FOUND)                # not a listed entry
+        self.assertEqual(self.read('.lib')[0], NOT_FOUND)
+
+    def test_read_takes_384_bytes_a_reply_from_any_offset(self):
+        """384 a reply: packed, a full one stays under core_midi_try_send's 512 bytes"""
+        big = 'file .lib/big.elemod ' + ''.join(chr(65 + i % 26) for i in range(1300))
+        raw = [o for o in self.run_(*self.TREE, big, req(READ, 9, struct.pack('>I', 0) + name('big.elemod')),
+                                    'tick 30') if o.startswith('OUT ')][-1]
+        self.assertLessEqual(len(bytes.fromhex(raw.split()[1])), 512)
+        st, total, data = self.read('big.elemod', 0, big)
+        self.assertEqual((st, total, data), (OK, 1300, big[21:21 + 384].encode()))
+        st, total, data = self.read('big.elemod', 1000, big)              # not on a sector
+        self.assertEqual((st, total, data), (OK, 1300, big[21 + 1000:].encode()))
 
     def test_entry_past_the_end_and_a_bad_command(self):
         out = self.replies(*self.TREE, req(ENTRY, 5, b'\x09'), 'tick 30', req(0x22, 6))
