@@ -38,7 +38,8 @@ STD = {'ev_boot': 'ev_x', 'ev_tick': 'ev_tick', 'ev_closed': 'core_handles'}
 
 
 def flashed(B, pad=0, store=False, stage_top=False, payload_skip=False, abs16=False, std_map=False,
-            collections=False, claims=False, stock_shadow=False):
+            collections=False, claims=False, stock_shadow=False, ext=False, cold=False, keyed=False,
+            offsets=False):
     core = B.core(collections={'ev_tick': {'entry': 4}, 'ev_draw': {'entry': 4},
                                'ev_x': {'entry': 4, 'spare': 1}, 'core_handles': {'entry': 4}})
     core['symbols']['core_zero'] = ['.boot', 0]
@@ -51,6 +52,26 @@ def flashed(B, pad=0, store=False, stage_top=False, payload_skip=False, abs16=Fa
         core['symbols']['core_store_gens'] = ['.bss', 0]
         core['symbols']['core_lfo_dsts'] = ['.bss', 8]
         core['exports'] += ['core_store_gens', 'core_lfo_dsts']
+        if ext:                                 # and core-ar2 0.28's extension storage
+            core['imports'].append('__ext_ram')
+            core['collections'].update({'core_ext_moves': {'entry': 12}, 'core_ext_fields': {'entry': 12, 'spare': 8}})
+            core['sections']['.bss']['size'] = 40
+            core['symbols']['core_ext_layout'] = ['.bss', 16]
+            core['exports'].append('core_ext_layout')
+            if cold:                            # and core-ar2 0.29's cold blobs
+                core['imports'] += ['__xcold1', '__xcold2']
+                core['sections']['.bss']['size'] = 48
+                core['symbols']['core_ext_cold'] = ['.bss', 40]
+                core['exports'].append('core_ext_cold')
+            if keyed == 'a4':                   # core-a4mk2 0.14's: perf and step fields, no scenes
+                core['sections']['.bss']['size'] = 48
+                core['symbols'].update({'core_perf_moved': ['.bss', 40], 'core_step_moved': ['.bss', 44]})
+                core['exports'] += ['core_perf_moved', 'core_step_moved']
+            elif keyed:                         # and core-ar2 0.29's keyed fields for loaded mods
+                core['sections']['.bss']['size'] = 56
+                core['symbols'].update({'core_sample_field': ['.bss', 48], 'core_scene_moved': ['.bss', 52],
+                                        'core_step_moved': ['.bss', 52]})
+                core['exports'] += ['core_sample_field', 'core_scene_moved', 'core_step_moved']
     loader = B.other('drive-loader', imports=['core_desc'],
                      relocs=[['.run', 4, 'abs32', 'sym:core_desc', 0]])
     loader['sections']['.bss'] = {'size': STAGING + pad}   # pad: a bigger build, a smaller area
@@ -85,6 +106,9 @@ def flashed(B, pad=0, store=False, stage_top=False, payload_skip=False, abs16=Fa
     if stock_shadow:                            # the descriptor carries the shadow for stock parts (the A4's)
         loader['symbols'][desc.STOCK_SHADOW] = ['abs', 1]
         loader['exports'].append(desc.STOCK_SHADOW)
+    if offsets:                                 # and its boot allocator places a field's "offset"
+        loader['symbols'][desc.OFFSETS] = ['abs', 1]
+        loader['exports'].append(desc.OFFSETS)
     return [core, loader, fa]
 
 
@@ -478,10 +502,11 @@ def test_every_refusal_has_a_fixture_that_is_refused_and_one_that_loads():
 TELOS_CODES = {'site', 'flashed', 'early', 'stock', 'region', 'outside'}   # test_telos_sites_and_regions has theirs
 KNOB_CODES = {'ids'}                                                # test_drive_knobs.py has its
 PAYLOAD_CODES = {'payloads'}                                        # test_drive_payload_skip.py has its
+POOL_CODES = {'pool'}                                               # test_drive_pools.py has its
 
 
 def test_every_code_has_a_fixture():
-    host = set(drive.CODE) - set(drive.BOOT_ONLY) - {'ok'} - TELOS_CODES - KNOB_CODES - PAYLOAD_CODES
+    host = set(drive.CODE) - set(drive.BOOT_ONLY) - {'ok'} - TELOS_CODES - KNOB_CODES - PAYLOAD_CODES - POOL_CODES
     assert host == set(ROWS), sorted(host ^ set(ROWS))
 
 
@@ -1129,7 +1154,7 @@ def test_a_loader_that_stages_at_the_top_says_so_in_the_descriptor():
     but within the area passes; one over the area is too big."""
     with Bench('analog-rytm-mk2') as B:
         out, b = built(B, 'top')
-        assert b.d['abi'] == desc.ABI == (1, 3) and b.d['flags'] == desc.F_STAGE_TOP and b.stage_top
+        assert b.d['abi'] == desc.ABI == (1, 4) and b.d['flags'] == desc.F_STAGE_TOP and b.stage_top
         assert 'files staged at the area\'s top' in desc.dump(b.d)
         _o, plain = built(B)
         assert plain.d['flags'] == 0 and not plain.stage_top

@@ -277,7 +277,27 @@ def test_core_a4mk2_sites():
     assert 'jmp     0x400aa19e' in src and 'jmp     0x400205c6' in src
     for ev in ('ev_project_slot', 'ev_store_adopt'):
         assert mod['collections'].get(ev, {}).get('entry') == 4, ev
-    assert len(mod['sites']) == 117 + len(voice07) + 70 + len(track08) + len(drive) + len(seq_sites)         + len(moments_sites) + len(live_sites) + len(audio) + len(usb) + len(slot)
+    # and PASTE PROJECT's slot write (0.14, extio.s core_paste_site): a jmp over the clear and the call
+    # of 0x40020884 that writes the pasted image, store.c's core_paste_write calling it, resuming after
+    paste = [x for x in mod['sites'] if x.get('target') == 'core_paste_site']
+    assert [(x['addr'], x['op'], (sb(x, img), x['stock_sha256'])[1]) for x in paste] == [
+        ('0x40020c30', 'jmp', '97ba39b265c878dfd472a9096a0bbffd9581201511353454fbca8ae62e323ffa')]
+    with open(os.path.join(ROOT, 'mods', 'core-a4mk2', 'extio.s')) as fh:
+        assert 'jmp     0x40020c38' in fh.read()
+    assert mod['collections'].get('core_ext_moves') == 12
+    # (0.14) perfkeep.s, stepkeep.s and libkeep.s: a jmp at each routine's entry, the stock bytes as the site
+    # gives them; page copy and trig copy (0x400b933c, 0x400b8e66) keep their ev_clip sites, retargeted
+    keep = [x for x in mod['sites'] if x.get('target', '').startswith(('core_pk_', 'core_st_', 'core_lib_'))
+            and x['addr'] not in ('0x400b933c', '0x400b8e66')]
+    assert len(keep) == 22 and all(x['op'] == 'jmp' for x in keep)
+    for x in keep:
+        sb(x, img)                      # asserts the stock bytes' SHA-256
+    # (0.16) usbin.s: the USB mix's table load (test_core_a4mk2_usb_in_gain)
+    usbin = [x for x in mod['sites'] if x.get('target') == 'core_usb_in_site']
+    assert len(usbin) == 1
+    assert len(mod['sites']) == 117 + len(voice07) + 70 + len(track08) + len(drive) + len(seq_sites) \
+        + len(moments_sites) + len(live_sites) + len(audio) + len(usb) + len(slot) + len(paste) + len(keep) \
+        + len(usbin)
     midi = [x for x in mod['sites'] if x.get('target') in ('core_nrpn_site', 'core_cc_site')]
     assert [(x['addr'], x['op'], (sb(x, img), x['stock_sha256'])[1]) for x in midi] == \
         [('0x4009ff56', 'jmp', 'ba7573adceae0b4d98e7fca043628b41525f9bf3ec50663e051c89a57a79cb35'), ('0x400a0b62', 'jmp', '61767a52ec7cf722a3778309a6df16a655ee5b19ddbd6f1d0d24986a897cd064')]
@@ -298,8 +318,9 @@ def test_core_a4mk2_sites():
         'core_boot_done_site', 'core_idle_start', 'core_crash_install', 'core_usb_site', 'core_key_leds_site',
         'core_pset', 'core_pattern_', 'core_mute_site', 'core_knob_site', 'core_clip_', 'core_view_push_site',
         'core_view_sweep_site', 'core_view_remove_site', 'core_view_replace_', 'core_level_site', 'core_mixer_site',
-        'core_analog_frame_site', 'core_modset_'))]
-    assert len(ui) == 70                # 0.7's UI and system sites (ui.s, ui.c)
+        'core_analog_frame_site', 'core_modset_', 'core_st_page_copy', 'core_st_trig_copy'))
+        and x['target'] != 'core_usb_in_site']     # 0.16's, not a UI site, though its name starts the same
+    assert len(ui) == 70                # 0.7's UI and system sites (ui.s, ui.c); two reach ui.s through stepkeep.c (0.14)
     modset = [x for x in ui if x['target'].startswith('core_modset_')]
     assert len(modset) == 6 and all(x['op'] == 'jmp' and sb(x, img).startswith('4e56') for x in modset)
     for x in ui:
@@ -311,7 +332,7 @@ def test_core_a4mk2_sites():
              and x not in new06 and x not in std07 and x not in voice07 and x not in ui
              and x not in track08 and x not in drive and x not in seq_sites
              and x not in moments_sites and x not in live_sites and x not in audio and x not in usb
-             and x not in slot]
+             and x not in slot and x not in paste and x not in keep and x not in usbin]
     dests = [x for x in locks if x.get('target', '').startswith(('core_dst', 'core_id_index', 'core_index_id',
                                                                    'core_push_', 'core_set_'))]
     assert len(dests) == 21 and len([x for x in dests if x['op'] == 'ptr']) == 6
@@ -386,9 +407,8 @@ def test_the_bytes_mod_storage_uses_are_stocks_spare():
 
 
 def test_drive_loader_a4mk2_site_and_build():
-    """drive-loader-a4mk2's two sites, the /mods route at 0x40095ec8 (the resolver's guard set, after
-    stock's two handlers are added, as the Rytm's 0x400a005e) and the +Drive block writer's take
-    bound at 0x4001da16, and, with the cross compiler, a build
+    """drive-loader-a4mk2's one site, the +Drive block writer's take bound at 0x4001da16 (from 0.9
+    the /mods route's site at 0x40095ec8 is gone: TELOS SysEx is the only way in), and, with the cross compiler, a build
     of core and the loader whose descriptor maps every site, the loader's too, and the A4's pre-link
     ranges, and whose ev_boot_drive and ev_drive_format each call the loader."""
     import shutil
@@ -398,21 +418,18 @@ def test_drive_loader_a4mk2_site_and_build():
     _r, _s, img = stock()
     with open(os.path.join(ROOT, 'mods', 'drive-loader-a4mk2', 'mod.json')) as fh:
         j = json.load(fh)
-    route, clamp = j['sites']
+    [clamp] = j['sites']
     import hashlib
-    # the sites give their stock bytes by length and hash (the manifest holds none)
-    assert (route['addr'], route['len'], route['op'], route['target']) == ('0x40095ec8', 8, 'jsr', 'dl_route_site')
-    assert hashlib.sha256(at(img, 0x40095ec8, 8)).hexdigest() == route['stock_sha256']
+    # the site gives its stock bytes by length and hash (the manifest holds none)
     # the +Drive block writer's take bound (README, "Uploads in more than one chunk"), given by
     # length and hash: the conditional branch becomes an unconditional one to the same place
     assert (clamp['addr'], clamp['len'], clamp['op'], clamp['kind']) == ('0x4001da16', 2, 'bytes', 'code')
     was = at(img, 0x4001da16, 2)
     assert hashlib.sha256(was).hexdigest() == clamp['stock_sha256']
     assert bytes.fromhex(clamp['new']) == bytes([0x60]) + was[1:]
-    assert hashlib.sha256(at(img, 0x40095ed0, 4)).hexdigest() == \
-        '33d8a59f5abc7a2d24beae63293feee81fe9b16620106a871d5937d16a09ccf8'          # then the getter's movem and return
     subs = {(x['event'], x['fn']) for x in j['subscribe']}
-    assert {('ev_boot_drive', 'dl_boot'), ('ev_drive_format', 'dl_format')} <= subs
+    # from 0.5 FORMAT +DRIVE leaves the loader's store alone: no ev_drive_format
+    assert ('ev_boot_drive', 'dl_boot') in subs and not any(e == 'ev_drive_format' for e, _f in subs)
     cross = os.environ.get('ELEKLOADER_CROSS', DEV.toolchain['prefix'])
     if not shutil.which(cross + 'gcc'):
         raise Skip('no %sgcc' % cross)
@@ -437,7 +454,7 @@ def test_drive_loader_a4mk2_site_and_build():
     names = [m['name'] for m in d['modules']]
     assert names == ['core', 'drive-loader']
     sites = {(lo, hi, k, m) for lo, hi, k, m in d['sites']}
-    assert (0x40095ec8, 0x40095ed0, desc.SITE_SITE, 1) in sites
+    assert not any(lo <= 0x40095ec8 < hi for lo, hi, _k, _m in sites)      # no /mods route (0.9)
     assert (0x4001da16, 0x4001da18, desc.SITE_SITE, 1) in sites
     assert (0x401061e8, 0x401061ee, desc.SITE_SITE, 0) in sites and (0x40074af6, 0x40074afc, desc.SITE_SITE, 0) in sites
     assert len(d['prelink']) == len(REL.prelink) == 164
@@ -494,6 +511,42 @@ def test_every_flash_write_and_erase_in_the_os_is_known():
             assert any(lo <= r < hi for lo, hi in known), (hex(routine), hex(r))
     assert hashlib.sha256(at(img, 0x4007da66, 6)).hexdigest() == '4b33e8bb6b8082d96980a4dd3b1bf5d43fb28f4dc4764fdb142e39a1f95eef4e'        # a3 = 0x80000
     assert hashlib.sha256(at(img, 0x4011b008, 6)).hexdigest() == '037dfd3d3c2c02d05b013422de64bc14544ac4b7ebedb40d1a0dba242f3c0ddc'        # the bootstrap at 0x40000
+
+
+
+def test_core_a4mk2_usb_in_gain():
+    """The USB input's gain (0.16, usbin.s): the site is the USB mix's lea of the coefficient table, right
+    before stock's indexed load of the coefficient (move.l (0,a0,a1.l*4),d4) and after the load of USB TO
+    MAIN's long into a1; and usb-gain-check links with core (the build needs the cross toolchain)."""
+    import shutil
+    import subprocess
+    import tempfile
+    _r, _s, img = stock()
+    with open(os.path.join(ROOT, 'mods', 'core-a4mk2', 'mod.json')) as fh:
+        j = json.load(fh)
+    x = [x for x in j['sites'] if x.get('target') == 'core_usb_in_site']
+    assert len(x) == 1 and x[0]['addr'] == '0x400fed40' and x[0]['op'] == 'jsr' and x[0]['len'] == 6, x
+    assert hashlib.sha256(at(img, 0x400fed40, 6)).hexdigest() == x[0]['stock_sha256']
+    assert at(img, 0x400fed40, 2) == bytes.fromhex('41f9')                        # lea abs.l,a0
+    assert at(img, 0x400fed34, 6) == bytes.fromhex('2279800051b4')                # movea.l USB TO MAIN,a1
+    assert at(img, 0x400fed4c, 4) == bytes.fromhex('28309c00')                    # move.l (0,a0,a1.l*4),d4
+    with open(os.path.join(ROOT, 'mods', 'core-a4mk2', 'usbin.s')) as fh:
+        assert 'USB_IN_TABLE, 0x' + at(img, 0x400fed42, 4).hex() in fh.read()
+    cross = os.environ.get('ELEKLOADER_CROSS', DEV.toolchain['prefix'])
+    if not shutil.which(cross + 'gcc'):
+        raise Skip('no %sgcc' % cross)
+    with tempfile.TemporaryDirectory() as work:
+        mods = []
+        for m in (os.path.join('mods', 'core-a4mk2'), os.path.join('examples', 'usb-gain-check-a4mk2')):
+            out = os.path.join(work, os.path.basename(m))
+            subprocess.run([sys.executable, '-m', 'elekloader.sdk.build', os.path.join(ROOT, m),
+                            '--stock', SYX, '--out', out], check=True, capture_output=True, cwd=ROOT)
+            mods += [os.path.join(out, f) for f in os.listdir(out) if f.endswith('.elemod')]
+        args = [sys.executable, '-m', 'elekloader.patch', '--stock', SYX, '--out', os.path.join(work, 't.syx'),
+                '--version', '0001', '--lockfile', os.path.join(work, 'lock.json')]
+        for m in mods:
+            args += ['--mod', m]
+        subprocess.run(args, check=True, capture_output=True, cwd=ROOT)
 
 
 if __name__ == '__main__':

@@ -150,7 +150,7 @@ int dl_fs_rename(const char *a, const char *b)
 struct hf { int i; unsigned at; };
 int dl_fs_open(dl_file *f, const char *p, int write)
 {
-    struct hf *h = (struct hf *)f->raw;
+    struct hf *h = (struct hf *)(void *)f;
     const char *r = rel_of(p);
     h->i = r ? find(r) : -1;
     h->at = 0;
@@ -162,7 +162,7 @@ int dl_fs_open(dl_file *f, const char *p, int write)
 }
 int dl_fs_write(dl_file *f, const void *buf, unsigned n)
 {
-    struct hf *h = (struct hf *)f->raw;
+    struct hf *h = (struct hf *)(void *)f;
     if (h->i < 0)
         return -1;
     fsn[h->i].data = realloc(fsn[h->i].data, fsn[h->i].n + n + 1);
@@ -173,7 +173,7 @@ int dl_fs_write(dl_file *f, const void *buf, unsigned n)
 void dl_fs_close(dl_file *f) { (void)f; }
 int dl_fs_read(dl_file *f, void *buf, unsigned n)
 {
-    struct hf *h = (struct hf *)f->raw;
+    struct hf *h = (struct hf *)(void *)f;
     unsigned k;
     if (h->i < 0)
         return -1;
@@ -182,6 +182,17 @@ int dl_fs_read(dl_file *f, void *buf, unsigned n)
     h->at += k;
     return (int)k;
 }
+int dl_fs_size(dl_file *f)
+{
+    struct hf *h = (struct hf *)(void *)f;
+    return h->i < 0 ? -1 : (int)fsn[h->i].n;
+}
+void dl_fs_seek(dl_file *f, unsigned at)
+{
+    struct hf *h = (struct hf *)(void *)f;
+    h->at = h->i >= 0 && at > fsn[h->i].n ? fsn[h->i].n : at;
+}
+const char *dl_status_now(void) { return "drive-loader route\nhost status\n"; }   /* route.c's */
 int dl_fs_mkdir(const char *p)
 {
     const char *r = rel_of(p);
@@ -249,13 +260,13 @@ int dl_read_open(struct dl_reader *rd, const char *name)
     snprintf(path, sizeof path, "%s/%s", DL_DIR, name);
     if (dl_fs_file_size(path) < 0)
         return -1;
-    ((struct hf *)rd->f.raw)->i = find(name);
+    ((struct hf *)(void *)&rd->f)->i = find(name);
     rd->open = 1;
     return 0;
 }
 int dl_read_more(struct dl_reader *rd, u8 *buf, u32 max)
 {
-    int i = ((struct hf *)rd->f.raw)->i;
+    int i = ((struct hf *)(void *)&rd->f)->i;
     rd->open = 0;
     rd->st.got = fsn[i].n;
     rd->st.crc = dl_crc32_add(~0u, (u8 *)fsn[i].data, fsn[i].n);
@@ -306,7 +317,7 @@ int dl_staging_take_idle(unsigned now, unsigned stall)
 void dl_staging_give(void) { staging = 0; }
 u8 dl_stage_top;
 int dl_area(u32 desc, u32 *lo, u32 *hi) { (void)desc; *lo = 0; *hi = 0; return -1; }
-const unsigned char core_desc[4];
+const unsigned char core_desc[16] = {'E', 'L', 'K', 'D', 0, 0, 0, 1, 0, 0, 0, 16, 1, 2, 3, 4};   /* its size at +8 */
 
 /* the commit (route.c's dl_commit_file): over <rel>, or <rel>.new when held */
 static char heldp[16][DL_NAME_MAX + 8];
@@ -401,6 +412,10 @@ static int sent(const char *what, int len, const unsigned char *msg)
     int i;
     if (sendfail > 0) {
         sendfail--;
+        return 0;
+    }
+    if (len > 512) {                     /* core's senders refuse a message over 512 bytes */
+        printf("TOO LONG %d\n", len);
         return 0;
     }
     printf("%s ", what);

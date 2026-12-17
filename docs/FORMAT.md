@@ -267,11 +267,10 @@ each program on its own.
    address) and `NAME_n` (its count). Each `.fast` section is added to the
    device's copy table (`fa_copies` on the Digitakt mk1, `core_fast` on the
    Digitakt II) automatically.
-   When a mod declares `storage`, the linker places the fields from the
-   build's lockfile ("Mod storage" below) and defines each field's `sym`
-   as an absolute symbol, its descriptor. When a mod declares `knobs`, the
-   linker gives it its run of ids, and likewise for `machine_knobs`, `pages`
-   and `pool_ids` (ADAPTING.md, "Knob ids" and after).
+   With `storage`, the linker places the fields from the build's lockfile
+   ("Mod storage" below), each field's `sym` an absolute symbol: its
+   descriptor. With `knobs`, `machine_knobs`, `pages` or `pool_ids` it
+   gives the mod its ids (ADAPTING.md, "Knob ids" and after).
    When a mod imports `core_desc`, the linker also writes the build
    descriptor and gives tables spare entries (DRIVE.md, "The build descriptor").
 4. **Relocates** the sections, the table entries and the sites.
@@ -324,7 +323,7 @@ Nothing is built unless all of these pass:
 ### +Drive mods
 
 A build with the Drive Loader (`mods/drive-loader-ar2/`, which imports
-`core_desc`) links more mods at boot from `/mods` on the unit's +Drive
+`core_desc`) links more mods at boot from its `/mods` store
 into the +Drive area. This section is what such a mod and `/mods/active`
 may hold; the link and tools are in [DRIVE.md](DRIVE.md).
 
@@ -386,6 +385,7 @@ nothing loads.
 | 31 | `std` | an event not in the core's `std` map |
 | 32 | `ids` | knob ids taken, none free |
 | 33 | `payloads` | payload table full (argument: 64) |
+| 34 | `pool` | id pool taken, undeclared or full |
 
 When nothing is linked, the loader keeps why:
 
@@ -435,12 +435,11 @@ lockable one or one with an `init` can take `"handle": true` (core-ar2
 the mark is not in the lockfile or the layout ID, and it is refused with
 a core that has no table `core_handles`. Any field can take `"offset": N`,
 its first bit in the scope: the allocator places it there and nowhere else
-(below). Only a core
-that imports `__store_gen` takes them (core-ar2 from 0.2, core-a4mk2); with another
-core a mod that declares storage is refused. A scope's room can depend on
-the core's version (a sound's: 24 bits with core-ar2 0.2, 56 from 0.3,
-which is for OS 1.74 only: a 1.73 build has 0.2's 24; 32 with core-a4mk2 0.1). The
-linker:
+(below). `"inline"`, `"count"`, `"bytes"`, `"cold"` and the sample, scene,
+perf and step scopes: ADAPTING.md's sections. Only a core that imports
+`__store_gen` takes fields (core-ar2 from 0.2, core-a4mk2); another core
+refuses a mod that declares storage. A scope's room depends on the core
+(ADAPTING.md has each core's). The linker:
 
 - reads the build's lockfile, or starts one, and places every field
   (`elekloader/store.py`, `js/src/store.ts`: the same bytes from both)
@@ -473,9 +472,9 @@ linker:
   unit; `elekloader.patch --lockfile-from` takes it back out of a build;
 - returns the new lockfile, which the build's manifest carries as `store`.
 
-The lockfile is JSON: `elekloader_store` (1, or 2 once a field has an
-`init`, which an older elekloader refuses), `device`, `id`, `ancestors`,
-`split` (`track`, `pattern`: bytes per item in the tagged store),
+The lockfile is JSON: `elekloader_store` (1; 2 with an `init`, 3 with an
+extension scope, 4 with a cold one; an older elekloader refuses a newer
+one), `device`, `id`, `ancestors`, `split` (`track`, `pattern`: bytes per item in the tagged store),
 `generation` and `next` (per scope: its generation and the bit after the
 last any field used; below it, only gaps a pinned field left were never
 used, and a new field may take them), `fields` (`mod`, `sym`, `scope`, `offset`, `bits`, and
@@ -497,9 +496,8 @@ with a sound `"lfo"` field, a core that imports `core_lfo_dst` gets it as a soun
 field of its own (`mod` its id, the device's bits: 7 on the Analog Rytm
 MKII), placed like a mod's, and in a build with a kit `"lfo"` field one that
 imports `core_fx_lfo_dst` gets that as a kit field (7 bits); in a build
-without one the symbol is 0 and the field is not placed. docs/ADAPTING.md ("Mod storage
-(core-ar2 0.2, Analog Rytm MKII)" and "Mod storage (core-a4mk2 0.1, Analog
-Four MKII)") has the rest.
+without one the symbol is 0 and the field is not placed. docs/ADAPTING.md's
+two "Mod storage" sections have the rest.
 
 ### DSP code
 

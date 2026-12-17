@@ -1231,6 +1231,9 @@ unsigned dl_list(unsigned char *res, void **f, void **caps)
     char rel[DL_NAME_MAX + 1];
     struct dl_ent *ents;
     int n, k, top, folders = 0, store_size = -1, units_size = -1;
+#ifdef DL_TEST_ARMED
+    int armed_size = -1;
+#endif
     (void)f;
     zero(res, 0x14);
     if (caps && caps[0] != caps[1]) {
@@ -1249,12 +1252,20 @@ unsigned dl_list(unsigned char *res, void **f, void **caps)
         store_size = dl_fs_file_size(path);
         path_of(path, DL_UNITS, "");
         units_size = dl_fs_file_size(path);
+#ifdef DL_TEST_ARMED
+        path_of(path, ".armed", "");      /* test builds: the crash flag shows when it's there */
+        armed_size = dl_fs_file_size(path);
+#endif
     }
     n = dl_list_dir(rel, 0, 0);
     ents = heap_ents(n);
     n = dl_list_dir(rel, ents, n);
     k = walk(0, rel, folders, ents, n);
+#ifdef DL_TEST_ARMED
+    v = NEW(0x14 * (unsigned)(k + 5));
+#else
     v = NEW(0x14 * (unsigned)(k + 4));
+#endif
     k = walk(v, rel, folders, ents, n);
     dl_unlock();
     DELETE(ents);
@@ -1271,6 +1282,12 @@ unsigned dl_list(unsigned char *res, void **f, void **caps)
             item(v + 0x14 * k, k + 1, DL_UNITS, units_size, big_perm(units_size, P_READ));
             k++;
         }
+#ifdef DL_TEST_ARMED
+        if (armed_size >= 0) {
+            item(v + 0x14 * k, k + 1, ".armed", armed_size, big_perm(armed_size, P_READ | P_WRITE | P_CLEAR));
+            k++;
+        }
+#endif
     }
     res[0] = 1;
     ok_str(res + 4);
@@ -1334,4 +1351,10 @@ void dl_register_route(void *self, unsigned char *resolver)
         add(resolver + LIST_TABLE, lists[i], dl_list_inv);
         add(resolver + ENTRY_TABLE, entries[i], dl_entry_inv);
     }
+}
+
+/* TELOS READ (telos.c, 0.9): .status's text as of now, under dl_lock; 0 when the heap has no room */
+const char *dl_status_now(void)
+{
+    return status_text() ? dl_status_text : 0;
 }

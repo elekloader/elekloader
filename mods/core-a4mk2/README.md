@@ -51,7 +51,7 @@ What differs from the Rytm at these sites:
 
 `pages.s` is core-ar2 0.4's parameter routines at the A4's
 (docs/ADAPTING.md, "Parameter pages (core-a4mk2 0.2, Analog Four MKII)"), and
-core builds core-ar2's `load.s` for `core_audio_load`. Each A4 site is the
+core builds `load.s` (core-ar2's) for `core_audio_load`. Each A4 site is the
 Rytm 1.74 routine's counterpart, found by its code and its callers:
 
 | routine | A4 1.56 | Rytm 1.74 | what the site covers | note |
@@ -162,7 +162,7 @@ stock function gives up space:
 | sound | live sound +0xd4, +0xd5, +0xe0, +0xe1 (32 bits) | stored sound +0xdc, +0xdd, +0xe8, +0xe9 (stock's raw copy of the live bytes), the layout ID at +0xea, +0xeb, +0xf1, +0xf2 and the generation at +0xf3 |
 | kit | live kit +0x950..+0x95f (128 bits) | stored kit +0x5b0..+0x5bf (its FX block's +0x18, never saved or loaded), the ID at +0x5c0, the generation at +0x5c4 |
 | global | `core_store_globals` (8 bytes a slot) | stored slot: bytes +3..+7 of its first three 16-byte entries (+0xd1), which stock writes as 0 and never reads, with the ID and generation after the data |
-| pattern track | live track +0x2ea (64 bytes) | the tagged store |
+| pattern track | live track +0x371 (64 bytes) | the tagged store |
 | pattern | live pattern +0x16eda (64 bytes) | the tagged store |
 | project | the tagged store | the tagged store |
 
@@ -227,11 +227,8 @@ What differs from core-ar2 0.3:
   global slot sent and received as SysEx keeps its mod data in the same
   layout (the Rytm's slot has no room for one and drops it).
 - **The kit keeps 128 bits**, and a kit init site clears them.
-- **The current kit's write-through, and the copy into the stored project
-  after SAVE PROJECT AS** (above).
-- **Six tracks a pattern**: the pattern-track scope is 129 x 6 items, so a
-  track field of up to 2 bytes each fits the default split and 3 bytes fit
-  too (the Rytm's 13 tracks don't).
+- **Six tracks a pattern**: the pattern-track scope is 129 x 6 items, so 3
+  bytes a track fit (the Rytm's 13 tracks don't).
 
 What it does not do:
 
@@ -248,9 +245,14 @@ What it does not do:
   that slot is inferred from the code; on a unit (21 Oct 2026) a pattern
   sounded the same with store-check's markers in every sound.
 
+## Extension storage (0.14)
+
+docs/ADAPTING.md, "Extension storage". `ext.c` and `ext.h`: copies of
+core-ar2's (a fix there is copied by hand); `extio.c`: the A4's glue.
+
 ## Restarts
 
-An OS upgrade's restart builds core-ar2's `finish.s` (its README, "The OS
+An OS upgrade's restart builds `finish.s` (core-ar2's README, "The OS
 upgrade's restart") at 0x4007db24; on the A4 it is unchecked.
 `core_restart()` and `core_restart_now()`: `analog-four-mk2/system.h`,
 `restart.s`.
@@ -514,7 +516,7 @@ project.
 
 ## Payloads and the mods' area (0.6)
 
-core-ar2 0.11's payloads (`../core-ar2/payload.c`, `core_payloads`;
+core-ar2 0.11's payloads (`payload.c`, `core_payloads`;
 docs/ADAPTING.md, "Payloads (core-a4mk2 0.6, Analog Four MKII)"). With core
 0.6 the linker lays the mods out from 0x45650000 to 0x47C00000 (the profile's
 `core_ddr`, 37.7 MB): the gap above the OS's fixed buffers, which

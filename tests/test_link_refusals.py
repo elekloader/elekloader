@@ -887,6 +887,20 @@ def _(B):
         [keeper(B), storing(B)]
 
 
+@row('link', "the mods' extension fields need <> bits of a record, past what <> keeps (no table <>)",
+     device='analog-rytm-mk2')
+def _(B):
+    # core-ar2 0.28: a field from a record's bit 65536 needs the table core_ext_fields
+    far = B.other('m', storage=[{'sym': 'st_w', 'scope': 'project', 'bits': 4, 'inline': False, 'offset': 65536}])
+    ext = keeper(B)
+    ext['imports'] = ext['imports'] + ['__ext_ram']
+    ext['sections']['.bss'] = {'align': 4, 'size': 8}
+    wide = copy.deepcopy(ext)
+    wide['collections']['core_ext_fields'] = {'entry': 12}
+    return [("the mods' extension fields need 65540 bits of a record, past what core 1 keeps (no table "
+             "core_ext_fields)", [ext, far])], [wide, far]
+
+
 @row('link', '<> declare<> lockable parameters, which <> does not keep (no table <>)', device='analog-rytm-mk2')
 def _(B):
     locking = B.other('m', storage=[{'sym': 'st_a', 'scope': 'sound', 'bits': 4, 'lock': True}])
@@ -936,6 +950,101 @@ def _(B):
     handles['collections']['core_handles'] = {'entry': 4}
     return [('m marks storage fields as handles, which core 1 does not keep (no table core_handles)',
              [keeper(B), handled])], [handles, handled]
+
+
+@row('link', '<> declare<> <> storage fields, which <> does not keep (no extension storage)',
+     device='analog-rytm-mk2')
+def _(B):
+    # "inline": true or false needs a core that keeps extension storage; "prefer" (the default) does not
+    inl = B.other('m', storage=[{'sym': 'st_i', 'scope': 'sound', 'bits': 4, 'inline': True}])
+    out = B.other('n', storage=[{'sym': 'st_o', 'scope': 'sound', 'bits': 4, 'inline': False}])
+    pre = B.other('p', storage=[{'sym': 'st_p', 'scope': 'sound', 'bits': 4, 'inline': 'prefer'}])
+    ext = keeper(B)
+    ext['imports'] = ext['imports'] + ['__ext_ram']
+    return [('m declares inline storage fields, which core 1 does not keep (no extension storage)',
+             [keeper(B), inl]),
+            ('n declares extension storage fields, which core 1 does not keep (no extension storage)',
+             [keeper(B), out])], [ext, inl, out, pre]
+
+
+@row('link', '<> declare<> cold blobs ("cold": true), which <> does not keep<>', device='analog-rytm-mk2')
+def _(B):
+    # core-ar2 0.29: a cold blob needs a core that imports the cold layout's symbols
+    cold = B.other('m', storage=[{'sym': 'st_c', 'scope': 'project', 'bytes': 600, 'cold': True}])
+    ext = keeper(B)
+    ext['imports'] = ext['imports'] + ['__ext_ram']
+    ext['collections']['core_ext_fields'] = {'entry': 12}
+    both = copy.deepcopy(ext)
+    both['imports'] = both['imports'] + ['__xcold1', '__xcold2']
+    return [('m declares cold blobs ("cold": true), which core 1 does not keep (core-ar2 0.29 does)',
+             [ext, cold])], [both, cold]
+
+
+@row('link', '<> declare<> sample-scope storage ("scope": "sample"), which <> does not keep (core-ar2 0.30 does)',
+     device='analog-rytm-mk2')
+def _(B):
+    # core-ar2 0.30: a sample-scope field needs a core that imports core_sample_ids, its slots' identities
+    smp = B.other('m', storage=[{'sym': 'st_s', 'scope': 'sample', 'bits': 4}])
+    ext = keeper(B)
+    ext['imports'] = ext['imports'] + ['__ext_ram']
+    ext['collections']['core_ext_fields'] = {'entry': 12}
+    both = copy.deepcopy(ext)
+    both['imports'] = both['imports'] + ['core_sample_ids']
+    return [('m declares sample-scope storage ("scope": "sample"), which core 1 does not keep (core-ar2 0.30 does)',
+             [ext, smp])], [both, smp]
+
+
+@row('link', '<> declare<> scene- or perf-scope storage ("scope": "scene" or "perf"), which <> does not keep '
+          '(core-ar2 0.28 does)', device='analog-rytm-mk2')
+def _(B):
+    # core-ar2 0.28: a scene- or perf-scope field needs a core that keeps extension storage and exports
+    # core_scene_moved (it moves the elements with stock's scene and performance edits)
+    sc = B.other('m', storage=[{'sym': 'st_s', 'scope': 'scene', 'bits': 4}])
+    ext = keeper(B)
+    ext['imports'] = ext['imports'] + ['__ext_ram']
+    ext['collections']['core_ext_fields'] = {'entry': 12}
+    both = copy.deepcopy(ext)
+    both['symbols']['core_scene_moved'] = ['.bss', 0]
+    both['exports'] = both['exports'] + ['core_scene_moved']
+    both['sections'].setdefault('.bss', {'align': 4, 'size': 8})
+    return [('m declares scene- or perf-scope storage ("scope": "scene" or "perf"), which core 1 does not keep '
+             '(core-ar2 0.28 does)', [ext, sc])], [both, sc]
+
+
+@row('link', '<> declare<> step-scope storage ("scope": "step"), which <> does not keep (core-a4mk2 0.14 does)',
+     device='analog-rytm-mk2')
+def _(B):
+    # core-a4mk2 0.14: a step-scope field needs a core that keeps extension storage and exports core_step_moved
+    # (it moves the elements with stock's step edits)
+    st = B.other('m', storage=[{'sym': 'st_t', 'scope': 'step', 'bits': 4}])
+    ext = keeper(B)
+    ext['imports'] = ext['imports'] + ['__ext_ram']
+    ext['collections']['core_ext_fields'] = {'entry': 12}
+    ext['sections'].setdefault('.bss', {'align': 4, 'size': 8})
+    ext['symbols']['core_scene_moved'] = ['.bss', 0]
+    ext['exports'] = ext['exports'] + ['core_scene_moved']
+    both = copy.deepcopy(ext)
+    both['symbols']['core_step_moved'] = ['.bss', 4]
+    both['exports'] = both['exports'] + ['core_step_moved']
+    return [('m declares step-scope storage ("scope": "step"), which core 1 does not keep (core-a4mk2 0.14 does)',
+             [ext, st])], [both, st]
+
+
+@row('link', 'the mods declare <> <>-scope storage fields; <> keeps at most <>', device='analog-rytm-mk2')
+def _(B):
+    # core-ar2 0.28: core shadows one element of each scene- and perf-scope field (scenekeep.c SK_MAX)
+    core = keeper(B)
+    core['imports'] = core['imports'] + ['__ext_ram']
+    core['collections']['core_ext_fields'] = {'entry': 12}
+    core['sections'].setdefault('.bss', {'align': 4, 'size': 8})
+    core['symbols']['core_scene_moved'] = ['.bss', 0]
+    core['exports'] = core['exports'] + ['core_scene_moved']
+
+    def n(k, per='scene'):
+        return B.other('m', storage=[{'sym': 'st_%d' % i, 'scope': per, 'bits': 1} for i in range(k)])
+    return [('the mods declare 33 scene-scope storage fields; core 1 keeps at most 32', [core, n(33)]),
+            ('the mods declare 33 perf-scope storage fields; core 1 keeps at most 32', [core, n(33, 'perf')])], \
+        [core, n(32)]
 
 
 @row('link', '<> imports <> but declares no table <>', device='analog-rytm-mk2')
@@ -1387,7 +1496,7 @@ def test_digitakt_fixtures():
 
 
 def test_analog_rytm_fixtures():
-    assert run_rows('analog-rytm-mk2') == 23
+    assert run_rows('analog-rytm-mk2') == 30
 
 
 def test_analog_rytm_mk1_fixtures():
@@ -1706,6 +1815,288 @@ def test_knob_ids_are_given_from_555_past_fixed_ids_and_written_as_abs32_and_abs
             ['k 1 and f 1 both take ids 558..560 (core_param_locks, core_param_locks)']
 
 
+def test_extension_fields_go_to_their_items_records_with_the_cores_handle_stamp_and_ram():
+    """core-ar2 0.28: a core that imports __ext_ram keeps a field in its item's extension record unless it is
+    "inline"; the core's handle and stamp are placed inline, and the extension's RAM follows .bss (js/test/link.test.ts)."""
+    with Bench('analog-rytm-mk2') as B:
+        core = keeper(B)
+        core['imports'] = core['imports'] + ['__ext_ram']
+        core['sections']['.bss'] = {'align': 4, 'size': 8}
+        m = B.other('m', storage=[{'sym': 'st_x', 'scope': 'sound', 'bits': 4, 'inline': False},
+                                  {'sym': 'st_i', 'scope': 'sound', 'bits': 4, 'inline': True}])
+        out = link.link([link.Mod2(d, d['id']) for d in (core, m)], B.img)
+        assert [(f['mod'], f['sym'], f['scope'], f['offset'], f['bits']) for f in out.store['fields']] == [
+            ('core', 'core_xh_sound', 'sound', 0, 12), ('m', 'st_i', 'sound', 12, 4),
+            ('core', 'core_xh_kit', 'kit', 0, 9), ('core', 'core_xh_pattern', 'pattern', 0, 8),
+            ('core', 'core_x_id', 'project', 0, 32), ('core', 'core_x_count', 'project', 32, 32),
+            ('m', 'st_x', 'xsound', 0, 4)]
+        assert out.store['elekloader_store'] == 3
+        # inline fields alone: no extension, but every handle and the stamp all the same (decided 2026-12-09:
+        # a +Drive mod's extension fields find them)
+        m['storage'] = m['storage'][1:]
+        plain = link.link([link.Mod2(d, d['id']) for d in (core, m)], B.img)
+        assert [f['sym'] for f in plain.store['fields']] == ['core_xh_sound', 'st_i', 'core_xh_kit', 'core_xh_pattern',
+                                                             'core_x_id', 'core_x_count']
+        assert plain.store['elekloader_store'] == 1
+        b0, b1 = out.layout['bss']          # the records packed: a 1-byte record for each of 3224 sounds, rounded
+        p0, p1 = plain.layout['bss']        # to 16; the map of 8 sectors; the clipboard's stash, a kit's 12 sounds
+        assert b0 == p0 and b1 == ((p1 + 15) & ~15) + 3232 + 16 + 16 + store.EXT_RUN * 512   # rounded; the runs'
+
+
+def test_scene_and_perf_scope_fields_are_the_kit_arrays_they_lay_out_as_flagged():
+    """core-ar2 0.28: a "scene" or "perf" field is placed as a kit array of 12, with the same layout as one declared
+    by hand; its core_ext_fields entry carries SCENE_FLAG or PERF_FLAG and the element width
+    (js/test/store.test.ts)."""
+    with Bench('analog-rytm-mk2') as B:
+        core = keeper(B)
+        core['imports'] = core['imports'] + ['__ext_ram']
+        core['collections']['core_ext_fields'] = {'entry': 12}
+        core['sections']['.bss'] = {'align': 4, 'size': 8}
+        core['symbols']['core_scene_moved'] = ['.bss', 0]
+        core['exports'] = core['exports'] + ['core_scene_moved']
+        sc = B.other('m', storage=[{'sym': 'st_s', 'scope': 'scene', 'bits': 7},
+                                   {'sym': 'st_p', 'scope': 'perf', 'bits': 16}])
+        out = link.link([link.Mod2(d, d['id']) for d in (core, sc)], B.img)
+        got = {f['sym']: (f['scope'], f.get('count'), f['bits']) for f in out.store['fields']}
+        assert got['st_s'] == ('xkit', 12, 7) and got['st_p'] == ('xkit', 12, 16), got
+        per = {('m', 'st_s'): 'scene', ('m', 'st_p'): 'perf'}
+        ents = dict(zip([f['sym'] for f in out.store['fields'] if f['scope'][0] == 'x'],
+                        store.field_entries(out.store, scenes=per)))
+        assert ents['st_s'][:4] == bytes.fromhex('81400007') and ents['st_p'][:4] == bytes.fromhex('81200010'), ents
+        assert all(e[1] & 0x60 == 0 for e in store.field_entries(out.store))     # no flags without scenes
+        # the same arrays declared by hand keep their places and layout ID
+        hand = B.other('m', storage=[{'sym': 'st_s', 'scope': 'kit', 'bits': 7, 'count': 12},
+                                     {'sym': 'st_p', 'scope': 'kit', 'bits': 16, 'count': 12}])
+        old = link.link([link.Mod2(d, d['id']) for d in (core, hand)], B.img).store
+        moved = link.link([link.Mod2(d, d['id']) for d in (core, sc)], B.img, lock=old).store
+        assert moved == old, (moved, old)
+        for bad in ({'sym': 'st_x', 'scope': 'scene', 'bits': 4, 'count': 2},
+                    {'sym': 'st_x', 'scope': 'perf', 'bytes': 4},
+                    {'sym': 'st_x', 'scope': 'scene', 'bits': 4, 'lock': True},
+                    {'sym': 'st_x', 'scope': 'perf', 'bits': 4, 'inline': True}):
+            try:
+                link.Mod2(B.other('m', storage=[bad]), 'm')
+            except ModError as e:
+                assert 'has one element a' in str(e), e
+            else:
+                raise AssertionError(bad)
+
+
+def test_perf_and_step_scope_fields_with_a_core_that_keeps_no_scenes():
+    """core-a4mk2 0.14 exports core_perf_moved and core_step_moved, not core_scene_moved: perf- and step-scope
+    fields link, a step field as a track array of 64 flagged STEP_FLAG, and a scene-scope field is refused
+    (js/test/link.test.ts)."""
+    with Bench('analog-rytm-mk2') as B:
+        core = keeper(B)
+        core['imports'] = core['imports'] + ['__ext_ram']
+        core['collections']['core_ext_fields'] = {'entry': 12}
+        core['sections']['.bss'] = {'align': 4, 'size': 8}
+        core['symbols']['core_perf_moved'] = ['.bss', 0]
+        core['symbols']['core_step_moved'] = ['.bss', 4]
+        core['exports'] = core['exports'] + ['core_perf_moved', 'core_step_moved']
+        m = B.other('m', storage=[{'sym': 'st_p', 'scope': 'perf', 'bits': 5},
+                                  {'sym': 'st_t', 'scope': 'step', 'bits': 9}])
+        out = link.link([link.Mod2(d, d['id']) for d in (core, m)], B.img)
+        got = {f['sym']: (f['scope'], f.get('count'), f['bits']) for f in out.store['fields']}
+        assert got['st_p'] == ('xkit', 12, 5) and got['st_t'] == ('xtrack', 64, 9), got
+        per = {('m', 'st_p'): 'perf', ('m', 'st_t'): 'step'}
+        ents = dict(zip([f['sym'] for f in out.store['fields'] if f['scope'][0] == 'x'],
+                        store.field_entries(out.store, scenes=per)))
+        assert ents['st_p'][:4] == bytes.fromhex('81200005'), ents
+        assert ents['st_t'][:4] == bytes([store.SCOPE_NUM['xtrack'] << 4 | 1, 0x10, 0, 9]), ents
+        hand = B.other('m', storage=[{'sym': 'st_p', 'scope': 'kit', 'bits': 5, 'count': 12},
+                                     {'sym': 'st_t', 'scope': 'track', 'bits': 9, 'count': 64}])
+        old = link.link([link.Mod2(d, d['id']) for d in (core, hand)], B.img).store
+        assert link.link([link.Mod2(d, d['id']) for d in (core, m)], B.img, lock=old).store == old
+        sc = B.other('m', storage=[{'sym': 'st_s', 'scope': 'scene', 'bits': 4}])
+        try:
+            link.link([link.Mod2(d, d['id']) for d in (core, sc)], B.img)
+        except ModError as e:
+            assert 'scene- or perf-scope storage' in str(e), e
+        else:
+            raise AssertionError('scene on a core with no scenes')
+        try:
+            link.Mod2(B.other('m', storage=[{'sym': 'st_x', 'scope': 'step', 'bits': 4, 'count': 3}]), 'm')
+        except ModError as e:
+            assert 'has one element a step' in str(e), e
+        else:
+            raise AssertionError('step with count')
+
+
+def test_steps_true_is_the_step_scope_field_laid_out_and_flagged_the_same():
+    """core-ar2: "steps": true on a track field is an alias of "scope": "step": the same lockfile, the same
+    core_ext_fields entry; on another scope, or not true, it is refused (js/test/link.test.ts)."""
+    with Bench('analog-rytm-mk2') as B:
+        core = keeper(B)
+        core['imports'] = core['imports'] + ['__ext_ram']
+        core['collections']['core_ext_fields'] = {'entry': 12}
+        core['sections']['.bss'] = {'align': 4, 'size': 4}
+        core['symbols']['core_step_moved'] = ['.bss', 0]
+        core['exports'] = core['exports'] + ['core_step_moved']
+        scoped = B.other('m', storage=[{'sym': 'st_t', 'scope': 'step', 'bits': 9}])
+        alias = B.other('m', storage=[{'sym': 'st_t', 'scope': 'track', 'bits': 9, 'steps': True}])
+        a = link.link([link.Mod2(d, d['id']) for d in (core, scoped)], B.img).store
+        b = link.link([link.Mod2(d, d['id']) for d in (core, alias)], B.img).store
+        assert a == b, (a, b)
+        ma, mb = link.Mod2(scoped, 'm'), link.Mod2(alias, 'm')
+        assert getattr(ma, 'scenes', None) == getattr(mb, 'scenes', None) == {'st_t': 'step'},             (getattr(ma, 'scenes', None), getattr(mb, 'scenes', None))
+        for bad in ({'sym': 'st_x', 'scope': 'kit', 'bits': 4, 'steps': True},
+                    {'sym': 'st_x', 'scope': 'track', 'bits': 4, 'steps': 1}):
+            try:
+                link.Mod2(B.other('m', storage=[bad]), 'm')
+            except ModError as e:
+                assert '"steps": true is "scope": "step"' in str(e), e
+            else:
+                raise AssertionError('steps alias %r' % bad)
+
+
+def test_cold_blobs_go_to_their_cold_scopes_with_a_kind_3_entry_and_the_cold_layout():
+    """core-ar2 0.29: a "cold" byte blob is placed in cproject or cglobal, its core_ext_fields entry has kind 3 and
+    its x scope's number, the linker gives __xcold1 and __xcold2, and the lockfile is format 4; a cold field takes
+    none of the extension's RAM (js/test/link.test.ts)."""
+    with Bench('analog-rytm-mk2') as B:
+        core = keeper(B)
+        core['imports'] = core['imports'] + ['__ext_ram', '__xcold1', '__xcold2']
+        core['collections']['core_ext_fields'] = {'entry': 12}
+        core['sections']['.bss'] = {'align': 4, 'size': 8}
+        m = B.other('m', storage=[{'sym': 'st_d', 'scope': 'project', 'bytes': 53000, 'cold': True},
+                                  {'sym': 'st_g', 'scope': 'global', 'bytes': 100, 'cold': True}])
+        out = link.link([link.Mod2(d, d['id']) for d in (core, m)], B.img)
+        cold = [(f['sym'], f['scope'], f['offset'], f['bytes']) for f in out.store['fields'] if f['sym'][:3] == 'st_']
+        assert cold == [('st_d', 'cproject', 0, 53000), ('st_g', 'cglobal', 0, 100)], cold
+        assert out.store['elekloader_store'] == 4
+        assert store.field_entries(out.store) == [bytes.fromhex('c3000000' '00000000' '0000cf08'),
+                                                  bytes.fromhex('93000000' '00000000' '00000064')]
+        syms, _ = store.symbols(out.store, 'analog-rytm-mk2')
+        assert syms['__xcold1'] == 53000 and syms['__xcold2'] == 1 << 24 | 1 << 16 | 100
+        m['storage'] = []
+        plain = link.link([link.Mod2(d, d['id']) for d in (core, m)], B.img)
+        (b0, b1), (p0, p1) = out.layout['bss'], plain.layout['bss']   # moved by the table's entry, no larger
+        assert b1 == (p1 + 12 + 15) & ~15, (out.layout['bss'], plain.layout['bss'])   # (0.28) __ext_ram on 16
+
+
+def test_sample_scope_fields_are_the_project_arrays_they_lay_out_as_flagged_with_the_identities_blob():
+    """core-ar2 0.30: a "sample" field is placed as a project array of 127 ("bits") or a project blob of 127 times
+    its bytes ("bytes", cold too), with the same layout ID as those declared by hand; its core_ext_fields entry
+    carries SAMPLE_FLAG, and the core's core_sample_ids, 127 identities of 16 bytes, is placed with it
+    (js/test/link.test.ts)."""
+    with Bench('analog-rytm-mk2') as B:
+        core = keeper(B)
+        core['imports'] = core['imports'] + ['__ext_ram', '__xcold1', '__xcold2', 'core_sample_ids']
+        core['collections']['core_ext_fields'] = {'entry': 12}
+        core['sections']['.bss'] = {'align': 4, 'size': 8}
+        smp = B.other('m', storage=[{'sym': 'st_t', 'scope': 'sample', 'bits': 15},
+                                    {'sym': 'st_d', 'scope': 'sample', 'bytes': 600, 'cold': True}])
+        out = link.link([link.Mod2(d, d['id']) for d in (core, smp)], B.img)
+        got = {f['sym']: (f['scope'], f.get('count'), f.get('bytes')) for f in out.store['fields']}
+        assert got['st_t'] == ('xproject', 127, None) and got['st_d'] == ('cproject', None, 76200), got
+        assert got['core_sample_ids'] == ('xproject', None, 2048), got
+        ents = dict(zip([f['sym'] for f in out.store['fields'] if f['scope'][0] in 'xc'],
+                        store.field_entries(out.store, [('m', 'st_t'), ('m', 'st_d')])))
+        assert ents['st_t'][:4] == bytes.fromhex('c180000f') and ents['st_d'][:4] == bytes.fromhex('c3800000'), ents
+        flagged = {f['sym'] for f, e in zip([f for f in out.store['fields'] if f['scope'][0] in 'xc'],
+                                            store.field_entries(out.store, [('m', 'st_t'), ('m', 'st_d')]))
+                   if e[1] & 0x80}
+        assert flagged == {'st_t', 'st_d'}, flagged
+        syms, _ = store.symbols(out.store, 'analog-rytm-mk2')
+        assert syms['core_sample_ids'] >> 28 == 13       # a wide field: core_ext_fields' entry
+        # a lockfile made from the same fields declared by hand (TempoSlice's) keeps their places and layout
+        hand = B.other('m', storage=[{'sym': 'st_t', 'scope': 'project', 'bits': 15, 'count': 127},
+                                     {'sym': 'st_d', 'scope': 'project', 'bytes': 76200, 'cold': True}])
+        old = link.link([link.Mod2(d, d['id']) for d in (core, hand)], B.img).store
+        moved = link.link([link.Mod2(d, d['id']) for d in (core, smp)], B.img, lock=old).store
+        mine = [f for f in moved['fields'] if f['sym'] != 'core_sample_ids']
+        assert mine == old['fields'] and moved['generation'] == old['generation'], (moved, old)
+        for bad in ({'sym': 'st_x', 'scope': 'sample', 'bits': 4, 'count': 2},
+                    {'sym': 'st_x', 'scope': 'sample', 'bytes': 20000}):
+            try:
+                link.link([link.Mod2(d, d['id']) for d in (core, B.other('m', storage=[bad]))], B.img)
+            except ModError as e:
+                assert 'sample-scope' in str(e), e
+            else:
+                raise AssertionError('refused: %r' % bad)
+
+
+def test_the_descriptor_names_the_extension_for_the_drive_loader():
+    """ABI 1.4: a core that imports __ext_ram and exports core_ext_layout (core-a4mk2 0.14's relayout) gets the
+    extension record, which says where the extension's RAM
+    starts, what the flashed layout takes there, and each extension scope's bits used and generation, so the
+    Drive Loader can grow it up into the +Drive area (decided 2026-12-09). The place is kept, at size 0, when
+    no field needs the extension; a core without extension storage, or one that keeps it but exports no
+    core_ext_layout (core-ar2 0.28), has no record. A core with cold blobs (core-ar2 0.29) adds two rows."""
+    from elekloader import desc
+    with Bench('analog-rytm-mk2') as B:
+        def grow_core(core):
+            core['sections'] = dict(core['sections'], **{'.bss': {'size': 24}})
+            core['symbols'] = dict(core['symbols'], core_ext_layout=['.bss', 0])
+            core['exports'] = core['exports'] + ['core_ext_layout']
+
+        def build(ext_field, grow=True):
+            core, m, n = descriptor_mods(B)
+            core['imports'] = core['imports'] + ['__ext_ram']
+            if grow:
+                grow_core(core)
+            if ext_field:
+                m['storage'] = m['storage'] + [{'sym': 'st_x', 'scope': 'sound', 'bits': 4, 'inline': False}]
+            out = link.link([link.Mod2(d, d['id']) for d in (core, m, n)], B.img)
+            return out, desc.decode(out.image, desc.find(out.image)[0])
+        out, d = build(True)
+        x = d['ext']
+        assert d['abi'] == (1, 4) and x['ram'] == out.map['__ext_ram'] and x['sectors'] == store.EXT_SECTORS
+        assert x['bytes'] == out.layout['bss'][1] - x['ram'] > 0
+        assert dict((nm, (used, gen)) for nm, used, gen in x['scopes'])['xsound'][0] == 4
+        assert [nm for nm, _u, _g in x['scopes']] == list(store.XSCOPES)
+        core, m, n = descriptor_mods(B)             # core-ar2 0.29: a core with cold blobs, two more rows
+        core['imports'] = core['imports'] + ['__ext_ram', '__xcold1', '__xcold2']
+        grow_core(core)
+        core['collections']['core_ext_fields'] = {'entry': 12}
+        m['storage'] = m['storage'] + [{'sym': 'st_c', 'scope': 'global', 'bytes': 100, 'cold': True}]
+        out = link.link([link.Mod2(x, x['id']) for x in (core, m, n)], B.img)
+        sc = desc.decode(out.image, desc.find(out.image)[0])['ext']['scopes']
+        assert [nm for nm, _u, _g in sc] == list(store.XSCOPES + store.CSCOPES)
+        assert dict((nm, used) for nm, used, _g in sc)['cglobal'] == 800, sc
+        out, d = build(False)
+        assert d['ext']['bytes'] == 0 and d['ext']['ram'] == out.layout['bss'][1]
+        assert all(used == 0 for _nm, used, _g in d['ext']['scopes'])
+        out, d = build(True, grow=False)
+        assert d['ext'] is None
+        core, m, n = descriptor_mods(B)
+        out = link.link([link.Mod2(x, x['id']) for x in (core, m, n)], B.img)
+        assert desc.decode(out.image, desc.find(out.image)[0])['ext'] is None
+
+
+def test_cold_blobs_on_the_analog_four_mk2():
+    """core-a4mk2 0.15: the A4's cold blobs are placed as the Rytm's, and a core without the cold layout's
+    symbols is refused naming core-a4mk2 0.15 (js/test/link.test.ts runs the Rytm's)."""
+    with Bench('analog-four-mk2') as B:
+        core = keeper(B)
+        core['imports'] = core['imports'] + ['__ext_ram']
+        core['collections']['core_ext_fields'] = {'entry': 12}
+        m = B.other('m', storage=[{'sym': 'st_d', 'scope': 'project', 'bytes': 500000, 'cold': True},
+                                  {'sym': 'st_g', 'scope': 'global', 'bytes': 32000, 'cold': True}])
+        try:
+            link.link([link.Mod2(d, d['id']) for d in (copy.deepcopy(core), m)], B.img)
+        except ModError as e:
+            assert str(e) == 'm declares cold blobs ("cold": true), which core 1 does not keep (core-a4mk2 0.15 does)', e
+        else:
+            raise AssertionError('a cold blob with a core that keeps none was not refused')
+        core['imports'] = core['imports'] + ['__xcold1', '__xcold2']
+        core['sections']['.bss'] = {'align': 4, 'size': 8}
+        out = link.link([link.Mod2(d, d['id']) for d in (core, m)], B.img)
+        cold = [(f['sym'], f['scope'], f['offset'], f['bytes']) for f in out.store['fields'] if f['sym'][:3] == 'st_']
+        assert cold == [('st_d', 'cproject', 0, 500000), ('st_g', 'cglobal', 0, 32000)], cold
+        syms, _ = store.symbols(out.store, 'analog-four-mk2')
+        assert syms['__xcold1'] == 500000 and syms['__xcold2'] == 1 << 24 | 1 << 16 | 32000
+        m['storage'][1]['bytes'] = 32001
+        try:
+            link.link([link.Mod2(d, d['id']) for d in (core, m)], B.img)
+        except ModError as e:
+            assert 'cglobal' in str(e), e
+        else:
+            raise AssertionError('a cold blob past a global slot\'s room was not refused')
+
+
+
 def test_knob_ids_on_the_analog_four_mk2_start_at_0x200_and_stay_below_the_drive_range():
     """The A4's flashed "knobs" runs come from 0x200 up, past fixed ids (the AE mods' 0x300..), and
     never reach 0x4000..0x7fff, the +Drive mods' (decided 2026-11-16)."""
@@ -1932,7 +2323,7 @@ def test_the_build_descriptor():
         at, end = out.layout['desc']
         assert out.map['core_desc'] == at and found[0] == B.dev.image_end(B.rel) - B.dev.main_load \
             + out.layout['run_load'] - out.layout['boot'][0] + at - out.layout['ddr'][0]
-        assert d['size'] == end - at and d['abi'] == (1, 3) and d['os'] == 'SYN'
+        assert d['size'] == end - at and d['abi'] == (1, 4) and d['os'] == 'SYN'
         assert (d['family'], d['device_key']) == (2, 'analog-rytm-mk2')
         assert [(x['name'], x['kind'], x['flags'], len(x['exports'])) for x in d['modules']] == \
             [('core', 0, 0, 2), ('m', 2, 0, 1), ('n', 1, 1, 0)]

@@ -46,7 +46,10 @@ Id pools: a mod may declare `"id_pools": {"name": [first, last]}`, a run of ids 
 other mods (a framework mod's machines, say, whose id a sound saves), and a mod in the same build
 may ask for n of them with `"pool_ids": {"name": n}`: the linker gives each a stable id
 (store.pool_ids, kept in the lockfile), and a relocation to `__pool_<name>` with addend i (abs32 or
-abs16) is written as the i-th id, not as a sum.
+abs16) is written as the i-th id, not as a sum. With a loader that exports `drive_id_pools`, the
+descriptor names each pool and the ids flashed mods hold (claims of kinds 5 and 6), and the boot
+linker gives +Drive mods the others; a build given the unit's /mods/.store (`drive`) gives new ids
+past the +Drive's.
 """
 import hashlib
 import struct
@@ -86,16 +89,21 @@ LINKER_SYMS = {'__run_load', '__run_start', '__run_words', '__bss_start', '__bss
                '__bss_words', '__run_hash', desc.SYM}
 STD_SETS = ('std1',)              # what a mod's "events" names (ADAPTING.md, "Standard events (std1)")
 MAX_SPARE = 4096                  # a table's spare entries (a collection's "spare")
-# the tables a build descriptor gives no spare entries: the linker fills them, from storage and payloads
+# the tables a build descriptor gives no spare entries: the linker fills them, from payloads
 NO_SPARE = (PAYLOADS,)
 # the tables the linker fills from storage that a build descriptor opens to the loader alone (desc.F_LOADER):
 # spare entries for the +Drive mods' fields, which a mod's own contributions may not take
-LOADER_ONLY = (store.IDS_TABLE, store.CODES_TABLE, store.CCS_TABLE, store.INITS_TABLE, store.HANDLES_TABLE)
+LOADER_ONLY = (store.IDS_TABLE, store.CODES_TABLE, store.CCS_TABLE, store.INITS_TABLE, store.HANDLES_TABLE,
+               store.MOVES_TABLE, store.FIELDS_TABLE)
 # a table's spare entries in a build descriptor where its collection gives no "spare" (else desc.SPARE)
 DRIVE_SPARE = {'core_lock_params': 32, store.CODES_TABLE: 32, store.CCS_TABLE: 32, store.INITS_TABLE: 32,
-               store.HANDLES_TABLE: 32, store.IDS_TABLE: 1 + store.MAX_ANCESTORS}
+               store.HANDLES_TABLE: 32, store.IDS_TABLE: 1 + store.MAX_ANCESTORS,
+               store.MOVES_TABLE: store.MAX_MOVES}     # core-ar2 0.28: the +Drive mods' moves (the loader's)
 # a table's most entries, flashed and spare, where its collection gives no "max"
 DRIVE_MAX = {store.INITS_TABLE: store.MAX_INITS}
+# a core that exports it lets the Drive Loader grow its extension (core_ext_relayout, core-a4mk2 0.14): the
+# descriptor carries the extension record and the build keeps the extension's place even at size 0
+EXT_LAYOUT = 'core_ext_layout'
 HASH_SEED, HASH_MUL = 5381, 33    # __run_hash: h = seed; h = h * 33 + word (mod 2^32), per word
 
 
@@ -338,6 +346,8 @@ class Mod2:
                                    'mod\'s "events"' % what)
                 self.contribute[-1]['event'] = str(c['to'])
         try:
+            doc, self.samples = store.expand_samples(doc)   # core-ar2 0.30: as the project arrays they are
+            doc, self.scenes = store.expand_scenes(doc)     # core-ar2 0.28: as the kit arrays they are
             self.storage = store.parse_decls(doc)
             self.locks = store.parse_locks(doc)
             self.ccs = store.parse_ccs(doc)
@@ -348,6 +358,10 @@ class Mod2:
             self.inits = store.parse_inits(doc)
             self.offsets = store.parse_offsets(doc)
             self.handles = store.parse_handles(doc)
+            self.inline = store.parse_inline(doc)
+            self.counts = store.parse_counts(doc)
+            self.blobs = store.parse_blobs(doc)
+            self.cold = store.parse_cold(doc)
         except ModError as e:
             raise ModError('%s: %s' % (name, e))
         self.copied = [(_int(c['lo'], name), _int(c['hi'], name), _int(c['to'], name))
@@ -596,6 +610,17 @@ def kernel_registrations(m, image):
     return out
 
 
+def _runs(ids):
+    """Ids -> [(first, last)], each a run of consecutive ids, lowest first."""
+    out = []
+    for v in sorted(ids):
+        if out and out[-1][1] + 1 == v:
+            out[-1][1] = v
+        else:
+            out.append([v, v])
+    return [tuple(r) for r in out]
+
+
 def pool_refs(m):
     """The id pools m's relocations name (__pool_<name>). -> {name}."""
     out = {g[4 + len(POOL):] for _s, _o, _t, g, _a in m.relocs if g.startswith('sym:' + POOL)}
@@ -808,6 +833,9 @@ def check(mods, image):
             fields[sym] = m
     if store.IDS_TABLE in tables:
         fields.update({x: None for x in store.GEN_SYMS + (store.LOCK_DST, store.FX_LOCK_DST)})
+        # core-ar2 0.28: the extension's RAM, sizes, generations, handles and stamp (0 where none)
+        fields.update({x: None for x in (store.EXT_SYM,) + store.EXT_GEO_SYMS + store.COLD_GEO_SYMS
+                       + (store.SAMPLE_IDS,) + tuple(store.EXT_HANDLES.values()) + tuple(nm for nm, _b in store.EXT_STAMP)})
     for m in mods:
         for x in m.imports:
             if x in owner or x in tables or x in LINKER_SYMS or x in sized or x in m.weak \
@@ -1078,7 +1106,54 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
 
     # mod storage: the fields' places from the lockfile, as symbols and the IDs' table
     keeps = store.GEN_SYMS[0] in core.imports
+    # core-ar2 0.28: a core that imports __ext_ram keeps a field in its item's spare bits or its extension
+    # record: "inline" true, false, or "prefer" (the default; store.place)
+    ext = keeps and store.EXT_SYM in core.imports and store.ext_spec(dev.key, core.version) is not None
+    where = {(m.id, sym): w for m in order for sym, w in (getattr(m, 'inline', None) or {}).items()}
+    counts = {(m.id, sym): n for m in order for sym, n in (getattr(m, 'counts', None) or {}).items()}
+    blobs = {(m.id, sym): n for m in order for sym, n in (getattr(m, 'blobs', None) or {}).items()}
+    where.update({k: False for k in list(counts) + list(blobs)})    # arrays and blobs live in the extension
+    cold = [(m.id, sym) for m in order for sym in (getattr(m, 'cold', None) or ())]
+    if cold and (store.COLD_GEO_SYMS[0] not in core.imports or store.cold_spec(dev.key, core.version) is None):
+        users = sorted({k[0] for k in cold})
+        spec = store.cold_spec(dev.key)
+        raise ModError('%s declare%s cold blobs ("cold": true), which %s does not keep%s'
+                       % (', '.join(users), 's' if len(users) == 1 else '', core.label(),
+                          ' (%s %s does)' % (spec['core'], spec['from']) if spec else ''))
+    for w, what in ((True, 'inline'), (False, 'extension')):
+        users = sorted({k[0] for k, v in where.items() if v is w})
+        if users and not ext:
+            raise ModError('%s declare%s %s storage fields, which %s does not keep (no extension storage)'
+                           % (', '.join(users), 's' if len(users) == 1 else '', what, core.label()))
     decls = [(m.id, sym, scope, bits) for m in order for sym, scope, bits in m.storage]
+    samples = [(m.id, sym) for m in order for sym in (getattr(m, 'samples', None) or ())]
+    if samples:                                 # core-ar2 0.30: the core keeps each slot's identity in a blob
+        if store.SAMPLE_IDS not in core.imports or store.ext_spec(dev.key, core.version) is None:
+            users = sorted({k[0] for k in samples})
+            raise ModError('%s declare%s sample-scope storage ("scope": "sample"), which %s does not keep '
+                           '(core-ar2 0.30 does)' % (', '.join(users), 's' if len(users) == 1 else '', core.label()))
+        decls.append((core.id, store.SAMPLE_IDS, 'project', 8))
+        blobs[(core.id, store.SAMPLE_IDS)] = store.SAMPLE_IDS_BYTES
+        where[(core.id, store.SAMPLE_IDS)] = False
+    scenes = {(m.id, sym): per for m in order for sym, per in (getattr(m, 'scenes', None) or {}).items()}
+    if scenes:                                  # core-ar2 0.28: the core moves their elements with stock's
+        per = set(scenes.values())                # core-a4mk2 0.14 keeps perf (core_perf_moved) and step, no scenes
+        kept = ('scene' not in per or store.SCENE_SYM in core.exports) and \
+            ('perf' not in per or store.SCENE_SYM in core.exports or store.PERF_SYM in core.exports)
+        if per - {'step'} and (not kept or not ext):
+            users = sorted({k[0] for k, v in scenes.items() if v != 'step'})
+            raise ModError('%s declare%s scene- or perf-scope storage ("scope": "scene" or "perf"), which %s does '
+                           'not keep (core-ar2 0.28 does)' % (', '.join(users), 's' if len(users) == 1 else '',
+                                                              core.label()))
+        if 'step' in scenes.values() and (store.STEP_SYM not in core.exports or not ext):
+            users = sorted({k[0] for k, v in scenes.items() if v == 'step'})
+            raise ModError('%s declare%s step-scope storage ("scope": "step"), which %s does not keep '
+                           '(core-a4mk2 0.14 does)' % (', '.join(users), 's' if len(users) == 1 else '', core.label()))
+        for per in ('scene', 'perf', 'step'):
+            n = sum(1 for v in scenes.values() if v == per)
+            if n > store.MAX_SCENE_FIELDS:
+                raise ModError('the mods declare %d %s-scope storage fields; %s keeps at most %d'
+                               % (n, per, core.label(), store.MAX_SCENE_FIELDS))
     new_lock, store_notes, store_syms = None, [], {}
     if decls and not keeps:
         users = sorted({d[0] for d in decls})
@@ -1124,14 +1199,34 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
             raise ModError('%s mark%s storage fields as handles, which %s does not keep (no table %s)'
                            % (', '.join(users), 's' if len(users) == 1 else '', core.label(), store.HANDLES_TABLE))
         pins = {(m.id, sym): v for m in order for sym, v in m.offsets.items()}
+        place_notes = []
+        if ext:                                     # each field inline or in its extension record (store.place)
+            decls, place_notes = store.place(lock, decls, where, dev.key, core.id, core.version, locks=locks,
+                                             ccs=ccs, inits=inits, cvs=cvs, drive=drive, pins=pins,
+                                             moves=store.MOVES_TABLE in tables, counts=counts, blobs=blobs,
+                                             cold=cold)
+            pins = store.ext_pins(decls, pins, core.id)
         new_lock, store_notes = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive,
-                                               pins)
+                                               pins, store.MOVES_TABLE in tables, counts, blobs)
+        store_notes = place_notes + store_notes
+        wide = store.field_entries(new_lock, samples, scenes)
+        if wide and store.FIELDS_TABLE not in tables:
+            raise ModError("the mods' extension fields need %d bits of a record, past what %s keeps (no table %s)"
+                           % (max(f['offset'] + f['bits'] for f in new_lock['fields']), core.label(),
+                              store.FIELDS_TABLE))
         store_syms, ids = store.symbols(new_lock, dev.key)
         store_syms.setdefault(store.LOCK_DST, 0)    # not placed: no LFO field
         store_syms.setdefault(store.FX_LOCK_DST, 0)
+        if ext:                                     # no extension field: no handle, no stamp, no RAM
+            for nm in list(store.EXT_HANDLES.values()) + [nm for nm, _b in store.EXT_STAMP]:
+                store_syms.setdefault(nm, 0)
+            for nm in store.EXT_GEO_SYMS + store.COLD_GEO_SYMS + (store.SAMPLE_IDS,):
+                store_syms.setdefault(nm, 0)
         for table, made in ((store.CODES_TABLE, lambda l: store.code_entries(l, lfos, rough, routes)),
                             (store.CCS_TABLE, store.cc_entries), (store.INITS_TABLE, store.init_entries),
-                            (store.HANDLES_TABLE, lambda l: store.handle_entries(l, handles))):
+                            (store.HANDLES_TABLE, lambda l: store.handle_entries(l, handles)),
+                            (store.MOVES_TABLE, store.move_entries),
+                            (store.FIELDS_TABLE, lambda l: store.field_entries(l, samples, scenes))):
             if table in tables:
                 for i, data in enumerate(made(new_lock)):
                     entries[table].append((-1, '', i, core, {'data': data, 'relocs': [], 'linker': True}))
@@ -1169,9 +1264,10 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     pools = {p: m.id_pools[p] for m in order for p in m.id_pools}
     if pools:
         held = new_lock if new_lock is not None else {}
+        dr = held.get(store.DRIVE_KEY, {}).get('pool_ids', {})     # the unit's +Drive's ids (drive_store.reserve)
         for p in sorted(pools):
             want = {m.id: m.pool_ids[p] for m in order if m.pool_ids.get(p)}
-            got, notes = store.pool_ids(held, p, want, pools[p])
+            got, notes = store.pool_ids(held, p, want, pools[p], avoid=dr.get(p, ()))
             pool_map[p] = got
             pool_notes += notes
     # page ids: each "pages" mod's run, past the ids mods' entries name themselves
@@ -1269,6 +1365,27 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     stock_shadow = any(desc.STOCK_SHADOW in m.exports for m in order)
     # the loader gives +Drive mods knob ids (F_KNOBS): the flashed ids go into claims of kind 4
     drive_knobs = bool(dev.drive_knobs and dev.param_ids and any(desc.KNOBS in m.exports for m in order))
+    # the loader gives +Drive mods ids from id pools (F_POOLS): each pool and its +Drive range go into
+    # claims of kind 5, the ids flashed mods hold into claims of kind 6
+    drive_id_pools = any(desc.POOLS in m.exports for m in order)
+
+    # core-ar2 0.28: the descriptor's extension record (ABI 1.4): where the extension's RAM is, what the flashed
+    # layout takes there, and each extension scope's used bits and generation, for the Drive Loader to grow it
+    ext_core = store.EXT_SYM in core.imports and store.ext_spec(dev.key, core.version) is not None \
+        and EXT_LAYOUT in core.exports            # a core the Drive Loader can grow (core_ext_relayout)
+    cold_core = ext_core and store.COLD_GEO_SYMS[0] in core.imports and store.cold_spec(dev.key, core.version) is not None
+    geo_x = store.ext_geometry(new_lock, dev.key) if ext_core and new_lock is not None else None
+    ext_bytes = geo_x['ram'] if geo_x is not None else 0      # the layout's geo['ram'] (below)
+
+    def ext_record(w):
+        if not ext_core:
+            return None
+        lk = new_lock or {}
+        # (0.29) a core that keeps cold blobs adds the two cold scopes' rows, their bits used and generations, so the
+        # Drive Loader places its mods' cold blobs past the flashed ones
+        return {'ram': w('glob', store.EXT_SYM), 'bytes': ext_bytes, 'sectors': store.EXT_SECTORS,
+                'scopes': [(x, lk.get('next', {}).get(x, 0), lk.get('generation', {}).get(x, 0))
+                           for x in store.XSCOPES + (store.CSCOPES if cold_core else ())]}
 
     def desc_fields(where):
         """The descriptor's fields; `where` (a function of the layout) gives the addresses, or None:
@@ -1323,10 +1440,16 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
                     for ab in sorted({(a, b) for _t, a, b in m.id_ranges(image, knob_base.get(m.id))}
                                      | ({(knob_base[m.id], knob_base[m.id] + m.knobs - 1)}
                                         if m.id in knob_base else set()))]
-                   if drive_knobs else []),
+                   if drive_knobs else [])
+                + ([(desc.CLAIM_POOL, index[m.id], '%s %#x %#x' % ((p,) + tuple(m.id_pools[p])))
+                    for m in order for p in sorted(m.id_pools)]
+                   + [(desc.CLAIM_POOL_IDS, index[m.id], '%s %#x %#x' % (p, a, b)) for m in order
+                      for p in sorted(m.pool_ids) for a, b in _runs(pool_map.get(p, {}).get(m.id, []))]
+                   if drive_id_pools else []),
                 'area': (w('bss_end'),) + area
                          + (w('glob', desc.STAGING[0]), w('glob', desc.STAGING[1])),
                 'storage': {'trailer': (w('trailer'), trailer_len), 'scopes': scopes},
+                'ext': ext_record(w),
                 'flags': (desc.F_STAGE_TOP if w('glob', desc.STAGE_TOP) else 0)
                          | (desc.F_PAYLOAD_SKIP if w('glob', desc.PAYLOAD_SKIP) else 0)
                          | (desc.F_ABS16 if w('glob', desc.ABS16) else 0)
@@ -1334,7 +1457,9 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
                          | (desc.F_COLLECTIONS if w('glob', desc.COLLECTIONS) else 0)
                          | (desc.F_CLAIMS if claims_map else 0)
                          | (desc.F_STOCK_SHADOW if stock_shadow else 0)
-                         | (desc.F_KNOBS if drive_knobs else 0),
+                         | (desc.F_KNOBS if drive_knobs else 0)
+                         | (desc.F_OFFSETS if w('glob', desc.OFFSETS) else 0)
+                         | (desc.F_POOLS if drive_id_pools else 0),
                 'sites': site_map(w), 'prelink': [(lo, hi, k) for lo, hi, k, _what in rel.prelink],
                 # the stock bytes of every range the flashed build writes, where the profile asks for
                 # them (drive_shadow) or the loader does (drive_stock_shadow): a loader on the unit
@@ -1387,6 +1512,16 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     pay_end = at
     run_end = _align(at, 4)
     bss_end = _align(lay_out(order, '.bss', run_end, base), 4)
+    # core-ar2 0.28: the loaded project's extension, as many sectors as the fields need, after every .bss
+    # (cleared with it); none without an extension field
+    geo = store.ext_geometry(new_lock, dev.key) if new_lock is not None and store.EXT_SYM in core.imports \
+        else None
+    ext_ram = 0
+    if geo is not None or ext_core:
+        # a build with no extension field still gets the extension's place, at size 0: the Drive Loader
+        # grows it there, up into the +Drive area, when its mods have extension fields
+        ext_ram = _align(bss_end, 16)
+        bss_end = ext_ram + (geo['ram'] if geo is not None else 0)
     if pay_mods and bss_end > ddr_end:
         raise ModError('the payloads (%d bytes) and the mods need RAM to 0x%08x, past 0x%08x (%d bytes over): '
                        'the area has room for %d bytes of payload'
@@ -1442,6 +1577,8 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
         if c in dsp_tables:
             dspsym.add((None, c))
     glob.update(store_syms)
+    if store.EXT_SYM in core.imports:
+        glob[store.EXT_SYM] = ext_ram
     if with_desc:
         glob[desc.SYM] = desc_at
     glob.update({'__run_load': run_load, '__run_start': ddr_base,

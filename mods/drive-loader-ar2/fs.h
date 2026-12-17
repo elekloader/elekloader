@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* drive-loader (Analog Rytm MKII, OS 1.74): the loader's ekFS calls, its
+/* drive-loader (Analog Rytm MKII, OS 1.74): the loader's file store, its
  * mutex and its staging buffer, shared by the /mods route (route.c) and the
  * boot linker. Every address is OS 1.74's (README, "Firmware calls"). */
 #ifndef DL_FS_H
 #define DL_FS_H
 
-/* the folder on the +Drive's ekFS that holds the mods; a test build for a
+/* the folder that holds the mods (in the store; before 0.21 on the +Drive's ekFS); a test build for a
  * unit run uses a `~T` name (the test rules allow only `~T` items) */
 #ifdef DL_TEST_DIR
 #define DL_DIR "/~T MODS"
@@ -22,51 +22,119 @@
 #define DL_STORE ".store"              /* +Drive storage's places (docs/DRIVE.md): the route serves it read only */
 #define DL_UNITS ".units"              /* the unit-wide CCs and knob runs (proj.h): read only too */
 
-/* stock's ekFS file object (0x2c bytes, ctor 0x4007dcfa), kept opaque, then the
- * loader's own: the files carry a 16-byte header (README, "Files on the +Drive") */
-#define DL_FILE_BYTES 0x2c
-#define DL_HEADER 16
-typedef struct dl_file {
-    unsigned char raw[DL_FILE_BYTES];
-} __attribute__((aligned(4))) dl_file;
+/* ---- the store (store.c; sectors of 512 bytes, from 0.21) ----------------------------------
+ * The loader's files left the +Drive's ekFS for a store of their own in raw eMMC sectors stock's
+ * code never addresses (STORE.md), the A4 loader's store (drive-loader-a4mk2 store.c)
+ * on the Rytm's block driver: a directory in two copies, each file one contiguous run of sectors.
+ * It isn't on the +Drive, so FORMAT +DRIVE and Transfer leave it alone and every sector of ekFS
+ * stays the samples'. The calls below keep the ekFS calls' names and meaning, so the route's,
+ * the linker's, the page's and TELOS's logic is unchanged. Paths are absolute ("/mods/a/x"). */
+#define DS_FIRST 0x3040u               /* byte 00608000: past a refused sound upload's overrun of 00600000 */
+#define DS_END 0x511f0u                /* byte 0a23e000: core-ar2's cold blob areas start here */
+#define DS_DIR_SECTORS 320u            /* one directory copy: a header sector and the entries */
+#define DS_COPY_A DS_FIRST
+#define DS_COPY_B (DS_FIRST + DS_DIR_SECTORS)
+#define DS_SCRATCH (DS_FIRST + 2 * DS_DIR_SECTORS)   /* one sector no file gets: a route entry with
+                                                       * no file points here (route.c) */
+#define DS_DATA (DS_SCRATCH + 8)       /* files from here, 4 KB aligned, to DS_END */
+#define DS_PATH 128                    /* an entry's path below the store's root, NUL-padded */
+#define DS_MAX 1024                    /* entries: files and folders */
+#define DS_MAGIC 0x444c5232u           /* 'DLR2' */
 
-/* 0 or a negative error. write truncates (stock deletes the old file), makes
- * the parent folders and writes the header first; read skips the header (a
- * file without one doesn't open). Every opened file
- * is closed with dl_fs_close, also after a failed open. */
+/* one entry of the directory, as it is on the card (big-endian, the CPU's own order) */
+struct ds_ent {
+    char path[DS_PATH];                /* "mods/a/x.elemod", no leading "/" */
+    unsigned sector;                   /* a file's first sector; 0 for a folder */
+    unsigned size;                     /* a file's bytes */
+    unsigned flags;                    /* DS_F_DIR */
+    unsigned spare;
+};
+#define DS_F_DIR 1
+
+/* the store's state: 0 not read yet, 1 read (empty when the card held no store) */
+extern unsigned char ds_ready;
+/* Read the directory (the newer valid copy). -> 0, or -1 when a read failed. Sectors holding no
+ * valid copy read as an empty store, written fresh at the first change. */
+int ds_mount(void);
+/* the directory's generation, bumped by every change */
+extern unsigned ds_gen;
+/* the free room in bytes: the largest run of free sectors, and all of them */
+void ds_room(unsigned *largest, unsigned *total);
+/* Route uploads straight to sectors (route.c): ds_reserve takes a run for `size` bytes and gives
+ * its first sector (0 when none is free); ds_commit makes path that run, replacing any file there,
+ * when the reservation is still the live one (token) and size fits it. A newer ds_reserve drops an
+ * older one; a reservation is never on the card, so a dropped one costs nothing. */
+unsigned ds_reserve(unsigned size, unsigned *token);
+int ds_commit(const char *path, unsigned token, unsigned size);
+/* a file's first sector and size, -> 0, or -1 when there is no such file */
+int ds_file(const char *path, unsigned *sector, unsigned *size);
+/* The first boot's move off ekFS (migrate.c): between ds_batch_begin and ds_batch_end the changes
+ * stay in memory (files are still written to their runs first, which no entry or earlier batch file
+ * holds), and ds_batch_end(1) writes them in one directory write; ds_batch_end(0), or a failed write,
+ * reads the directory back from the card, so the store is as it was before the batch. -> 0, or -1 */
+void ds_batch_begin(void);
+int ds_batch_end(int keep);
+
+/* A file open for reading streams from its sectors; one open for writing takes the largest free
+ * run, streams into it and becomes the file only at dl_fs_close (an old file of that name is
+ * replaced then, so a failed write leaves it as it was). One writer at a time. No header on the
+ * files: SAMPLES never sees the store (0.21 drops the 16 zero bytes ekFS needed). */
+typedef struct dl_file {
+    unsigned sector;                   /* first sector */
+    unsigned size;                     /* read: the file's size; write: bytes written */
+    unsigned pos;                      /* read: the next byte (dl_fs_seek) */
+    unsigned cap;                      /* write: the run's bytes */
+    unsigned token;                    /* write: the reservation */
+    unsigned char open;                /* 1 read, 2 write */
+    unsigned char bad;                 /* write: an I/O error, so the close drops it */
+    char path[DS_PATH];
+} dl_file;
+
+/* 0 or a negative error. Every opened file is closed with dl_fs_close, also after a failed open. */
 int dl_fs_open(dl_file *f, const char *path, int write);
 int dl_fs_read(dl_file *f, void *buf, unsigned n);        /* bytes read, or < 0 */
 int dl_fs_write(dl_file *f, const void *buf, unsigned n); /* 0, or < 0 */
-int dl_fs_size(dl_file *f);              /* the file's size; read mode, before any read */
+int dl_fs_size(dl_file *f);              /* the file's size; read mode */
 void dl_fs_close(dl_file *f);
 int dl_fs_delete(const char *path);      /* 0, or < 0 (also when the file isn't there) */
-int dl_fs_rename(const char *from, const char *to);   /* 0, or < 0; delete `to` first */
+int dl_fs_rename(const char *from, const char *to);   /* 0, or < 0: `to` must not be there; a folder
+                                                       * moves with everything below it */
 int dl_fs_file_size(const char *path);   /* the data size of a file, or < 0 */
-int dl_fs_rmdir(const char *path);       /* 0, or < 0: an empty folder only, as SAMPLES' DELETE DIR */
-int dl_fs_mkdir(const char *path);       /* 0, or < 0: one folder, its parent there (route.c makes each level) */
-/* the next read starts at byte `at` of the file's data (past the header). Read mode. stock's file
- * object holds its read position at +0x0c (the stream state at +8: node, position), which each read
- * starts from and adds to (0x4007d822 -> 0x4007d28e -> 0x4007cf1a, which reads 16 KB blocks from any
- * position and returns 0 past the end) [Ghidra, OS 1.74, 2026-11-17] */
+int dl_fs_rmdir(const char *path);       /* 0, or < 0: an empty folder only */
+int dl_fs_mkdir(const char *path);       /* 0, or < 0: one folder, its parent there (DL_DIR is) */
+/* the next read starts at byte `at` of the file (read mode; past the end the next read gives 0) */
 void dl_fs_seek(dl_file *f, unsigned at);
+
+/* The move off ekFS (migrate.c): the first boot of 0.21 copies every file of the +Drive's ekFS
+ * DL_DIR into the store, checks each copy's CRC-32 against the ekFS file, and deletes ekFS DL_DIR
+ * only once all of them check. ekfs.c keeps the ekFS calls it needs. -> DL_MIG_* */
+#define DL_MIG_NONE 0                    /* no ekFS DL_DIR: nothing to move */
+#define DL_MIG_DONE 1                    /* moved, and ekFS DL_DIR deleted */
+#define DL_MIG_FAILED 2                  /* a copy or check failed: the store as it was, ekFS DL_DIR kept, tried again next boot */
+#define DL_MIG_LEFT 3                    /* moved, but ekFS DL_DIR not wholly deleted: the rest goes next boot */
+int dl_migrate(void);
+extern unsigned char dl_mig_result;     /* the boot's DL_MIG_*, for .status */
+extern unsigned dl_mig_files;           /* files it copied and checked */
+extern unsigned dl_mig_skipped;         /* ekFS files that weren't the loader's (no 16 zero bytes), left there */
+extern char dl_mig_fail[];              /* DL_MIG_FAILED: the file or folder it stopped at */
 
 /* The MODS page's stepped read of a file below DL_DIR (struct dl_reader) is in skip.h: it stages
  * as the boot does (drive-loader 0.8). The page reads one stretch a tick so no tick blocks the UI
  * task in a whole file's read (page.c, read_step: the UI event queue it lets grow refuses keys). */
 
-/* one entry of a folder below DL_DIR (route.c, dl_list_dir) */
+/* one entry of a folder below DL_DIR (store.c, dl_list_dir) */
 struct dl_ent {
     char name[DL_SEG_MAX + 1];
     unsigned char dir;                   /* a folder */
     int size;                            /* a file's data size from its node (no open), or <= 0 unknown */
 };
 /* the entries of DL_DIR "/" rel (rel "" for DL_DIR itself), folders and files, without "." and
- * ".." and without a name past DL_SEG_MAX, up to max; out == 0 gives the folder's entry count, an
- * upper bound on them. The caller holds dl_lock. -> how many */
+ * ".." and without a name past DL_SEG_MAX, up to max; out == 0 gives the folder's entry count (0.21:
+ * without "." and "..", which ekFS counted). The caller holds dl_lock. -> how many */
 int dl_list_dir(const char *rel, struct dl_ent *out, int max);
 
 /* the loader's mutex: the staging buffer, the route's commits and the MODS
- * page's view of the files. Take it before ekFS calls (which take their own),
+ * page's view of the files. Take it before store calls (which take their own),
  * never inside them. Not needed at boot (no other task yet). */
 void dl_lock(void);
 void dl_unlock(void);

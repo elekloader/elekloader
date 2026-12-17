@@ -5,9 +5,11 @@
 #include "dstore.h"
 
 const char *const ds_what[DS_W_N] = {
-    "sound", "kit", "global", "track", "pattern", "project", "codes",
-    "core_lock_codes", "core_field_inits", "core_handles",
+    "sound", "kit", "global", "track", "pattern", "project", "extension", "cproject", "cglobal", "core_ext_fields",
+    "scene-fields", "perf-fields", "step-fields", "codes", "core_lock_codes", "core_field_inits", "core_handles",
+    "sample-fields", "offset",
 };
+static const u32 KEY_FLAG[DS_KEYS] = DS_KEY_FLAGS;
 
 #define HEAD 0x28
 #define SCOPE_REC 8
@@ -15,6 +17,7 @@ const char *const ds_what[DS_W_N] = {
 static const u8 MAGIC[4] = {'D', 'L', 'S', 'T'};
 static const u8 ID_HASH[8] = {'E', 'L', 'K', 'D', 'R', 'I', 'V', 'E'};
 const struct ds_knobset *ds_knobs_in;
+const struct ds_poolset *ds_pools_in;
 
 /* the device's CC pool in the order fields get them, and those a kit field gets none of
  * (store.DEVICES['analog-rytm-mk2']) */
@@ -80,6 +83,467 @@ static int utf8_ok(const u8 *p, u32 n)
 
 static u32 pad4(u32 n) { return (n + 3) & ~3u; }
 
+/* ---- the extension (core-ar2 0.28; store._span, _fit, ext_geometry; drive_store "where each field goes") */
+#define XS(s) ((s) > DS_SCOPES && (s) <= 2 * DS_SCOPES)   /* an extension scope (7..12) */
+#define CS(s) ((s) >= DS_CPROJECT)       /* a cold scope (13, 14; core-ar2 0.29) */
+#define FAR(s) ((s) > DS_SCOPES)         /* either: outside the item's bytes */
+#define FSC(s) ((s) >= DS_CPROJECT ? (s) + 1 : (s))   /* a scope's number in .store and the layout ID */
+
+/* a far scope's (7..14) room, flashed bits and generation (drive_store.Base.info) */
+static u32 far_room(u32 s)
+{
+    return XS(s) ? DS_EXT_ROOM : s == DS_CPROJECT ? DS_COLD_PROOM : DS_COLD_GROOM;
+}
+
+static u32 far_used(const struct ds_base *b, u32 s)
+{
+    return XS(s) ? b->xused[s - DS_SCOPES - 1] : b->cused[s - DS_CPROJECT];
+}
+
+static u32 far_gen(const struct ds_base *b, u32 s)
+{
+    return XS(s) ? b->xgen[s - DS_SCOPES - 1] : b->cgen[s - DS_CPROJECT];
+}
+/* the records a project keeps (store.DEVICES['analog-rytm-mk2']['ext']): sounds, kits, patterns; tracks a pattern */
+static const u32 X_RECORDS[3] = {2 * 128 * 12 + 128 + 2 * 12, 2 * 128 + 2, 1 + 128 + 2};
+#define X_TRACKS 13
+#define NOWHERE 0xFFFFFFFFu
+
+static u32 span_of(u32 bits, u32 count)
+{
+    u32 per;
+    if (!count)
+        return bits;
+    per = DS_PAGE / bits;
+    return (count - 1) / per * DS_PAGE + ((count - 1) % per + 1) * bits;
+}
+
+static u32 fspan(const struct ds_field *f)
+{
+    return f->kind == DS_KIND_BLOB || f->kind == DS_KIND_COLD ? 8 * f->more
+                                                               : span_of(f->bits, f->kind == DS_KIND_ARRAY ? f->more : 0);
+}
+
+/* drive_store._wide: an extension field from bit DS_WIDE, an array or a blob; a cold blob */
+static int is_wide(const struct ds_field *f)
+{
+    return CS(f->scope) || (XS(f->scope) && (f->off >= DS_WIDE || f->kind != DS_KIND_FIELD));
+}
+
+/* drive_store.Want.far: the scope a field goes to outside its item's bytes */
+static u8 want_far(const struct ds_want *w)
+{
+    if (w->flags & DS_COLD)
+        return w->scope == 6 ? DS_CPROJECT : DS_CGLOBAL;
+    return (u8)(w->scope + DS_SCOPES);
+}
+
+/* drive_store.Want.mode: where a field may go; the core's LFO fields stay inline */
+static u32 where_of(const struct ds_base *b, const struct ds_want *w)
+{
+    if (!b->has_ext)
+        return DS_INLINE;
+    if (w->count || w->bytes)
+        return DS_OUTLINE;
+    return w->where;
+}
+
+/* a want entry's bits in its scope (store._span) */
+static u32 wspan(const struct ds_want *e)
+{
+    return e->bytes ? 8 * e->bytes : span_of(e->bits, e->count);
+}
+
+/* drive_store._pinned_scope: a pinned field's scope (1..14): "inline": true its own, false its far one,
+ * "prefer" its own where its bits lie in what the flashed build leaves of the item's, else its far one */
+static u8 pinned_scope(const struct ds_base *b, const struct ds_want *e)
+{
+    u32 md = where_of(b, e), r = b->room[e->scope - 1];
+    if (md == DS_INLINE)
+        return e->scope;
+    if (md == DS_OUTLINE)
+        return want_far(e);
+    return b->used[e->scope - 1] <= e->pin && e->bits <= r && e->pin <= r - e->bits ? e->scope : want_far(e);
+}
+
+/* spans taken in an extension scope, kept sorted by (start, end) */
+struct spans {
+    u32 n;
+    u32 *a, *e;
+};
+
+static void span_add(struct spans *T, u32 a, u32 e)
+{
+    u32 k;
+    for (k = T->n; k > 0 && (T->a[k - 1] > a || (T->a[k - 1] == a && T->e[k - 1] > e)); k--) {
+        T->a[k] = T->a[k - 1];
+        T->e[k] = T->e[k - 1];
+    }
+    T->a[k] = a;
+    T->e[k] = e;
+    T->n++;
+}
+
+/* store._fit: the lowest bit where f lies clear of T inside room; inside one page but for a blob (on a
+ * byte, across pages) and an array past a page (from a page's first bit). -> NOWHERE for none. */
+static u32 fit_at(const struct spans *T, const struct ds_field *f, u32 room)
+{
+    u32 bits = fspan(f), at = 0, i;
+    if (f->kind != DS_KIND_BLOB && f->kind != DS_KIND_COLD) {
+        for (;;) {
+            u32 hit = 0;
+            int any = 0;
+            if (bits > DS_PAGE)
+                at = (at + DS_PAGE - 1) / DS_PAGE * DS_PAGE;
+            else if (at / DS_PAGE != (at + bits - 1) / DS_PAGE)
+                at = (at / DS_PAGE + 1) * DS_PAGE;
+            for (i = 0; i < T->n; i++)
+                if (at < T->e[i] && T->a[i] < at + bits && (!any || T->e[i] > hit)) {
+                    hit = T->e[i];
+                    any = 1;
+                }
+            if (!any)
+                break;
+            at = hit;
+        }
+    } else {
+        for (i = 0; i < T->n; i++) {
+            if (at + bits <= T->a[i])
+                break;
+            at = ((at > T->e[i] ? at : T->e[i]) + 7) & ~7u;
+        }
+    }
+    return at + bits <= room ? at : NOWHERE;
+}
+
+static const struct ds_want *want_of(const struct ds_want *w, u32 n, const char *mod, const char *sym);
+#define PINCLASH 0xFFFFFFFEu
+
+/* drive_store._xpack: place fs clear of T (which holds the flashed bits and the held fields'): first those
+ * with an "offset" in w (w may be 0) at it, then the others in order, each where fit_at says; T grows. -> the
+ * scope's end bit (at least *end in), NOWHERE for no room, PINCLASH for a pinned field's bits taken. */
+static u32 xpack(struct spans *T, struct ds_field **fs, u32 n, u32 end, u32 room, const struct ds_want *w, u32 nw)
+{
+    u32 i, j, at, pass;
+    for (i = 0; i < T->n; i++)
+        if (T->e[i] > end)
+            end = T->e[i];
+    for (pass = 0; pass < 2; pass++)
+    for (i = 0; i < n; i++) {
+        const struct ds_want *x = w ? want_of(w, nw, fs[i]->mod, fs[i]->sym) : 0;
+        if ((x && x->pinned) != !pass)
+            continue;
+        if (!pass) {
+            at = x->pin;
+            if (fspan(fs[i]) > room || at > room - fspan(fs[i]))
+                return PINCLASH;
+            for (j = 0; j < T->n; j++)
+                if (T->a[j] < at + fspan(fs[i]) && at < T->e[j])
+                    return PINCLASH;
+        } else if ((at = fit_at(T, fs[i], room)) == NOWHERE)
+            return NOWHERE;
+        fs[i]->off = at;
+        fs[i]->placed = 1;
+        span_add(T, at, at + fspan(fs[i]));
+        if (at + fspan(fs[i]) > end)
+            end = at + fspan(fs[i]);
+    }
+    return end;
+}
+
+/* store.ext_geometry over each extension scope's end bit (ends[0..5], xsound .. xproject): the record
+ * parts' bytes, the sectors and the RAM. -> 0 where no scope has a bit (no extension). */
+struct xgeo {
+    u32 size[DS_SCOPES], sectors, ram;
+};
+
+static u32 x_sectors(u32 rec, u32 count)
+{
+    if (!rec || !count)
+        return 0;
+    if (rec <= DS_EXT_PAYLOAD)
+        return (count + DS_EXT_PAYLOAD / rec - 1) / (DS_EXT_PAYLOAD / rec);
+    return count * ((rec + DS_EXT_PAYLOAD - 1) / DS_EXT_PAYLOAD);
+}
+
+static int ext_geo(const struct ds_base *b, const u32 *ends, struct xgeo *g)
+{
+    u32 i, any = 0, clip, t;
+    for (i = 0; i < DS_SCOPES; i++) {
+        u32 nx = ends[i] > b->xused[i] ? ends[i] : b->xused[i];
+        g->size[i] = (nx + 7) / 8;
+        any |= g->size[i];
+    }
+    if (!any)
+        return 0;
+    /* EXT_ORDER: project, global, sound, kit, pattern, track (the size index: 5, 2, 0, 1, 4, 3) */
+    g->sectors = 1 + x_sectors(g->size[5], 1) + x_sectors(g->size[2], 4) + x_sectors(g->size[0], X_RECORDS[0])
+                 + x_sectors(g->size[1], X_RECORDS[1]) + x_sectors(g->size[4], X_RECORDS[2])
+                 + x_sectors(g->size[3], X_RECORDS[2] * X_TRACKS);
+    clip = g->size[0];
+    t = g->size[1] + 12 * g->size[0];
+    if (t > clip)
+        clip = t;
+    t = g->size[4] + X_TRACKS * g->size[3];
+    if (t > clip)
+        clip = t;
+    /* core-ar2 packs the records tight in RAM (ext.c place, ext_ram_bytes): the records, then the sector map
+     * (2 bytes a sector), each from a 16-byte boundary, then the clip, then the write runs' staging
+     * (store.ext_geometry's 'ram') */
+    t = g->size[5] + 4 * g->size[2] + X_RECORDS[0] * g->size[0] + X_RECORDS[1] * g->size[1]
+        + X_RECORDS[2] * g->size[4] + X_RECORDS[2] * X_TRACKS * g->size[3];
+    g->ram = g->sectors <= DS_EXT_SECTORS
+        ? ((t + 15) & ~15u) + ((2 * g->sectors + 15) & ~15u) + ((clip + 15) & ~15u) + 512 * DS_EXT_RUN : NOWHERE;
+    return 1;
+}
+
+static int keycmp(const char *am, const char *as, const char *bm, const char *bs);
+
+/* want indices (the n with off[i] zero; off may be 0) in (mod id, symbol) order -> how many */
+static u32 by_key(const struct ds_want *w, u32 n, const u8 *off, u32 *idx)
+{
+    u32 i, k, m = 0;
+    for (i = 0; i < n; i++) {
+        if (off && off[i])
+            continue;
+        for (k = m; k > 0 && keycmp(w[i].mod, w[i].sym, w[idx[k - 1]].mod, w[idx[k - 1]].sym) < 0; k--)
+            idx[k] = idx[k - 1];
+        idx[k] = i;
+        m++;
+    }
+    return m;
+}
+
+/* drive_store._top_place, a step: n spans (a, e) taken; -> the highest bits below top clear of them that take
+ * bits (below 0 too) */
+static s32 top_at(const s32 *a, const s32 *e, u32 n, s32 top, s32 bits)
+{
+    s32 at = top - bits, hit;
+    u32 j;
+    int any;
+    for (;;) {
+        for (j = 0, any = 0, hit = 0; j < n; j++)
+            if (at < e[j] && a[j] < at + bits && (!any || a[j] < hit)) {
+                hit = a[j];
+                any = 1;
+            }
+        if (!any)
+            return at;
+        at = hit - bits;
+    }
+}
+
+/* drive_store._fresh_scopes: each field's scope (1..14) in a fresh placement, into sc[i]; x the core's
+ * LFO fields (nx), which take their bits first. A field with an "offset" goes where pinned_scope says, and
+ * in a scope with one the others go around it (_top_place: the "inline": true fields and the core's, then
+ * the "prefer" ones while they lie above the flashed bits); need[s] is then such a scope's bits from its
+ * lowest to its room, else -1. -> 0, or -1 no memory. */
+static int fresh_scopes(const struct ds_base *b, const struct ds_want *w, u32 n, const u8 *off,
+                        const struct ds_want *x, u32 nx, u32 *idx, u8 *sc, s32 *need)
+{
+    s32 free[DS_SCOPES], *a = 0, *e = 0;
+    const struct ds_want **o = 0;
+    u32 s, i, k, m, pins = 0;
+    for (s = 0; s < DS_SCOPES; s++) {
+        free[s] = (s32)b->room[s] - (s32)b->used[s];
+        need[s] = -1;
+    }
+    for (i = 0; i < nx; i++)
+        free[x[i].scope - 1] -= x[i].bits;
+    for (i = 0; i < n; i++) {
+        if (off && off[i])
+            continue;
+        if (where_of(b, &w[i]) == DS_INLINE)
+            free[w[i].scope - 1] -= w[i].bits;
+        if (w[i].pinned) {
+            sc[i] = pinned_scope(b, &w[i]);
+            pins |= !FAR(sc[i]);
+        }
+    }
+    m = by_key(w, n, off, idx);
+    if (pins) {
+        a = dl_alloc((n + nx + 1) * 4);
+        e = dl_alloc((n + nx + 1) * 4);
+        o = dl_alloc((n + nx + 1) * sizeof *o);
+        if (!a || !e || !o) {
+            dl_free(a);
+            dl_free(e);
+            dl_free(o);
+            return -1;
+        }
+    }
+    for (s = 0; pins && s < DS_SCOPES; s++) {
+        s32 low = (s32)b->room[s], at;
+        u32 nt = 0, nm = 0;
+        for (i = 0; i < n; i++)
+            if (!(off && off[i]) && w[i].pinned && sc[i] == s + 1) {
+                a[nt] = (s32)w[i].pin;
+                e[nt++] = (s32)(w[i].pin + w[i].bits);
+                if ((s32)w[i].pin < low)
+                    low = (s32)w[i].pin;
+            }
+        if (!nt)
+            continue;
+        for (i = 0; i < n + nx; i++) {   /* the "inline": true fields and the core's, in key order */
+            const struct ds_want *q = i < n ? &w[i] : &x[i - n];
+            if (q->scope != s + 1 || (i < n && ((off && off[i]) || q->pinned || where_of(b, q) != DS_INLINE)))
+                continue;
+            for (k = nm; k > 0 && keycmp(q->mod, q->sym, o[k - 1]->mod, o[k - 1]->sym) < 0; k--)
+                o[k] = o[k - 1];
+            o[k] = q;
+            nm++;
+        }
+        for (i = 0; i < nm; i++) {
+            at = top_at(a, e, nt, (s32)b->room[s], o[i]->bits);
+            a[nt] = at;
+            e[nt++] = at + o[i]->bits;
+            if (at < low)
+                low = at;
+        }
+        for (i = 0; i < m; i++) {        /* the "prefer" ones: inline while they lie above the flashed bits */
+            const struct ds_want *q = &w[idx[i]];
+            if (q->scope != s + 1 || q->pinned || where_of(b, q) != DS_PREFER)
+                continue;
+            at = top_at(a, e, nt, (s32)b->room[s], q->bits);
+            if (at >= (s32)b->used[s]) {
+                a[nt] = at;
+                e[nt++] = at + q->bits;
+                if (at < low)
+                    low = at;
+                sc[idx[i]] = q->scope;
+            } else
+                sc[idx[i]] = (u8)(q->scope + DS_SCOPES);
+        }
+        need[s] = (s32)b->room[s] - low;
+    }
+    for (i = 0; i < m; i++) {
+        const struct ds_want *q = &w[idx[i]];
+        u32 md = where_of(b, q);
+        if (q->pinned)
+            ;                            /* where pinned_scope says */
+        else if (md == DS_INLINE)
+            sc[idx[i]] = q->scope;
+        else if (md == DS_OUTLINE)
+            sc[idx[i]] = want_far(q);
+        else if (need[q->scope - 1] >= 0)
+            ;                            /* around the scope's pinned fields: decided above */
+        else if ((s32)q->bits <= free[q->scope - 1]) {
+            sc[idx[i]] = q->scope;
+            free[q->scope - 1] -= q->bits;
+        } else
+            sc[idx[i]] = (u8)(q->scope + DS_SCOPES);
+    }
+    dl_free(a);
+    dl_free(e);
+    dl_free(o);
+    return 0;
+}
+
+static void field_of(const struct ds_want *w, struct ds_field *f)
+{
+    dl_memset(f, 0, sizeof *f);
+    f->mod = w->mod;
+    f->sym = w->sym;
+    f->scope = w->scope;
+    f->bits = w->bits;
+    f->init = w->init;
+    f->kind = w->flags & DS_COLD ? DS_KIND_COLD : w->bytes ? DS_KIND_BLOB : w->count ? DS_KIND_ARRAY : DS_KIND_FIELD;
+    f->more = w->bytes ? w->bytes : w->count;
+    f->key = w->key;
+}
+
+/* drive_store._with_core: does the set need the core's sample identities placed by the +Drive (a sample
+ * field, and a flashed build with none of its own)? -> 1, with *x the entry */
+static int with_core(const struct ds_base *b, const struct ds_want *w, u32 n, const u8 *off, struct ds_want *x)
+{
+    u32 i;
+    if (!b->has_ext || b->fkeys[DS_KEY_SAMPLE] || !b->core)
+        return 0;
+    for (i = 0; i < n && !(!(off && off[i]) && w[i].key == DS_KEY_SAMPLE); i++)
+        ;
+    if (i == n)
+        return 0;
+    dl_memset(x, 0, sizeof *x);
+    x->mod = b->core;
+    x->sym = DS_SAMPLE_IDS;
+    x->scope = 6;
+    x->bits = 8;
+    x->bytes = DS_SAMPLE_IDS_BYTES;
+    x->where = DS_OUTLINE;
+    return 1;
+}
+
+/* drive_store._ext_need: the sectors a fresh placement of the set's extension fields needs and the
+ * core_ext_fields entries they take. -> 0, or -1 no memory. */
+static int ext_need(const struct ds_base *b, const struct ds_want *w, u32 n, const u8 *off, const u8 *sc,
+                    const u32 *idx, u32 m, u32 *sectors, u32 *wide, u32 *cneed)
+{
+    struct ds_field *fl = dl_alloc((n + 1) * sizeof *fl), **fp = dl_alloc((n + 1) * sizeof *fp);
+    struct spans T;
+    u32 ends[DS_SCOPES], s, i, k, nf = 0;
+    struct xgeo g;
+    int rc = 0;
+    (void)off;
+    T.a = dl_alloc((n + 2) * 4);
+    T.e = dl_alloc((n + 2) * 4);
+    *sectors = *wide = 0;
+    cneed[0] = cneed[1] = NOWHERE;
+    if (!fl || !fp || !T.a || !T.e) {
+        rc = -1;
+        goto out;
+    }
+    for (s = 0; b->has_cold && s < 2; s++) {   /* a cold part with pinned blobs: where the packing ends */
+        int pins = 0;
+        for (i = 0, k = 0; i < m; i++)
+            if (sc[idx[i]] == DS_CPROJECT + s) {
+                field_of(&w[idx[i]], &fl[k]);
+                fl[k].scope = sc[idx[i]];
+                fp[k] = &fl[k];
+                pins |= w[idx[i]].pinned;
+                k++;
+            }
+        if (!pins)
+            continue;
+        T.n = 0;
+        span_add(&T, 0, b->cused[s]);
+        cneed[s] = xpack(&T, fp, k, b->cused[s], 0xFFFFFFF0u, w, n) - b->cused[s];
+    }
+    for (i = 0; i < m; i++)
+        if (XS(sc[idx[i]])) {
+            field_of(&w[idx[i]], &fl[nf]);
+            fl[nf].scope = sc[idx[i]];
+            if (fl[nf].kind != DS_KIND_FIELD)
+                (*wide)++;
+            nf++;
+        } else if (CS(sc[idx[i]]))       /* a cold blob's entry (core-ar2 0.29) */
+            (*wide)++;
+    for (s = 0; s < DS_SCOPES; s++) {
+        T.n = 0;
+        span_add(&T, 0, b->xused[s]);
+        for (i = 0, k = 0; i < nf; i++)
+            if (fl[i].scope == s + 1 + DS_SCOPES)
+                fp[k++] = &fl[i];
+        ends[s] = xpack(&T, fp, k, b->xused[s], DS_EXT_ROOM, w, n);
+        if (ends[s] == NOWHERE || ends[s] == PINCLASH) {        /* past an extension scope's room: past the budget too */
+            *sectors = b->xsectors + 1;
+            goto out;
+        }
+    }
+    *sectors = ext_geo(b, ends, &g) ? g.sectors : 0;
+    for (i = 0, *wide = 0; i < nf; i++)
+        if (is_wide(&fl[i]))
+            (*wide)++;
+    for (i = 0; i < m; i++)
+        if (CS(sc[idx[i]]))
+            (*wide)++;
+out:
+    dl_free(fl);
+    dl_free(fp);
+    dl_free(T.a);
+    dl_free(T.e);
+    return rc;
+}
+
 /* ---- the core's LFO destination fields (drive_store.Base.lfo_dst, dst_fields) ------------ */
 static const char *const DST_SYM[2] = {"core_lfo_dst", "core_fx_lfo_dst"};
 
@@ -113,16 +577,28 @@ static u32 dst_fields(const struct ds_base *b, const struct ds_want *w, u32 n, s
         x[k].sym = DST_SYM[s - 1];
         x[k].scope = (u8)s;
         x[k].bits = DS_LFO_DST_BITS;
+        x[k].where = DS_INLINE;
         k++;
     }
     return k;
 }
 
 /* ---- fit (drive_store.fit, _needs) ------------------------------------------------------ */
-static int uses(const struct ds_want *e, u32 what)
+/* Does the want entry use what? Its scope (sc, 1..12) is where a fresh placement puts it. */
+static int uses(const struct ds_want *e, u32 sc, u32 what)
 {
     if (what < DS_SCOPES)
-        return e->scope == what + 1;
+        return sc == what + 1;
+    if (what == DS_W_EXT)
+        return XS(sc);
+    if (what == DS_W_CPROJECT || what == DS_W_CGLOBAL)
+        return sc == (what == DS_W_CPROJECT ? DS_CPROJECT : DS_CGLOBAL);
+    if (what == DS_W_FIELDS_TABLE)
+        return FAR(sc);
+    if (what == DS_W_SCENE || what == DS_W_PERF || what == DS_W_STEP)
+        return e->key == (what == DS_W_SCENE ? DS_KEY_SCENE : what == DS_W_PERF ? DS_KEY_PERF : DS_KEY_STEP);
+    if (what == DS_W_SAMPLE)
+        return 0;
     if (what == DS_W_CODES || what == DS_W_CODES_TABLE)
         return (e->flags & DS_LOCK) != 0;
     if (what == DS_W_INITS_TABLE)
@@ -130,35 +606,193 @@ static int uses(const struct ds_want *e, u32 what)
     return (e->flags & DS_HANDLE) != 0;
 }
 
+static int fit_one(const struct ds_base *b, const struct ds_want *w, u32 n, u32 nmods, const u8 *off,
+                   struct ds_short *s);
+
+/* drive_store._pin_clash: the first entry with an "offset" (w's order) whose bits are not all there for it:
+ * before what the flashed build uses of its scope, past the scope's room, across a sector's payload in an
+ * extension record (an array longer than one: not from a payload's first bit), or on an earlier pinned
+ * entry's bits. -> 1 with *s filled (DS_W_OFFSET, need the bits that clash), 0 for none. */
+static int pin_clash(const struct ds_base *b, const struct ds_want *w, u32 n, const u8 *off, struct ds_short *s)
+{
+    u32 i, j;
+    for (i = 0; i < n; i++) {
+        u8 sc;
+        u32 room, used, lo, sp, hi, bad = 0;
+        if ((off && off[i]) || !w[i].pinned)
+            continue;
+        sc = pinned_scope(b, &w[i]);
+        room = FAR(sc) ? far_room(sc) : b->room[sc - 1];
+        used = FAR(sc) ? far_used(b, sc) : b->used[sc - 1];
+        lo = w[i].pin;
+        sp = wspan(&w[i]);
+        if (lo < used)
+            bad += used - lo;
+        if (sp > room || lo > room - sp)
+            bad += lo >= room ? sp : lo + sp - room;
+        if (bad > sp)
+            bad = sp;
+        hi = lo + sp;
+        if (!bad && XS(sc) && !w[i].bytes) {
+            if (sp <= DS_PAGE && lo / DS_PAGE != (hi - 1) / DS_PAGE)
+                bad = hi - (hi - 1) / DS_PAGE * DS_PAGE;
+            else if (sp > DS_PAGE && lo % DS_PAGE)
+                bad = DS_PAGE - lo % DS_PAGE;
+        }
+        for (j = 0; !bad && j < i; j++)
+            if (!(off && off[j]) && w[j].pinned && pinned_scope(b, &w[j]) == sc) {
+                u32 a = w[j].pin > lo ? w[j].pin : lo, e = w[j].pin + wspan(&w[j]) < hi ? w[j].pin + wspan(&w[j]) : hi;
+                if (a < e)
+                    bad += e - a;
+            }
+        if (bad) {
+            s->victim = i;
+            s->what = DS_W_OFFSET;
+            s->need = (s32)bad;
+            s->have = 0;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* the set and, where it needs them, the core's sample identities after it (drive_store._with_core): never a
+ * victim, so a resource only they use refuses the last mod with a sample field */
 int ds_fit_one(const struct ds_base *b, const struct ds_want *w, u32 n, const u8 *off, struct ds_short *s)
 {
-    u32 what, i, nx = 0;
+    struct ds_want x, *a;
+    u8 *o;
+    u32 i;
+    int rc;
+    if (!with_core(b, w, n, off, &x))
+        return fit_one(b, w, n, n, off, s);
+    a = dl_alloc((n + 1) * sizeof *a);
+    o = dl_alloc(n + 1);
+    if (!a || !o) {
+        dl_free(a);
+        dl_free(o);
+        return 0;                        /* no memory: refuses nothing; allocate fails instead */
+    }
+    for (i = 0; i < n; i++) {
+        dl_memcpy(&a[i], &w[i], sizeof a[i]);   /* not a struct copy: GCC calls memcpy for one */
+        o[i] = off ? off[i] : 0;
+    }
+    dl_memcpy(&a[n], &x, sizeof x);
+    o[n] = 0;
+    rc = fit_one(b, a, n + 1, n, o, s);
+    if (rc && s->victim >= n)
+        for (i = n; i-- > 0;)
+            if (!o[i] && w[i].key == DS_KEY_SAMPLE) {
+                s->victim = i;
+                break;
+            }
+    dl_free(a);
+    dl_free(o);
+    return rc;
+}
+
+static int fit_one(const struct ds_base *b, const struct ds_want *w, u32 n, u32 nmods, const u8 *off,
+                   struct ds_short *s)
+{
+    u32 what, i, nx = 0, m, xsec = 0, xwide = 0, *idx, cneed[2] = {NOWHERE, NOWHERE};
+    s32 pneed[DS_SCOPES];
     struct ds_want x[2];
+    u8 *sc;
+    int rc = 0;
     if (b->live_dst) {                   /* the core's LFO fields, for the living set's "lfo" fields */
         struct ds_want *a = dl_alloc((n + 1) * sizeof *a);
-        u32 m = 0;
+        u32 k = 0;
         if (a) {
             for (i = 0; i < n; i++)
                 if (!(off && off[i]))
-                    a[m++] = w[i];
-            nx = dst_fields(b, a, m, x);
+                    dl_memcpy(&a[k++], &w[i], sizeof a[0]);
+            nx = dst_fields(b, a, k, x);
             dl_free(a);
         }
     }
+    sc = dl_alloc(n + 1);
+    idx = dl_alloc((n + 1) * 4);
+    if (!sc || !idx)
+        goto out;                        /* no memory: refuses nothing; allocate fails instead */
+    if (!b->has_ext) {                   /* an array or a blob without extension storage (drive_store._no_cv) */
+        for (i = n; i-- > 0;)
+            if (!(off && off[i]) && (w[i].count || w[i].bytes)) {
+                s->victim = i;
+                s->what = DS_W_EXT;
+                s->need = 1;
+                s->have = 0;
+                rc = 1;
+                goto out;
+            }
+    }
+    if (!b->has_cold) {                  /* a cold blob without cold storage (drive_store._no_cv) */
+        for (i = n; i-- > 0;)
+            if (!(off && off[i]) && (w[i].flags & DS_COLD)) {
+                s->victim = i;
+                s->what = w[i].scope == 6 ? DS_W_CPROJECT : DS_W_CGLOBAL;
+                s->need = 1;
+                s->have = 0;
+                rc = 1;
+                goto out;
+            }
+    }
+    for (i = nmods; i-- > 0;)            /* a keyed field the core keeps none of (drive_store._no_cv) */
+        if (!(off && off[i]) && w[i].key && !(b->has_ext && (b->keeps >> w[i].key & 1))) {
+            s->victim = i;
+            s->what = w[i].key == DS_KEY_SCENE ? DS_W_SCENE : w[i].key == DS_KEY_PERF ? DS_W_PERF
+                      : w[i].key == DS_KEY_STEP ? DS_W_STEP : DS_W_SAMPLE;
+            s->need = 1;
+            s->have = 0;
+            rc = 1;
+            goto out;
+        }
+    if (pin_clash(b, w, n, off, s)) {    /* a field's "offset" not all there (drive_store._needs: first) */
+        rc = 1;
+        goto out;
+    }
+    if (fresh_scopes(b, w, n, off, x, nx, idx, sc, pneed))
+        goto out;
+    m = by_key(w, n, off, idx);
+    if (b->has_ext && ext_need(b, w, n, off, sc, idx, m, &xsec, &xwide, cneed))
+        goto out;
     for (what = 0; what < DS_W_N; what++) {
         s32 need = 0, have, sp;
         int victim = -1;
+        if ((what == DS_W_EXT || what == DS_W_FIELDS_TABLE || what == DS_W_SCENE || what == DS_W_PERF
+             || what == DS_W_STEP) && !b->has_ext)
+            continue;
+        if (what == DS_W_SAMPLE || what == DS_W_OFFSET)
+            continue;
+        if ((what == DS_W_CPROJECT || what == DS_W_CGLOBAL) && !b->has_cold)
+            continue;
         for (i = 0; i < n; i++) {
-            if ((off && off[i]) || !uses(&w[i], what))
+            if ((off && off[i]) || !uses(&w[i], sc[i], what))
                 continue;
-            need += what < DS_SCOPES ? w[i].bits : 1;
-            victim = (int)i;
+            need += what < DS_SCOPES ? w[i].bits : what == DS_W_CPROJECT || what == DS_W_CGLOBAL ? 8 * w[i].bytes : 1;
+            if (i < nmods || victim < 0)
+                victim = (int)i;         /* the core's entry (i >= nmods) only alone: ds_fit_one picks a mod */
         }
         for (i = 0; i < nx; i++)
-            if (uses(&x[i], what))
+            if (what < DS_SCOPES ? x[i].scope == what + 1 : uses(&x[i], x[i].scope, what))
                 need += x[i].bits;
         if (what < DS_SCOPES) {
+            if (pneed[what] >= 0)        /* pinned fields: the others around them, to the lowest bit */
+                need = pneed[what];
             have = (s32)b->room[what] - (s32)b->used[what];
+        } else if (what == DS_W_EXT) {
+            need = (s32)xsec;
+            have = (s32)b->xsectors;
+        } else if (what == DS_W_CPROJECT || what == DS_W_CGLOBAL) {
+            if (cneed[what == DS_W_CPROJECT ? 0 : 1] != NOWHERE)   /* pinned blobs: where the packing ends */
+                need = (s32)cneed[what == DS_W_CPROJECT ? 0 : 1];
+            have = (s32)far_room(what == DS_W_CPROJECT ? DS_CPROJECT : DS_CGLOBAL)
+                   - (s32)b->cused[what == DS_W_CPROJECT ? 0 : 1];
+        } else if (what == DS_W_FIELDS_TABLE) {
+            need = (s32)xwide;
+            have = b->spare[DS_T_FIELDS] < 0 ? 0 : b->spare[DS_T_FIELDS];
+        } else if (what == DS_W_SCENE || what == DS_W_PERF || what == DS_W_STEP) {
+            have = DS_MAX_KEYED - (s32)b->fkeys[what == DS_W_SCENE ? DS_KEY_SCENE : what == DS_W_PERF ? DS_KEY_PERF
+                                                                                                    : DS_KEY_STEP];
         } else if (what == DS_W_CODES) {
             have = DS_LAST_CODE - DS_FIRST_CODE + 1 - (s32)b->ncodes;
         } else {
@@ -173,10 +807,14 @@ int ds_fit_one(const struct ds_base *b, const struct ds_want *w, u32 n, const u8
             s->what = what;
             s->need = need;
             s->have = have;
-            return 1;
+            rc = 1;
+            goto out;
         }
     }
-    return 0;
+out:
+    dl_free(sc);
+    dl_free(idx);
+    return rc;
 }
 
 /* ---- the state: /mods/.store (drive_store.fresh, encode, decode, forget) ---------------- */
@@ -190,6 +828,20 @@ static struct ds_state *fresh(const struct ds_base *b)
     for (s = 0; s < DS_SCOPES; s++) {
         st->fgen[s] = st->gen[s] = (u8)b->gen[s];
         st->low[s] = b->room[s];
+    }
+    if (b->has_ext) {                    /* an extension scope's mark is its end, from the flashed bits up */
+        st->ext = 1;
+        for (s = 0; s < DS_SCOPES; s++) {
+            st->fgen[DS_SCOPES + s] = st->gen[DS_SCOPES + s] = (u8)b->xgen[s];
+            st->low[DS_SCOPES + s] = b->xused[s];
+        }
+    }
+    if (b->has_ext && b->has_cold) {     /* a cold scope's likewise (core-ar2 0.29) */
+        st->cold = 1;
+        for (s = 0; s < 2; s++) {
+            st->fgen[DS_CPROJECT - 1 + s] = st->gen[DS_CPROJECT - 1 + s] = (u8)b->cgen[s];
+            st->low[DS_CPROJECT - 1 + s] = b->cused[s];
+        }
     }
     st->next_code = DS_LAST_CODE;
     return st;
@@ -216,7 +868,8 @@ u8 *ds_encode(const struct ds_state *st, u32 *n)
 {
     const struct ds_tag *tl[4] = {st->cd, st->fcd, st->cc, st->fcc};
     u32 tn[4] = {st->ncd, st->nfcd, st->ncc, st->nfcc};
-    u32 size = HEAD + SCOPE_REC * DS_SCOPES + 4 * st->nids, i, k, at, knobbed;
+    u32 nsc = st->cold ? DS_ALL : st->ext ? 2 * DS_SCOPES : DS_SCOPES, frec = st->ext ? 20 : 12;
+    u32 size = HEAD + SCOPE_REC * nsc + 4 * st->nids, i, k, at, knobbed, pooled;
     u8 *p;
     for (k = 0; k < 2; k++)
         for (i = 0; i < (k ? st->npk : st->nf); i++) {
@@ -224,7 +877,7 @@ u8 *ds_encode(const struct ds_state *st, u32 *n)
             u32 lm = dl_strlen(f->mod), ls = dl_strlen(f->sym);
             if (!lm || !ls || lm > DS_NAME_MAX || ls > DS_NAME_MAX)
                 return 0;
-            size += 12 + pad4(lm + ls);
+            size += frec + pad4(lm + ls);
         }
     for (k = 0; k < 4; k++)
         for (i = 0; i < tn[k]; i++) {
@@ -233,7 +886,8 @@ u8 *ds_encode(const struct ds_state *st, u32 *n)
                 return 0;
             size += 4 + pad4(lm + ls);
         }
-    knobbed = st->nkn || st->nfkn || st->next_knob;
+    pooled = st->npid || st->nfpid;   /* flags bit 0: the pool ids after the knob runs */
+    knobbed = st->nkn || st->nfkn || st->next_knob || st->ext || pooled;   /* format 5 always has the section */
     if (knobbed) {                       /* format 4: u16 runs, u16 freed, u32 next, then the runs */
         size += 8;
         for (k = 0; k < 2; k++)
@@ -244,11 +898,23 @@ u8 *ds_encode(const struct ds_state *st, u32 *n)
                 size += 8 + pad4(lm);
             }
     }
+    if (pooled) {                        /* u16 ids, u16 freed, then each id */
+        size += 4;
+        for (k = 0; k < 2; k++)
+            for (i = 0; i < (k ? st->nfpid : st->npid); i++) {
+                const struct ds_pid *r = &(k ? st->fpid : st->pid)[i];
+                u32 lp = dl_strlen(r->pool), lm = dl_strlen(r->mod);
+                if (!lp || !lm || lp > DS_NAME_MAX || lm > DS_NAME_MAX)
+                    return 0;
+                size += 8 + pad4(lp + lm);
+            }
+    }
     p = dl_alloc(size);
     if (!p)
         return 0;
     dl_memcpy(p, MAGIC, 4);
-    dl_wr16(p + 4, knobbed ? DS_FORMAT_KNOBS : DS_FORMAT);
+    dl_wr16(p + 4, st->cold ? DS_FORMAT_COLD : st->ext ? DS_FORMAT_EXT : knobbed ? DS_FORMAT_KNOBS : DS_FORMAT);
+    dl_wr16(p + 6, pooled ? DS_FLAG_POOLS : 0);
     dl_wr32(p + 8, size);
     dl_wr32(p + 0x10, st->flashed_id);
     dl_wr32(p + 0x14, st->id);
@@ -261,7 +927,7 @@ u8 *ds_encode(const struct ds_state *st, u32 *n)
     dl_wr16(p + 0x22, st->ncc);
     dl_wr16(p + 0x24, st->nfcc);
     at = HEAD;
-    for (i = 0; i < DS_SCOPES; i++, at += SCOPE_REC) {
+    for (i = 0; i < nsc; i++, at += SCOPE_REC) {
         p[at] = st->fgen[i];
         p[at + 1] = st->gen[i];
         dl_wr32(p + at + 4, st->low[i]);
@@ -272,15 +938,25 @@ u8 *ds_encode(const struct ds_state *st, u32 *n)
         for (i = 0; i < (k ? st->npk : st->nf); i++) {
             const struct ds_field *f = k ? &st->pk[i] : &st->f[i];
             u32 lm = dl_strlen(f->mod), ls = dl_strlen(f->sym);
-            p[at] = f->scope;
+            p[at] = (u8)FSC(f->scope);
             p[at + 1] = f->bits;
-            dl_wr16(p + at + 2, f->off);
-            dl_wr32(p + at + 4, f->init);
-            p[at + 8] = (u8)lm;
-            p[at + 9] = (u8)ls;
-            dl_memcpy(p + at + 12, f->mod, lm);
-            dl_memcpy(p + at + 12 + lm, f->sym, ls);
-            at += 12 + pad4(lm + ls);
+            if (st->ext) {               /* format 5: the kind, the key, a 32-bit offset, the count or bytes */
+                p[at + 2] = f->kind;
+                p[at + 3] = f->key;
+                dl_wr32(p + at + 4, f->off);
+                dl_wr32(p + at + 8, f->init);
+                dl_wr32(p + at + 12, f->more);
+                p[at + 16] = (u8)lm;
+                p[at + 17] = (u8)ls;
+            } else {
+                dl_wr16(p + at + 2, (u16)f->off);
+                dl_wr32(p + at + 4, f->init);
+                p[at + 8] = (u8)lm;
+                p[at + 9] = (u8)ls;
+            }
+            dl_memcpy(p + at + frec, f->mod, lm);
+            dl_memcpy(p + at + frec + lm, f->sym, ls);
+            at += frec + pad4(lm + ls);
         }
     for (k = 0; k < 4; k++)
         for (i = 0; i < tn[k]; i++) {
@@ -308,6 +984,24 @@ u8 *ds_encode(const struct ds_state *st, u32 *n)
                 at += 8 + pad4(lm);
             }
     }
+    if (pooled) {
+        dl_wr16(p + at, st->npid);
+        dl_wr16(p + at + 2, st->nfpid);
+        at += 4;
+        for (k = 0; k < 2; k++)
+            for (i = 0; i < (k ? st->nfpid : st->npid); i++) {
+                const struct ds_pid *r = &(k ? st->fpid : st->pid)[i];
+                u32 lp = dl_strlen(r->pool), lm = dl_strlen(r->mod);
+                dl_wr16(p + at, r->id);
+                dl_wr16(p + at + 2, r->index);
+                p[at + 4] = (u8)lp;
+                p[at + 5] = (u8)lm;
+                p[at + 6] = p[at + 7] = 0;
+                dl_memcpy(p + at + 8, r->pool, lp);
+                dl_memcpy(p + at + 8 + lp, r->mod, lm);
+                at += 8 + pad4(lp + lm);
+            }
+    }
     dl_wr32(p + 0x0c, crc_of(p, size));
     *n = size;
     return p;
@@ -333,12 +1027,21 @@ struct ds_state *ds_decode(const u8 *p, u32 n)
 {
     struct ds_state *st;
     struct ds_tag *tl[4];
-    u32 tn[4], i, k, at, size;
+    u32 tn[4], i, k, at, size, fmt, nsc, frec, flags;
     char *arena;
     if (!p || n < HEAD + SCOPE_REC * DS_SCOPES || n > DS_MAX_FILE)
         return 0;
     size = dl_rd32(p + 8);
-    if (p[0] != 'D' || p[1] != 'L' || p[2] != 'S' || p[3] != 'T' || (dl_rd16(p + 4) != DS_FORMAT && dl_rd16(p + 4) != DS_FORMAT_KNOBS) || size != n)
+    fmt = dl_rd16(p + 4);
+    if (p[0] != 'D' || p[1] != 'L' || p[2] != 'S' || p[3] != 'T'
+        || (fmt != DS_FORMAT && fmt != DS_FORMAT_KNOBS && fmt != DS_FORMAT_EXT && fmt != DS_FORMAT_COLD) || size != n)
+        return 0;
+    nsc = fmt == DS_FORMAT_COLD ? DS_ALL : fmt == DS_FORMAT_EXT ? 2 * DS_SCOPES : DS_SCOPES;
+    frec = fmt == DS_FORMAT_EXT || fmt == DS_FORMAT_COLD ? 20 : 12;
+    if (n < HEAD + SCOPE_REC * nsc)
+        return 0;
+    flags = dl_rd16(p + 6);              /* bit 0 only, and only with the knob runs' part */
+    if ((flags & ~DS_FLAG_POOLS) || ((flags & DS_FLAG_POOLS) && fmt == DS_FORMAT))
         return 0;
     if (crc_of(p, n) != dl_rd32(p + 0x0c))
         return 0;
@@ -359,11 +1062,13 @@ struct ds_state *ds_decode(const u8 *p, u32 n)
     st->nfcd = dl_rd16(p + 0x20);
     st->ncc = dl_rd16(p + 0x22);
     st->nfcc = dl_rd16(p + 0x24);
+    st->ext = fmt == DS_FORMAT_EXT || fmt == DS_FORMAT_COLD;
+    st->cold = fmt == DS_FORMAT_COLD;
     if (st->nf > DS_MAX_FIELDS || st->npk > DS_MAX_FIELDS || st->ncd > DS_MAX_TAGS || st->nfcd > DS_MAX_TAGS
         || st->ncc > DS_MAX_TAGS || st->nfcc > DS_MAX_TAGS)
         goto bad;
     at = HEAD;
-    for (i = 0; i < DS_SCOPES; i++, at += SCOPE_REC) {
+    for (i = 0; i < nsc; i++, at += SCOPE_REC) {
         st->fgen[i] = p[at];
         st->gen[i] = p[at + 1];
         st->low[i] = dl_rd32(p + at + 4);
@@ -376,21 +1081,48 @@ struct ds_state *ds_decode(const u8 *p, u32 n)
         for (i = 0; i < (k ? st->npk : st->nf); i++) {
             struct ds_field *f = k ? &st->pk[i] : &st->f[i];
             u32 lm, ls;
-            if (at + 12 > n)
+            if (at + frec > n)
                 goto bad;
-            f->scope = p[at];
+            /* .store's 14 and 15 are the cold scopes (13 here and 14); its 13 is no scope */
+            f->scope = p[at] == DS_CPROJECT ? 0 : p[at] > DS_CPROJECT ? (u8)(p[at] - 1) : p[at];
             f->bits = p[at + 1];
-            f->off = dl_rd16(p + at + 2);
-            f->init = dl_rd32(p + at + 4);
-            lm = p[at + 8];
-            ls = p[at + 9];
-            if (!names(p, n, at + 12, lm, ls, &arena, &f->mod, &f->sym))
+            if (st->ext) {
+                f->kind = p[at + 2];
+                f->key = p[at + 3];
+                f->off = dl_rd32(p + at + 4);
+                f->init = dl_rd32(p + at + 8);
+                f->more = dl_rd32(p + at + 12);
+                lm = p[at + 16];
+                ls = p[at + 17];
+            } else {
+                f->kind = DS_KIND_FIELD;
+                f->off = dl_rd16(p + at + 2);
+                f->init = dl_rd32(p + at + 4);
+                f->more = 0;
+                lm = p[at + 8];
+                ls = p[at + 9];
+            }
+            if (!names(p, n, at + frec, lm, ls, &arena, &f->mod, &f->sym))
                 goto bad;
-            if (f->scope < 1 || f->scope > DS_SCOPES || f->bits < 1 || f->bits > DS_MAX_BITS
-                || (f->bits < 32 && f->init >> f->bits))
+            if (f->scope < 1 || f->scope > nsc || f->bits < 1 || f->bits > DS_MAX_BITS
+                || (f->bits < 32 && f->init >> f->bits) || f->kind > DS_KIND_COLD || (f->kind != 0) != (f->more != 0)
+                || (f->kind && (!FAR(f->scope) || f->init)) || (f->kind == DS_KIND_COLD) != CS(f->scope)
+                || ((f->kind == DS_KIND_BLOB || f->kind == DS_KIND_COLD) && (f->bits != 8 || f->more > DS_MAX_BLOB))
+                || (f->kind == DS_KIND_ARRAY && f->more > DS_MAX_COUNT) || (f->kind == DS_KIND_COLD && f->off % 8))
+                goto bad;
+            /* a key needs its scope's array (a sample's blob too): drive_store.decode */
+            if (f->key && (f->key >= DS_KEYS
+                           || (f->key == DS_KEY_SAMPLE ? f->scope != 12 && f->scope != DS_CPROJECT
+                               : f->scope != (f->key == DS_KEY_STEP ? 10 : 8))
+                           || !(f->kind == DS_KIND_ARRAY
+                                || (f->key == DS_KEY_SAMPLE && (f->kind == DS_KIND_BLOB || f->kind == DS_KIND_COLD)))))
+                goto bad;
+            /* past any room (drive_store.decode): offsets and spans stay well inside 32 bits */
+            if (f->off > (FAR(f->scope) ? far_room(f->scope) : 0x10000u)
+                || fspan(f) > (FAR(f->scope) ? far_room(f->scope) : 0x10000u) - f->off)
                 goto bad;
             f->placed = 1;
-            at += 12 + pad4(lm + ls);
+            at += frec + pad4(lm + ls);
         }
     tl[0] = st->cd;
     tl[1] = st->fcd;
@@ -412,7 +1144,7 @@ struct ds_state *ds_decode(const u8 *p, u32 n)
                 goto bad;
             at += 4 + pad4(lm + ls);
         }
-    if (dl_rd16(p + 4) == DS_FORMAT_KNOBS) {   /* the knob runs (drive_store.decode) */
+    if (fmt == DS_FORMAT_KNOBS || fmt == DS_FORMAT_EXT || fmt == DS_FORMAT_COLD) {   /* the knob runs */
         if (at + 8 > n)
             goto bad;
         st->nkn = dl_rd16(p + at);
@@ -438,6 +1170,29 @@ struct ds_state *ds_decode(const u8 *p, u32 n)
                 r->mod = arena;
                 arena += lm + 1;
                 at += 8 + pad4(lm);
+            }
+    }
+    if (flags & DS_FLAG_POOLS) {         /* the pool ids (drive_store.decode) */
+        if (at + 4 > n)
+            goto bad;
+        st->npid = dl_rd16(p + at);
+        st->nfpid = dl_rd16(p + at + 2);
+        at += 4;
+        if (st->npid > DS_MAX_POOL_IDS || st->nfpid > DS_MAX_POOL_IDS)
+            goto bad;
+        for (k = 0; k < 2; k++)
+            for (i = 0; i < (k ? st->nfpid : st->npid); i++) {
+                struct ds_pid *r = &(k ? st->fpid : st->pid)[i];
+                u32 lp, lm;
+                if (at + 8 > n)
+                    goto bad;
+                r->id = dl_rd16(p + at);
+                r->index = dl_rd16(p + at + 2);
+                lp = p[at + 4];
+                lm = p[at + 5];
+                if (!names(p, n, at + 8, lp, lm, &arena, &r->pool, &r->mod))
+                    goto bad;
+                at += 8 + pad4(lp + lm);
             }
     }
     if (at != size)
@@ -532,22 +1287,32 @@ struct item { u32 scope, off; const void *p; };
 
 static u32 layout_id(const struct ds_state *st, const struct ds_base *b, int *err)
 {
-    u32 size = 8 + 4 + DS_SCOPES, i, k, at, nf = st->nf + st->npk, nc = st->ncd + st->nfcd, id;
+    u32 size = 8 + 4 + DS_SCOPES + 1 + DS_SCOPES + 1 + 2, i, k, at, nf = st->nf + st->npk, nc = st->ncd + st->nfcd, id;
     const struct ds_field **fs;
     const struct ds_tag **cs;
     u8 *h, dg[32];
-    int same = 1;
+    int same = 1, xmoved = 0, xany = 0, cmoved = 0, cany = 0;
     *err = 0;
-    for (i = 0; i < DS_SCOPES; i++)
+    for (i = 0; i < DS_SCOPES; i++) {
         if (st->gen[i] != b->gen[i])
             same = 0;
-    if (!nf && !nc && same)
+        if (b->has_ext && st->ext && st->gen[DS_SCOPES + i] != b->xgen[i])
+            xmoved = 1;
+    }
+    for (i = 0; i < 2; i++)
+        if (b->has_cold && st->cold && st->gen[DS_CPROJECT - 1 + i] != b->cgen[i])
+            cmoved = 1;
+    if (!nf && !nc && same && !xmoved && !cmoved)
         return b->flashed_id;
     fs = dl_alloc((nf + 1) * sizeof *fs);
     cs = dl_alloc((nc + 1) * sizeof *cs);
     for (i = 0; i < nf; i++) {
         const struct ds_field *f = i < st->nf ? &st->f[i] : &st->pk[i - st->nf];
-        size += 8 + 2 + dl_strlen(f->mod) + dl_strlen(f->sym);
+        size += 16 + 2 + dl_strlen(f->mod) + dl_strlen(f->sym);
+        if (XS(f->scope))
+            xany = 1;
+        if (CS(f->scope))
+            cany = 1;
     }
     for (i = 0; i < nc; i++) {
         const struct ds_tag *c = i < st->ncd ? &st->cd[i] : &st->fcd[i - st->ncd];
@@ -585,13 +1350,31 @@ static u32 layout_id(const struct ds_state *st, const struct ds_base *b, int *er
     at = 12;
     for (i = 0; i < DS_SCOPES; i++)
         h[at++] = st->gen[i];
+    if (st->ext && (xmoved || xany)) {   /* the extension's generations, so a state without them keeps its ID */
+        h[at++] = 'X';
+        for (i = 0; i < DS_SCOPES; i++)
+            h[at++] = st->gen[DS_SCOPES + i];
+    }
+    if (st->cold && (cmoved || cany)) {  /* and the cold ones' (core-ar2 0.29) */
+        h[at++] = 'C';
+        h[at++] = st->gen[DS_CPROJECT - 1];
+        h[at++] = st->gen[DS_CGLOBAL - 1];
+    }
     for (i = 0; i < nf; i++) {
         u32 lm = dl_strlen(fs[i]->mod), ls = dl_strlen(fs[i]->sym);
-        h[at] = fs[i]->scope;
+        h[at] = (u8)FSC(fs[i]->scope);
         h[at + 1] = fs[i]->bits;
-        dl_wr16(h + at + 2, fs[i]->off);
-        dl_wr32(h + at + 4, fs[i]->init);
-        at += 8;
+        if (FAR(fs[i]->scope)) {
+            h[at + 2] = h[at + 3] = 0;
+            dl_wr32(h + at + 4, fs[i]->off);
+            dl_wr32(h + at + 8, fs[i]->init);
+            dl_wr32(h + at + 12, fs[i]->more);
+            at += 16;
+        } else {
+            dl_wr16(h + at + 2, (u16)fs[i]->off);
+            dl_wr32(h + at + 4, fs[i]->init);
+            at += 8;
+        }
         h[at++] = (u8)lm;
         dl_memcpy(h + at, fs[i]->mod, lm);
         at += lm;
@@ -632,8 +1415,10 @@ static const struct ds_want *want_of(const struct ds_want *w, u32 n, const char 
 static int field_eq(const struct ds_field *a, const struct ds_field *b)
 {
     return keyeq(a->mod, a->sym, b->mod, b->sym) && a->scope == b->scope && a->off == b->off
-           && a->bits == b->bits && a->init == b->init;
+           && a->bits == b->bits && a->init == b->init && a->kind == b->kind && a->more == b->more;
 }
+
+static u32 base_scope(u32 s) { return CS(s) ? (s == DS_CPROJECT ? 6u : 3u) : XS(s) ? s - DS_SCOPES : s; }
 
 static void remove_at(void *a, u32 size, u32 *n, u32 i)
 {
@@ -651,6 +1436,8 @@ struct work {
     struct ds_tag t[DS_MAX_TAGS], fr[2 * DS_MAX_TAGS];
     u32 a2[2 * DS_MAX_FIELDS], e2[2 * DS_MAX_FIELDS];
     u32 idx[DS_MAX_FIELDS], dsc[DS_MAX_FIELDS], ids[256];
+    u32 sa[2 * DS_MAX_FIELDS + 2], se[2 * DS_MAX_FIELDS + 2];   /* an extension scope's spans taken */
+    struct ds_field *fp[DS_MAX_FIELDS];
 };
 
 /* Do a scope's held fields (live and parked) lie in the pool, at or above the low mark, apart? */
@@ -663,7 +1450,7 @@ static int held_ok(const struct ds_state *st, struct work *W, u32 s, u32 low, u3
         if (f->scope != s + 1)
             continue;
         x = f->off;
-        y = f->off + f->bits;
+        y = f->off + fspan(f);
         for (k = n; k > 0 && (a[k - 1] > x || (a[k - 1] == x && e[k - 1] > y)); k--) {
             a[k] = a[k - 1];
             e[k] = e[k - 1];
@@ -687,29 +1474,240 @@ static int sorted_by_key(const struct ds_field *a, const struct ds_field *b)
     return keycmp(a->mod, a->sym, b->mod, b->sym) < 0;
 }
 
-static void repack(struct ds_state *st, const struct ds_base *b, struct work *W, u32 nf, u32 s, u8 gen, u8 *repacked)
+/* where a placed field's chosen mod lets it go (allocate's want_f mode): the core's LFO fields inline */
+static u32 mode_of(const struct ds_base *b, const struct ds_want *w, u32 n, u32 nw, const struct ds_field *f)
 {
-    u32 i, k, at = b->room[s], n = 0, *idx = W->idx;
+    const struct ds_want *x = want_of(w, n, f->mod, f->sym);
+    return !x || ((u32)(x - w) >= nw && !x->bytes) ? DS_INLINE : where_of(b, x);
+}
+
+/* a field's want entry where it has an "offset", else 0 */
+static const struct ds_want *pin_of(const struct ds_want *w, u32 n, const struct ds_field *f)
+{
+    const struct ds_want *x = want_of(w, n, f->mod, f->sym);
+    return x && x->pinned ? x : 0;
+}
+
+/* a field's want entry's scope (1..6) */
+static u32 want_scope(const struct ds_want *w, u32 n, const struct ds_field *f)
+{
+    const struct ds_want *x = want_of(w, n, f->mod, f->sym);
+    return x ? x->scope : base_scope(f->scope);
+}
+
+/* the fields (fl[0..nf)) of extension scope s (0..5) into W->fp in key order, those placed or not: placed
+ * 1 the placed ones, 0 the others, 2 all. -> how many. */
+static u32 x_fields(struct work *W, u32 nf, u32 s, int placed)
+{
+    u32 i, k, m = 0;
+    for (i = 0; i < nf; i++) {
+        struct ds_field *f = &W->fl[i];
+        if (f->scope != DS_SCOPES + s + 1 || (placed < 2 && f->placed != placed))
+            continue;
+        for (k = m; k > 0 && sorted_by_key(f, W->fp[k - 1]); k--)
+            W->fp[k] = W->fp[k - 1];
+        W->fp[k] = f;
+        m++;
+    }
+    return m;
+}
+
+/* drive_store.allocate's repack: the "inline": true fields first, then each "prefer" field of the scope
+ * in key order while the bits take it, the others to the extension; then all from the room down. -> 0
+ * when the true ones do not fit. */
+static int repack_pins(const struct ds_base *b, struct work *W, const struct ds_want *w, u32 n, u32 nw, u32 nf,
+                       u32 s, u32 *low);
+
+static int repack(struct ds_state *st, const struct ds_base *b, struct work *W, const struct ds_want *w, u32 n,
+                  u32 nw, u32 nf, u32 s, u8 gen, u8 *repacked)
+{
+    u32 i, k, at = b->room[s], m = 0, *idx = W->idx;
+    s32 free = (s32)b->room[s] - (s32)b->used[s];
+    int pins = 0;
     st->gen[s] = gen;
     for (i = 0, k = 0; i < st->npk; i++)
         if (st->pk[i].scope != s + 1)
             st->pk[k++] = st->pk[i];
     st->npk = k;
+    for (i = 0; i < nf; i++)
+        if (W->fl[i].scope == s + 1 && mode_of(b, w, n, nw, &W->fl[i]) == DS_INLINE) {
+            free -= W->fl[i].bits;
+            pins |= pin_of(w, n, &W->fl[i]) != 0;
+        }
+    if (free < 0)
+        return 0;
+    for (i = 0; i < nf; i++) {           /* the "prefer" fields of the scope, inline or not given one yet */
+        struct ds_field *f = &W->fl[i];
+        if (mode_of(b, w, n, nw, f) != DS_PREFER
+            || !(f->scope == s + 1 || (!f->scope && want_scope(w, n, f) == s + 1)))
+            continue;
+        for (k = m; k > 0 && sorted_by_key(f, &W->fl[idx[k - 1]]); k--)
+            idx[k] = idx[k - 1];
+        idx[k] = i;
+        m++;
+        pins |= pin_of(w, n, f) != 0;
+    }
+    if (pins) {                          /* fields with an "offset": the others around them */
+        if (!repack_pins(b, W, w, n, nw, nf, s, &at))
+            return 0;
+        st->low[s] = at;
+        repacked[s] = 1;
+        return 1;
+    }
+    for (i = 0; i < m; i++) {
+        struct ds_field *f = &W->fl[idx[i]];
+        if ((s32)f->bits <= free) {
+            f->scope = (u8)(s + 1);
+            free -= f->bits;
+        } else {
+            f->scope = (u8)(s + 1 + DS_SCOPES);
+            f->off = 0;
+            f->placed = 0;
+        }
+    }
+    m = 0;
     for (i = 0; i < nf; i++) {           /* this scope's fields by (mod, sym) */
         if (W->fl[i].scope != s + 1)
             continue;
-        for (k = n; k > 0 && sorted_by_key(&W->fl[i], &W->fl[idx[k - 1]]); k--)
+        for (k = m; k > 0 && sorted_by_key(&W->fl[i], &W->fl[idx[k - 1]]); k--)
             idx[k] = idx[k - 1];
         idx[k] = i;
-        n++;
+        m++;
     }
-    for (i = 0; i < n; i++) {
+    for (i = 0; i < m; i++) {
         at -= W->fl[idx[i]].bits;
-        W->fl[idx[i]].off = (u16)at;
+        W->fl[idx[i]].off = at;
         W->fl[idx[i]].placed = 1;
     }
     st->low[s] = at;
     repacked[s] = 1;
+    return 1;
+}
+
+/* repack's scope with fields that have an "offset" (drive_store.allocate's repack, _top_place): those of the
+ * scope (an "inline": true one, a "prefer" one where pinned_scope says) at their bits; the other "inline": true
+ * fields in key order from the top down around them, then the "prefer" ones while they lie above the flashed
+ * bits; a "prefer" one with no room, or pinned elsewhere, to its extension record. -> 0 when they do not fit,
+ * else 1 with *low the lowest bit. */
+static int repack_pins(const struct ds_base *b, struct work *W, const struct ds_want *w, u32 n, u32 nw, u32 nf,
+                       u32 s, u32 *low)
+{
+    s32 *a = (s32 *)W->a2, *e = (s32 *)W->e2, lo = (s32)b->room[s], at;
+    u32 i, k, j, nt = 0, m, pass, *idx = W->idx, room = b->room[s];
+    for (i = 0; i < nf; i++) {           /* the pinned ones here */
+        struct ds_field *f = &W->fl[i];
+        const struct ds_want *x = pin_of(w, n, f);
+        u32 md = mode_of(b, w, n, nw, f);
+        if (!x || !(md == DS_INLINE ? f->scope == s + 1
+                    : md == DS_PREFER && (f->scope == s + 1 || (!f->scope && want_scope(w, n, f) == s + 1))))
+            continue;
+        if (md == DS_PREFER && pinned_scope(b, x) != s + 1) {   /* pinned in its record */
+            f->scope = (u8)(s + 1 + DS_SCOPES);
+            f->off = 0;
+            f->placed = 0;
+            continue;
+        }
+        if (f->bits > room || x->pin > room - f->bits)
+            return 0;
+        for (j = 0; j < nt; j++)
+            if (a[j] < (s32)(x->pin + f->bits) && (s32)x->pin < e[j])
+                return 0;
+        a[nt] = (s32)x->pin;
+        e[nt++] = (s32)(x->pin + f->bits);
+        f->scope = (u8)(s + 1);
+        f->off = x->pin;
+        f->placed = 1;
+        if ((s32)x->pin < lo)
+            lo = (s32)x->pin;
+    }
+    for (pass = 0; pass < 2; pass++) {   /* the "inline": true fields, then the "prefer" ones, each in key order */
+        for (i = 0, m = 0; i < nf; i++) {
+            struct ds_field *f = &W->fl[i];
+            u32 md = mode_of(b, w, n, nw, f);
+            if (pin_of(w, n, f) || md != (pass ? DS_PREFER : DS_INLINE)
+                || !(f->scope == s + 1 || (pass && !f->scope && want_scope(w, n, f) == s + 1)))
+                continue;
+            for (k = m; k > 0 && sorted_by_key(f, &W->fl[idx[k - 1]]); k--)
+                idx[k] = idx[k - 1];
+            idx[k] = i;
+            m++;
+        }
+        for (i = 0; i < m; i++) {
+            struct ds_field *f = &W->fl[idx[i]];
+            at = top_at(a, e, nt, (s32)room, f->bits);
+            if (pass && at < (s32)b->used[s]) {
+                f->scope = (u8)(s + 1 + DS_SCOPES);
+                f->off = 0;
+                f->placed = 0;
+                continue;
+            }
+            a[nt] = at;
+            e[nt++] = at + f->bits;
+            f->scope = (u8)(s + 1);
+            f->off = (u32)at;
+            f->placed = 1;
+            if (at < lo)
+                lo = at;
+        }
+    }
+    if (lo < (s32)b->used[s])
+        return 0;
+    *low = (u32)lo;
+    return 1;
+}
+
+/* an extension scope's spans: its flashed bits, then the placed fields and parked fields (all when held) */
+static void x_taken(const struct ds_state *st, const struct ds_base *b, struct work *W, u32 nf, u32 s, int held,
+                    struct spans *T)
+{
+    u32 i;
+    T->n = 0;
+    T->a = W->sa;
+    T->e = W->se;
+    span_add(T, 0, far_used(b, DS_SCOPES + s + 1));
+    if (!held)
+        return;
+    for (i = 0; i < nf; i++)
+        if (W->fl[i].scope == DS_SCOPES + s + 1 && W->fl[i].placed)
+            span_add(T, W->fl[i].off, W->fl[i].off + fspan(&W->fl[i]));
+    for (i = 0; i < st->npk; i++)
+        if (st->pk[i].scope == DS_SCOPES + s + 1)
+            span_add(T, st->pk[i].off, st->pk[i].off + fspan(&st->pk[i]));
+}
+
+/* drive_store.allocate's xrepack: an extension scope's fields again from its flashed bits, its parked
+ * fields dropped. -> 0 when they do not fit. */
+static int xrepack(struct ds_state *st, const struct ds_base *b, struct work *W, const struct ds_want *w, u32 n,
+                   u32 nf, u32 s, u8 gen, u8 *repacked)
+{
+    struct spans T;
+    u32 i, k, m, end;
+    st->gen[DS_SCOPES + s] = gen;
+    for (i = 0, k = 0; i < st->npk; i++)
+        if (st->pk[i].scope != DS_SCOPES + s + 1)
+            st->pk[k++] = st->pk[i];
+    st->npk = k;
+    m = x_fields(W, nf, s, 2);
+    x_taken(st, b, W, nf, s, 0, &T);
+    end = xpack(&T, W->fp, m, far_used(b, DS_SCOPES + s + 1), far_room(DS_SCOPES + s + 1), w, n);
+    if (end == NOWHERE || end == PINCLASH)
+        return 0;
+    st->low[DS_SCOPES + s] = end;
+    repacked[DS_SCOPES + s] = 1;
+    return 1;
+}
+
+/* each extension scope's end: its flashed bits and every field and parked field in it */
+static void x_ends(const struct ds_state *st, const struct ds_base *b, struct work *W, u32 nf, u32 *ends)
+{
+    u32 s, i;
+    for (s = 0; s < DS_SCOPES; s++)
+        ends[s] = b->xused[s];
+    for (i = 0; i < nf + st->npk; i++) {
+        const struct ds_field *f = i < nf ? &W->fl[i] : &st->pk[i - nf];
+        if (XS(f->scope) && f->off + fspan(f) > ends[f->scope - DS_SCOPES - 1])
+            ends[f->scope - DS_SCOPES - 1] = f->off + fspan(f);
+    }
 }
 
 static int in_kept(const struct work *W, u32 nkept, const char *m, const char *s)
@@ -826,7 +1824,7 @@ static int is_kit(const struct ds_state *st, const char *m, const char *s)
 {
     u32 i;
     for (i = 0; i < st->nf; i++)
-        if (st->f[i].scope == KIT && keyeq(st->f[i].mod, st->f[i].sym, m, s))
+        if (base_scope(st->f[i].scope) == KIT && keyeq(st->f[i].mod, st->f[i].sym, m, s))
             return 1;
     return 0;
 }
@@ -955,6 +1953,8 @@ static int placed_dst(const struct ds_state *st, const struct ds_base *b, u32 sc
 void ds_out_free(struct ds_out *o)
 {
     dl_free(o->desc);
+    dl_free(o->pdesc);
+    dl_free(o->fents);
     dl_free(o->codes);
     dl_free(o->ccs);
     dl_free(o->inits);
@@ -983,21 +1983,24 @@ int ds_allocate(const struct ds_base *b, const u8 *prev, u32 nprev, const struct
                 struct ds_out *out)
 {
     struct ds_want *a;
-    u32 nx, i;
+    u32 nx, ns, i;
     int rc;
     dl_memset(out, 0, sizeof *out);
     if (n > DS_MAX_FIELDS)
         return -2;
-    a = dl_alloc((n + 2) * sizeof *a);
+    a = dl_alloc((n + 3) * sizeof *a);
     if (!a)
         return -1;
     for (i = 0; i < n; i++)
-        a[i] = w[i];
+        dl_memcpy(&a[i], &w[i], sizeof a[i]);   /* not a struct copy: GCC calls memcpy for one */
     nx = dst_fields(b, w, n, a + n);
-    rc = allocate(b, prev, nprev, a, n + nx, n, out);
+    ns = with_core(b, w, n, 0, a + n + nx);
+    rc = allocate(b, prev, nprev, a, n + nx + ns, n, out);
     if (!rc)
         for (i = 0; i < nx; i++)
             out->lfo_dst[a[n + i].scope - 1] = out->desc[n + i];
+    if (!rc && ns)
+        out->sample_ids = out->desc[n + nx];
     dl_free(a);
     return rc;
 }
@@ -1009,8 +2012,9 @@ static int allocate(const struct ds_base *b, const u8 *prev, u32 nprev, const st
     struct ds_state *st = 0;
     struct work *W = 0;
     struct ds_short sh;
-    u8 has_to[DS_SCOPES], gen_to[DS_SCOPES], repacked[DS_SCOPES];
+    u8 has_to[DS_ALL], gen_to[DS_ALL], repacked[DS_ALL];
     u32 i, k, s, nf = 0, nkept, ngone = 0, old_id, slot;
+    u32 nsc = b->has_ext && b->has_cold ? DS_ALL : b->has_ext ? 2 * DS_SCOPES : DS_SCOPES;
     int err, rc = -2;
 
     if (n > DS_MAX_FIELDS || ds_fit_one(b, w, nw, 0, &sh))
@@ -1028,44 +2032,83 @@ static int allocate(const struct ds_base *b, const u8 *prev, u32 nprev, const st
         goto done;
     }
     old_id = st->id;
+    if (b->has_ext && b->has_cold && !st->cold) {   /* the cold scopes likewise (core-ar2 0.29) */
+        st->cold = 1;
+        for (s = 0; s < 2; s++) {
+            st->fgen[DS_CPROJECT - 1 + s] = st->gen[DS_CPROJECT - 1 + s] = (u8)b->cgen[s];
+            st->low[DS_CPROJECT - 1 + s] = b->cused[s];
+        }
+    } else if (!(b->has_ext && b->has_cold) && st->cold) {   /* a flashed build without cold storage */
+        for (i = 0, k = 0; i < st->nf; i++)
+            if (!CS(st->f[i].scope))
+                st->f[k++] = st->f[i];
+        st->nf = k;
+        for (i = 0, k = 0; i < st->npk; i++)
+            if (!CS(st->pk[i].scope))
+                st->pk[k++] = st->pk[i];
+        st->npk = k;
+        st->cold = 0;
+    }
+    if (b->has_ext && !st->ext) {        /* a state from before the extension: its scopes start empty */
+        st->ext = 1;
+        for (s = 0; s < DS_SCOPES; s++) {
+            st->fgen[DS_SCOPES + s] = st->gen[DS_SCOPES + s] = (u8)b->xgen[s];
+            st->low[DS_SCOPES + s] = b->xused[s];
+        }
+    } else if (!b->has_ext && st->ext) { /* a flashed build without the extension: its fields go */
+        for (i = 0, k = 0; i < st->nf; i++)
+            if (!XS(st->f[i].scope))
+                st->f[k++] = st->f[i];
+        st->nf = k;
+        for (i = 0, k = 0; i < st->npk; i++)
+            if (!XS(st->pk[i].scope))
+                st->pk[k++] = st->pk[i];
+        st->npk = k;
+        st->ext = 0;
+    }
 
     /* what the flashed build changed under the +Drive */
-    for (s = 0; s < DS_SCOPES; s++) {
+    for (s = 0; s < nsc; s++) {
+        u32 room = FAR(s + 1) ? far_room(s + 1) : b->room[s], used = FAR(s + 1) ? far_used(b, s + 1) : b->used[s];
+        u32 gen = FAR(s + 1) ? far_gen(b, s + 1) : b->gen[s];
+        int ok = FAR(s + 1) ? held_ok(st, W, s, used, room, used)
+                           : held_ok(st, W, s, st->low[s], room, used) && used <= st->low[s] && st->low[s] <= room;
         has_to[s] = repacked[s] = 0;
-        if (st->fgen[s] != b->gen[s]) {
+        if (st->fgen[s] != gen) {
             has_to[s] = 1;
-            gen_to[s] = st->gen[s] == st->fgen[s] ? (u8)b->gen[s] : bump(st->gen[s]);
-        } else if (!held_ok(st, W, s, st->low[s], b->room[s], b->used[s])
-                   || !(b->used[s] <= st->low[s] && st->low[s] <= b->room[s])) {
+            gen_to[s] = st->gen[s] == st->fgen[s] ? (u8)gen : bump(st->gen[s]);
+        } else if (!ok) {
             has_to[s] = 1;
             gen_to[s] = bump(st->gen[s]);
         }
-        st->fgen[s] = (u8)b->gen[s];
+        st->fgen[s] = (u8)gen;
     }
-    /* kept and gone */
+    for (; s < DS_ALL; s++)
+        has_to[s] = repacked[s] = 0;
+    /* kept and gone: a field stays as it was while its mod declares it so and its "inline" lets it */
     for (i = 0; i < st->nf; i++) {
         const struct ds_field *f = &st->f[i];
         const struct ds_want *x = want_of(w, n, f->mod, f->sym);
-        if (x && x->scope == f->scope && x->bits == f->bits && x->init == f->init)
-            W->fl[nf++] = *f;
-        else
-            W->gone[ngone++] = *f;
+        u32 md = x ? ((u32)(x - w) >= nw && !x->bytes ? DS_INLINE : where_of(b, x)) : 0;
+        if (x && x->scope == base_scope(f->scope) && x->bits == f->bits && x->init == f->init
+            && x->count == (f->kind == DS_KIND_ARRAY ? f->more : 0) && x->bytes == (f->kind >= DS_KIND_BLOB ? f->more : 0)
+            && !CS(f->scope) == !CS(want_far(x)) && (!x->pinned || x->pin == f->off)
+            && (md == DS_PREFER || (md == DS_INLINE) == !FAR(f->scope))) {
+            dl_memcpy(&W->fl[nf], f, sizeof *f);
+            W->fl[nf++].key = x->key;    /* a key is not part of the shape: the bits and data stay */
+        } else
+            dl_memcpy(&W->gone[ngone++], f, sizeof *f);
     }
     nkept = nf;
     for (i = 0; i < nf; i++)
         W->kept[i] = 1;
-    /* added, in key order */
+    /* added, in key order, not given a scope yet */
     for (i = 0; i < n; i++) {
         struct ds_field f;
         if (in_kept(W, nkept, w[i].mod, w[i].sym))
             continue;
-        f.mod = w[i].mod;
-        f.sym = w[i].sym;
-        f.scope = w[i].scope;
-        f.bits = w[i].bits;
-        f.init = w[i].init;
-        f.off = 0;
-        f.placed = 0;
+        field_of(&w[i], &f);
+        f.scope = 0;
         for (k = nf; k > nkept && sorted_by_key(&f, &W->fl[k - 1]); k--)
             W->fl[k] = W->fl[k - 1];
         W->fl[k] = f;
@@ -1073,18 +2116,23 @@ static int allocate(const struct ds_base *b, const u8 *prev, u32 nprev, const st
     }
     for (i = nkept; i < nf; i++)
         W->back[i] = W->kept[i] = 0;
-    /* a parked field back with the same scope, width and init takes its old place */
+    /* a parked field back with the same shape, where it may stay, takes its old place */
     for (i = nkept; i < nf; i++) {
         struct ds_field *f = &W->fl[i];
+        const struct ds_want *x = want_of(w, n, f->mod, f->sym);
+        u32 md = (u32)(x - w) >= nw && !x->bytes ? DS_INLINE : where_of(b, x);
         int j = -1;
         for (k = 0; k < st->npk; k++) {
             const struct ds_field *g = &st->pk[k];
-            if (keyeq(g->mod, g->sym, f->mod, f->sym) && g->scope == f->scope && g->bits == f->bits
-                && g->init == f->init)
+            if (keyeq(g->mod, g->sym, f->mod, f->sym) && base_scope(g->scope) == x->scope && g->bits == f->bits
+                && g->init == f->init && g->kind == f->kind && g->more == f->more
+                && !CS(g->scope) == !CS(want_far(x)) && (!x->pinned || x->pin == g->off)
+                && (md == DS_PREFER || (md == DS_INLINE) == !FAR(g->scope)))
                 j = (int)k;
         }
-        if (j >= 0 && !has_to[f->scope - 1]) {
-            struct ds_field g = st->pk[j];
+        if (j >= 0 && !has_to[st->pk[j].scope - 1]) {
+            struct ds_field g; dl_memcpy(&g, &st->pk[j], sizeof g);
+            f->scope = g.scope;
             f->off = g.off;
             f->placed = 1;
             for (k = 0; !field_eq(&st->pk[k], &g); k++)
@@ -1106,39 +2154,189 @@ static int allocate(const struct ds_base *b, const u8 *prev, u32 nprev, const st
         }
         st->pk[st->npk++] = W->gone[i];
     }
+    /* where a new field goes, but for "prefer" ones (below) */
+    for (i = nkept; i < nf; i++) {
+        struct ds_field *f = &W->fl[i];
+        u32 md = mode_of(b, w, n, nw, f);
+        if (!f->scope && pin_of(w, n, f))    /* pinned: as fit saw it */
+            f->scope = pinned_scope(b, pin_of(w, n, f));
+        else if (!f->scope && md == DS_INLINE)
+            f->scope = (u8)want_scope(w, n, f);
+        else if (!f->scope && md == DS_OUTLINE)
+            f->scope = want_far(want_of(w, n, f->mod, f->sym));
+    }
     for (s = 0; s < DS_SCOPES; s++) {
-        u32 sum = 0, pend = 0;
-        for (i = 0; i < nf; i++)
-            if (W->fl[i].scope == s + 1)
-                sum += W->fl[i].bits;
-        if ((s32)sum > (s32)b->room[s] - (s32)b->used[s])
-            goto done;
+        s32 avail;
         if (has_to[s]) {
-            repack(st, b, W, nf, s, gen_to[s], repacked);
+            if (!repack(st, b, W, w, n, nw, nf, s, gen_to[s], repacked))
+                goto done;
             continue;
         }
+        for (i = nkept, k = 0; i < nf; i++)
+            if (W->fl[i].scope == s + 1 && !W->fl[i].placed && pin_of(w, n, &W->fl[i]))
+                k++;
+        if (k) {
+            /* new fields with an "offset": each at its bits, in the scope's never-used bits (below the low mark:
+             * no field holds or held them), the other new fields around them below the mark (_top_place); else
+             * the scope is repacked */
+            s32 *a = (s32 *)W->a2, *e = (s32 *)W->e2, *to = (s32 *)W->idx, lo = (s32)st->low[s], at;
+            u32 nt = 0, q, pass, low0 = st->low[s];
+            int bad = 0;
+            for (i = nkept; i < nf && !bad; i++) {
+                const struct ds_field *f = &W->fl[i];
+                const struct ds_want *x = pin_of(w, n, f);
+                if (f->scope != s + 1 || f->placed || !x)
+                    continue;
+                if (x->pin < b->used[s] || f->bits > low0 || x->pin > low0 - f->bits)
+                    bad = 1;
+                for (q = 0; q < nt && !bad; q++)
+                    if (a[q] < (s32)(x->pin + f->bits) && (s32)x->pin < e[q])
+                        bad = 1;
+                a[nt] = to[i] = (s32)x->pin;
+                e[nt++] = (s32)(x->pin + f->bits);
+                if ((s32)x->pin < lo)
+                    lo = (s32)x->pin;
+            }
+            for (pass = 0; pass < 2 && !bad; pass++)   /* the scope's new fields, then the new "prefer" ones */
+                for (i = nkept; i < nf; i++) {
+                    const struct ds_field *f = &W->fl[i];
+                    if (pass ? f->scope || want_scope(w, n, f) != s + 1
+                             : f->scope != s + 1 || f->placed || pin_of(w, n, f))
+                        continue;
+                    at = top_at(a, e, nt, (s32)low0, f->bits);
+                    to[i] = at;
+                    if (pass && at < (s32)b->used[s])
+                        continue;
+                    a[nt] = at;
+                    e[nt++] = at + f->bits;
+                    if (at < lo)
+                        lo = at;
+                }
+            if (bad || lo < (s32)b->used[s]) {
+                if (!repack(st, b, W, w, n, nw, nf, s, bump(st->gen[s]), repacked))
+                    goto done;
+                continue;
+            }
+            for (i = nkept; i < nf; i++) {
+                struct ds_field *f = &W->fl[i];
+                if (f->scope == s + 1 && !f->placed) {
+                    f->off = (u32)to[i];
+                    f->placed = 1;
+                } else if (!f->scope && want_scope(w, n, f) == s + 1) {
+                    if (to[i] >= (s32)b->used[s]) {
+                        f->scope = (u8)(s + 1);
+                        f->off = (u32)to[i];
+                        f->placed = 1;
+                    } else
+                        f->scope = (u8)(s + 1 + DS_SCOPES);
+                }
+            }
+            st->low[s] = (u32)lo;
+            continue;
+        }
+        avail = (s32)st->low[s] - (s32)b->used[s];
         for (i = nkept; i < nf; i++)
             if (W->fl[i].scope == s + 1 && !W->fl[i].placed)
-                pend += W->fl[i].bits;
-        if (!pend)
+                avail -= W->fl[i].bits;
+        if (avail < 0) {
+            if (!repack(st, b, W, w, n, nw, nf, s, bump(st->gen[s]), repacked))
+                goto done;
             continue;
-        if ((s32)st->low[s] - (s32)pend >= (s32)b->used[s]) {
-            for (i = nkept; i < nf; i++)
-                if (W->fl[i].scope == s + 1 && !W->fl[i].placed) {
-                    st->low[s] -= W->fl[i].bits;
-                    W->fl[i].off = (u16)st->low[s];
-                    W->fl[i].placed = 1;
-                }
-        } else {
-            repack(st, b, W, nf, s, bump(st->gen[s]), repacked);
         }
+        for (i = nkept; i < nf; i++) {   /* "prefer": inline while the never-used bits last */
+            struct ds_field *f = &W->fl[i];
+            if (f->scope || want_scope(w, n, f) != s + 1)
+                continue;
+            if ((s32)f->bits <= avail) {
+                f->scope = (u8)(s + 1);
+                avail -= f->bits;
+            } else {
+                f->scope = (u8)(s + 1 + DS_SCOPES);
+            }
+        }
+        for (i = nkept; i < nf; i++)
+            if (W->fl[i].scope == s + 1 && !W->fl[i].placed) {
+                st->low[s] -= W->fl[i].bits;
+                W->fl[i].off = st->low[s];
+                W->fl[i].placed = 1;
+            }
+    }
+    for (i = 0; i < nf; i++)             /* "prefer" without extension storage: inline (where_of says) */
+        if (!W->fl[i].scope)
+            goto done;
+    if (b->has_ext) {
+        u32 ends[DS_SCOPES], room, wide = 0, pw = 0, drop;
+        struct xgeo g;
+        for (s = 0; s < nsc - DS_SCOPES; s++) {   /* the extension's scopes, then (core-ar2 0.29) the cold ones */
+            struct spans T;
+            u32 m, end;
+            if (has_to[DS_SCOPES + s]) {
+                if (!xrepack(st, b, W, w, n, nf, s, gen_to[DS_SCOPES + s], repacked))
+                    goto done;
+                continue;
+            }
+            m = x_fields(W, nf, s, 0);
+            x_taken(st, b, W, nf, s, 1, &T);
+            end = xpack(&T, W->fp, m, far_used(b, DS_SCOPES + s + 1), far_room(DS_SCOPES + s + 1), w, n);
+            if (end == PINCLASH) {       /* a pinned field on bits another holds or held: packed again */
+                for (i = 0; i < m; i++)
+                    W->fp[i]->placed = 0;
+                if (!xrepack(st, b, W, w, n, nf, s, bump(st->gen[DS_SCOPES + s]), repacked))
+                    goto done;
+                continue;
+            }
+            if (end == NOWHERE)
+                goto done;
+            if (end > st->low[DS_SCOPES + s])
+                st->low[DS_SCOPES + s] = end;
+        }
+        x_ends(st, b, W, nf, ends);
+        if (ext_geo(b, ends, &g) && g.sectors > b->xsectors) {
+            /* parked fields and gaps: pack each extension scope that has them again */
+            for (s = 0; s < DS_SCOPES; s++) {
+                int any = 0;
+                if (repacked[DS_SCOPES + s])
+                    continue;
+                for (i = 0; i < nf; i++)
+                    if (W->fl[i].scope == DS_SCOPES + s + 1)
+                        any = 1;
+                for (i = 0; i < st->npk; i++)
+                    if (st->pk[i].scope == DS_SCOPES + s + 1)
+                        any = 1;
+                if (any && !xrepack(st, b, W, w, n, nf, s, bump(st->gen[DS_SCOPES + s]), repacked))
+                    goto done;
+            }
+            x_ends(st, b, W, nf, ends);
+            if (ext_geo(b, ends, &g) && g.sectors > b->xsectors)
+                goto done;
+        }
+        room = b->spare[DS_T_FIELDS] > 0 ? (u32)b->spare[DS_T_FIELDS] : 0;
+        for (i = 0; i < nf; i++)
+            if (is_wide(&W->fl[i]))
+                wide++;
+        if (wide > room)
+            goto done;
+        for (i = 0; i < st->npk; i++)
+            if (is_wide(&st->pk[i]))
+                pw++;
+        drop = wide + pw > room ? wide + pw - room : 0;   /* parked wide fields keep an entry too: the oldest go */
+        for (i = 0, k = 0; i < st->npk; i++) {
+            if (drop && is_wide(&st->pk[i])) {
+                drop--;
+                continue;
+            }
+            if (k != i)
+                dl_memcpy(&st->pk[k], &st->pk[i], sizeof st->pk[k]);
+            k++;
+        }
+        st->npk = k;
     }
     for (i = nkept; i < nf; i++)
         if (repacked[W->fl[i].scope - 1])
             W->back[i] = 0;
     /* the fields by (scope, offset), stable */
     for (i = 0; i < nf; i++) {
-        struct ds_field f = W->fl[i];
+        struct ds_field f; dl_memcpy(&f, &W->fl[i], sizeof f);
         for (k = i; k > 0 && (st->f[k - 1].scope > f.scope || (st->f[k - 1].scope == f.scope && st->f[k - 1].off > f.off)); k--)
             st->f[k] = st->f[k - 1];
         st->f[k] = f;
@@ -1170,29 +2368,57 @@ static int allocate(const struct ds_base *b, const u8 *prev, u32 nprev, const st
     add_id(out->anc, &out->nanc, DS_MAX_IDS, b->flashed_id, st->id);
     for (i = 0; i < b->nanc; i++)
         add_id(out->anc, &out->nanc, DS_MAX_IDS, b->anc[i], st->id);
-    for (s = 0; s < DS_SCOPES; s++)
+    for (s = 0; s < DS_ALL; s++)
         out->gen[s] = st->gen[s];
     out->desc = dl_alloc((n + 1) * 4);
+    out->pdesc = dl_alloc((st->npk + 1) * 4);
     out->codes = dl_alloc(st->ncd * 8 + 8);
     out->ccs = dl_alloc(st->ncc * 8 + 8);
     out->inits = dl_alloc(st->nf * 4 + 4);
     out->handles = dl_alloc(st->nf * 4 + 4);
-    if (!out->desc || !out->codes || !out->ccs || !out->inits || !out->handles) {
+    out->fents = dl_alloc((st->nf + st->npk) * 12 + 12);
+    if (!out->desc || !out->pdesc || !out->codes || !out->ccs || !out->inits || !out->handles || !out->fents) {
         rc = -1;
         goto done;
     }
     {
         u32 *dsc = W->dsc;
+        /* a wide extension field, an array or a blob takes a core_ext_fields entry after the flashed
+         * build's, live and parked alike (a parked one keeps its bits owned) */
+        for (i = 0; i < st->nf + st->npk; i++) {
+            const struct ds_field *f = i < st->nf ? &st->f[i] : &st->pk[i - st->nf];
+            u8 *e = out->fents + 12 * out->nfents;
+            if (!is_wide(f))
+                continue;
+            /* a cold blob with its x scope's number (store.field_entries) */
+            /* a live keyed field's flag and an array's width (store.field_entries); a parked one's none */
+            dl_wr32(e, (u32)(f->scope == DS_CPROJECT ? 12 : f->scope == DS_CGLOBAL ? 9 : f->scope) << 28
+                           | (u32)f->kind << 24
+                           | (i < st->nf && f->key && f->key < DS_KEYS
+                              ? KEY_FLAG[f->key] | (f->kind == DS_KIND_ARRAY ? f->bits : 0) : 0));
+            dl_wr32(e + 4, f->off);
+            dl_wr32(e + 8, f->more);
+            out->nfents++;
+        }
         slot = 0;
-        for (i = 0; i < st->nf; i++) {
-            const struct ds_field *f = &st->f[i];
-            const struct ds_want *x = want_of(w, n, f->mod, f->sym);
-            u32 sl = 0;
-            if (f->init) {
+        for (i = 0, k = 0; i < st->nf + st->npk; i++) {
+            const struct ds_field *f = i < st->nf ? &st->f[i] : &st->pk[i - st->nf];
+            const struct ds_want *x = i < st->nf ? want_of(w, n, f->mod, f->sym) : 0;
+            u32 sl = 0, where;
+            if (is_wide(f))
+                where = (u32)DS_SC_TABLE << 28 | (b->nfields + k++);
+            else
+                where = (u32)f->scope << 28 | f->off;
+            if (i < st->nf && f->init) {
                 sl = b->inits + ++slot;
                 out->inits[out->ninits++] = f->init;
             }
-            dsc[i] = (u32)f->scope << 28 | (u32)f->bits << 22 | sl << 16 | f->off;
+            where |= (f->kind == DS_KIND_BLOB || f->kind == DS_KIND_COLD ? 0 : (u32)f->bits) << 22 | sl << 16;
+            if (i >= st->nf) {
+                out->pdesc[i - st->nf] = where;
+                continue;
+            }
+            dsc[i] = where;
             if (x)
                 out->desc[x - w] = dsc[i];
             if (x && (x->flags & DS_HANDLE))
@@ -1220,6 +2446,46 @@ static int allocate(const struct ds_base *b, const u8 *prev, u32 nprev, const st
         }
         out->nccs = st->ncc;
     }
+    if (b->has_ext) {                    /* the layout words (core_ext_layout) and the RAM */
+        u32 ends[DS_SCOPES], g1, g2;
+        const u8 *xg = st->gen + DS_SCOPES;
+        struct xgeo g;
+        x_ends(st, b, W, 0, ends);       /* parked first: then the live fields */
+        for (i = 0; i < st->nf; i++) {
+            const struct ds_field *f = &st->f[i];
+            if (XS(f->scope) && f->off + fspan(f) > ends[f->scope - DS_SCOPES - 1])
+                ends[f->scope - DS_SCOPES - 1] = f->off + fspan(f);
+        }
+        out->has_ext = 1;
+        g1 = (u32)xg[0] << 24 | (u32)xg[1] << 16 | (u32)xg[2] << 8 | xg[3];
+        g2 = (u32)xg[4] << 24 | (u32)xg[5] << 16;
+        out->ext_layout[4] = g1;
+        if (ext_geo(b, ends, &g)) {
+            if (g.sectors > DS_EXT_SECTORS)
+                goto done;
+            out->ext_layout[0] = g.size[0] << 16 | g.size[1];
+            out->ext_layout[1] = g.size[2];
+            out->ext_layout[2] = g.size[5];
+            out->ext_layout[3] = g.size[3] << 16 | g.size[4];
+            out->ext_layout[5] = g2 | g.sectors;
+            out->ext_ram = g.ram;
+        } else {
+            out->ext_layout[5] = g2;
+        }
+    }
+    if (st->cold) {                      /* the cold layout words (core_ext_cold; core-ar2 0.29) */
+        u32 e[2];
+        e[0] = b->cused[0];
+        e[1] = b->cused[1];
+        for (i = 0; i < st->nf + st->npk; i++) {
+            const struct ds_field *f = i < st->nf ? &st->f[i] : &st->pk[i - st->nf];
+            if (CS(f->scope) && f->off + fspan(f) > e[f->scope - DS_CPROJECT])
+                e[f->scope - DS_CPROJECT] = f->off + fspan(f);
+        }
+        out->has_cold = 1;
+        out->cold_layout[0] = (e[0] + 7) / 8;
+        out->cold_layout[1] = (u32)st->gen[DS_CPROJECT - 1] << 24 | (u32)st->gen[DS_CGLOBAL - 1] << 16 | (e[1] + 7) / 8;
+    }
     out->nfields = st->nf;
     out->nparked = st->npk;
     if (ds_knobs_in) {                   /* the link's knob runs (drive.py check: Placed.state.update) */
@@ -1227,9 +2493,16 @@ static int allocate(const struct ds_base *b, const u8 *prev, u32 nprev, const st
         st->nfkn = ds_knobs_in->nf;
         st->next_knob = ds_knobs_in->next;
         for (i = 0; i < st->nkn; i++)
-            st->kn[i] = ds_knobs_in->kn[i];
+            dl_memcpy(&st->kn[i], &ds_knobs_in->kn[i], sizeof st->kn[i]);
         for (i = 0; i < st->nfkn; i++)
-            st->fkn[i] = ds_knobs_in->fkn[i];
+            dl_memcpy(&st->fkn[i], &ds_knobs_in->fkn[i], sizeof st->fkn[i]);
+    }
+    if (ds_pools_in) {                   /* the link's pool ids, likewise */
+        st->npid = ds_pools_in->n;
+        st->nfpid = ds_pools_in->nf;
+        /* dl_memcpy, not struct copies: GCC turns those loops into memcpy, which the build has not */
+        dl_memcpy(st->pid, ds_pools_in->pid, st->npid * sizeof st->pid[0]);
+        dl_memcpy(st->fpid, ds_pools_in->fpid, st->nfpid * sizeof st->fpid[0]);
     }
     out->bytes = ds_encode(st, &out->nbytes);
     rc = out->bytes ? 0 : -1;

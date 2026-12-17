@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Drive Loader, boot side (Analog Four MKII, OS 1.56): dl_boot, which core calls in ev_boot_drive
  * from its site 0x401061e8 (core-a4mk2 0.9), the skip key, the crash guard, /mods/active, and the
- * tick that clears the crash guard; and dl_format, in core's ev_drive_format. The linker is
- * dlink.c, the store store.c.
+ * tick that clears the crash guard. The linker is dlink.c, the store store.c, which FORMAT +DRIVE
+ * leaves alone (0.5, decided 2026-12-09).
  *
  * At the site main() (0x40105fb6) runs as an RTOS task with interrupts on: the static
  * constructors and the heap are up, SD init is done (its result in 0x41865e98) and stock has read
@@ -334,6 +334,10 @@ static void panel(u8 a, u8 b)
  * fills the bitmap from the 12 group reports within the 20 ms. Then main's own mode (60 00) again,
  * as main sets it before the site. A held [NO] also reaches the UI later as one NO press. [emu,
  * 2026-11-14: held 1, not held 0, boot unchanged; the mode switch itself is for the unit run] */
+#ifdef DL_HOST_BOOT                    /* tests/drive_a4_boot_skip_host.c: its own drive and key */
+int host_skip_key(void);
+#define skip_key host_skip_key
+#else
 static int skip_key(void)
 {
     int held;
@@ -343,6 +347,7 @@ static int skip_key(void)
     panel(0x60, 0x00);
     return held;
 }
+#endif
 
 /* The boot's time in µs: the whole of dl_boot, then its checks (drive, skip key, crash
  * guard), the link (/mods/active, .armed, the linker, the cache flush) and the inits (each
@@ -500,6 +505,19 @@ static void write_store(void)
     dl_store_io = a < 0 || b < 0 ? 3 : a || b ? 2 : 1;
 }
 
+/* A boot that skips the link while the +Drive placed fields before (a .store or .units there):
+ * the flashed layout can't read the loaded project's +Drive fields (their extension and cold
+ * stamp included), so core keeps that project's mod data as saved (core_store_guard_auto, before
+ * the boot's load): a save on this boot drops none of it (decided 2026-12-10, as the Rytm's
+ * loader). Nothing is parsed, so a bad .store can't fault here. */
+void core_store_guard_auto(int on);   /* core-a4mk2 0.12 (analog-four-mk2/store.h) */
+
+static void keep_data(void)
+{
+    if (exists(DL_STORE) || exists(DL_UNITS))
+        core_store_guard_auto(1);
+}
+
 static void boot(void)
 {
     s32 len;
@@ -524,12 +542,17 @@ static void boot(void)
                 remove_file(".armed");
             }
             dl_skip_reason = DL_SKIP_KEY;
+        } else {                         /* the guard's flag too: [NO] has already skipped that
+                                          * start, so the next boot links as ever (decided 2026-12-10) */
+            remove_file(".armed");
+            keep_data();
         }
         return;
     }
     if (exists(".armed")) {              /* the last start with mods didn't get 10 s in */
         remove_file(".armed");
         dl_skip_reason = DL_SKIP_ARMED;
+        keep_data();
         return;
     }
     if (dl_list_dir("", 0, 0) > 0) {     /* the library's housekeeping (lib.h), guarded as the link
@@ -549,6 +572,7 @@ static void boot(void)
     dl_free(active);
     if (n < 0) {
         dl_skip_reason = DL_SKIP_COUNT;
+        keep_data();
         return;
     }
     read_store();
@@ -556,6 +580,7 @@ static void boot(void)
         return;                          /* no set chosen, no +Drive fields placed before */
     if (n && !dl_boot_choice) {
         dl_skip_reason = DL_SKIP_MEMORY;
+        keep_data();
         return;
     }
     dl_apply_updates(dl_boot_choice, n); /* before any file is staged */
@@ -564,7 +589,8 @@ static void boot(void)
     loaded = dl_link((u32)core_desc, dl_boot_choice, n, 0, 0);   /* the stage at the top of the area */
     if (dl_status)                       /* the payloads skipped: the loaded mods' kept (skip.h), */
         dl_payload_keep(dl_status, dl_boot_choice, (int)dl_status_n);   /* before their drive_init */
-    dl_flush(dl_used_lo, dl_used_hi);    /* the area the layout placed (code, .bss, +Drive
+    dl_flush(dl_ext_lo ? dl_ext_lo : dl_used_lo, dl_used_hi);   /* the grown extension RAM, and the area
+                                          * the layout placed (code, .bss, +Drive
                                           * tables), after the link; each site's lines already
                                           * pushed by dl_apply_site */
     write_store();                       /* a set that left none loaded parks its fields too */
@@ -610,15 +636,4 @@ void dl_guard_off(void)
 {
     armed = 0;
     remove_file(".armed");
-}
-
-/* ev_drive_format (core-a4mk2 0.9, 0x40074af6 in FORMAT +DRIVE, after the slot erases): the store
- * is emptied with the rest, /mods/active and every mod with it (decided 2026-11-14). The same
- * routine formats a card with no header at UI start, after the boot link: a fresh card's sectors
- * held no valid directory, so the boot read the store as empty. */
-void dl_format(void *fs)
-{
-    (void)fs;
-    ds_format();
-    armed = 0;                           /* .armed went with it */
 }

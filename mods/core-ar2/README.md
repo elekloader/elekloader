@@ -102,21 +102,14 @@ leaves them so, which needs no other aftertouch site. Kept in `route.s`.
 **Per-part saves (0.3).** After a front-panel edit and on a pattern change,
 stock saves each edited track, a pattern's settings and its parameter locks
 into the stored project one part at a time, not through the pattern
-serializer, so 0.2 kept a pattern-track or pattern field only when the whole
-pattern was saved (SAVE PROJECT, a project file): a field a mod set was lost
-at a power cycle. From 0.3 each of those saves also writes the pattern's
-track and pattern fields into the store. No stock routine loads one of
-those parts by itself: a pattern comes back whole, through the pattern
-load. Up to 0.6 a field a mod set from its own page reached the stored
-project only at the next stock save of that pattern's track, settings or
-locks, or the next whole save.
+serializer, so each of those saves also writes the pattern's track and
+pattern fields into the store. No stock routine loads one of those parts by
+itself: a pattern comes back whole, through the pattern load.
 
 **Write-through (0.7).** Stock writes each parameter edit of the current
 kit both into the live kit and into the stored project's copy of it (the
 working kit, stored +0x19c9c5, the copy of the kit whose index is at
-+0x19d3f7), which is what a power cycle brings back. Up to 0.6 a field set
-with `core_store_set` waited for a stock save of its part, and was lost at a
-power cycle before one. From 0.7 `core_store_set` writes the item's bytes
++0x19d3f7), which is what a power cycle brings back. `core_store_set` writes the item's bytes
 straight into its stored copy, with the item's layout ID and generation
 where it carries its own:
 
@@ -780,8 +773,9 @@ true` has 0x400 in its code in `core_lock_codes`.
   velocity route's amount low byte (route.s, mod storage).
 - **The apply.** The engine push (0x4011f60a) writes each drum track's 8
   entries {s16 amount, s16 index} at 0x8000ea3c + 0x20 t, index =
-  t × 42 + 26 + code. `core_vel_index` (0x4011f6b2) and `core_at_index`
-  (0x4011f6d8) take each route's code there: up to 41 stock's add; above,
+  t × 42 + 26 + code. `core_route_push` (one site at 0x4011f6a8, the
+  velocity loop's first instruction) runs both loops and rejoins at the
+  push's exit: up to 41 stock's add; above,
   the entry gets index 25 and amount 0 (stock's empty entry, as its scene
   and performance builds give it) and core keeps {amount, code} in
   `core_routes`, laid out as the entries. The audio interrupt adds
@@ -906,27 +900,22 @@ record's place there. Tags are RAM only, so they need no lockfile entry.
   the handle + 1, 214,656 bytes an owner, from 0x47938000 (below core's
   area, which RAM canaries found untouched), zeroed at the first `ev_tick`. A tag is
   found from the step record's address. Not on stock's heap: OS 1.74's
-  buddy heap (state 0x40285b90) comes up in the emulator with a bad entry
-  at the head of its 512 KB free list (index 1: a stock decompression at
-  0x40099374 writes into a free block's header during boot), so a 256 KB
-  block taken there leaves stock's next large request (a pattern copy or
-  clear) to split that entry over live data, and the UI hangs on a broken
-  mutex. Whether a unit's heap has it too is not known.
+  buddy heap (0x40285b90) boots in the emulator with a bad head entry on its
+  512 KB free list (0x40099374 writes into a free block's header), which a
+  256 KB block taken there leaves the next large request to split over
+  live data (a hung UI); a unit's heap is unchecked.
 - **Tags outside the live patterns** (the clipboards, the undo buffers, a
   trig shift's temporaries) are entries in the lock ledger with the code
-  128 + owner, which rebuild never writes as rows. The ledger now keeps one
-  array for each live pattern object and one for everything else, so a
-  look at one pattern's steps reads only its own.
+  128 + owner, which rebuild never writes as rows; the ledger has an
+  array per live pattern object and one for the rest.
 - **The moves** are the lock ledger's (Mod p-locks): memcpy, memset,
   operator new, the track and step clears and row load (which clears its
   pattern's tags: RELOAD) carry or clear the tags of the step records they
   copy or clear, and trig copy and paste carry them through the lock list.
   A copy between live objects moves slices of the tables, skipping objects
   with no tags at either end.
-- **Live object 0** is stock's copy of the pattern that plays (a pattern
-  switch copies the pattern there; RELOAD PATTERN copies it back): its tags
-  follow, but no event names it, and `core_step_tags` reports them as
-  copies (pattern -1). Object k + 1 is pattern k.
+- **Live object 0** is the playing copy (steps.c): its tags follow, no
+  event names it, and `core_step_tags` reports them as pattern -1.
 - **`ev_steps`** goes out at `ev_tick` from a queue of 64: MOVED and
   DROPPED with a run of steps (a change that adjoins or overlaps a queued
   one of its kind and owner joins it, unless an event queued after that one
@@ -948,6 +937,21 @@ value):
 
 Nothing runs in an interrupt: the trig's locks site (`core_rows_trig`, the
 audio interrupt) skips the tag codes.
+
+## Per-step fields
+
+`stepx.c`, `stepxio.c` (their headers have the details): a step-scope
+field's 64 entries follow their steps through rows.c's sites as mod
+p-locks do; steps outside the live patterns keep theirs in a 16 KB side
+store, and a pattern object's go with its handle. Core walks
+`core_ext_fields` to its zero entry, so the Drive Loader's fields count;
+`core_step_moved` counts the moves. ADAPTING.md, "Extension storage", has
+`"scope": "step"`.
+
+rows.s sends a copy, clear or allocation of 88 bytes or more to rows.c
+only for a follower set in `core_follow_flags` whose span it meets; the
+Overbridge packers skip it (`core_memcpy_stream`). Sending all cost about
+10 points of idle CPU on a unit.
 
 ## Moments (0.11)
 
@@ -1261,9 +1265,8 @@ instructions.
 
 - **Mod storage (0.2)**, in an emulator (OS 1.74, 1.73) and on a unit (19 Oct
   2026), with [store-check-ar2](../../examples/store-check-ar2):
-  every field of every item kept through save, another project's load, the
-  load back, a power cycle, .arprj export and import, and a Total Recall
-  sync; an ancestor layout read all of it, a bumped kit generation read
+  every field of every item kept through save, another project's load and
+  back, a power cycle, .arprj export and import, and a Total Recall sync; an ancestor layout read all of it, a bumped kit generation read
   zeros for kits only, a fresh layout read zeros everywhere, CREATE NEW and
   a SysEx global cleared what they should, and `ev_project` came once at
   boot and once per load.

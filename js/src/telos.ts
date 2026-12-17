@@ -15,7 +15,10 @@ import { crc32 } from './zip.ts'
 
 export const HDR = Uint8Array.of(0xf0, 0x7d, 0x54, 0x4c)
 export const C_INFO = 1, C_ENTRY = 2, C_BEGIN = 3, C_DATA = 4, C_END = 5, C_SET = 6, C_DELETE = 7, C_RESTART = 8,
-  C_ABORT = 9, C_FORMAT = 10
+  C_ABORT = 9, C_FORMAT = 10, C_READ = 11
+/** INFO's protocol from which a Drive Loader answers READ (drive-loader-ar2 0.21, -a4mk2 0.9: no /mods route, so TELOS
+ * is the only way in) */
+export const READ_PROTOCOL = 2
 export const CHUNK = 512                 // bytes a DATA carries (upload.c takes up to 512)
 export const MAX = 63                    // the store's entries
 export const DATA = 32                   // the first file sector: the store's KB are (sectors - DATA) / 2
@@ -263,6 +266,23 @@ export class Unit {
   }
 
   async format(): Promise<void> { await this.call(C_FORMAT) }
+
+  /** READ (protocol 2, the Drive Loaders): the whole of `name`, up to 384 bytes a reply, taken by its own length: .build, .status, .store, .units,
+   * active or a listed mod (telos_unit.Unit.read_file). */
+  async readFile(name: string): Promise<Uint8Array> {
+    const parts: Uint8Array[] = []
+    let got = 0, total = -1
+    while (total < 0 || got < total) {
+      const b = await this.call(C_READ, cat(be32(got), field(name, 32)))
+      total = rd32(b, 0)
+      if (rd32(b, 4) !== got) throw new ModError(`READ ${name}: the unit answered offset ${rd32(b, 4)} for ${got}`)
+      if (b.length === 8 && got < total) throw new ModError(`READ ${name}: no bytes at ${got} of ${total}`)
+      parts.push(b.slice(8))
+      got += b.length - 8
+    }
+    if (got !== total) throw new ModError(`READ ${name}: ${got} bytes for ${total}`)
+    return cat(...parts)
+  }
 
   async add(e: ModEntry, progress?: (sent: number, total: number) => void): Promise<void> {
     const data = e.data

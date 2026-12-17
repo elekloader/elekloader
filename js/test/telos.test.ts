@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs'
 import { fromHex, toHex } from '../src/bytes.ts'
 import { ModError } from '../src/elemod.ts'
 import * as telos from '../src/telos.ts'
+import { unpack7 } from '../src/datarpc.ts'
 
 const V = JSON.parse(readFileSync(new URL('./telos-vectors.json', import.meta.url), 'utf8'))
 const hex = (s: string) => fromHex(s)!
@@ -156,4 +157,25 @@ test('S_NO_FIT: the refusal named, as telos.refusal', () => {
   body.set(new TextEncoder().encode('ram 12 KB'), 4)
   assert.equal(telos.refusal(body), 'E17 room: ram 12 KB')
   assert.equal(telos.refusal(new Uint8Array(2)), '')
+})
+
+test('READ (protocol 2): readFile goes by the length of each reply (384 from the loaders) and joins them (telos_unit.Unit.read_file)', async () => {
+  const data = Uint8Array.from({ length: 1300 }, (_x, i) => i & 0xff)
+  const asked: number[] = []
+  let reply: Uint8Array | null = null
+  const port = {
+    send(raw: Uint8Array) {
+      assert.equal(raw[4], telos.C_READ)
+      const body = unpack7(raw.subarray(6, raw.length - 1))
+      const off = new DataView(body.buffer, body.byteOffset).getUint32(0)
+      asked.push(off)
+      const head = new Uint8Array(9), dv = new DataView(head.buffer)    // status 0, u32 total, u32 offset
+      dv.setUint32(1, data.length); dv.setUint32(5, off)
+      reply = telos.request(raw[4] | 0x40, raw[5], Uint8Array.of(...head, ...data.subarray(off, off + 384)))
+    },
+    async receive(_ms: number) { const r = reply; reply = null; return r },
+  }
+  const u = new telos.Unit(port, 'analog-rytm-mk2')
+  assert.deepEqual(await u.readFile('big.elemod'), data)
+  assert.deepEqual(asked, [0, 384, 768, 1152])
 })

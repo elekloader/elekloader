@@ -2617,6 +2617,42 @@ def test_core_mc_0_5_key_leds_hand_the_manager_first():
         assert 'typedef void (*ev_key_leds_fn)(void *mgr, void *container);' in fh.read()
 
 
+def test_core_ar2_0_27_fx_sends():
+    """core-ar2 0.27's ev_fx_sends (fx.s), Modwerk's Rytm base's event: the delay's site, core's
+    since the FX skip, calls each entry with the delay's and the reverb's send buses before core's
+    delay routine (stock's delay itself while the skip is off, 0.34), the whole MAC unit saved
+    around them; a render table with spare room declares it, fx.h gives the prototype and modwerk/fx-sends.h Modwerk's name for it.
+    tests/test_core_ar2_fx_sends.py runs it."""
+    import re
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+    mdir = os.path.join(root, 'mods', 'core-ar2')
+    if not os.path.exists(os.path.join(mdir, 'mod.json')):
+        return      # under Pyodide (tests/test_web.mjs): a few of the repository's files, not its folders
+    with open(os.path.join(mdir, 'mod.json'), encoding='utf-8') as fh:
+        doc = json.load(fh)
+    site = [x for x in doc['sites'] if x['addr'] == '0x4010e7c4']
+    assert site == [{'addr': '0x4010e7c4', 'stock': '4ebaf25e36398000fbb6', 'op': 'jsr', 'target': 'core_fx_delay_site'}]
+    assert doc['collections']['ev_fx_sends'] == {'entry': 4, 'render': True, 'spare': 256}
+    with open(os.path.join(mdir, 'fx.s'), encoding='utf-8') as fh:
+        asm = fh.read()
+    body = asm[asm.index('core_fx_delay_site:'):asm.index('core_fx_reverb_site:')]
+    assert re.search(r'tst\.l\s+ev_fx_sends\n\s+beq\s+9f', body)
+    assert re.search(r'pea\s+REVERB_BUS\n\s+pea\s+DELAY_BUS\n\s+jsr\s+\(%a0\)', body)
+    # 0.34: core's delay while the skip is on, stock's itself while it is off
+    assert re.search(r'9:\s+tst\.b\s+core_fx_skip_want\n\s+beq\.s\s+8f\n\s+tst\.l\s+core_fx_skip_hold\n'
+                     r'\s+bne\.s\s+8f\n\s+jsr\s+core_fx_delay\n\s+move\.w\s+0x8000fbb6,%d3\n\s+rts', body)
+    assert re.search(r'8:\s+jsr\s+DELAY\s.*\n\s+move\.w\s+0x8000fbb6,%d3\n\s+rts', body)
+    assert re.search(r'\.equ\s+DELAY, 0x4010da24', asm) and re.search(r'\.equ\s+REVERB, 0x4010d434', asm)
+    for reg in ('macsr', 'acc0', 'acc1', 'acc2', 'acc3', 'accext01', 'accext23', 'mask'):      # read, then put back
+        assert re.search(r'move\.l\s+%' + reg + r',%d', body) and re.search(r'move\.l\s+%d[01],%' + reg + r'\n', body), reg
+    assert re.search(r'\.equ\s+DELAY_BUS, 0x80007a44', asm) and re.search(r'\.equ\s+REVERB_BUS, 0x80007b44', asm)
+    inc = os.path.join(root, 'elekloader', 'sdk', 'include', 'analog-rytm-mk2')
+    with open(os.path.join(inc, 'fx.h'), encoding='utf-8') as fh:
+        assert 'typedef void core_fx_sends_fn(int32_t *delay_bus, int32_t *reverb_bus);' in fh.read()
+    with open(os.path.join(inc, 'modwerk', 'fx-sends.h'), encoding='utf-8') as fh:
+        assert 'typedef void mw_fx_sends_fn(int *delay_send, int *reverb_send);' in fh.read()
+
+
 def test_core_a4mk2_0_7_std_map():
     """core-a4mk2 0.7 serves std1 at the sites it owns: each map entry is a std1.h event and one
     of core's tables, the native table for the same prototype or its first part, a std_ table of
@@ -2694,8 +2730,12 @@ def test_core_a4mk2_0_7_ui_sites():
         assert s['len'] == 8 and 'jmp     0x%08x' % (int(s['addr'], 16) + 8) in asm, s
     assert doc['collections']['ev_live_rec']['entry'] == 4 and 'ev_live_rec[]' in src
     ui_sites = [s for s in ui_sites if s not in live]
-    assert len(ui_sites) == 70
-    assert len([s for s in ui_sites if s['target'].startswith('core_clip_')]) == 36
+    # (0.14) page copy's and trig copy's sites go to stepkeep.c, which calls these two stubs
+    kept = {s['addr']: s['target'] for s in doc['sites'] if s.get('target') in ('core_st_page_copy', 'core_st_trig_copy')}
+    assert kept == {'0x400b933c': 'core_st_page_copy', '0x400b8e66': 'core_st_trig_copy'}, kept
+    assert 'CLIP    core_clip_page_copy,    0x400b933c' in asm and 'CLIP    core_clip_trigs_copy,   0x400b8e66' in asm
+    assert len(ui_sites) == 68
+    assert len([s for s in ui_sites if s['target'].startswith('core_clip_')]) == 34
     modset = [s for s in ui_sites if s['target'].startswith('core_modset_')]
     assert len(modset) == 6 and all(s['op'] == 'jmp' for s in modset)
     assert len([s for s in ui_sites if s['target'].startswith('core_view_')]) == 5
@@ -2717,6 +2757,33 @@ def test_core_a4mk2_0_7_ui_sites():
         assert os.path.isfile(os.path.join(inc, h)), h
     with open(os.path.join(inc, 'keys.h'), encoding='utf-8') as fh:
         assert '#define CORE_TICK_HZ 20' in fh.read()
+
+
+def test_core_a4mk2_0_14_keep_sites():
+    """core-a4mk2 0.14's perf, step and library sites (perfkeep.s, stepkeep.s, libkeep.s): each a jmp at a
+    routine's entry whose _body stub replays the bytes the site covers and resumes right after them, and the
+    track home off stock's LOOP PAGES list (+0x2ea) at +0x371."""
+    root = os.path.dirname(HERE)
+    mdir = os.path.join(root, 'mods', 'core-a4mk2')
+    with open(os.path.join(mdir, 'mod.json'), encoding='utf-8') as fh:
+        doc = json.load(fh)
+    assert tuple(int(x) for x in doc['version'].split('.')) >= (0, 14)
+    sites = {s['target']: s for s in doc['sites'] if 'target' in s}
+    n = 0
+    for f in ('stepkeep', 'perfkeep', 'libkeep'):
+        assert f + '.c' in doc['sources'] and f + '.s' in doc['sources']
+        with open(os.path.join(mdir, f + '.s'), encoding='utf-8') as fh:
+            asm = fh.read()
+        for name, body in re.findall(r'^(core_\w+)_body:(.*?)(?=^\S|\Z)', asm, re.M | re.S):
+            s = sites.get(name)
+            assert s and s['op'] == 'jmp' and s['len'] in (8, 10), name
+            assert 'jmp     0x%08x' % (int(s['addr'], 16) + s['len']) in body, name
+            n += 1
+    assert n == 21, n                   # 0.17 adds the trig clear (core_st_trig_clear)
+    assert sites['core_st_trig_clear']['addr'] == '0x400b752c'
+    assert sites['core_pk_rx_site']['addr'] == '0x400f8ba0' and sites['core_pk_rx_site']['len'] == 6
+    with open(os.path.join(mdir, 'store.c'), encoding='utf-8') as fh:
+        assert re.search(r'#define TRACK_HOME 0x371\b', fh.read())
 
 
 def test_core_a4mk2_0_8_track_key():
@@ -2921,6 +2988,37 @@ def test_the_rytm_pre_link_ranges_are_ordered_and_inside_the_main_os():
     assert any(lo <= 0x401006ee and hi == 0x401009e0 for lo, hi, _k, _w in pre)
     assert not any(lo <= 0x401009e0 < hi for lo, hi, _k, _w in pre)
     assert sum(k == 1 and w.startswith('constructor') for lo, hi, k, w in pre) == 146   # the table's count
+
+def test_the_typescript_profiles_carry_the_same_pre_link_ranges():
+    """js/src/devices.ts carries every release's pre-link ranges as the Python profile does: they go into the
+    build descriptor (core_desc), so a release missing them builds a shorter descriptor in the web page's engine
+    (the Analog Four MKII 1.56's were missing, 2026-12-09: 1968 bytes, 164 ranges of 12)."""
+    import re
+    from elekloader import devices
+    ts = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'js', 'src', 'devices.ts')).read()
+    seen = 0
+    for dev in devices.devices():
+        for rel in dev.releases.values():
+            at = ts.find("'%s'" % rel.syx_sha256)
+            assert at >= 0, (dev.key, rel.version)
+            nxt = ts.find('rel(', at)
+            head = ts[at:nxt if nxt >= 0 else len(ts)]
+            got = []
+            if 'prelink: [' in head:
+                body = head[head.index('prelink: ['):]
+                body = body[:body.index('\n      ]')]
+                got = [(int(lo, 16), int(hi, 16), int(k)) for lo, hi, k in
+                       re.findall(r'\[(0x[0-9a-f]+), (0x[0-9a-f]+), (\d)', body)]
+                for name, k in re.findall(r'\.\.\.(\w+)\.map\(.*?\[lo, hi, (\d)', body):   # a shared list of pairs
+                    table = ts[ts.index('const %s' % name):]
+                    table = table[:table.index('\n]')]
+                    got += [(int(lo, 16), int(hi, 16), int(k)) for lo, hi in
+                            re.findall(r'\[(0x[0-9a-f]+), (0x[0-9a-f]+)\]', table)]
+                got.sort()
+            assert got == sorted((lo, hi, k) for lo, hi, k, _w in rel.prelink), (dev.key, rel.version)
+            seen += bool(rel.prelink)
+    assert seen >= 2
+
 
 def test_core_ar2_0_21_starts_the_mods_area_above_the_usb_feedback_ring():
     """Stock 1.74 rewrites 0x47B47440-0x47B47480 (its USB audio feedback ring) while a host has the

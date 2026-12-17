@@ -62,6 +62,7 @@ extern const fn_mute std_mute[];
 extern const fn_view std_view[];
 
 int core_current_track(void);           /* moments.c */
+void core_ext_start(void);              /* extio.c */
 
 static unsigned short irq_mask(void)
 {
@@ -153,6 +154,7 @@ void core_boot_done(void)
     const fn_void *f;
     crash_install();
     core_usb_boot();                    /* usbphy.c: the PHY's boot readout */
+    core_ext_start();                   /* extio.c: the extension's drain task */
     usb_report();
     for (f = std_boot_done; *f; f++)
         (*f)();
@@ -261,9 +263,44 @@ static void set_queue(unsigned track, int32_t id, int32_t value)
     irq_restore(sr);
 }
 
+/* (0.34) core_param_guards (pages.h): a mod may refuse a set of a
+ * stock parameter of a track's sound. The track comes from the set when it
+ * is a track's sound model (the app + 0x1240 + 0x1c t, vtable 0x401dce24,
+ * as sound.c's): stock's own fourth argument is not always the track (the
+ * knob's turn passes 0, RANDOMIZE PAGE's 0x400aa32a passes -1); else from
+ * that argument, and -1 is the current track's. A guard that answers 1
+ * gives the value the parameter holds, which core_pset returns as stock's
+ * would for a value that did not change: stock is not called, so nothing is
+ * stored, locked or sent. */
+typedef int (*core_param_guard_t)(int32_t track, int32_t id, int32_t *stored);
+extern const core_param_guard_t core_param_guards[];   /* zero-terminated */
+
+#define APP_WORD (*(volatile uint32_t *)0x419f28a8)
+#define SOUND_MODELS 0x1240
+#define SOUND_MODEL_SIZE 0x1c
+#define VT_SOUND_SET 0x401dce24u
+
+static int32_t set_track(void *set, int32_t track)
+{
+    uint32_t app = APP_WORD, o = (uint32_t)set - app - SOUND_MODELS;
+    if (app && *(const uint32_t *)set == VT_SOUND_SET && o < SOUND_MODEL_SIZE * 12 &&
+        !(o % SOUND_MODEL_SIZE))
+        return (int32_t)(o / SOUND_MODEL_SIZE);
+    return track >= 0 ? track : core_current_track();
+}
+
 int32_t core_pset(void *set, int32_t id, int32_t value, int32_t track, int32_t rec, int32_t notify)
 {
-    int32_t r = core_pset_stock(set, id, value, track, rec, notify);
+    int32_t r;
+    if (core_param_guards[0]) {
+        const core_param_guard_t *g;
+        int32_t t = set_track(set, track), stored;
+        if (t >= 0 && t < 12)
+            for (g = core_param_guards; *g; g++)
+                if ((*g)(t, id, &stored) == 1)
+                    return stored;
+    }
+    r = core_pset_stock(set, id, value, track, rec, notify);
     set_queue((unsigned)track, id, r);
     return r;
 }

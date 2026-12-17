@@ -53,4 +53,13 @@ uint32_t core_pads_taken(void);
 #define CORE_LED_PAD(p) (16 + (p))
 int core_led(int led, int colour);
 
+/* The four PAGE LEDs (logical 0x70..0x73, page 1..4), as stock's grid view
+ * sets them (0x4003bec4, traced 2026-12-10): colour row 0 of the palette,
+ * so the colour is a level 0..15. Stock lights the viewed page at
+ * core_led_level(0), the other pages the pattern has at core_led_level(1) / 2,
+ * and pages past its length dark. core_led_level follows LED INTENSITY:
+ * 0 the bright level (15, 12, 8), 1 the dim one (8, 6, 4). */
+#define CORE_LED_PAGE(n) (0x70 + (n))
+int core_led_level(int dim);
+
 #endif

@@ -52,6 +52,8 @@
 #define SOUND_VT 0x401dce24u                  /* SoundParameterSet's vtable */
 #define FX_VT 0x401dcea0u                     /* FxParameterSet's */
 #define SC_KIT 2                              /* a field descriptor's scope (bits 28..31) */
+#define SC_XKIT 8                             /* (0.28) a kit field in the kit's extension record */
+#define IS_KIT(f) ((f) >> 28 == SC_KIT || (f) >> 28 == SC_XKIT)
 #define FX_TRACK 12
 #define LIST_APPEND ((void (*)(void *, int *))0x40197a94)   /* (vector, &id) */
 #define RANDOM ((unsigned (*)(void))0x4002a6e0)   /* as stock's randomize uses */
@@ -77,8 +79,9 @@ void core_store_set(unsigned field, void *item, int index, unsigned value);
 void core_project_edited(void);
 
 /* the audio interrupt's view, per track: the LFO's mod code (0: a stock
- * destination) and the offset (lock.s writes both) */
-volatile unsigned char core_lfo_code[13];
+ * destination) and the offset (lock.s writes both); the code is line 4 of
+ * core's hot data (hot.s, 0.35) */
+extern volatile unsigned char core_lfo_code[13];
 volatile int16_t core_lfo_value[13];
 
 /* each code's parameter, made once, on the first ask */
@@ -123,7 +126,7 @@ static void make(void)
                     by_code[code] = *p;
                     lfo_ok[code] = !!(c[1] & LFO);
                     route_ok[code] = !!(c[1] & ROUTE);
-                    kit_ok[code] = (*p)->field >> 28 == SC_KIT;
+                    kit_ok[code] = IS_KIT((*p)->field);
                     cut(shorts[code - FIRST_CODE], (*p)->short_name, SHORT_MAX);
                     cut(names[code - FIRST_CODE], (*p)->name, NAME_MAX);
                     cut(categories[code - FIRST_CODE], (*p)->category, CATEGORY_MAX);
@@ -168,7 +171,7 @@ static int is_kit(unsigned code)
  * sound field on a drum track? */
 int core_lock_on_track(const struct core_lock_param *p, int track)
 {
-    return p && (unsigned)track < 13 && (p->field >> 28 == SC_KIT) == (track == FX_TRACK);
+    return p && (unsigned)track < 13 && IS_KIT(p->field) == (track == FX_TRACK);
 }
 
 /* (0.10) a field's code in one probe or a few: an open hash of the fields in
@@ -590,6 +593,42 @@ struct core_knob_face {
     const char *label, *name;
 };
 const struct core_knob_face *core_knob_face(int id, void *sound);
+
+/* (0.34) a faced stock id's name and label in the destination lists
+ * (lock.s, routes.s), asked with core_face_dst set (pages.h), or 0. A face
+ * with the record's own short label keeps stock's names there (GS80: a
+ * machine's TUN named TUN showed TUN in place of Tune). */
+int32_t core_face_dst;
+
+static const struct core_knob_face *dst_face(int id)
+{
+    const struct core_knob_face *f;
+    if (id <= 0 || id >= PSEUDO)
+        return 0;
+    core_face_dst = 1;
+    f = core_knob_face(id, 0);
+    core_face_dst = 0;
+    if (f && f->label) {                /* the record's own label: the same parameter, stock's names */
+        const char *a = f->label, *b = *(const char *const *)(0x401bfbc8u + 0x34u * (unsigned)id + 0x30u);
+        while (b && *a && *a == *b)
+            a++, b++;
+        if (b && *a == *b)
+            return 0;
+    }
+    return f;
+}
+
+const char *core_dst_face_name(int id)
+{
+    const struct core_knob_face *f = dst_face(id);
+    return f ? f->name : 0;
+}
+
+const char *core_dst_face_label(int id)
+{
+    const struct core_knob_face *f = dst_face(id);
+    return f ? f->label : 0;
+}
 
 static const struct core_knob_face *set_face(void *set, int id)
 {

@@ -25,7 +25,7 @@
  *   global    core_store_globals (8 B a slot)   stored slot: bytes +3..+7 of its
  *                                               first three 16-B entries (+0xd1),
  *                                               the ID and generation after the data
- *   track     live track +0x2ea.. (64 B)        the tagged store: the first T B
+ *   track     live track +0x371.. (64 B)        the tagged store: the first T B
  *   pattern   live pattern +0x16eda.. (64 B)    the tagged store: the first P B
  *   project   the tagged store itself           (it is the store)
  *
@@ -42,7 +42,12 @@
  *   - global: the save writes 0 to bytes +3..+7 of each of a slot's 128
  *     entries and the load never reads them (it zeroes the live ones);
  *   - track, pattern: neither saved nor loaded; pattern init writes the 4
- *     bytes before the pattern home (+0x16ed6), not the home.
+ *     bytes before the pattern home (+0x16ed6), not the home. The track
+ *     home is +0x371..+0x3b0, the one run of a track no stock code reads or
+ *     writes by offset (from 0.14; before, +0x2ea, which is stock's LOOP
+ *     PAGES step list, +0x2e9 its count: the sequencer plays the step each
+ *     byte names while a loop is on, so the home moved; KB
+ *     storage-scope-trace, "Build inputs").
  *
  * The tagged store is byte +0 of all 256 four-byte entries of the 17 songs in
  * a whole project image (4,352 B), which the song save and load never touch
@@ -100,6 +105,7 @@
 #define SC_TRACK 4
 #define SC_PATTERN 5
 #define SC_PROJECT 6
+#define SC_XSOUND 7                             /* (0.14) the extension's scopes: xsound .. xproject */
 
 #define SOUND_BYTES 4
 #define SOUND_STORED 8                          /* the stored sound's copy of live +x is at +x + 8 */
@@ -112,7 +118,7 @@
 #define GLOBAL_LIVE ((unsigned char *)0x412aa6de) /* live global slot 0; slots are 0x9b0 apart */
 #define GLOBAL_LIVE_SIZE 0x9b0
 #define TRACKS_A_PATTERN 6
-#define TRACK_HOME 0x2ea
+#define TRACK_HOME 0x371                        /* (0.14) was 0x2ea, stock's LOOP PAGES list */
 #define PATTERN_HOME 0x16eda
 #define HOME_BYTES 64
 
@@ -199,6 +205,9 @@ volatile unsigned char core_store_globals[4][GLOBAL_BYTES];
  * hooks set it), else the stored project; 0 while a file of another project
  * version loads */
 static unsigned char *st_image = S;
+extern unsigned core_follow_img;     /* (0.14) extio.c */
+volatile unsigned core_ser_ms;               /* (0.14, stats) the last st_file_save's serialize (PROJECT_SAVE) time, in ms */
+#define SER_DTCN0 (*(volatile unsigned *)0xfc07000c)   /* DMA timer 0, the 132 MHz bus clock */
 
 /* the live generations, one byte a scope (sound .. project): this
  * build's from .boot, which the Drive Loader may change in ev_boot_drive to
@@ -237,12 +246,17 @@ static unsigned built_gen(int scope)
     return g >> (24 - 8 * ((scope - 1) & 3)) & 255;
 }
 
+void core_ext_boot_init(void);          /* (0.14) extio.c */
+unsigned core_store_get(unsigned field, void *item, int index);
+void core_store_set(unsigned field, void *item, int index, unsigned value);
+
 /* .boot (core_boot_init): this build's generations */
 void core_store_boot_init(void)
 {
     int s;
     for (s = SC_SOUND; s <= SC_PROJECT; s++)
         core_store_gens[s - 1] = built_gen(s);
+    core_ext_boot_init();               /* (0.14) */
 }
 
 #define SPLIT_T ((unsigned)__store_gen2 >> 8 & 255)
@@ -400,6 +414,8 @@ static int global_ok(const unsigned char *slot)
     return known_id(id) && slot[global_at(GLOBAL_ID + 4)] == gen(SC_GLOBAL);
 }
 
+static void convert(unsigned scope, unsigned gen, unsigned char *src, int n, int t, void *item, int index);
+
 /* ---- the pattern serializers: pattern-track, pattern and project data ---- */
 
 /* a live pattern's track and pattern fields into pattern n of an image's store */
@@ -445,6 +461,13 @@ int st_pat_load(unsigned char *live, unsigned char *src)
                 tok && j < T ? B(store_byte(img, HEADER + (TRACKS_A_PATTERN * n + t) * T + j)) : 0;
     for (j = 0; j < HOME_BYTES; j++)
         live[PATTERN_HOME + j] = pok && j < P ? B(store_byte(img, PATTERNS_AT + P * n + j)) : 0;
+    if (n >= 0 && known_id(store_id(img))) {    /* (0.14) fields moved since it was saved */
+        if (!tok)
+            for (t = 0; t < TRACKS_A_PATTERN; t++)
+                convert(SC_TRACK, B(store_byte(img, 3 + SC_TRACK)), img, n, t, live, t);
+        if (!pok)
+            convert(SC_PATTERN, B(store_byte(img, 3 + SC_PATTERN)), img, n, 0, live, 0);
+    }
     if (n == 0 && img != S) {           /* a whole project arrives: take its project data */
         if (store_ok(img, SC_PROJECT))
             store_copy(S, img, PROJECT_AT, STORE_BYTES);
@@ -570,6 +593,225 @@ static void adopt(unsigned scope, unsigned char *live, const unsigned char *src,
     adopting = 0;
 }
 
+/* (0.14) extio.c: the extension's fields and its project lifecycle */
+unsigned core_ext_get(unsigned field, void *item, int index);
+void core_ext_set(unsigned field, void *item, int index, unsigned value);
+unsigned core_ext_get_at(unsigned field, void *item, int index, unsigned elem);
+void core_ext_set_at(unsigned field, void *item, int index, unsigned elem, unsigned value);
+int core_ext_blob(unsigned field, void *item, int index, unsigned char *buf, unsigned at, unsigned n, int write);
+void core_ext_new(void);
+int core_ext_relayout(void);
+int core_ext_cold_relayout(void);
+void core_ext_finish(int boot, int slot);
+void core_ext_load_failed(void);
+void core_ext_load_begin(void);
+int core_ext_loading(void);
+void core_ext_save(int slot);
+void core_ext_format(void);
+void core_ext_paste(int from, int to, unsigned id, unsigned count, unsigned *nid);
+int core_ext_clip_item(const unsigned char *src);
+extern char core_xh_sound[], core_xh_kit[], core_x_id[], core_x_count[];
+static int ext_boot;                    /* (0.14) the next project load is the boot's */
+
+/* (0.14) is src, a sound or kit being loaded, from the live project (its
+ * stored copy, the image being loaded, the clipboard)? Its handle names one
+ * of this project's records; one from anywhere else (the +Drive library, a
+ * SysEx dump) names another project's, so it loads with none. */
+static int own_item(const unsigned char *src)
+{
+    return in_image(S, src) || in_image(st_image, src) || core_ext_clip_item(src);
+}
+
+/* ---- (0.14) fields the linker moved: core_ext_moves (core-ar2 0.28's) ----
+ * A field the build moved (into its scope's extension, or to other bits
+ * when its scope was repacked) keeps where it was in the lockfile: its old
+ * scope, width and offset, that scope's generation then and the store's
+ * split then, and its descriptor now. An item that generation saved, under
+ * a layout ID the build knows, gets the field's old bits as its value now,
+ * before ev_store_adopt's handlers run. Each entry is 3 words; 0 ends them. */
+extern const unsigned core_ext_moves[];
+static unsigned field_init(unsigned field);
+
+#define MOVES_MAX 256                    /* store.MAX_MOVES */
+struct moved { unsigned field, value; };
+
+static const unsigned char *staged_src;  /* (below) a staged item's old bytes, when set */
+static unsigned staged_len;
+
+/* byte k of an old scope's bytes in src: a stored sound, kit or global
+ * slot, or an image's store (pattern n's track t, pattern n, the project)
+ * under the split (at bits 8..15 and 0..7) that generation had */
+static unsigned old_byte(unsigned scope, unsigned char *src, int n, int t, unsigned at, unsigned k)
+{
+    unsigned T = at >> 8 & 255, P = at & 255, o;
+    if (staged_src)
+        return k < staged_len ? staged_src[k] : 0;
+    switch (scope) {
+    case SC_SOUND:
+        return k < SOUND_BYTES ? src[sound_at(k) + SOUND_STORED] : 0;
+    case SC_KIT:
+        return k < KIT_BYTES ? src[KIT_SPARE + k] : 0;
+    case SC_GLOBAL:
+        return k < GLOBAL_BYTES ? src[global_at(k)] : 0;
+    case SC_TRACK:
+        return k < T ? B(store_byte(src, HEADER + (TRACKS_A_PATTERN * n + t) * T + k)) : 0;
+    case SC_PATTERN:
+        return k < P ? B(store_byte(src, HEADER + TRACKS * T + P * n + k)) : 0;
+    case SC_PROJECT:
+        o = HEADER + TRACKS * T + 129 * P + k;
+        return o < STORE_BYTES ? B(store_byte(src, o)) : 0;
+    }
+    return 0;
+}
+
+/* the moved fields' values an item of scope, saved under generation gen,
+ * holds in src: each to set(field, value), or into out (at most max).
+ * which: MV_ALL, MV_INLINE (moves into inline storage) or MV_EXT (into
+ * the extension) */
+#define MV_ALL 0
+#define MV_INLINE 1
+#define MV_EXT 2
+#define MV_X(m) ((m)[2] >> 28 >= SC_XSOUND)
+
+static int moved_from(unsigned scope, unsigned gen, unsigned char *src, int n, int t, struct moved *out, int max,
+                      void *item, int index, int which)
+{
+    const unsigned *m;
+    unsigned o, w, i, k, v;
+    unsigned char *was = adopting;
+    int c = 0;
+    adopting = item;                     /* its stored copy keeps its own bytes, as in ev_store_adopt */
+    for (m = core_ext_moves; *m; m += 3) {
+        if (m[0] >> 28 != scope || m[1] >> 24 != gen || (which == MV_INLINE && MV_X(m)) ||
+            (which == MV_EXT && !MV_X(m)))
+            continue;
+        o = m[0] & 0xffff;
+        w = m[0] >> 22 & 63;
+        for (v = i = 0; i < w; i++) {
+            k = o + i;
+            v = v << 1 | (old_byte(scope, src, n, t, m[1], k >> 3) >> (7 - (k & 7)) & 1);
+        }
+        v ^= field_init(m[2]);           /* the stored bits are value ^ init, init unchanged */
+        if (!out)
+            core_store_set(m[2], item, index, v);
+        else if (c < max) {
+            out[c].field = m[2];
+            out[c++].value = v;
+        }
+    }
+    adopting = was;
+    return c;
+}
+
+/* the values into item (index): its live fields, or its records */
+static void moved_set(const struct moved *mv, int c, void *item, int index)
+{
+    unsigned char *was = adopting;
+    int i;
+    adopting = item;
+    for (i = 0; i < c; i++)
+        core_store_set(mv[i].field, item, index, mv[i].value);
+    adopting = was;
+}
+
+/* ---- (0.14) a project load's conversions into the extension ----
+ * While a project loads, the extension still holds the previous project's
+ * records (extio.c), so a move into the extension can't be written yet.
+ * Each item that needs one is staged instead: the item, its scope and
+ * generation, and the old bytes the moves read (only up to the last bit
+ * any of them reads). core_ext_finish replays the stage into the loaded
+ * project's records (core_store_stage_replay, below), before the writes
+ * ev_store_adopt's handlers made then (extio.c's log), so a handler's value
+ * wins. One entry an item, so a whole project fits whatever the fields: 6
+ * tracks and a pattern for each of 129, 4 sounds for each of 128 kits twice
+ * (the twin kits load apart) and of the working kit, the pool's 128 and 257
+ * kits, 4 global slots. A stage that is full counts the item in
+ * core_ext_dropped. Moves into inline storage are written at once. */
+static unsigned short irq_mask(void);
+static void irq_restore(unsigned short sr);
+#define STAGE_N 2560
+#define STAGE_BYTES 16384
+struct staged { void *item; unsigned short off; unsigned char scope, gen, index, len; };
+static struct staged stage_e[STAGE_N];
+static unsigned char stage_b[STAGE_BYTES];
+static unsigned stage_n, stage_used;
+unsigned core_store_stage_dropped;
+
+static void stage(unsigned scope, unsigned gen, unsigned char *src, int n, int t, void *item, int index)
+{
+    const unsigned *m, *first = 0;
+    unsigned len = 0, e, k;
+    unsigned char *b;
+    unsigned short sr;
+    for (m = core_ext_moves; *m; m += 3)
+        if (m[0] >> 28 == scope && m[1] >> 24 == gen && MV_X(m)) {
+            e = ((m[0] & 0xffff) + (m[0] >> 22 & 63) + 7) >> 3;
+            if (e > len)
+                len = e;
+            if (!first)
+                first = m;
+        }
+    if (!first)
+        return;
+    sr = irq_mask();
+    if (stage_n >= STAGE_N || stage_used + len > STAGE_BYTES) {
+        core_store_stage_dropped++;
+        irq_restore(sr);
+        return;
+    }
+    b = stage_b + stage_used;
+    for (k = 0; k < len; k++)
+        b[k] = (unsigned char)old_byte(scope, src, n, t, first[1], k);
+    stage_e[stage_n].item = item;
+    stage_e[stage_n].off = (unsigned short)stage_used;
+    stage_e[stage_n].scope = (unsigned char)scope;
+    stage_e[stage_n].gen = (unsigned char)gen;
+    stage_e[stage_n].index = (unsigned char)index;
+    stage_e[stage_n++].len = (unsigned char)len;
+    stage_used += len;
+    irq_restore(sr);
+}
+
+/* st_proj_load, with core_ext_load_begin */
+static void stage_reset(void)
+{
+    stage_n = stage_used = 0;
+}
+
+/* extio.c's core_ext_get while a project loads, for a field its log has no
+ * write for: the value a staged conversion gives it (the item being
+ * adopted is the stage's last), its stored bits in *raw; 0 if none */
+int core_store_stage_get(unsigned field, void *item, int index, unsigned *raw)
+{
+    const unsigned *m;
+    unsigned i, o, w, j, k, v;
+    for (i = stage_n; i-- && stage_e[i].item == item; ) {
+        if (stage_e[i].index != (unsigned)index)
+            continue;
+        for (m = core_ext_moves; *m; m += 3) {
+            if (m[2] != field || m[0] >> 28 != stage_e[i].scope || m[1] >> 24 != stage_e[i].gen)
+                continue;
+            o = m[0] & 0xffff;
+            w = m[0] >> 22 & 63;
+            for (v = j = 0; j < w; j++) {
+                k = o + j;
+                v = v << 1 | (((k >> 3) < stage_e[i].len ? stage_b[stage_e[i].off + (k >> 3)] : 0) >> (7 - (k & 7)) & 1);
+            }
+            *raw = v;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void convert(unsigned scope, unsigned gen, unsigned char *src, int n, int t, void *item, int index)
+{
+    int loading = core_ext_loading();
+    moved_from(scope, gen, src, n, t, 0, 0, item, index, loading ? MV_INLINE : MV_ALL);
+    if (loading)
+        stage(scope, gen, src, n, t, item, index);
+}
+
 void core_dst_clean_sound(unsigned char *sound, int foreign);
 void core_dst_clean_kit(unsigned char *kit, int foreign);
 void core_dst_keep_sound(unsigned char *live, const unsigned char *src);
@@ -589,8 +831,12 @@ int st_sound_load(unsigned char *live, unsigned char *src)
         live[0xe2] = live[0xe3] = 0;    /* where the save's raw copy goes under the ID */
         core_dst_keep_sound(live, src);  /* gap 7: stock's load wrote 0 over a mod target */
         core_dst_clean_sound(live, !ok); /* 0.5: a code of another layout, or with no "mod" parameter here, is None */
+        if (!ok && st_image && known_id(id))   /* (0.14) */
+            convert(SC_SOUND, src[SOUND_GEN], src, 0, 0, live, 0);
         if (!ok && st_image)
             adopt(SC_SOUND, live, src, id);   /* (0.12) */
+        else if (ok && !own_item(src))  /* (0.14) another project's record */
+            core_store_set((unsigned)core_xh_sound, live, 0, 0);
     }
     return r;
 }
@@ -633,8 +879,12 @@ int st_kit_load(unsigned char *live, unsigned char *src)
             live[KIT_HOME + j] = ok ? src[KIT_SPARE + j] : 0;
         core_dst_keep_kit(live, src);    /* gap 7: stock's load wrote 0 over a mod target */
         core_dst_clean_kit(live, !ok);  /* 0.5: macro targets and FX and CV Dests, as the sounds' */
+        if (!ok && st_image && known_id(rd32(src + KIT_SPARE + KIT_BYTES)))   /* (0.14) */
+            convert(SC_KIT, src[KIT_SPARE + KIT_BYTES + 4], src, 0, 0, live, 0);
         if (!ok && st_image)
             adopt(SC_KIT, live, src, rd32(src + KIT_SPARE + KIT_BYTES));   /* (0.12) */
+        else if (ok && !own_item(src))  /* (0.14) another project's record */
+            core_store_set((unsigned)core_xh_kit, live, 0, 0);
     }
     return r;
 }
@@ -665,8 +915,13 @@ int st_glob_load(unsigned char *live, unsigned char *src)
     int r = st_glob_load_body(live, src), g = global_slot(live), j;
     if (src && g >= 0) {
         int ok = st_image && global_ok(src);
+        unsigned id = 0;
         for (j = 0; j < GLOBAL_BYTES; j++)
             core_store_globals[g][j] = ok ? src[global_at(j)] : 0;
+        for (j = 0; j < 4; j++)
+            id = id << 8 | src[global_at(GLOBAL_ID + j)];
+        if (!ok && st_image && known_id(id))   /* (0.14) */
+            convert(SC_GLOBAL, src[global_at(GLOBAL_ID + 4)], src, 0, 0, live, g);
     }
     return r;
 }
@@ -722,6 +977,8 @@ int st_proj_init(void *project)
     for (g = 0; g < 4; g++)
         for (j = 0; j < GLOBAL_BYTES; j++)
             core_store_globals[g][j] = 0;
+    ext_boot = 0;
+    core_ext_new();                            /* (0.14) a new ID, its records at defaults */
     project_event(0, 0);
     return r;
 }
@@ -734,11 +991,17 @@ int st_proj_init(void *project)
 static void guard_take(const unsigned char *img);
 static void stored_clear(void);
 
+static struct moved pmv[MOVES_MAX];
+
 int st_proj_load(void *live, unsigned char *src, void *progress)
 {
-    int r = st_proj_load_body(live, src, progress), s;
-    unsigned char *from = is_image(src) ? src : st_image;
+    int r, s, nmv = 0;
+    unsigned char *from;
     unsigned dropped = 0;
+    core_ext_load_begin();              /* (0.14) the load's field writes wait for core_ext_finish */
+    stage_reset();
+    r = st_proj_load_body(live, src, progress);
+    from = is_image(src) ? src : st_image;
     /* (0.12) the load's slot and the layout its image carried; a layout this
      * build can't read turns the guard on in per-project mode, and the
      * stored project then keeps the image's mod data as it is */
@@ -756,11 +1019,22 @@ int st_proj_load(void *live, unsigned char *src, void *progress)
     for (s = SC_TRACK; s <= SC_PROJECT; s++)
         if (!store_ok(from, s))
             dropped |= 1 << s;
+    /* (0.14) project fields moved since it was saved: read before the clear */
+    if ((r & 255) && !guard && from && st_image && known_id(store_id(from)) && !store_ok(from, SC_PROJECT))
+        nmv = moved_from(SC_PROJECT, B(store_byte(from, 3 + SC_PROJECT)), from, 0, 0, pmv, MOVES_MAX, 0, 0, MV_ALL);
     if (guard) {
         if (from != S)
             guard_take(from);
     } else
         stored_clear();
+    /* (0.14) the loaded project's extension; a load that failed (stock
+     * checked the image before it wrote anything) keeps the records */
+    if (r & 255) {
+        moved_set(pmv, nmv, 0, 0);
+        core_ext_finish(ext_boot, proj_slot);
+    } else
+        core_ext_load_failed();
+    ext_boot = 0;
     project_event(1, dropped);
     return r;
 }
@@ -880,8 +1154,13 @@ static void from_stored(unsigned char *img, int flags)
 int st_file_save(unsigned char *dst, void *live, int flags, void *progress)
 {
     int r;
+    unsigned t0;
     st_image = dst;
+    core_follow_img = dst != S ? (unsigned)dst : 0;   /* (0.14) its copies carry no handle (extio.c) */
+    t0 = SER_DTCN0;
     r = PROJECT_SAVE(dst, live, flags, progress);
+    core_ser_ms = (SER_DTCN0 - t0) / 132000u;
+    core_follow_img = 0;
     st_image = S;
     if (r && dst != S && live == LIVE_PROJECT && is_image(dst)) {
         if (guard)
@@ -1029,6 +1308,107 @@ static void write_through(unsigned scope, unsigned char *item)
         }
 }
 
+/* ---- (0.14) the stage replayed (core-ar2 0.28's, with the A4's copies) ----
+ * extio.c's core_ext_finish (under its lock, loading over): the stage into
+ * the loaded project's records, or (keep 0) nowhere. The stored project's
+ * copy of each item then takes the item as converted (its handle, this
+ * layout's ID and generation), as an edit's would: else a power cycle
+ * before a save reloads the old copy, which converts again into new records
+ * while the first ones are still held, and a full project runs out of them.
+ * Its copy: a kit as last saved (the live project's second set) goes to the
+ * stored kit of its number, the current kit as edited (the first set) to
+ * the working kit's copy, and their sounds the same way; other kits as
+ * edited have no copy of their own (stock's kit save writes them); a pool
+ * sound to the stored pool; a global slot to its stored slot; a pattern's
+ * tracks and pattern (whose bytes hold the tracks' handle) to its place in
+ * the stored project's store (the working pattern is index 0). */
+#define X_LIVE_POOL ((unsigned char *)0x4129f99a)      /* the live project +0xc4bd4e: the 128 pool sounds */
+#define X_LIVE_SOUND 0x152
+#define X_LIVE_WPATTERN ((unsigned char *)0x40653c5c)  /* the working pattern, then the 128 */
+#define X_LIVE_PATTERN 0x16fda
+
+static void sound_out(unsigned char *dst, const unsigned char *live)
+{
+    unsigned j;
+    for (j = 0; j < SOUND_BYTES; j++)
+        dst[sound_at(j) + SOUND_STORED] = live[sound_at(j)];
+    for (j = 0; j < 4; j++)
+        dst[sound_id_at[j]] = core_store_ids[0] >> (24 - 8 * j);
+    dst[SOUND_GEN] = gen(SC_SOUND);
+}
+
+static void kit_out(unsigned char *dst, const unsigned char *live)
+{
+    unsigned j;
+    for (j = 0; j < KIT_BYTES; j++)
+        dst[KIT_SPARE + j] = live[KIT_HOME + j];
+    wr32(dst + KIT_SPARE + KIT_BYTES, core_store_ids[0]);
+    dst[KIT_SPARE + KIT_BYTES + 4] = gen(SC_KIT);
+}
+
+static void stage_through(unsigned scope, unsigned char *item, int index)
+{
+    unsigned off, k, t, cur = rd32(WORKING_KIT_INDEX), j;
+    if (guard || !item)
+        return;
+    switch (scope) {
+    case SC_KIT:
+    case SC_SOUND:
+        off = (unsigned)(item - LIVE_KITS);
+        if (item >= LIVE_KITS && off < 2 * LIVE_KIT_SIZE * 128) {
+            int saved = off >= LIVE_KIT_SIZE * 128;
+            unsigned char *dst;
+            k = off / LIVE_KIT_SIZE % 128;
+            off %= LIVE_KIT_SIZE;
+            if (!saved && k != cur)
+                return;
+            dst = saved ? S + KITS_AT + KIT_STORED * k : WORKING_KIT;
+            if (scope == SC_KIT && !off)
+                kit_out(dst, item);
+            else if (scope == SC_SOUND && off >= KIT_SOUNDS && (off - KIT_SOUNDS) % X_LIVE_SOUND == 0 &&
+                     (t = (off - KIT_SOUNDS) / X_LIVE_SOUND) < 4)
+                sound_out(dst + STORED_KIT_SOUNDS + SOUND_STORED_SIZE * t, item);
+            return;
+        }
+        off = (unsigned)(item - X_LIVE_POOL);
+        if (scope == SC_SOUND && item >= X_LIVE_POOL && off % X_LIVE_SOUND == 0 && off / X_LIVE_SOUND < 128)
+            sound_out(S + POOL_AT + SOUND_STORED_SIZE * (off / X_LIVE_SOUND), item);
+        return;
+    case SC_GLOBAL:
+        if ((unsigned)index >= 4)
+            return;
+        for (j = 0; j < GLOBAL_BYTES; j++)
+            S[GLOBALS_AT + GLOBAL_STORED * index + global_at(j)] = core_store_globals[index][j];
+        for (j = 0; j < 4; j++)
+            S[GLOBALS_AT + GLOBAL_STORED * index + global_at(GLOBAL_ID + j)] = core_store_ids[0] >> (24 - 8 * j);
+        S[GLOBALS_AT + GLOBAL_STORED * index + global_at(GLOBAL_ID + 4)] = gen(SC_GLOBAL);
+        return;
+    case SC_TRACK:
+    case SC_PATTERN:
+        off = (unsigned)(item - X_LIVE_WPATTERN);
+        if (item < X_LIVE_WPATTERN || off % X_LIVE_PATTERN || off / X_LIVE_PATTERN > 128)
+            return;
+        pattern_out(S, (int)(off / X_LIVE_PATTERN), item, store_ok(S, SC_TRACK), store_ok(S, SC_PATTERN));
+        return;
+    }
+}
+
+void core_store_stage_replay(int keep)
+{
+    unsigned i;
+    unsigned short sr;
+    for (i = 0; keep && i < stage_n; i++) {
+        staged_src = stage_b + stage_e[i].off;
+        staged_len = stage_e[i].len;
+        moved_from(stage_e[i].scope, stage_e[i].gen, 0, 0, 0, 0, 0, stage_e[i].item, stage_e[i].index, MV_EXT);
+        sr = irq_mask();
+        stage_through(stage_e[i].scope, stage_e[i].item, stage_e[i].index);
+        irq_restore(sr);
+    }
+    staged_src = 0;
+    stage_reset();
+}
+
 /* 0.6: a field's init (core-ar2 0.10's). Its descriptor carries the field's
  * slot in the table core_field_inits (1..63) in bits 16..21, 0 for a field
  * without one; no scope keeps 2^16 bits (the largest, the project's, keeps
@@ -1046,11 +1426,181 @@ static unsigned field_init(unsigned field)
     return k ? core_field_inits[k - 1] : 0;
 }
 
+/* (0.14) a byte-aligned 32-bit project field (the extension's stamp) in an
+ * image's tagged store; 0 when the image's store is not this layout's */
+unsigned core_store_image_word(const unsigned char *img, unsigned field)
+{
+    unsigned k = (field & 0xffff) >> 3, v = 0, i;
+    if (!field || !img || !store_ok((unsigned char *)img, SC_PROJECT))
+        return 0;
+    for (i = 0; i < 4; i++)
+        v = v << 8 | B(store_byte((unsigned char *)img, PROJECT_AT + k + i));
+    return v;
+}
+
+static void image_word_set(unsigned char *img, unsigned field, unsigned v)
+{
+    unsigned k = (field & 0xffff) >> 3, i;
+    for (i = 0; i < 4; i++)
+        B(store_byte(img, PROJECT_AT + k + i)) = v >> (24 - 8 * i);
+}
+
+/* (0.14) PASTE PROJECT's slot write: extio.s's stub at 0x40020c30, in the
+ * paste job (0x40020bbe), after stock copied the clipboard's image into
+ * slot's cache entry and before 0x40020884(store, slot, progress) writes
+ * it. The slot's extension comes from the copied one's when its header
+ * carries the image's stamp, and both then take a new ID (extio.c's
+ * core_ext_paste); the cache entry is 0x40020330(store, slot), a lookup
+ * (0 for none), its image at +0xc. */
+#define CACHE_ENTRY ((unsigned (*)(void *, int))0x40020330)
+#define SLOT_WRITE ((int (*)(void *, int, void *))0x40020884)
+int core_clip_project_from(void);
+
+int core_paste_write(void *store, int slot, void *progress)
+{
+    unsigned e = CACHE_ENTRY(store, slot), id, count, nid = 0;
+    unsigned char *img = e ? (unsigned char *)e + 0xc : 0;
+    if (img && (unsigned)slot < 128) {
+        id = core_store_image_word(img, (unsigned)core_x_id);
+        count = core_store_image_word(img, (unsigned)core_x_count);
+        core_ext_paste(core_clip_project_from(), slot, id, count, &nid);
+        if (nid) {
+            image_word_set(img, (unsigned)core_x_id, nid);
+            image_word_set(img, (unsigned)core_x_count, 1);
+        }
+    }
+    return SLOT_WRITE(store, slot, progress);
+}
+
+/* (0.14) field (at most 32 bits, in the first n bytes) out of an item's home
+ * bytes as stored, b */
+static unsigned home_bits(unsigned field, const unsigned char *b, unsigned n)
+{
+    unsigned w = field >> 22 & 63, o = field & 0xffff, v = 0, i;
+    if (!field || o + w > 8 * n)
+        return 0;
+    for (i = 0; i < w; i++, o++)
+        v = v << 1 | (b[o >> 3] >> (7 - (o & 7)) & 1);
+    return v ^ field_init(field);
+}
+
+/* a stored sound's handle (p its stored bytes: live +x at +x + SOUND_STORED) */
+static unsigned stored_sound_handle(unsigned fs, const unsigned char *p)
+{
+    unsigned char b[SOUND_BYTES];
+    unsigned j, id = 0;
+    for (j = 0; j < 4; j++)
+        id = id << 8 | p[sound_id_at[j]];
+    if (!known_id(id))
+        return 0;
+    for (j = 0; j < SOUND_BYTES; j++)
+        b[j] = p[sound_at(j) + SOUND_STORED];
+    return home_bits(fs, b, SOUND_BYTES);
+}
+
+static void stored_kit_handles(unsigned fs, unsigned fk, const unsigned char *p, void (*f)(int what, unsigned h))
+{
+    unsigned t;
+    if (fk && known_id(rd32(p + KIT_SPARE + KIT_BYTES)))
+        f(1, home_bits(fk, p + KIT_SPARE, KIT_BYTES));
+    if (fs)
+        for (t = 0; t < 4; t++)
+            f(0, stored_sound_handle(fs, p + STORED_KIT_SOUNDS + SOUND_STORED_SIZE * t));
+}
+
+/* (0.14, extio.c's full-scope retry) the handles the stored project's copies
+ * carry (the working kit, the 128 kits and their sounds, the pool, the
+ * working pattern and the 128): a recall brings them back, and the scan of
+ * the live items never sees them. f(0 sound, 1 kit, 2 pattern, handle); a
+ * field of 0 skips its scope */
+void core_store_stored_handles(unsigned fs, unsigned fk, unsigned fp, void (*f)(int what, unsigned h))
+{
+    unsigned char b[HOME_BYTES];
+    unsigned k, j;
+    stored_kit_handles(fs, fk, WORKING_KIT, f);
+    for (k = 0; k < 128; k++)
+        stored_kit_handles(fs, fk, S + KITS_AT + KIT_STORED * k, f);
+    if (fs)
+        for (k = 0; k < 128; k++)
+            f(0, stored_sound_handle(fs, S + POOL_AT + SOUND_STORED_SIZE * k));
+    if (fp && store_ok(S, SC_PATTERN) && SPLIT_P <= HOME_BYTES)
+        for (k = 0; k < 129; k++) {
+            for (j = 0; j < SPLIT_P; j++)
+                b[j] = B(store_byte(S, PATTERNS_AT + SPLIT_P * k + j));
+            f(2, home_bits(fp, b, SPLIT_P));
+        }
+}
+
+/* (0.14, extio.c's copies) does [a, a + n) hold every byte of an inline
+ * field (a handle) of the live item? */
+int core_store_field_in(unsigned field, void *item, unsigned a, unsigned n)
+{
+    unsigned scope = field >> 28, w = field >> 22 & 63, o = field & 0xffff, k;
+    volatile unsigned char *base = field_base(scope, item, 0);
+    unsigned p;
+    if (!field || scope >= SC_XSOUND || !base)
+        return 0;
+    for (k = o >> 3; k <= (o + w - 1) >> 3; k++) {
+        p = (unsigned)field_byte(scope, base, k);
+        if (p < a || p >= a + n)
+            return 0;
+    }
+    return 1;
+}
+
+/* (0.14) element elem of an array field ("count"), in its item's extension
+ * record; any other field reads as with core_store_get at element 0 and as
+ * its default past it, and an element past the array's count reads its
+ * default and takes no write */
+unsigned core_store_get_at(unsigned field, void *item, int index, unsigned elem)
+{
+    unsigned v;
+    unsigned short sr;
+    if (field >> 28 < SC_XSOUND)
+        return elem ? field_init(field) : core_store_get(field, item, index);
+    sr = irq_mask();
+    v = core_ext_get_at(field, item, index, elem);
+    irq_restore(sr);
+    return v ^ field_init(field);
+}
+
+void core_store_set_at(unsigned field, void *item, int index, unsigned elem, unsigned value)
+{
+    unsigned short sr;
+    if (field >> 28 < SC_XSOUND) {
+        if (!elem)
+            core_store_set(field, item, index, value);
+        return;
+    }
+    sr = irq_mask();
+    core_ext_set_at(field, item, index, elem, value ^ field_init(field));
+    irq_restore(sr);
+}
+
+/* (0.14) a byte blob ("bytes"): n bytes from byte at, out of the item's
+ * extension record or into it. -> the bytes copied (0 past the blob or
+ * during a project load) */
+int core_store_read(unsigned field, void *item, int index, void *buf, unsigned at, unsigned n)
+{
+    return core_ext_blob(field, item, index, buf, at, n, 0);
+}
+
+int core_store_write(unsigned field, void *item, int index, const void *buf, unsigned at, unsigned n)
+{
+    return core_ext_blob(field, item, index, (unsigned char *)buf, at, n, 1);
+}
+
 unsigned core_store_get(unsigned field, void *item, int index)
 {
     unsigned scope = field >> 28, w = field >> 22 & 63, o = field & 0xffff, v = 0, i, k, n;
     volatile unsigned char *base = field_base(scope, item, index);
     unsigned short sr;
+    if (scope >= SC_XSOUND) {                 /* (0.14) a field in its item's extension record */
+        sr = irq_mask();
+        v = core_ext_get(field, item, index);
+        irq_restore(sr);
+        return v ^ field_init(field);
+    }
     if (scope != SC_PROJECT && !base)
         return 0;
     n = ((o & 7) + w + 7) >> 3;               /* the bytes it spans */
@@ -1073,6 +1623,12 @@ void core_store_set(unsigned field, void *item, int index, unsigned value)
     unsigned scope = field >> 28, w = field >> 22 & 63, o = field & 0xffff, i;
     volatile unsigned char *base = field_base(scope, item, index), *p;
     unsigned short sr;
+    if (scope >= SC_XSOUND) {                 /* (0.14) into its item's extension record */
+        sr = irq_mask();
+        core_ext_set(field, item, index, value ^ field_init(field));
+        irq_restore(sr);
+        return;
+    }
     if (scope != SC_PROJECT && !base)
         return;
     value ^= field_init(field);
@@ -1236,6 +1792,7 @@ int st_proj_save(void *model, int slot, void *progress)
         how = to >= 0 && to == active ? SAVE_SAME : SAVE_OTHER;
     how |= ((unsigned)to < 128 ? (unsigned)to : 255) << 8;
     save_event(1, how);
+    core_ext_save(to);                  /* (0.14) the extension, then the stamp stock saves */
     r = st_proj_save_body(model, slot, progress);
     if ((r & 255) && (unsigned)to < 128)
         proj_slot = to;                 /* (0.12) stock makes it the active slot */
@@ -1330,9 +1887,12 @@ void core_boot_drive(void)
     const ev_boot_drive_t *f;
     for (f = ev_boot_drive; *f; f++)
         (*f)();
+    core_ext_relayout();                /* (0.14) the +Drive mods' extension layout, before the boot's load reads it */
+    core_ext_cold_relayout();           /* (0.15) then their cold layout, before the load reads either */
     slot_next = ACTIVE_BYTE;            /* (0.12) the boot's load: stock's active slot, kept from its last load or save */
     if ((unsigned)slot_next >= 128)
         slot_next = -1;
+    ext_boot = 1;                       /* (0.14) the next load is the boot's: its working extension */
 }
 
 /* ev_drive_format: f(fs), from the site 0x40074af6 in FORMAT +DRIVE
@@ -1349,4 +1909,5 @@ void core_drive_format(void *fs)
     const ev_drive_format_t *f;
     for (f = ev_drive_format; *f; f++)
         (*f)(fs);
+    core_ext_format();                  /* (0.14) every slot's extension goes with its project */
 }
