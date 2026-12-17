@@ -47,6 +47,14 @@ typedef int s32;
  * kept from boot to boot in /mods/.store. route.s exports drive_id_pools, so the descriptor says so. */
 #define DL_POOLS 1
 #define DL_POOL_IDS_MAX 4096             /* a pool's size, and a mod's "pool_ids" from one (link.MAX_POOL_IDS) */
+/* Machine slots on the +Drive (docs/DRIVE-MACHINES.md; drive-loader 0.22): a +Drive mod may declare
+ * "machine_knobs" and gets a hidden machine slot for each machine, of the slots the flashed build leaves
+ * (the descriptor's claims of kind 7, each with the knobs it has records for), kept from boot to boot in
+ * /mods/.store (flags bit 1) by store.machines' rules. route.s exports drive_machines, so the descriptor
+ * says so. */
+#define DL_MACHINES 1
+#define DL_MACHINE_KNOBS_MAX 16          /* a machine's knobs (link.MAX_MACHINE_KNOBS) */
+#define DL_MACHINES_MOD_MAX 64           /* a mod's machines (link.MAX_MACHINES) */
 #define DL_KNOBS 1
 #define DL_KNOB_LO 0x4000                /* the +Drive mods' runs: DL_KNOB_LO..DL_KNOB_HI */
 #define DL_KNOB_HI 0x7FFF
@@ -111,6 +119,8 @@ enum {
                                           * skipped .payload (arg: DL_PAYLOADS) */
     DL_R_POOL = 34,                      /* an id pool declared twice, declared by nothing, or with no id
                                           * left (DL_POOLS; detail: "NAME taken", "undeclared", "full") */
+    DL_R_MACHINES = 35,                  /* no machine slot left with the knobs a machine needs
+                                          * (DL_MACHINES; detail: "N knobs: none free") */
 };
 enum { DL_SITE_CORE = 1, DL_SITE_MOD, DL_SITE_PRELINK, DL_SITE_STOCK };   /* DL_R_CLASH's kind */
 

@@ -3,7 +3,8 @@
 tests/drive_park_host.c, reads /mods/.store in the Rytm formats 1 and 4 (format 4: format 1 and the
 +Drive mods knob runs, elekloader/drive_store.py FORMAT_ONE_KNOBS) as drive_store.decode does, and
 FORGET DATA rewrites it byte for byte as drive_store.forget then encode, the knob runs kept. A store in
-the A4 formats 2 and 3 reads as a bad file. The pool ids (the header's flags bit 0) are kept as the runs are.
+the A4 formats 2 and 3 reads as a bad file. The pool ids (the header's flags bit 0) and machine slots (bit 1)
+are kept as the runs are.
 
     python tests/test_drive_park.py
 
@@ -27,6 +28,10 @@ SDK = os.path.join(os.path.dirname(HERE), "elekloader", "sdk", "include")
 
 POOLED = dict(pool_ids=[{"pool": "smpl_machines", "mod": "gridslice", "index": 0, "id": 29}],
               freed_pool_ids=[{"pool": "smpl_machines", "mod": "a-gone-mod", "index": 0, "id": 28}])
+
+
+MACHINED = dict(machines=[{"mod": "xrtest", "index": 0, "slot": 45, "knobs": 1}],
+                freed_machines=[{"mod": "a-gone-mod", "index": 1, "slot": 48, "knobs": 4}])
 
 
 def knobbed(st):
@@ -93,6 +98,17 @@ class Park(unittest.TestCase):
             out = ds.decode(bytes.fromhex(g[7:]))
             self.assertEqual((out["pool_ids"], out["freed_pool_ids"]), (st["pool_ids"], st["freed_pool_ids"]))
             self.assertEqual(out.get("knobs", []), st.get("knobs", []))
+
+    def test_a_store_keeps_its_machine_slots(self):
+        """FORGET DATA keeps the +Drive mods' machine slots whole, with and without pool ids and knob runs:
+        a saved sound names its machine by slot."""
+        for st in (dict(state(kinded=False), **MACHINED), dict(knobbed(state(kinded=False)), **MACHINED),
+                   dict(state(kinded=False), **POOLED, **MACHINED)):
+            g = self.check_store(st, ds.FORMAT_ONE_KNOBS,
+                                 ds.FLAG_MACHINES | (ds.FLAG_POOLS if "pool_ids" in st else 0))
+            out = ds.decode(bytes.fromhex(g[7:]))
+            self.assertEqual((out["machines"], out["freed_machines"]), (st["machines"], st["freed_machines"]))
+            self.assertEqual(out.get("pool_ids", []), st.get("pool_ids", []))
 
     def test_the_a4_formats_are_refused(self):
         for st in (state(), knobbed(state()), dict(state(), **POOLED)):

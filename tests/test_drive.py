@@ -503,10 +503,12 @@ TELOS_CODES = {'site', 'flashed', 'early', 'stock', 'region', 'outside'}   # tes
 KNOB_CODES = {'ids'}                                                # test_drive_knobs.py has its
 PAYLOAD_CODES = {'payloads'}                                        # test_drive_payload_skip.py has its
 POOL_CODES = {'pool'}                                               # test_drive_pools.py has its
+MACHINE_CODES = {'machines'}                                        # test_drive_machines.py has its
 
 
 def test_every_code_has_a_fixture():
-    host = set(drive.CODE) - set(drive.BOOT_ONLY) - {'ok'} - TELOS_CODES - KNOB_CODES - PAYLOAD_CODES - POOL_CODES
+    host = set(drive.CODE) - set(drive.BOOT_ONLY) - {'ok'} - TELOS_CODES - KNOB_CODES - PAYLOAD_CODES - POOL_CODES \
+        - MACHINE_CODES
     assert host == set(ROWS), sorted(host ^ set(ROWS))
 
 

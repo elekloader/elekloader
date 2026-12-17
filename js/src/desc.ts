@@ -24,6 +24,7 @@ export const CLAIM_STD = 3                  // with F_STD_MAP, the core's std ma
 export const CLAIM_KNOBS = 4                // with F_KNOBS, knob ids a flashed module takes: "<first> <last>", hex
 export const CLAIM_POOL = 5                 // with F_POOLS, an id pool a flashed module declares: "<name> <first> <last>", hex
 export const CLAIM_POOL_IDS = 6             // with F_POOLS, ids a flashed module holds in a pool: "<name> <first> <last>", hex
+export const CLAIM_MACHINE = 7              // with F_MACHINES, a machine slot +Drive mods may take: "<slot> <knobs>", hex
 export const STAGING = ['drive_staging', 'drive_staging_size'] as const
 export const AREA_SYMS = ['drive_area', 'drive_area_size'] as const   // a loader's own area (TELOS on the Octatrack)
 export const STAGE_TOP = 'drive_stage_top'   // a loader's export: nonzero sets F_STAGE_TOP (ABI 1.3)
@@ -46,6 +47,8 @@ export const OFFSETS = 'drive_offsets'       // a loader's export: nonzero sets 
 export const F_OFFSETS = 256                 // flags bit 8: the boot allocator places a storage field's "offset"
 export const POOLS = 'drive_id_pools'        // a loader's export: sets F_POOLS and writes the claims of kinds 5 and 6
 export const F_POOLS = 512                   // flags bit 9: +Drive mods' "id_pools" and "pool_ids" (claims of kinds 5, 6)
+export const MACHINES = 'drive_machines'     // a loader's export: sets F_MACHINES and writes the claims of kind 7
+export const F_MACHINES = 1024               // flags bit 10: +Drive mods' "machine_knobs" (claims of kind 7 name the free slots)
 const MODULE = 16, EXPORT = 8, TABLE = 24, CLAIM = 8, AREA = 20, SCOPE = 16, RANGE = 12, EXT = 16
 // a site map range's kind (ABI 1.2)
 export const SITE_SITE = 1, SITE_COPIED = 2, SITE_DEVICE = 3, SITE_BOOT = 4, SITE_RUN = 5, SITE_TRAILER = 6, SITE_CLAIM = 7
@@ -63,7 +66,7 @@ export type DescFields = {
   sites?: [number, number, number, number][]   // ABI 1.2: [lo, hi, kind, module index], sorted
   prelink?: [number, number, number][]          // ABI 1.2: [lo, hi, kind]
   shadow?: [number, Uint8Array][]             // ABI 1.2 (drive_shadow): the stock bytes of each range the build writes
-  flags?: number                                // ABI 1.3: F_STAGE_TOP, F_PAYLOAD_SKIP, F_ABS16, F_STD_MAP, F_COLLECTIONS, F_CLAIMS, F_STOCK_SHADOW, F_KNOBS, F_OFFSETS, F_POOLS
+  flags?: number                                // ABI 1.3: F_STAGE_TOP, F_PAYLOAD_SKIP, F_ABS16, F_STD_MAP, F_COLLECTIONS, F_CLAIMS, F_STOCK_SHADOW, F_KNOBS, F_OFFSETS, F_POOLS, F_MACHINES
   // ABI 1.4 (core-ar2 0.28): the extension's RAM, the flashed layout's bytes there, a project's sectors, and each extension
   // scope's [name, bits used, generation]; null with no extension storage
   ext?: { ram: number; bytes: number; sectors: number; scopes: [string, number, number][] } | null

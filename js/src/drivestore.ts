@@ -35,6 +35,8 @@ const FAR = [...XSCOPES, ...CSCOPES]            // the scopes outside the item's
 export const MAX_KNOB_RUNS = 512   // knob runs, and again freed runs, a .store keeps (dstore.h)
 export const FLAG_POOLS = 1                     // the header's flags bit 0: the +Drive mods' pool ids after the knob runs
 export const MAX_POOL_IDS = 512    // pool ids, and again freed ones, a .store keeps (dstore.h)
+export const FLAG_MACHINES = 2                  // the header's flags bit 1: the +Drive mods' machine slots
+export const MAX_MACHINES = 64     // machine slots, and again freed ones, a .store keeps (dstore.h)
 const KINDS = ['synth', 'fx', 'cv']             // format 2's kind numbers 1..3
 const HEAD = 0x28
 const SCOPE_REC = 8
@@ -85,6 +87,7 @@ export type State = {
   fields: Field[]; parked: Field[]; codes: Code[]; freed_codes: Code[]; ccs: Cc[]; freed_ccs: Cc[]
   knobs?: store.Knob[]; freed_knobs?: store.Knob[]; next_knob?: number   // formats 3 and 4: the +Drive mods' knob runs
   pool_ids?: store.PoolId[]; freed_pool_ids?: store.PoolId[]             // flags bit 0: the +Drive mods' pool ids
+  machines?: store.Machine[]; freed_machines?: store.Machine[]           // flags bit 1: the +Drive mods' machine slots
 }
 
 // ---- what the flashed build gives ----------------------------------------------------------------------------
@@ -648,12 +651,13 @@ const codeOrder = (a: Code, b: Code) => (a.kind ? KINDS.indexOf(a.kind) : 0) - (
 export function encode(st: State): Uint8Array {
   const o = new Out(), kd = kinded(st), nc = st.next_code as any
   const pooled = !!(st.pool_ids?.length || st.freed_pool_ids?.length)
+  const machined = !!(st.machines?.length || st.freed_machines?.length)
   const ext = hasExt(st)
   const cold = hasCold(st)
   if (cold && !ext) throw new Error('a .store with cold scopes keeps the extension scopes')
-  const kn = !!(st.knobs?.length || st.freed_knobs?.length || st.next_knob) || ext || pooled
+  const kn = !!(st.knobs?.length || st.freed_knobs?.length || st.next_knob) || ext || pooled || machined
   for (const c of [...MAGIC]) o.u8(c.charCodeAt(0))
-  o.u16(cold ? (kd ? FORMAT_COLD_KINDS : FORMAT_COLD) : ext ? (kd ? FORMAT_EXT_KINDS : FORMAT_EXT) : kn ? (kd ? FORMAT_KNOBS : FORMAT_ONE_KNOBS) : kd ? FORMAT_KINDS : FORMAT); o.u16(pooled ? FLAG_POOLS : 0); o.u32(0); o.u32(0)
+  o.u16(cold ? (kd ? FORMAT_COLD_KINDS : FORMAT_COLD) : ext ? (kd ? FORMAT_EXT_KINDS : FORMAT_EXT) : kn ? (kd ? FORMAT_KNOBS : FORMAT_ONE_KNOBS) : kd ? FORMAT_KINDS : FORMAT); o.u16((pooled ? FLAG_POOLS : 0) | (machined ? FLAG_MACHINES : 0)); o.u32(0); o.u32(0)
   o.u32(st.flashed_id); o.u32(st.id); o.u8(kd ? nc.synth : nc); o.u8(st.ids.length)
   for (const n of [st.fields.length, st.parked.length, st.codes.length, st.freed_codes.length, st.ccs.length, st.freed_ccs.length]) o.u16(n)
   o.u8(kd ? nc.fx : 0); o.u8(kd ? nc.cv : 0)
@@ -692,6 +696,15 @@ export function encode(st: State): Uint8Array {
       o.u16(r.id); o.u16(r.index); o.u8(p.length); o.u8(m.length); o.u16(0); o.bytes(p); o.bytes(m); o.pad()
     }
   }
+  if (machined) {
+    const held = st.machines ?? [], freed = st.freed_machines ?? []
+    o.u16(held.length); o.u16(freed.length)
+    for (const r of [...held, ...freed]) {
+      const m = ub(r.mod)
+      if (!m.length || m.length > NAME_MAX) throw new ModError(`.store: a name of 1 to ${NAME_MAX} bytes`)
+      o.u8(r.slot); o.u8(r.index); o.u8(r.knobs); o.u8(m.length); o.bytes(m); o.pad()
+    }
+  }
   const raw = new Uint8Array(o.b)
   const v = new DataView(raw.buffer)
   v.setUint32(8, raw.length)
@@ -711,7 +724,7 @@ export function decode(raw: Uint8Array | null): State | null {
         && fmt !== FORMAT_COLD && fmt !== FORMAT_EXT_KINDS && fmt !== FORMAT_COLD_KINDS)
       || v.getUint32(8) !== raw.length) return null
     const flags = v.getUint16(6)
-    if ((flags & ~FLAG_POOLS) || ((flags & FLAG_POOLS) && (fmt === FORMAT || fmt === FORMAT_KINDS))) return null
+    if ((flags & ~(FLAG_POOLS | FLAG_MACHINES)) || (flags && (fmt === FORMAT || fmt === FORMAT_KINDS))) return null
     const ext = fmt === FORMAT_EXT || fmt === FORMAT_COLD || fmt === FORMAT_EXT_KINDS || fmt === FORMAT_COLD_KINDS
     const cold = fmt === FORMAT_COLD || fmt === FORMAT_COLD_KINDS
     const scopes = [...SCOPES, ...(ext ? XSCOPES : []), ...(cold ? CSCOPES : [])]
@@ -816,6 +829,22 @@ export function decode(raw: Uint8Array | null): State | null {
         }
       }
     }
+    if (flags & FLAG_MACHINES) {
+      if (at + 4 > raw.length) return null
+      const nh = v.getUint16(at), nfr = v.getUint16(at + 2)
+      at += 4
+      if (nh > MAX_MACHINES || nfr > MAX_MACHINES) return null
+      st.machines = []; st.freed_machines = []
+      for (const [list, n] of [[st.machines, nh], [st.freed_machines, nfr]] as const) {
+        for (let i = 0; i < n; i++) {
+          if (at + 4 > raw.length) return null
+          const slot = raw[at], index = raw[at + 1], knobs = raw[at + 2], lm = raw[at + 3]
+          if (!lm || at + 4 + lm > raw.length) return null
+          list.push({ mod: utf8d.decode(raw.subarray(at + 4, at + 4 + lm)), index, slot, knobs })
+          at += 4 + Math.ceil(lm / 4) * 4
+        }
+      }
+    }
     if (at !== raw.length) return null
     return st
   } catch (e) {
@@ -828,12 +857,14 @@ const copy = (st: State): State => JSON.parse(JSON.stringify(st))
 
 /** The state (decode()'s) -> what the +Drive keeps, as a build's lockfile keeps it (store.ts, "drive"): the live layout
  * ID, each scope's low mark, and the codes and CCs its fields and parked fields hold (the codes by track kind for a state
- * with codes per track kind). drive_store.reserve. */
+ * with codes per track kind), and where it holds any, the pool ids and machine slots its mods hold and freed.
+ * drive_store.reserve. */
 export function reserve(st: State): store.Drive {
   const uniq = (v: number[]) => [...new Set(v)].sort((a, b) => a - b)
   const held = [...st.codes, ...st.freed_codes]
   const pools = new Map<string, number[]>()
   for (const r of [...st.pool_ids ?? [], ...st.freed_pool_ids ?? []]) { if (!pools.has(r.pool)) pools.set(r.pool, []); pools.get(r.pool)!.push(r.id) }
+  const slots = [...st.machines ?? [], ...st.freed_machines ?? []].map(r => r.slot)
   return {
     id: '0x' + (st.id >>> 0).toString(16).padStart(8, '0'),
     low: Object.fromEntries(store.SCOPES.map(s => [s, st.scopes[s].low])),
@@ -841,6 +872,7 @@ export function reserve(st: State): store.Drive {
       : uniq(held.map(c => c.code)),
     ccs: uniq([...st.ccs, ...st.freed_ccs].map(c => c.cc)),
     ...(pools.size ? { pool_ids: Object.fromEntries([...pools.keys()].sort().map(p => [p, uniq(pools.get(p)!)])) } : {}),
+    ...(slots.length ? { machines: uniq(slots) } : {}),
   }
 }
 

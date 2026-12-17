@@ -38,6 +38,7 @@ RECORD = 32                    # a status record's bytes
 POOL_PER_MB = {'arena': 12288, 'lists': 1024, 'syms': 1024, 'locals': 1024, 'contribs': 256,
                'edata': 2048, 'erelocs': 256, 'sites': 256, 'sdata': 4096, 'colls': 64, 'idpools': 64}
 MAX_POOL_IDS = 512             # the ids every file pass 1 reads asks pools for, in all (dstore.h DS_MAX_POOL_IDS)
+MAX_MACHINES = 64              # the machines every file pass 1 reads asks for, in all (dstore.h DS_MAX_MACHINES)
 NAME_N_MAX = 60                # a table's name is shorter, so NAME_n is a global name too
 POOL_CAP = 0xFFF0
 INIT = 'drive_init'            # each mod's own init: void drive_init(void); never a global name
@@ -87,6 +88,8 @@ CODES = {
     33: ('payloads', 'the payload table is full ({arg} mods with a payload at most)'),
     # +Drive id pools (F_POOLS): a pool declared twice, one nothing declares, or no id left
     34: ('pool', 'id pool {detail}'),
+    # +Drive machine slots (F_MACHINES): no slot left with the knobs a machine needs
+    35: ('machines', 'machine slots: {detail}'),
 }
 # DL_R_CLASH's kind (its argument's high byte; the low byte is the other mod's line for SITE_MOD)
 SITE_CORE, SITE_MOD, SITE_PRELINK, SITE_STOCK = 1, 2, 3, 4
@@ -356,6 +359,14 @@ class Build:
                 self.flashed_pools.setdefault(w[0], (int(w[1], 16), int(w[2], 16), d['modules'][mi]['name']))
             elif kind == desc.CLAIM_POOL_IDS and len(w) == 3:
                 self.pool_held.setdefault(w[0], []).append((int(w[1], 16), int(w[2], 16), d['modules'][mi]['name']))
+        # +Drive machine slots (F_MACHINES, docs/DRIVE-MACHINES.md): the slots the flashed build leaves +Drive
+        # mods ({slot: the knobs it has records for}, claims of kind 7)
+        self.machines = bool(d.get('flags', 0) & desc.F_MACHINES)
+        self.machine_slots = {}
+        for kind, _mi, nm in d['claims'] if self.machines else ():
+            w = nm.split(' ')
+            if kind == desc.CLAIM_MACHINE and len(w) == 2:
+                self.machine_slots.setdefault(int(w[0], 16), int(w[1], 16))
         self.main_load = dev.main_load if dev else None
         # a region must be inside one (TELOS), and outside the core's linker area (the flashed mods'
         # RAM and this +Drive area) and the .fast area, as a flashed mod's (link.check). TELOS's
@@ -484,6 +495,7 @@ class Choice:
         self.payload = False                    # it has a skipped .payload: an entry in the payload table
         self.pools = []                         # the id pools it declares (F_POOLS): [(name, first, last)]
         self.asks = []                          # the ids it asks pools for: [(name, n)]
+        self.machines = []                      # its "machine_knobs" (F_MACHINES): the knobs each machine needs
         self.alive = False
 
     def refuse(self, code, detail='', arg=0, note='', state=REFUSED):
@@ -998,12 +1010,20 @@ def pass1(build, c, state):
             for _where, t, a in m.knob_refs(linker.POOL + p):
                 if t not in ('abs32', 'abs16') or not 0 <= a < m.pool_ids.get(p, 0):
                     return c.refuse('format', note='a reference to %s%s' % (linker.POOL, p))
+    if build.machines:                          # link.check's rule for __machines
+        for _where, t, a in m.knob_refs(linker.MACHINES):
+            if t not in ('abs32', 'abs16') or not 0 <= a < len(m.machines):
+                return c.refuse('format', note='a reference to %s' % linker.MACHINES)
+        if state['machines'] + len(m.machines) > MAX_MACHINES:
+            return c.refuse('limit', note='machine_knobs')
     for x in m.contribute:                      # a standard event's subscription: the table it maps to
         if 'event' in x and build.std_map:
             x['to'] = build.std[x['event']]
     c.mod, c.exports, c.fields, c.drive_sites, c.drive_claims = m, exports, fields, sites, claims
     c.tables = tables
     c.pools, c.asks = pools, asks
+    c.machines = list(m.machines) if build.machines else []
+    state['machines'] += len(c.machines)
     state['idpools'] += len(pools) + len(asks)
     state['poolids'] += sum(n for _p, n in asks)
     state['syms'] += len(exports) + 2 * len(tables)
@@ -1284,6 +1304,36 @@ def _pool_ids(build, order, pl):
     return 0
 
 
+def _machine_direct(alive):
+    """The slots living mods claim by number: their resources' names machine:<n>. -> {n}."""
+    return {int(nm[8:]) for c in alive for nm in c.mod.names
+            if nm.startswith('machine:') and 0 < len(nm) - 8 <= 3 and nm[8:].isdigit()}
+
+
+def _machines(build, order, mc):
+    """Each living mod's machine slots (store.machines from the .store's slots, of the slots the flashed build
+    leaves, claims of kind 7). A slot the build no longer leaves, or a living mod claims by number, is given
+    up. mc['slots'] ({mod id: [slot, ...]}) and mc['state']; a mod whose machine gets none is refused.
+    -> 1 when it refused one."""
+    mc['slots'], mc['state'] = {}, None
+    if not build.machines:
+        return 0
+    alive = [c for c in order if c.alive]
+    direct = _machine_direct(alive)
+    avail = build.machine_slots
+    held = {k: [dict(r) for r in mc['prev'].get(k, []) if r['slot'] in avail and r['slot'] not in direct]
+            for k in ('machines', 'freed_machines')}
+    want = {c.id: c.machines for c in alive if c.machines}
+    try:
+        mc['slots'], _notes = mstore.machines(held, want, avail, direct)
+    except ModError as e:
+        next(c for c in alive if c.id == e.mod).refuse('machines', '%d knobs: none free' % e.knobs)
+        return 1
+    held['freed_machines'] = held['freed_machines'][-ds.MAX_MACHINES:]   # the .store keeps the latest freed
+    mc['state'] = held
+    return 0
+
+
 def _resolvable(build, alive, x):
     """Is an import a global name: the build's, or a living +Drive mod's export (its own too)."""
     return x in build.globals or any(x in _names(o) for o in alive)
@@ -1346,7 +1396,8 @@ def _round(build, order):
         if why is None:
             x = next((x for x in m.imports if not _resolvable(build, alive, x) and x not in m.weak
                       and not (x == linker.KNOBS and build.knobs and m.knobs)
-                      and not (build.id_pools and x.startswith(linker.POOL) and x[len(linker.POOL):] in dict(c.asks))),
+                      and not (build.id_pools and x.startswith(linker.POOL) and x[len(linker.POOL):] in dict(c.asks))
+                      and not (x == linker.MACHINES and build.machines and c.machines)),
                      None)
             if x is not None:
                 why = ('import', x)
@@ -1431,12 +1482,13 @@ def _fit(build, order):
     return 0
 
 
-def _settle(build, order, kn, pl):
-    """Check rounds, the room, the knob runs and the pools' ids, until none refuses a mod."""
+def _settle(build, order, kn, pl, mc):
+    """Check rounds, the room, the knob runs, the pools' ids and the machine slots, until none refuses a mod."""
     while True:
         while _round(build, order):
             pass
-        if not _fit(build, order) and not _knob_runs(build, order, kn) and not _pool_ids(build, order, pl):
+        if not _fit(build, order) and not _knob_runs(build, order, kn) and not _pool_ids(build, order, pl) \
+                and not _machines(build, order, mc):
             return
 
 
@@ -1595,7 +1647,7 @@ def _globals(build, order, base, dtab):
     return glob
 
 
-def _pass2(build, c, base, glob, edata, knob=None, pools=None):
+def _pass2(build, c, base, glob, edata, knob=None, pools=None, slots=None):
     """One living mod's .run, relocated, and its entries' bytes and relocations. -> ((run bytes,
     [(contribution, bytes, [(off, type, S + A)])]), None), or (None, (code, detail))."""
     m = c.mod
@@ -1620,6 +1672,8 @@ def _pass2(build, c, base, glob, edata, knob=None, pools=None):
             return knob
         if nm.startswith(linker.POOL) and nm[len(linker.POOL):] in (pools or {}):
             return 0                            # target() writes the addend-th id, not a sum
+        if nm == linker.MACHINES and slots is not None:
+            return 0                            # target() writes the addend-th machine's slot
         if nm in glob:
             return glob[nm]()
         if nm in m.weak and 'core_zero' in glob:
@@ -1630,6 +1684,8 @@ def _pass2(build, c, base, glob, edata, knob=None, pools=None):
         v = value(tgt)
         if v is not None and tgt.startswith('sym:' + linker.POOL) and tgt[4 + len(linker.POOL):] in (pools or {}):
             return pools[tgt[4 + len(linker.POOL):]][add]
+        if v is not None and tgt == 'sym:' + linker.MACHINES and slots is not None:
+            return slots[add]
         return None if v is None else v + add
     run = bytearray()
     if m.size('.run'):
@@ -1761,6 +1817,12 @@ def _knob_prev(build, raw):
     return {k: st[k] for k in ('knobs', 'freed_knobs', 'next_knob') if k in st} if st else {}
 
 
+def _machine_prev(build, raw):
+    """The slots /mods/.store keeps (the header's flags bit 1): {'machines', 'freed_machines'}, or {}."""
+    st = ds.decode(raw) if build.machines and raw is not None else None
+    return {k: st[k] for k in ('machines', 'freed_machines') if k in st} if st else {}
+
+
 def _pool_prev(build, raw):
     """The ids /mods/.store keeps (the header's flags bit 0): {'pool_ids', 'freed_pool_ids'}, or {}."""
     st = ds.decode(raw) if build.id_pools and raw is not None else None
@@ -1782,6 +1844,7 @@ def check(build, files, deep=False, store=None):
     r.ext_layout, r.ext_grown, r.ext_cold = None, None, None
     r.knobs = {}
     r.pool_ids = {}
+    r.machines = {}
     r.drive_tables = {}
     r.sites = []
     if len(choices) > MAX_MODS:                 # the loader reads none of them
@@ -1791,7 +1854,7 @@ def check(build, files, deep=False, store=None):
             c.refuse('count', state=NONE)
         return r
     state = {'syms': build.nsyms, 'contribs': 0, 'arena': 1, 'lists': 0, 'fields': 0, 'colls': 0,   # the arena's 0 is ""
-             'sites': 0, 'sdata': 0, 'idpools': 0, 'poolids': 0}
+             'sites': 0, 'sdata': 0, 'idpools': 0, 'poolids': 0, 'machines': 0}
     for c in choices:
         if c.raw is None:
             c.refuse('missing', state=DROPPED)
@@ -1805,8 +1868,9 @@ def check(build, files, deep=False, store=None):
     lay = placed = glob = None
     kn = {'prev': _knob_prev(build, store), 'base': {}, 'state': None}
     pl = {'prev': _pool_prev(build, store), 'ids': {}, 'state': None}
+    mc = {'prev': _machine_prev(build, store), 'slots': {}, 'state': None}
     for _ in range(4 * MAX_MODS):
-        _settle(build, order, kn, pl)
+        _settle(build, order, kn, pl, mc)
         # the storage first: its extension RAM (core-ar2 0.28) moves where the code starts
         p = _place(build, order, store, sizing=not deep) if build.store and (deep or build.ext is not None) else None
         lay = _layout(build, order, _floor(build, p))
@@ -1824,7 +1888,8 @@ def check(build, files, deep=False, store=None):
         placed, edata, again = {}, [0, 0], False   # entry bytes, entry relocations
         for c in placement(build, order):          # in address order, as the boot reads them
             got, why = _pass2(build, c, lay[0], glob, edata, kn['base'].get(c.id),
-                              {p: ids[c.id] for p, ids in pl['ids'].items() if c.id in ids})
+                              {p: ids[c.id] for p, ids in pl['ids'].items() if c.id in ids},
+                              mc['slots'].get(c.id))
             if why:
                 c.refuse(why[0], why[1])
                 again = True
@@ -1853,9 +1918,11 @@ def check(build, files, deep=False, store=None):
     r.pool_ids = {p: {i: v for i, v in ids.items() if any(c.id == i for c in live)}
                   for p, ids in sorted(pl['ids'].items())}
     r.pool_ids = {p: ids for p, ids in r.pool_ids.items() if ids}
-    if r.placed is not None and (kn['state'] is not None or pl['state'] is not None):
-        r.placed.state.update(kn['state'] or {})        # the runs and ids go into /mods/.store (formats 3 to 6)
+    r.machines = {i: v for i, v in sorted(mc['slots'].items()) if any(c.id == i for c in live)}
+    if r.placed is not None and (kn['state'] is not None or pl['state'] is not None or mc['state'] is not None):
+        r.placed.state.update(kn['state'] or {})        # the runs, ids and slots go into /mods/.store (formats 3 to 6)
         r.placed.state.update(pl['state'] or {})
+        r.placed.state.update(mc['state'] or {})
         r.placed.bytes = ds.encode(r.placed.state)
     r.drive_tables = {n: {k: v for k, v in t.items() if k != 'owner'} for n, t in dtab.items()}
     if deep:
@@ -1973,6 +2040,8 @@ def summary(r, linked=False):
                         for i, ln, a, new in r.sites]
         if r.pool_ids:
             out['pool_ids'] = r.pool_ids
+        if r.machines:
+            out['machines'] = r.machines
     return out
 
 
