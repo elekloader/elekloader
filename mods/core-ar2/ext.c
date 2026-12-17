@@ -249,6 +249,26 @@ void ext_geo_from(struct ext_geo *g, unsigned xsz1, unsigned xszg, unsigned xszp
     place(g);
 }
 
+/* (0.37) every sound, kit and pattern a handle, with or without a field in
+ * its scope (core_ext_handle, ev_ext): a scope with no record keeps its
+ * count at 0-byte records, which take no RAM and no sector, and a layout
+ * with no record at all is its header sector alone (ext_ram_bytes: 16 bytes
+ * for smap) */
+void ext_geo_handles(struct ext_geo *g)
+{
+    unsigned k;
+    if (!g->sectors) {
+        for (k = 0; k < XS_N; k++)
+            if (g->rec[k])
+                return;                 /* a layout the linker can't give stays none */
+        g->sectors = 1;
+    }
+    for (k = XS_SOUND; k <= XS_PATTERN; k++)
+        if (!g->rec[k])
+            g->count[k] = real_of[k];
+    place(g);
+}
+
 void ext_setup(struct ext *x, unsigned char *ram, const struct ext_geo *g)
 {
     copy((unsigned char *)&x->g, (const unsigned char *)g, sizeof *g);   /* no struct copy: no memcpy to link */
@@ -266,8 +286,8 @@ void ext_setup(struct ext *x, unsigned char *ram, const struct ext_geo *g)
 
 unsigned char *ext_rec(struct ext *x, unsigned scope, unsigned h)
 {
-    if (scope >= XS_N || !h || h > x->g.count[scope] || !x->g.sectors)
-        return 0;
+    if (scope >= XS_N || !h || h > x->g.count[scope] || !x->g.sectors || !x->g.rec[scope])
+        return 0;                       /* (0.37) a 0-byte record (ext_geo_handles) has no bytes to give */
     return x->pay + rec_at(&x->g, scope, h - 1);
 }
 

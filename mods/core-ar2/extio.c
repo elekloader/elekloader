@@ -195,6 +195,8 @@ extern const ev_ext_t ev_ext[];
 #define EXT_ID_LOAD 2
 #define EXT_ID_SAVE_AS 3
 #define EXT_ID_SAVE 4
+#define EXT_ID_KEEP 5                           /* a load that kept the records as they were */
+#define EXT_ID_BARE 6                           /* a load that came without its records: all at defaults */
 
 #define EVQ 64
 static unsigned evq[EVQ][4];
@@ -255,6 +257,16 @@ static void ev_stamp(unsigned why)
 {
     if (cur_id == ev_id && cur_count == ev_count)
         return;
+    ev_push(EXT_EV_ID | why << 8, cur_id, cur_count, ev_id);
+    ev_id = cur_id;
+    ev_count = cur_count;
+}
+
+/* after every project load, the stamp changed or not: a load of the same project
+ * can still put its records back to the last save (decided 2026-12-17, for the
+ * Expander's saved and working records), so a mod is told what the load did */
+static void ev_stamp_load(unsigned why)
+{
     ev_push(EXT_EV_ID | why << 8, cur_id, cur_count, ev_id);
     ev_id = cur_id;
     ev_count = cur_count;
@@ -400,25 +412,41 @@ static void stored_named(struct ext *x)
 unsigned core_ext_layout[CORE_EXT_LAYOUT_WORDS];
 static unsigned built_layout[CORE_EXT_LAYOUT_WORDS];
 
+/* (0.37) a mod subscribed to ev_ext (flashed, or +Drive from ev_boot_drive
+ * on) keys things of its own on the stamp and the handles, so with one every
+ * sound, kit and pattern has a handle, no field declared (ext_geo_handles):
+ * a layout with no record is its header sector alone, whose smap is here,
+ * as the linker gives such a build's __ext_ram no bytes */
+static unsigned char handles_on;                /* setup's has_ev() */
+static unsigned char bare_ram[16] __attribute__((aligned(16)));
+
 static void setup(void)
 {
     struct ext_geo g;
     const unsigned *w = core_ext_layout;
+    unsigned char *ram = __ext_ram;
     ext_geo_from(&g, w[0], w[1], w[2], w[3], w[4], w[5]);
+    handles_on = (unsigned char)has_ev();
+    if (handles_on) {
+        if (!g.sectors)
+            ram = bare_ram;
+        ext_geo_handles(&g);
+    }
     ready = g.sectors != 0 || cold_ready;       /* (0.29) cold fields alone keep the stamp and the hooks too */
     if (ready) {
-        ext_setup(&X, __ext_ram, &g);
+        ext_setup(&X, ram, &g);
         X.named = stored_named;
         X.freed = on_freed;             /* (0.37) ev_ext */
         /* the clipboard's stash: the linker's 'clip' bytes after the records and smap (store.ext_geometry) */
-        stash = __ext_ram + ext_ram_bytes(&g);
+        stash = ram + ext_ram_bytes(&g);
         stash_n = g.rec[XS_SOUND];
         if (g.rec[XS_KIT] + 12 * g.rec[XS_SOUND] > stash_n)
             stash_n = g.rec[XS_KIT] + 12 * g.rec[XS_SOUND];
         if (g.rec[XS_PATTERN] + EXT_TRACKS * g.rec[XS_TRACK] > stash_n)
             stash_n = g.rec[XS_PATTERN] + EXT_TRACKS * g.rec[XS_TRACK];
-        /* the write runs' staging after the clip (store.ext_geometry's 'ram') */
-        X.run = stash + ((stash_n + 15) & ~15u);
+        /* the write runs' staging after the clip (store.ext_geometry's 'ram'); none in bare_ram, where
+         * the header goes out a sector at a time */
+        X.run = ram == bare_ram ? 0 : stash + ((stash_n + 15) & ~15u);
     }
     follow();
 }
@@ -443,7 +471,7 @@ void core_ext_boot_init(void)
 }
 
 /* core_boot_drive, after ev_boot_drive: the layout again if the Drive Loader
- * changed it (1), before the boot's load reads the working extension under
+ * changed it (1), or (0.37) only whether a mod subscribes to ev_ext (2), before the boot's load reads the working extension under
  * it. Nothing has read or written the extension since .boot: the boot's
  * load waits for ev_boot_drive, and the tick waits for a live project. A
  * saved extension's header names the layout its records are in, so
@@ -454,8 +482,12 @@ int core_ext_relayout(void)
     for (k = 0; k < CORE_EXT_LAYOUT_WORDS; k++)
         if (core_ext_layout[k] != built_layout[k])
             break;
-    if (k == CORE_EXT_LAYOUT_WORDS)
-        return 0;
+    if (k == CORE_EXT_LAYOUT_WORDS) {
+        if (handles_on == has_ev())
+            return 0;
+        setup();                        /* (0.37) a +Drive mod subscribed to ev_ext: the handles, the */
+        return 2;                       /* fields where they were */
+    }
     for (k = 0; k < CORE_EXT_LAYOUT_WORDS; k++)
         built_layout[k] = core_ext_layout[k];
     setup();
@@ -832,7 +864,7 @@ static void cold_finish(int boot, int slot, unsigned id, unsigned count)
  * every record at defaults and writes no extension. */
 void core_ext_finish(int boot, int slot)
 {
-    unsigned id, count;
+    unsigned id, count, why;
     int r, b;
     if (!ready)
         return;
@@ -841,7 +873,7 @@ void core_ext_finish(int boot, int slot)
         ext_clear(&X);
         C.live = 0;                      /* (0.29) no cold reads or writes either */
         cur_id = cur_count = 0;
-        ev_stamp(EXT_ID_LOAD);
+        ev_stamp_load(EXT_ID_BARE);
         live = 0;
         follow();
         log_replay(0);
@@ -853,6 +885,7 @@ void core_ext_finish(int boot, int slot)
     count = core_store_get((unsigned)core_x_count, 0, 0);
     if (!boot && slot < 0 && live && id && id == cur_id && count == cur_count) {
         log_replay(1);                   /* the same project's records: kept */
+        ev_stamp_load(EXT_ID_KEEP);
         unlock();
         return;
     }
@@ -867,16 +900,20 @@ void core_ext_finish(int boot, int slot)
         ext_clear(&X);
         X.home = EXT_NOHOME;
         r = EXT_DEFAULTS;
+        why = EXT_ID_NEW;
     } else if (boot) {
+        why = EXT_ID_KEEP;
         b = BOOT_STATE;
         r = EXT_DEFAULTS;
         if (b == 0 || b == 1)
             r = ext_load(&X, &io, STATE_SECTOR(b), id, count);
         if (r == EXT_DEFAULTS)           /* the other mirror: the same stamp, maybe older records of its own */
             r = ext_load(&X, &io, work_sector(), id, count);
-    } else if (slot >= 0 && slot < 128)
+    } else if (slot >= 0 && slot < 128) {
+        why = EXT_ID_LOAD;
         r = ext_load(&X, &io, SLOT_SECTOR(slot), id, count);
-    else {
+    } else {
+        why = EXT_ID_BARE;
         ext_clear(&X);
         X.home = EXT_NOHOME;
         r = EXT_DEFAULTS;
@@ -885,7 +922,9 @@ void core_ext_finish(int boot, int slot)
         cold_finish(boot, slot, id, count);
     cur_id = id;
     cur_count = count;
-    ev_stamp(EXT_ID_LOAD);
+    /* what the load did to the records (0.37): a new stamp, the boot's working
+     * copy kept, a slot's records as saved there, or none at all */
+    ev_stamp_load(why == EXT_ID_NEW ? why : r != EXT_LOADED ? EXT_ID_BARE : why);
     core_ext_last = r + 1;
     core_ext_bad = X.bad;
     core_ext_hf[0] = (unsigned)core_xh_sound, core_ext_hn[0] = ext_handles(&X, XS_SOUND);

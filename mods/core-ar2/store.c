@@ -1410,7 +1410,7 @@ void core_boot_drive(void)
         (*f)();
     machines = core_boot_drive_machines();
     relaid = core_ext_relayout();       /* (0.28) the +Drive mods' extension layout, then (0.29) their cold */
-    relaid |= core_ext_cold_relayout(); /* layout, before the load reads either */
+    relaid |= core_ext_cold_relayout(); /* layout, before the load reads either; (0.37) 2: only the handles */
     core_steps_boot();                  /* (0.33) rows.s's gate: step owners and per-step fields, */
     core_stepx_boot();                  /* both final now */
     boot_wait = 0;
@@ -1422,7 +1422,7 @@ void core_boot_drive(void)
     boot_loaded = boot_done = 0;
     slot_next = ACTIVE_BYTE;            /* the working project's slot (stock's, kept from its last load or save) */
     ext_boot = 1;
-    if (layout_moved() || machines || relaid) {
+    if (layout_moved() || machines || relaid & 1) {   /* (0.37) handles alone: the extension's read is still to come */
         int reset = BOOT_FLAGS & 0xa;
         if (reset)
             keep_reset(0);

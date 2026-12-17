@@ -1499,6 +1499,97 @@ static void t_freed(void)
     printf("ok %s\n", name);
 }
 
+/* (0.37) handles with no field (ext_geo_handles, extio.c's setup with an
+ * ev_ext subscriber): a layout of no record is its header sector alone, the
+ * handles given, cloned, kept by a save and read back under the stamp, and
+ * no record's bytes handed out */
+static void t_bare(void)
+{
+    const char *name = "handles with no field: the header alone, handles given, saved and read back";
+    struct ext_geo g;
+    struct ext *x, *y;
+    unsigned k, h[3], c, n;
+    static const unsigned sc[3] = {XS_SOUND, XS_KIT, XS_PATTERN};
+    factory();
+    ext_geo_from(&g, 0, 0, 0, 0, 0, 0);
+    CHECK(g.sectors == 0, "no field: no extension (%u)", g.sectors);
+    ext_geo_handles(&g);
+    CHECK(g.sectors == 1 && g.bytes == 0 && ext_ram_bytes(&g) == 16, "the header alone: %u sectors, %u bytes, ram %u",
+          g.sectors, g.bytes, ext_ram_bytes(&g));
+    for (k = 0; k < XS_N; k++)
+        CHECK(g.at[k] == 0 && g.rec[k] == 0, "scope %u at %u", k, g.at[k]);
+    x = calloc(1, sizeof *x);
+    ext_setup(x, calloc(1, 16), &g);     /* extio.c's bare_ram; no run staging */
+    x->run = 0;
+    CHECK(ext_handles(x, XS_SOUND) == 2 * 128 * 12 + 128 + 2 * 12 && ext_handles(x, XS_KIT) == 2 * 128 + 2 &&
+          ext_handles(x, XS_PATTERN) == 1 + 128 + 2 && ext_handles(x, XS_TRACK) == 0, "handle counts");
+    CHECK(working(x, 41, 0) == 0, "restage");
+    for (k = 0; k < 3; k++) {
+        h[k] = ext_alloc(x, sc[k]);
+        CHECK(h[k] == 1, "scope %u given %u", sc[k], h[k]);
+        CHECK(!ext_rec(x, sc[k], h[k]), "scope %u: a 0-byte record hands out no pointer", sc[k]);
+    }
+    CHECK(!ext_track(x, h[2], 0), "no track record");
+    ext_mark_shared(x, XS_SOUND, h[0]);
+    c = ext_clone(x, XS_SOUND, h[0]);
+    CHECK(c == 2, "clone %u", c);
+    ext_scan_begin(x);
+    ext_scan_mark(x, XS_SOUND, 1);
+    ext_scan_mark(x, XS_KIT, 1);
+    ext_scan_mark(x, XS_PATTERN, 1);
+    memset(freed_seen, 0, sizeof freed_seen);
+    x->freed = note_freed;
+    CHECK(save(x, 41, 1) == 0, "save");
+    CHECK(freed_seen[2] == 1 && freed_seen[1] == 0, "the save frees the clone nobody names");
+    CHECK(ext_alloc(x, XS_SOUND) == 2, "and gives it again");
+    n = writes;
+    drain(x);
+    CHECK(writes == n, "nothing to drain: %ld writes", writes - n);
+    y = calloc(1, sizeof *y);
+    ext_setup(y, calloc(1, 16), &g);
+    CHECK(ext_load(y, &io, SLOT, 41, 1) == EXT_LOADED, "the slot reads back under the stamp");
+    CHECK(ext_load(y, &io, WORK, 41, 1) == EXT_LOADED, "the working copy too");
+    CHECK(ext_load(y, &io, SLOT, 41, 0) == EXT_DEFAULTS, "another stamp: defaults");
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
+/* (0.37) a layout with fields in some scopes: the handles in the others take
+ * no byte of RAM or card, and records saved without them read back with them */
+static void t_handles_added(void)
+{
+    const char *name = "handles added beside fields: same records, read back across the change";
+    struct ext_geo a, b;
+    struct ext *x, *y;
+    unsigned k;
+    factory();
+    ext_geo_from(&a, 6 << 16, 0, 0, 0, 1 << 24, 0);
+    ext_geo_from(&a, 6 << 16, 0, 0, 0, 1 << 24, 1 + a.at[XS_TRACK] / EXT_PAY);   /* sounds only */
+    b = a;
+    ext_geo_handles(&b);
+    CHECK(a.sectors > 1 && b.sectors == a.sectors && b.bytes == a.bytes, "sectors %u %u bytes %u %u", a.sectors,
+          b.sectors, a.bytes, b.bytes);
+    for (k = 0; k < XS_N; k++)
+        CHECK(a.at[k] == b.at[k] && a.ram[k] == b.ram[k], "scope %u moved", k);
+    CHECK(a.count[XS_KIT] == 0 && b.count[XS_KIT] == 2 * 128 + 2 && b.count[XS_PATTERN] == 1 + 128 + 2 &&
+          b.count[XS_SOUND] == a.count[XS_SOUND], "counts");
+    x = fresh(&a);
+    fill(x, 30, 4);
+    ext_write_all(x, &io, SLOT, 7, 2);
+    y = fresh(&b);
+    CHECK(ext_load(y, &io, SLOT, 7, 2) == EXT_LOADED && holds(y, 30, 4), "the sounds read back with handles on");
+    CHECK(ext_alloc(y, XS_KIT) == 1 && !ext_rec(y, XS_KIT, 1), "a kit handle, no bytes");
+    mark(y, 30);
+    CHECK(save(y, 7, 3) == 0, "save with handles");
+    gone(x);
+    x = fresh(&a);
+    CHECK(ext_load(x, &io, SLOT, 7, 3) == EXT_LOADED && holds(x, 30, 4), "and back without them");
+    gone(x);
+    gone(y);
+    printf("ok %s\n", name);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 8 && !strcmp(argv[1], "geo")) {
@@ -1524,6 +1615,8 @@ int main(int argc, char **argv)
     t_stamps();
     t_handles();
     t_freed();
+    t_bare();
+    t_handles_added();
     t_fewer_records();
     t_copy();
     t_patterns();
