@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // The builder worker's logic, apart from the worker so it can be tested: one bridge, the site's catalog, and the
 // files fetched from the site, each checked against its pin before the engine sees it. `get` fetches a URL from the
 // site (the worker's own, which refuses anything off the site).

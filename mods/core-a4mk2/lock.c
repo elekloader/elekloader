@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-a4mk2 0.5: lockable mod parameters, the first part of the lock service
  * (README, "Lockable parameters"): core-ar2's lock.c (0.8 to 0.10) with the
  * Analog Four MKII's track kinds. Every address is OS 1.56's.
@@ -54,6 +56,8 @@ static volatile int made;
 static int kind_of_entry(unsigned field, unsigned code)
 {
     unsigned scope = field >> 28;
+    if (scope >= 7)                       /* (0.14) xsound, xkit: the extension's, the same kinds */
+        scope -= 6;
     return scope == SC_SOUND ? 0 : scope == SC_KIT ? (code & CV_FLAG ? 2 : 1) : -1;
 }
 

@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.8: mod p-locks as lock rows (README, "Mod p-locks"), the second
  * part of the lock service. Every address is OS 1.74's.
  *
@@ -137,6 +139,8 @@ extern const unsigned core_store_ids[];         /* this build's layout ID first 
 
 /* steps.c (0.11): the live patterns' dense tag tables */
 #define TAG_CODE 128                            /* a step tag's code: TAG_CODE + its owner */
+#define STEPX_CODE 136                          /* per-step fields' list items (stepxio.c): after the 8 owners' tags, */
+#define STEPX_ITEMS 10                          /* 2 bytes of the step's snapshot each */
 int core_steps_any(unsigned a, unsigned b);
 void core_steps_copy(unsigned dst, unsigned src, unsigned n);
 int core_steps_src(unsigned dst, unsigned src, unsigned n, struct ent *out);
@@ -145,6 +149,10 @@ void core_steps_reload(unsigned store);
 int core_steps_list(unsigned addr, int (*push)(void *, int, int), void *list);
 int core_steps_paste(unsigned addr, int owner, int handle);
 int core_steps_live(unsigned addr);
+void core_stepx_copy(unsigned dst, unsigned src, unsigned n);           /* stepxio.c: per-step fields */
+void core_stepx_drop(unsigned a, unsigned n);
+int core_stepx_list(unsigned addr, int (*push)(void *, int, int), void *list);
+int core_stepx_paste(unsigned addr, int item, int value);
 
 /* (0.11) the ledger, split per region: one array for each of the 129 live
  * pattern objects' lock stores and one for everything else (the heap: the
@@ -155,6 +163,23 @@ int core_steps_live(unsigned addr);
 #define HEAP_REGION 129
 
 static struct ledger *volatile led[REGIONS];
+/* (0.17) the live entries in every region's array (dead ones left out, so
+ * it is back at 0 once every lock is gone) */
+volatile unsigned core_rows_ents;
+/* (0.33) rows.s's gate word: byte 0 step owners present, byte 2 lock
+ * entries present (core_rows_ents non-zero, changed with it under the
+ * mask), bytes 1 and 3 stepxio.c's and extio.c's; while it is 0, rows.s's
+ * memcpy, memset and operator new go straight to stock's (a copy can carry
+ * nothing then) */
+extern volatile unsigned core_follow_flags;
+#define FOLLOW_OWNERS (((volatile unsigned char *)&core_follow_flags)[0])
+#define FOLLOW_ENTS (((volatile unsigned char *)&core_follow_flags)[2])
+/* (0.17) a span holding every entry's address, live or dead: it only grows
+ * while entries exist (each array swapped in adds its first and last) and
+ * starts again from empty at the first swap after core_rows_ents was 0; a
+ * copy, a clear or a new block wholly outside it carries and drops nothing.
+ * (0.33) In rows.s, on core_follow_flags's line. */
+extern volatile unsigned core_rows_lo, core_rows_hi;
 static volatile unsigned gen[REGIONS];          /* every change, to the array or in place */
 static volatile unsigned short dead[REGIONS];   /* entries marked DEAD since the last rebuild */
 
@@ -264,9 +289,13 @@ static void drop_r(int r, unsigned a, unsigned b)
     int i;
     for (i = l ? lower(l, a) : 0; l && i < l->n && l->e[i].addr < b; i++)
         if (l->e[i].code != DEAD) {
+            unsigned short sr = irq_mask();
             l->e[i].code = DEAD;
             dead[r]++;
+            core_rows_ents--;
+            FOLLOW_ENTS = core_rows_ents != 0;  /* (0.33) with the count, under the mask */
             gen[r]++;
+            irq_restore(sr);
         }
 }
 
@@ -328,6 +357,18 @@ static int replace_r(int r, unsigned a, unsigned b, const struct ent *add, int k
             n->n = j;
         sr = irq_mask();
         if (led[r] == l && gen[r] == g) {
+            if (!core_rows_ents) {
+                core_rows_lo = ~0u;
+                core_rows_hi = 0;
+            }
+            if (n && n->n) {
+                if (n->e[0].addr < core_rows_lo)
+                    core_rows_lo = n->e[0].addr;
+                if (n->e[n->n - 1].addr + 1 > core_rows_hi)
+                    core_rows_hi = n->e[n->n - 1].addr + 1;
+            }
+            core_rows_ents += (n ? n->n : 0) - (l ? l->n - dead[r] : 0);
+            FOLLOW_ENTS = core_rows_ents != 0;  /* (0.33) before the array is seen */
             led[r] = n;
             dead[r] = 0;
             gen[r]++;
@@ -575,13 +616,18 @@ static int moved(unsigned dst, unsigned src, unsigned n, struct ent *out)
     return k | (runs > 1 ? 0x40000000 : 0);
 }
 
+void core_ext_copied(unsigned dst, unsigned src, unsigned n);    /* extio.c: an item's handle copied */
+
 /* memcpy (dst, src, n), after the copy (rows.s): n >= 88 */
 void core_rows_memcpy(unsigned dst, unsigned src, unsigned n)
 {
     struct ent *add;
     int k, d, runs;
-    int dense = core_steps_any(dst, dst + n) || core_steps_any(src, src + n);
-    int from = any_in(src, src + n), to = any_in(dst, dst + n);
+    int dense, from, to;
+    core_ext_copied(dst, src, n);
+    core_stepx_copy(dst, src, n);       /* per-step fields: their entries go with the step records */
+    dense = core_steps_any(dst, dst + n) || core_steps_any(src, src + n);
+    from = any_in(src, src + n), to = any_in(dst, dst + n);
     if (dst == src || (!dense && !from && !to))
         return;
     if (dense || from)                  /* (0.11) a sparse tag may land in a live step */
@@ -614,6 +660,7 @@ void core_rows_memcpy(unsigned dst, unsigned src, unsigned n)
 void core_rows_drop(unsigned a, unsigned n)
 {
     int dense = core_steps_any(a, a + n);
+    core_stepx_drop(a, n);              /* per-step fields: their entries go */
     if (!dense && !any_in(a, a + n))
         return;
     if (dense)
@@ -814,8 +861,10 @@ void core_rows_list(unsigned rec, int step, void *list, struct listed *e)
         e->fine = 0;
         LIST_PUSH(list, e);
     }
-    if (a)                              /* (0.11) and its step tags, code TAG_CODE + owner */
+    if (a) {                            /* (0.11) and its step tags, code TAG_CODE + owner */
         core_steps_list(a, list_tag, e);
+        core_stepx_list(a, list_tag, e);  /* and its per-step fields, code STEPX_CODE */
+    }
 }
 
 static int put(unsigned addr, int code, int v);
@@ -831,6 +880,8 @@ int core_rows_paste(unsigned rec, int step, int code, int value)
     if (code < FIRST_CODE || code >= DEAD || TRACK_LENGTH(rec) < step || !(a = step_addr(rec, step)))
         return 0;
     value >>= 8;
+    if (code >= STEPX_CODE && code < STEPX_CODE + STEPX_ITEMS)   /* a listed step's per-step fields */
+        return core_stepx_paste(a, code - STEPX_CODE, value);
     if (code >= TAG_CODE)               /* (0.11) a listed step tag */
         return core_steps_paste(a, code - TAG_CODE, value);
     p = core_lock_by_code(code);
@@ -996,6 +1047,8 @@ static const struct core_lock_param *ours(void *set, int id, unsigned *code, uns
 
 int core_scale_show(const struct core_lock_param *p, int v);       /* scale.c (0.11) */
 int core_scale_unshow(const struct core_lock_param *p, int dial);
+int core_scale_custom(const struct core_lock_param *p);           /* (0.23) */
+int core_scale_turn(const struct core_lock_param *p, int v, int delta, int unit);
 
 static int clamp(const struct core_lock_param *p, int v)
 {
@@ -1181,7 +1234,9 @@ int core_lock_clear_vt(void *set, int id, int step) { return lock_clear(set, id,
 int core_fx_lock_clear_vt(void *set, int id, int step) { return lock_clear(set, id, step, FX_LOCK_CLEAR); }
 
 /* +72: (set, id, delta 8.8, step) -> the new lock (8.8): a whole step at
- * least, from the lock or, on the first turn, the item's value. Stock's
+ * least, from the lock or, on the first turn, the item's value; (0.23) for
+ * an entry with its own show and unshow, whole dial steps through the
+ * scale (scale.c core_scale_turn), a field step when that wouldn't move. Stock's
  * sound and FX sets share the routine, so one site each takes this. */
 int core_lock_turn_vt(void *set, int id, int delta, int step)
 {
@@ -1203,7 +1258,10 @@ int core_lock_turn_vt(void *set, int id, int delta, int step)
         return -1;
     if ((v = get(a, code)) < 0)
         v = core_store_get(core_lock_field(p), s, 0);
-    v = clamp(p, v + (delta > 0 ? (delta + 255) >> 8 : delta < 0 ? -((255 - delta) >> 8) : 0));
+    if (core_scale_custom(p))                  /* (0.23) through the dial */
+        v = core_scale_turn(p, v, delta, 1);
+    else
+        v = clamp(p, v + (delta > 0 ? (delta + 255) >> 8 : delta < 0 ? -((255 - delta) >> 8) : 0));
     put(a, code, v);
     return core_scale_show(p, v);
 }

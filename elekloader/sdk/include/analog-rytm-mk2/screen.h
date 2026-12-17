@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.13: screen calls (docs/ADAPTING.md, "Screen calls (core-ar2
  * 0.13, Analog Rytm MKII)"). Text in stock's own fonts, a key handed back
  * to stock, whether a stock overlay is up, the TRK LEVEL readout and
@@ -30,6 +32,10 @@ void core_bitmap_init(void *bmp, int w, int h, void *bits, void *mask);
  * 15: 11, 16: 5. */
 #define CORE_FONTS 17
 #define CORE_FONT_MAIN 16
+/* font 17: not in stock's table, the small font stock's menus and lists
+ * draw with (the SAMPLING screen, the +Drive browser, the sound setup
+ * menu's values); 5 rows, narrower than font 16 */
+#define CORE_FONT_LIST 17
 
 /* str at (x, y) in font: align CORE_ALIGN_LEFT starts at x, _CENTRE
  * centres on x, _RIGHT ends at x; | CORE_TEXT_INVERT inverts the text's box
@@ -52,7 +58,10 @@ int core_font_descent(int font);
  * sent it then. Keep your own copy of an event you replay: ev_key's is
  * gone when the handler returns. Returns stock's answer, or -1 before the
  * boot's first key event (core learns where stock's key handler is from
- * it). */
+ * it). The events of a key pressed while one of stock's wait popups
+ * (DELETING..., CLEARING..., WAIT) covers a background job are not handed
+ * on, and the answer is 1; ev_key handlers don't see them either (core-ar2
+ * 0.32; the rule is in the keys section of mods/core-ar2/screen.c). */
 #define CORE_KEY_EVENT_SIZE 24
 int core_stock_key(void *ev);
 
@@ -72,6 +81,11 @@ int core_stock_key(void *ev);
 #define CORE_OVERLAY_WINDOW 2
 #define CORE_OVERLAY_SCREEN 4
 int core_stock_overlay(void);
+
+/* the topmost stock view or window now (the view controller's list runs
+ * bottom to top), to tell when stock pushes something over the screen a mod
+ * holds; 0 until the first ev_tick */
+void *core_top_view(void);
 
 /* ---- the TRK LEVEL readout ----
  * After a LEVEL turn, stock shows TRK LEVEL <v> in the header's left field
@@ -104,5 +118,9 @@ void core_level_field_put(void *bmp, const void *keep);
 int core_progress_open(const char *title);
 void core_progress_set(int handle, int done, int total);
 void core_progress_close(int handle);
+/* (0.34) the box drawn again into ev_draw's bmp, on top of what the
+ * mod drew there: stock draws its windows before ev_draw, so a mod's
+ * full-screen view would cover it. */
+void core_progress_draw(int handle, void *bmp);
 
 #endif

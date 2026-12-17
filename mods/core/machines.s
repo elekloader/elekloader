@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core (Digitakt mk1): SRC machine slots. Mods add SRC machines past the
 | stock four through the table core_machines, and the sites below make the
 | firmware list, name, set, load, render and edit them (docs/ADAPTING.md,

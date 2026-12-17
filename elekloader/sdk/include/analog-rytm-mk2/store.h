@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.2 and 0.3: mod storage (docs/ADAPTING.md, "Mod storage
  * (core-ar2 0.2, Analog Rytm MKII)"). Declare each field in mod.json:
  *
@@ -78,8 +80,99 @@
 #define CORE_SAVE_SLOT(how) ((how) >> 8 & 255)
 #define CORE_SAVE_FAILED 0x10000u
 
+/* core-ar2 0.20: ev_store_adopt handlers: void f(unsigned scope, void *live,
+ * const unsigned char *src, unsigned id), subscribed in mod.json
+ * ({"event": "ev_store_adopt", "fn": ...}). Called for each sound or kit
+ * that loads with a layout ID or generation this build does not read
+ * (saved by stock, by a build from before the mod used core storage, or by
+ * another layout), after core zeroed its fields and before anything reads
+ * them. scope is STORE_SOUND or STORE_KIT; live is the live sound or kit,
+ * the item core_store_get and core_store_set take; src the stored sound
+ * (162 B) or stored kit (2610 B) it was loaded from, read only; id the
+ * layout ID src carries, 0 for none. A kit with this layout's ID whose
+ * sounds carry none comes with id 0: stock, or a build with no kit fields,
+ * saved it since, and its kit bytes are this layout's last ones or that
+ * build's own (stock's kit save leaves them as they were). A stock save
+ * keeps no field data: after one, a sound's spare bytes are 0. A handler
+ * that recognises its own
+ * older bytes in src sets its fields in live with core_store_set; every
+ * handler is called. From the task doing the load, on every path (project,
+ * library, pool, SysEx, copy): keep it short and start no load or save.
+ * The fields reach storage with the item's next save, which also writes
+ * this build's ID; until then each load calls the handler again with the
+ * same bytes, so a handler should give the same result each time. */
+typedef void (*ev_store_adopt_fn)(unsigned scope, void *live, const unsigned char *src, unsigned id);
+
+/* core-ar2 0.24: per-project layouts (mods/core-ar2/store.c, its "per-project
+ * state" comment), for a Drive Loader that gives each project slot its own
+ * +Drive layout.
+ * core_project_slot: the live project's slot, 0..127, or -1 (none); in
+ *   ev_project already the slot just loaded.
+ * core_project_layout_id: the layout ID the last loaded project image
+ *   carried; 0 for none.
+ * core_store_guard(1) / (0): the live project's saved mod data stays as
+ *   saved while on; off writes the live layout's header into the stored
+ *   project. core_store_guarded: on or not.
+ * core_store_guard_auto(1), from ev_boot_drive: a load of a project whose
+ *   layout this build can't read turns the guard on before ev_project;
+ *   its sounds and kits reach their mods through ev_store_adopt. */
+extern int core_project_slot(void);
+extern unsigned core_project_layout_id(void);
+extern void core_store_guard(int on);
+extern int core_store_guarded(void);
+extern void core_store_guard_auto(int on);
+
 unsigned core_store_get(unsigned field, void *item, int index);
 void core_store_set(unsigned field, void *item, int index, unsigned value);
+
+/* core-ar2 0.28: an array field ("count": n in the mod's "storage"; n
+ * elements of "bits" each, kept in the item's extension record) is read and
+ * written an element at a time, index as for core_store_get. An element
+ * past n reads the field's default and takes no write. A "scope": "scene"
+ * or "perf" field is a kit array of 12 (item the live kit, element the
+ * scene or performance, 0..11) that core moves with stock's scene and
+ * performance copy, paste, clear and undo. */
+unsigned core_store_get_at(unsigned field, void *item, int index, unsigned element);
+void core_store_set_at(unsigned field, void *item, int index, unsigned element, unsigned value);
+
+/* core-ar2 0.28: a byte blob ("bytes": n in the mod's "storage", no "bits")
+ * is copied out of its item's extension record or into it, n bytes from
+ * byte at. Returns the bytes copied: 0 past the blob's end or while a
+ * project loads; a read of an item that keeps no record gives zeros. Not
+ * for an interrupt or the audio path. */
+int core_store_read(unsigned field, void *item, int index, void *buf, unsigned at, unsigned n);
+
+/* core-ar2 0.28 stats, for checks such as store-check (weak imports read 0
+ * on an older core): core_ext_junk, the items the last scan saw naming no
+ * extension record of this layout (garbage, or a paste from another
+ * project); core_ext_bad, the sectors the last load found bad;
+ * core_ext_last, the last load's result (1 records loaded; 2 none: no
+ * extension or another project's stamp; 3 failed; 0 no load yet);
+ * core_ext_hf[3], the handle fields of a sound, a kit and a pattern
+ * (core_store_get(core_ext_hf[k], item, 0) is the record an item names, 0
+ * none), and core_ext_hn[3], the records of each: a handle past it is
+ * junk. All set from the first project load. core_ext_busy, set each UI
+ * tick, is 1 while changed sectors still wait for the working copy and 0
+ * once it is up to date. */
+extern volatile unsigned core_ext_junk, core_ext_bad, core_ext_last, core_ext_hf[3], core_ext_hn[3];
+extern volatile unsigned core_ext_busy;
+int core_store_write(unsigned field, void *item, int index, const void *buf, unsigned at, unsigned n);
+
+/* core-ar2 0.29: a cold blob ("cold": true on a project or global byte blob)
+ * goes through core_store_read and core_store_write too, index naming the
+ * global slot; the copy goes to the eMMC and waits for it: call them for a
+ * cold blob only from a task (ev_tick, a mod's own). Stats (weak imports read
+ * 0 on an older core): core_ext_cold_bad, the cold sectors whose footer
+ * failed; core_ext_cold_last, 1 + the last load's cold result, as
+ * core_ext_last; core_ext_cold_copied and core_ext_cold_ms, the data
+ * sectors the last save wrote and how long that took (ms, to 32 s). */
+extern volatile unsigned core_ext_cold_bad, core_ext_cold_last, core_ext_cold_copied, core_ext_cold_ms;
+
+/* core-ar2 0.29, for a test's cleanup: cold area a (0..127 the slots',
+ * 128 and 129 beside the working states) zeroed; 0 done, -1 not (a load
+ * running, or a past 129). From a task; the live project's area cleared
+ * keeps no cold data until the next load. */
+int core_ext_cold_clear(unsigned a);
 
 /* core-ar2 0.8: after a mod's own keys, encoders or settings change a field
  * of the live project, so that a project load asks first (ANY CHANGES WILL

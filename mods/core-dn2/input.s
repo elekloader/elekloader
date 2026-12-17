@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Simon Johansson and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
         .section .run, "ax"
         .globl core_keys_lock, core_keys_unlock, core_stock_buttons
         .globl fw_key_state, fw_ui_queue

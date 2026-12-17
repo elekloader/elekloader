@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-ar2 0.3, mod storage (store.c): the sound scope's room in the
 | velocity routes.
 |
@@ -19,17 +21,11 @@
 | resume addresses and SOUND_CHANGED (SoundConfigChangedInfo's vtable) come
 | from mod.json's defsym (OS 1.74).
         .text
-        .globl  st_vel_push, st_vel_get, st_vel_set, st_vel_route, st_at_route
+        .globl  st_vel_get, st_vel_set, st_vel_route, st_at_route
         .align  2
 
-| The push to the engine (0x4011f6a8): `movew %a1@(112),%a0@(1216)`,
-| the velocity route's amount word to the engine's copy. d3 is free: it is
-| set again two instructions on.
-st_vel_push:
-        move.w  112(%a1),%d3
-        and.l   #0xffffff00,%d3
-        move.w  %d3,1216(%a0)
-        jmp     VEL_PUSH_RET
+| The push to the engine (0x4011f6a8) keeps only the amount's high byte:
+| core_route_push (routes.s).
 
 | getAmount (0x400c5326): `lea %a3@(0,%a3:l:2),%a0; addql #4,%sp`, then the
 | read of route a3's amount word at routes d0 and the branch to the exit.

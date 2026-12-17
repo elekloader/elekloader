@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // elekloader's mod manager in TypeScript. The Python package (elekloader/) is the reference: for the same stock file
 // and mods this engine writes the same bytes and says the same things (test/, tools/parity.ts).
 export { VERSION } from './version.ts'

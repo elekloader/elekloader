@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // The .elemod file: shared validation, format 1 (whole-build bundles), the instruction-boundary check, and apply for
 // bundles. Format 2 (separate, linkable mods) is link.ts. Ported from elekloader's elemod.py (GPL-2.0-or-later);
 // the format is docs/FORMAT.md. Every refusal says what the Python says.
@@ -12,7 +14,8 @@ import { AttributeError, PyFloat, TypeError_, ValueError, hex8, pyInt, pyType, r
 import { decodeUtf8, loads } from './pyjson.ts'
 
 export const FORMAT = 1
-export const EXTS = ['.elemod', '.dtmod']   // what the loader lists; the SDK writes .elemod
+export const EXTS = ['.elemod', '.modwerk', '.dtmod']   // what the loader lists; the SDK writes .elemod.
+// Modwerk's .modwerk is the same format 2 file under another name.
 
 export class ModError extends Error {}
 
@@ -458,6 +461,12 @@ export function blobBytes(mod: Mod, image: Uint8Array): Uint8Array {
 }
 
 /** Format-1 mods -> the patched main OS image. ModError with every problem the check finds. */
+/** -> shallow copies of mods that see `dev` (forConverter's profile) as their device: the checks and the linker then
+ * apply the converter's needs. The mods themselves are unchanged. */
+export function withDevice<T extends { dev: Device }>(mods: T[], dev: Device): T[] {
+  return mods.map(m => Object.assign(Object.create(Object.getPrototypeOf(m)), m, { dev }) as T)
+}
+
 export function apply(mods: Mod[], image: Uint8Array): Uint8Array {
   const rel = mods[0].rel
   if (sha(image) !== rel.mainSha256) throw new ModError(`the stock main OS is not ${mods[0].dev.name} ${rel.version}`)

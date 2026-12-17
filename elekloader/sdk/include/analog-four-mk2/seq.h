@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-a4mk2 0.9: the sequencer's events and getters (mods/core-a4mk2/README.md,
  * "The sequencer"), the same names and arguments as the Analog Rytm
  * MKII's (analog-rytm-mk2/seq.h) for the A4's 6 tracks: synth 0..3, FX 4,

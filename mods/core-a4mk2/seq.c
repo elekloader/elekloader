@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-a4mk2: the sequencer's events and play state (README, "The
  * sequencer"; analog-four-mk2/seq.h), core-ar2 0.11's at the Analog
  * Four MKII's addresses. Every address is OS 1.56's.

@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-a4mk2 0.7: the standard events (std1) at new sites, the UI and the
  * system (README, "Standard events (0.7)"), and the A4's own turn event,
  * ev_knob_turn and ev_mod_set. OS 1.56; the sites are in ui.s and mod.json.
@@ -98,11 +100,13 @@ static void irq_restore(unsigned short sr)
 /* ============================== ev_boot_done =============================== */
 
 static void usb_boot(void);
+void core_ext_start(void);              /* (0.14) extio.c */
 
 void core_boot_done(void)
 {
     const fn_void *f;
     usb_boot();
+    core_ext_start();                   /* (0.14) extio.c: the extension's drain task */
     for (f = std_boot_done; *f; f++)
         (*f)();
 }
@@ -417,12 +421,16 @@ static int clip_fill(struct core_clip *c, uint32_t code, uint32_t a1, uint32_t a
     return 1;
 }
 
+void core_ext_track_pre(void);          /* (0.14) extio.c */
+
 /* 0: not taken. Taken: 1, the stub returns 0; 3 (a grid routine or a view's
  * virtual), the stub returns 1, "handled", so the key goes no further. */
 int core_clip_pre(uint32_t code, uint32_t a1, uint32_t a2)
 {
     struct core_clip c;
     const fn_clip *f;
+    if ((uint8_t)code == CLIP_TRACK && (uint8_t)(code >> 8) == CLIP_PASTE)
+        core_ext_track_pre();           /* (0.14) a paste is told from an undo */
     if (!std_clip[0] || !clip_fill(&c, code, a1, a2))
         return 0;
     for (f = std_clip; *f; f++)
@@ -431,11 +439,37 @@ int core_clip_pre(uint32_t code, uint32_t a1, uint32_t a2)
     return 0;
 }
 
-void core_clip_post(uint32_t code, uint32_t a1, uint32_t a2)
+/* (0.14) r: the routine's result (ui.s passes stock's %d0; the track
+ * routines' is "grid record"). A track copied or pasted in grid record takes
+ * its extension record along (extio.c), found from the view's active track
+ * object (0x400a5f80(view +0x68)) and its live bytes (its virtual +0x28),
+ * as stock's own copy and paste find them. */
+void core_ext_track_copy(const void *live);
+void core_ext_track_paste(const void *live);
+typedef uint32_t (*objof_t)(uint32_t);
+#define TRACK_OBJ ((objof_t)0x400a5f80u)
+
+static const void *active_track(uint32_t view)
+{
+    uint32_t o = TRACK_OBJ(*(uint32_t *)(view + 0x68));
+    if (!o)
+        return 0;
+    return (const void *)(*(objof_t *)(*(uint32_t *)o + 0x28))(o);
+}
+
+void core_clip_post(uint32_t code, uint32_t a1, uint32_t a2, uint32_t r)
 {
     struct core_clip c;
     const fn_clip *f;
-    if (!std_clip[0] || !clip_fill(&c, code, a1, a2))
+    if ((!std_clip[0] && (uint8_t)code != CLIP_TRACK) || !clip_fill(&c, code, a1, a2))
+        return;
+    if (c.kind == CLIP_TRACK && (r & 0xffu)) {
+        if (c.op == CLIP_COPY)
+            core_ext_track_copy(active_track(a1));
+        else if (c.op == CLIP_PASTE)
+            core_ext_track_paste(active_track(a1));
+    }
+    if (!std_clip[0])
         return;
     for (f = std_clip; *f; f++)
         (*f)(0, &c);
@@ -471,14 +505,31 @@ int core_clip_project_pre(char *pm)
     return 0;
 }
 
+/* (0.12) ev_project_slot (moments.c): the copied slot, for the paste's event;
+ * -1 for none, the working project or a copy that failed */
+void core_project_slot_event(int slot, unsigned how);
+#define CORE_SLOT_CLEARED_EV 1                  /* moments.h CORE_SLOT_CLEARED */
+#define CORE_SLOT_PASTED_EV 3                   /* CORE_SLOT_PASTED */
+static volatile int copied_slot = -1;
+static volatile int copied_from = -2;   /* (0.14) -1 the working project, -2 none */
+
+/* (0.14) the PROJECT list's last copy that worked, for PASTE PROJECT's
+ * extension (store.c's core_paste_write): 0..127 a slot, -1 the working
+ * project, -2 none */
+int core_clip_project_from(void)
+{
+    return copied_from;
+}
+
 void core_clip_project_post(int32_t **closure, int32_t ok)
 {
     struct core_clip c = {CLIP_PROJECT, CLIP_COPY, CLIP_NONE, CLIP_NONE};
     const fn_clip *f;
-    (void)ok;
+    c.slot = project_slot(**closure);
+    copied_slot = (ok & 255) && c.slot < 128 ? c.slot : -1;
+    copied_from = !(ok & 255) ? -2 : c.slot < 128 ? c.slot : c.slot == CLIP_SLOT_WORKING ? -1 : -2;
     if (!std_clip[0])
         return;
-    c.slot = project_slot(**closure);
     for (f = std_clip; *f; f++)
         (*f)(0, &c);
 }
@@ -519,9 +570,14 @@ void core_clip_project_paste_post(int32_t **closure, int32_t ok)
 {
     struct core_clip c = {CLIP_PROJECT, CLIP_PASTE, CLIP_NONE, CLIP_NONE};
     const fn_clip *f;
-    if (!std_clip[0] || !ok)
+    if (!ok)
         return;
     c.slot = project_slot(**closure);
+    if (c.slot < 128)                   /* (0.12) ev_project_slot, with the copied slot */
+        core_project_slot_event(c.slot, CORE_SLOT_PASTED_EV |
+                                (unsigned)(copied_slot >= 0 ? copied_slot : 255) << 8);
+    if (!std_clip[0])
+        return;
     for (f = std_clip; *f; f++)
         (*f)(0, &c);
 }
@@ -532,6 +588,8 @@ void core_clip_project_clear_post(void)
     const fn_clip *f;
     c.slot = project_clear_slot;
     project_clear_slot = CLIP_NONE;
+    if (c.slot < 128)                   /* (0.12) ev_project_slot */
+        core_project_slot_event(c.slot, CORE_SLOT_CLEARED_EV);
     if (!std_clip[0] || c.slot == CLIP_NONE || c.slot == CLIP_SLOT_WORKING)
         return;
     for (f = std_clip; *f; f++)
@@ -557,7 +615,7 @@ __attribute__((noipa)) static uint32_t pattern_op(pop_t fn, unsigned op, void *p
     if (core_clip_pre(code, 0, 0))
         return 0;
     r = fn(pattern, a, b);
-    core_clip_post(code, 0, 0);
+    core_clip_post(code, 0, 0, 0);
     return r;
 }
 
@@ -593,7 +651,7 @@ __attribute__((noipa)) static uint32_t chain_op(cop_t fn, unsigned op, void *son
         return 0;
     r = fn(song, row, a);
     if (r)
-        core_clip_post(code, 0, (uint32_t)row);
+        core_clip_post(code, 0, (uint32_t)row, 0);
     return r;
 }
 
@@ -625,7 +683,7 @@ int32_t core_clip_tpaste(void *track, int32_t step)
         return 0;
     n = TRIGS_PASTE(track, step);
     if (n > 0)
-        core_clip_post(code, 0, 0);
+        core_clip_post(code, 0, 0, 0);
     return n;
 }
 
@@ -653,7 +711,7 @@ __attribute__((noipa)) static uint32_t page_op(gop_t fn, unsigned op, void *pt, 
         return 0;
     r = fn(pt, a);
     if (r)
-        core_clip_post(code, 0, 0);
+        core_clip_post(code, 0, 0, 0);
     return r;
 }
 

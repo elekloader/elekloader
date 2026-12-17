@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.11: the mods' payloads (elekloader's .payload section).
  *
  * A mod's .payload is data it ships with its code: the linker places it in
@@ -7,8 +9,9 @@
  * The id is the FNV-1a hash (32 bits) of the mod's id (link.py payload_id).
  * From 0.11 the mods' area is 0x47b10000..0x47fff000 (the profile's
  * core_ddr), above the step tag tables core keeps at fixed
- * addresses (steps.c). core-a4mk2 0.6 builds this file too, with the A4's
- * area from 0.6, 0x45650000..0x47c00000.
+ * addresses (steps.c); from 0.21 0x47b48000..0x47fff000, above stock's
+ * USB feedback ring at 0x47b47440. core-a4mk2 0.6 builds this file too,
+ * with the A4's area from 0.6, 0x45650000..0x47c00000.
  */
 
 #include <stdint.h>

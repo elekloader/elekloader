@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-ar2 0.16: the UI skip, a memo on stock's __dynamic_cast (libstdc++,
 | 0x401b82f2: (src, src_type, dst_type, src2dst) -> the cast pointer or 0).
 |

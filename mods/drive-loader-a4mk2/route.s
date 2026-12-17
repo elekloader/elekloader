@@ -69,6 +69,12 @@ dl_holder:
 dl_handler:
         .long   dl_vtable
         .space  0x44                            | zeros, as large as stock's ProjectHandler
+| the Drive payload table's API version (analog-four-mk2/drivepay.h), a word: sidecar-core imports
+| it weakly, so it reads 0 with no loader and 1 for drive_payload_count, _at, _find,
+| _info and dl_payload_read
+        .globl  drive_payload_abi
+drive_payload_abi:
+        .long   1
 
 | the build descriptor's flags bit 0 (ABI 1.3): the boot reads each file into the +Drive area
 | itself (dl.h, dl_stage_top), so host tools lay a set out as the boot does
@@ -103,5 +109,12 @@ dl_handler:
 | DL_KNOBS) and checks their entries' ids, so host tools check sets as it does
         .globl  drive_knobs
         .set    drive_knobs, 1
+| the build descriptor's flags bit 9: the boot linker gives +Drive mods ids from id pools ("id_pools",
+| "pool_ids"; dl.h DL_POOLS), and the descriptor lists the flashed pools and ids (claims of kinds 5, 6)
+        .globl  drive_id_pools
+        .set    drive_id_pools, 1
         .globl  drive_staging_size
         .set    drive_staging_size, 0x400                    | fs.h DL_STAGING_SIZE
+| The boot allocator places a storage field's "offset" (F_OFFSETS; dstore.c, DS_W_OFFSET).
+        .globl  drive_offsets
+        .set    drive_offsets, 1

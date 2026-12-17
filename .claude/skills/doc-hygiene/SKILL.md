@@ -222,7 +222,7 @@ options.
    last two lists check both. Run it again after the move and fix what it
    lists.
 5. These stay where they are:
-   - README.md's recovery paragraph (web/app.js's fallback says "see the
+   - README.md's recovery paragraph (the page's app.js's fallback says "see the
      README");
    - ADAPTING's refusal table and its definition of done (AGENTS.md
      promises both);

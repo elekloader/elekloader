@@ -4,7 +4,8 @@
  * host's cc and drives it. The FCR emulator run (2026-11-09) drew one mod three times in VIEW
  * BUILD after the page had changed folder: read_folder gave build_rows new, zeroed memory and
  * only some of its callers made the build list again.
- * stdin: the +Drive's DL_DIR as paths below it, one a line (a folder ends in "/"), then "--",
+ * stdin: the +Drive's DL_DIR as paths below it, one a line (a folder ends in "/"; "PATH@" a
+ * pointer of the library to the entry of its own name, "PATH@NAME" one to .lib/NAME, lib.h), then "--",
  * then the saved build (/mods/active's names, in order), one a line, then "--", then requests:
  *   open REL      the page opens the folder REL ("" DL_DIR itself), as go() and the opening do
  *   mv FROM|TO    a move over USB (route.c move: the tree changes, dl_move_from/to are set),
@@ -18,11 +19,18 @@
  *                 as the page's opening reads it (boot_record)
  *   info N        INFO's box on build row N (from 0) -> "INFO line1~line2~..."
  *   store HEX     /mods/.store's bytes, as the page's opening reads them (parks_from); the build
- *                 list then shows the parked mods after the build's rows
+ *                 list then shows the parked mods not on it after the build's rows
+ *   build         (above) a row with saved data ends "=* WORD" ("=*" a parked mod's own row)
  *   forget ID|ID  park.c's FORGET DATA of those mods on the last store -> "FORGET HEX" (or -1)
  *   setid N ID    the set's record N names ID (a site refusal's other mod)
  *   reason C A D  the "!" box of refusal code C, arg A, detail D (the rest of the line), against
  *                 the set's records -> "REASON line1~line2"
+ *   inuse PATH    the Drive payload table keeps PATH's payload (skip.h dl_payload_held: in use)
+ *   update PATH   PATH.new is there: an upload over the file in use waits for the next boot
+ *                 (the three take effect at the page's next folder read: "open")
+ *   delwhy PATH   DELETE's refusal of PATH alone (delete_why) -> "DELWHY text" or "DELWHY ok"
+ *   binfo N       INFO's box on build row N with its payload line (do_info) -> "INFO ..."
+ *   bcols         the build list's rows and right-hand column -> "BCOLS l1=c1|l2=c2|..."
  * Only the functions these call are stubbed; the rest of page.c is linked against nothing and
  * never runs. */
 #include <stdio.h>
@@ -30,6 +38,16 @@
 #include <string.h>
 
 #include "../mods/drive-loader-ar2/page.c"
+/* per-project mods (proj.h): off here, as on a boot that placed no +Drive storage */
+u8 pj_not_loaded;
+int pj_key(void *ev) { (void)ev; return 0; }
+int pj_enc(void *ev) { (void)ev; return 0; }
+int pj_guarded(void) { return 0; }
+void pj_forget_rekey(u8 **p, s32 *len) { (void)p; (void)len; }
+void pj_forgot(const u8 *lay, u32 len) { (void)lay; (void)len; }
+/* telos.c's (drive-loader-ar2 0.13): its writes of /mods/active and its SET's check */
+volatile unsigned dl_active_gen;
+volatile u8 dl_telos_busy;
 #include "../mods/drive-loader-ar2/park.c"
 
 u32 dl_crc32_add(u32 c, const u8 *p, u32 n)   /* dlink.c's, which isn't linked here */
@@ -70,19 +88,90 @@ int dl_list_dir(const char *rel, struct dl_ent *out, int max)
         if (!*rest || (slash && slash[1]))
             continue;
         if (out && k < max) {
-            size_t n = slash ? (size_t)(slash - rest) : strlen(rest);
+            const char *at = strchr(rest, '@');
+            size_t n = slash ? (size_t)(slash - rest) : at ? (size_t)(at - rest) : strlen(rest);
             memcpy(out[k].name, rest, n);
             out[k].name[n] = 0;
             out[k].dir = slash != 0;
+            out[k].size = slash ? 0 : at ? 4 + (int)strlen(at + 1) : 100;
         }
         k++;
     }
     return out ? (k < max ? k : max) : k;
 }
 
-void dl_lock(void) {}
-void dl_unlock(void) {}
-int dl_fs_file_size(const char *path) { (void)path; return 100; }
+/* a pointer's "@" part, for a path DL_DIR "/" rel, or 0 */
+static const char *ptr_of(const char *path)
+{
+    size_t d = strlen(DL_DIR "/"), k;
+    int i;
+    if (strncmp(path, DL_DIR "/", d))
+        return 0;
+    path += d;
+    k = strlen(path);
+    for (i = 0; i < ntree; i++)
+        if (!strncmp(tree[i], path, k) && tree[i][k] == '@')
+            return tree[i] + k + 1;
+    return 0;
+}
+static char ptr_data[DL_PTR_MAX + 1];
+int dl_fs_open(dl_file *f, const char *path, int write)
+{
+    const char *p = ptr_of(path);
+    (void)f;
+    if (write || !p)
+        return -1;
+    snprintf(ptr_data, sizeof ptr_data, "LIB:%s", p);
+    return 0;
+}
+int dl_fs_read(dl_file *f, void *buf, unsigned n)
+{
+    unsigned k = (unsigned)strlen(ptr_data);
+    (void)f;
+    if (n > k)
+        n = k;
+    memcpy(buf, ptr_data, n);
+    return (int)n;
+}
+void dl_fs_close(dl_file *f) { (void)f; }
+
+static int locked, guard_off, kept;
+void dl_lock(void) { locked++; }
+void dl_unlock(void) { locked--; }
+/* APPLY & RESTART's calls (page.c restart_tick): the keep before any lock, then the guard */
+void dl_guard_off(void) { guard_off = 1; }
+void core_project_keep(void) { kept = !locked && !guard_off; }
+void core_restart(void)                  /* never returns: the script ends here */
+{
+    printf("RESTART kept=%d locked=%d guard_off=%d\n", kept, locked, guard_off);
+    exit(0);
+}
+/* the Drive payload table's answers and the pending updates, by path below DL_DIR */
+static char inuse[8][DL_NAME_MAX + 2], updates[8][DL_NAME_MAX + 2];
+static int ninuse, nupdates;
+static int listed(char (*v)[DL_NAME_MAX + 2], int n, const char *path, const char *tail)
+{
+    size_t d = strlen(DL_DIR "/"), t = strlen(tail), k = strlen(path);
+    int i;
+    if (strncmp(path, DL_DIR "/", d) || k < d + t || strcmp(path + k - t, tail))
+        return 0;
+    for (i = 0; i < n; i++)
+        if (strlen(v[i]) == k - d - t && !strncmp(v[i], path + d, k - d - t))
+            return 1;
+    return 0;
+}
+int dl_payload_held(const char *path, int dir) { return !dir && listed(inuse, ninuse, path, ""); }
+static const char *ptr_of(const char *path);
+int dl_fs_file_size(const char *path)
+{
+    size_t k = strlen(path);
+    const char *p;
+    if (k > 4 && !strcmp(path + k - 4, DL_NEW))
+        return listed(updates, nupdates, path, DL_NEW) ? 100 : -1;
+    if ((p = ptr_of(path)) != 0)
+        return 4 + (int)strlen(p);
+    return 100;
+}
 void *dl_alloc(u32 n) { return calloc(1, n ? n : 1); }   /* zeroed, as boot.c's */
 void dl_free(void *p) { free(p); }
 void dl_memcpy(void *d, const void *s, u32 n) { memmove(d, s, n); }
@@ -189,6 +278,36 @@ int main(void)
                 boot_record(&files[f]);
                 dl_status_n = 0;
             }
+        } else if (!strncmp(line, "inuse ", 6) && ninuse < 8) {
+            strcpy(inuse[ninuse++], line + 6);
+        } else if (!strncmp(line, "update ", 7) && nupdates < 8) {
+            strcpy(updates[nupdates++], line + 7);
+        } else if (!strcmp(line, "bcols")) {   /* the build list's rows with their right-hand column */
+            char t[16];
+            mode = M_BUILD;
+            printf("BCOLS");
+            for (i = 0; i < nbuild; i++) {
+                row_column(i, t, t + sizeof t);
+                printf("%c%s=%s", i ? '|' : ' ', (const char *)dl_page_text(i + 1), t);
+            }
+            printf("\n");
+            mode = M_DRIVE;
+        } else if (!strncmp(line, "delwhy ", 7)) {
+            int f = find_file(line + 7);
+            const char *why = f >= 0 ? delete_why(&f, 1) : "?";
+            printf("DELWHY %s\n", why ? why : "ok");
+        } else if (!strncmp(line, "binfo ", 6)) {
+            static char t[192];
+            char *c;
+            int row = atoi(line + 6);
+            if (row < 0 || row >= nbuild)
+                continue;
+            info_text(&files[build_rows[row]], t, t + sizeof t);
+            pay_info(&files[build_rows[row]], t, t + sizeof t);
+            for (c = t; *c; c++)
+                if (*c == '\n')
+                    *c = '~';
+            printf("INFO %s\n", t);
         } else if (!strncmp(line, "info ", 5)) {
             char t[160], *c;
             int row = atoi(line + 5);
@@ -255,15 +374,34 @@ int main(void)
                 printf("%c%s=%s", i ? '|' : ' ', (const char *)dl_page_text(i + 1), t);
             }
             printf("\n");
+        } else if (!strcmp(line, "acts")) {   /* the build list's action panel rows */
+            mode = M_BUILD;
+            printf("ACTS");
+            for (i = 0; i < n_acts(); i++)
+                printf("%c%s", i ? '|' : ' ', (const char *)dl_page_text(I_ACT + i));
+            printf("\n");
+            mode = M_DRIVE;
+        } else if (!strncmp(line, "restart ", 8)) {   /* YES on its confirm (do_restart without the
+                                                         * box), then n ticks of restart_tick */
+            int n = atoi(line + 8);
+            restarting = 1;
+            restart_asked = ticks;
+            printf("KEY %d\n", dl_key(0, 0));
+            while (n-- > 0) {
+                ticks++;
+                restart_tick();
+            }
+            printf("WAITING kept=%d locked=%d guard_off=%d\n", kept, locked, guard_off);
         } else if (!strcmp(line, "build")) {
             mode = M_BUILD;
+            park_rows();                 /* as page_rows makes them with the list's rows */
             printf("BUILD");
             for (i = 0; i < list_n(); i++) {
                 char t[16];
-                row_column(i, t, t + sizeof t);
+                int star = row_column(i, t, t + sizeof t);
                 printf("%c%s", i ? '|' : ' ', (const char *)dl_page_text(i + 1));
-                if (park_k(i) >= 0)
-                    printf("=%s", t);
+                if (star)
+                    printf("=*%s%s", t[0] ? " " : "", t);
             }
             printf("\n");
             mode = M_DRIVE;

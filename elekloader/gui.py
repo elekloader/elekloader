@@ -175,6 +175,7 @@ class LoaderModel:
         self.settings = self._load_settings()
         self.profiles = self.settings.get('profiles') or {}
         self.profile = self.settings.get('profile')
+        self.converter = None           # a key of the device's converters: builds for that one
         self.set_stock(stock or self.settings.get('stock'))
 
     # the stock firmware
@@ -290,6 +291,13 @@ class LoaderModel:
         return d
 
     # the check
+    def converter_dev(self):
+        """The stock's device as a build for self.converter sees it (Device.for_converter), or
+        the device itself without one."""
+        if self.dev is not None and self.converter:
+            return self.dev.for_converter(self.converter, self.rel)
+        return self.dev
+
     def check(self, paths):
         """-> {'ok', 'headline', 'problems', 'status': {path: (state, text)}, ...}."""
         descs = {p: self.describe(p) for p in paths}
@@ -298,6 +306,12 @@ class LoaderModel:
             return {'ok': False, 'headline': 'Choose your stock firmware first',
                     'problems': [self.stock.get('error', 'no stock firmware')],
                     'status': status}
+        if self.converter:
+            try:
+                self.converter_dev()
+            except devices.UnknownFirmware as e:
+                return {'ok': False, 'headline': 'Not for this converter', 'problems': [str(e)],
+                        'status': status}
         other = [p for p in paths if not descs[p].get('fits')]
         if other:
             for p in other:
@@ -314,6 +328,8 @@ class LoaderModel:
         with self.lock:
             try:
                 mods = [self.mod(p) for p in paths]
+                if self.converter:
+                    mods = elemod.with_device(mods, self.converter_dev())
                 v2 = [m for m in mods if isinstance(m, link.Mod2)]
                 if v2 and len(v2) != len(mods):
                     whole = [descs[p]['label'] for p in paths
@@ -359,8 +375,11 @@ class LoaderModel:
 
     def store_lock(self):
         """The mod-storage lockfile kept for this profile and device, or None."""
-        return self.settings.get('stores', {}).get('%s %s' % (self.profile, self.dev.key if self.dev
-                                                                else ''))
+        return self.settings.get('stores', {}).get('%s %s' % (self.profile, self.store_key()))
+
+    def store_key(self):
+        """The device a lockfile is kept for: a converter's build is another unit."""
+        return self.converter or (self.dev.key if self.dev else '')
 
     def build(self, paths, version, out_path):
         """Build, verify and write out_path (+ .json, + .map.json). -> facts.
@@ -368,10 +387,10 @@ class LoaderModel:
         again after the build."""
         with self.lock:
             outputs, man = patch.build(self.stock['path'], paths, version or None,
-                                       log=lambda *a: None, lock=self.store_lock())
+                                       log=lambda *a: None, lock=self.store_lock(), converter=self.converter)
         written = patch.save(outputs, man, out_path)
         if man.get('store') is not None:
-            self.settings.setdefault('stores', {})['%s %s' % (self.profile, self.dev.key)] = man['store']
+            self.settings.setdefault('stores', {})['%s %s' % (self.profile, self.store_key())] = man['store']
             self.save_settings()
         f = man['output']
         return {'path': out_path, 'written': written, 'sha256': f['sha256'], 'bytes': f['bytes'],
@@ -402,9 +421,15 @@ class LoaderModel:
     save_profiles = save_settings
 
 
+NAME_MAX_IDS = 96     # past this the mod ids make a name file systems refuse (issue #406)
+
+
 def suggested_name(descs, version):
     ids = sorted(d['id'] for d in descs if d.get('id') not in (None, 'core'))
-    return 'custom-%s%s.syx' % (version or 'x', ('-' + '+'.join(ids)) if ids else '')
+    tail = '+'.join(ids)
+    if len(tail) > NAME_MAX_IDS:        # 25 mods' ids run past 255 characters with .map.json
+        tail = '%d-mods' % len(ids)
+    return 'custom-%s%s.syx' % (version or 'x', ('-' + tail) if ids else '')
 
 
 # ---- the window -----------------------------------------------------------------------
@@ -1102,7 +1127,7 @@ class LoaderWindow:
     def install(self):
         from tkinter import filedialog, messagebox
         ps = filedialog.askopenfilenames(parent=self.win, title='Install mods',
-                                         filetypes=[('elekloader mods', '*.elemod *.dtmod')])
+                                         filetypes=[('elekloader mods', '*.elemod *.modwerk *.dtmod')])
         for p in ps:
             try:
                 dst = self.model.install(p)

@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.8: lockable mod parameters (docs/ADAPTING.md, "Lockable
  * parameters (core-ar2 0.8, Analog Rytm MKII)").
  *
@@ -62,9 +64,13 @@ struct core_lock_param {
  * show(id, field value) answers the dial's 8.8 value, unshow(id, dial 8.8)
  * the field's value; with both 0 core uses its linear map,
  * round((v - min) * 127 / (max - min)) and back to the nearest field value
- * (none for a field 127 wide or wider). Core then converts where a value
- * meets the page: a held trig's lock (get, set and turn, a turn still a
- * whole field step at least), a held scene's lock, the NRPN or CC in and
+ * (none for a field 127 wide or wider). Give both or neither, with show
+ * non-decreasing: (0.23) core clamps the dial to [show(min), show(max)]
+ * before an own unshow, and a held trig's or scene's turn on an entry with
+ * both moves whole dial steps through them (kept only if it moves the way
+ * of the turn, else a field step); on the linear map a turn moves a whole
+ * field step. Core then converts where a value
+ * meets the page: a held trig's lock (get, set and turn), a held scene's lock, the NRPN or CC in and
  * PARAM OUTPUT, and core's number text (the field's value); a performance's
  * depth reaches the page in dial steps (show(min + d) - show(min)), and core
  * writes its text as a signed number unless flags has CORE_SCALE_DEPTHS.
@@ -177,5 +183,19 @@ int core_param_value_h(int track, int handle, unsigned flags);
  * track every block. A handle is a lock code of this build's layout: look it
  * up at boot or on the first read, and never keep one in a project. */
 void core_param_values(int track, const int *handles, int n, unsigned flags, int *out);
+
+/* ---- core_lock_room (0.34) ------------------------------------------
+ * Before a mod writes stock p-locks into the current pattern (a print of
+ * trigs and locks onto a track, say): the rows the pattern's lock pool (71
+ * rows) would have left after a lock of the stock parameter record id (STA
+ * is 0x2b) on track, with that track's steps 1..cleared (0..64) emptied
+ * first. >= 0: it fits, with that many rows to spare; < 0: it does not;
+ * -1000 a bad argument or no pattern. A (code, track) pair with any lock
+ * takes one row, two with its fine byte set, as stock passes it; core's mod
+ * rows are not counted (stock's locks win, and they give way). Stock never
+ * asks first: a lock that does not fit shows LOCK MEM FULL! after the write,
+ * or is dropped when the pattern is saved. Counted from the live lock store,
+ * UI task, the pattern stopped or playing. */
+int core_lock_room(int track, int id, int cleared);
 
 #endif

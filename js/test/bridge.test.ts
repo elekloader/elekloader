@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { Bridge } from '../src/bridge.ts'
 import { sha } from '../src/bytes.ts'
-import { type Desc, oneCore, withRequirements } from '../src/model.ts'
+import { type Desc, oneCore, suggestedName, withRequirements } from '../src/model.ts'
 import { VERSION } from '../src/version.ts'
 import { lcg } from './helpers.ts'
 
@@ -127,7 +127,7 @@ test('info: every device, as bridge.py lists them', () => {
     ['digitone-mk2', ['1.12'], '2.0a', true],
     ['analog-rytm-mk1', ['1.74'], '2.0a', true],
   ])
-  assert.deepEqual(i.exts, ['.elemod', '.dtmod'])
+  assert.deepEqual(i.exts, ['.elemod', '.modwerk', '.dtmod'])
   assert.match(i.supported, /^Digitakt mk1 1\.53, Digitakt mk1 1\.54, Digitakt II 1\.17, /)
 })
 
@@ -154,13 +154,16 @@ test('a zip without a known OS file names what it holds', async () => {
 test('mods: the name, the JSON, the format', () => {
   const b = new Bridge()
   assert.deepEqual(b.addMod({ name: 'readme.txt' }, new Uint8Array(1)),
-    { ok: false, file: 'readme.txt', error: 'readme.txt is not a mod: the file name must end .elemod or .dtmod' })
+    { ok: false, file: 'readme.txt', error: 'readme.txt is not a mod: the file name must end .elemod or .modwerk or .dtmod' })
   assert.deepEqual(b.addMod({ name: 'a.elemod', sha256: '00' }, new Uint8Array(1)),
     { ok: false, file: 'a.elemod', error: 'a.elemod is not the file the shop lists' })
   assert.deepEqual(b.addMod({ name: 'a.elemod' }, new TextEncoder().encode('{"elemod": 2,}')),
     { ok: false, file: 'a.elemod', error: '/work/mods/a.elemod: not JSON (Illegal trailing comma before end of object: line 1 column 13 (char 12))' })
   assert.deepEqual(b.addMod({ name: 'a.elemod' }, new TextEncoder().encode('{"elemod": 2}')),
     { ok: false, file: 'a.elemod', error: 'a.elemod: no "id"' })
+  // Modwerk's .modwerk is the same format 2 file under another name: it passes the name check
+  assert.deepEqual(b.addMod({ name: 'a.modwerk' }, new TextEncoder().encode('{"elemod": 2}')),
+    { ok: false, file: 'a.modwerk', error: 'a.modwerk: no "id"' })
   assert.deepEqual(b.mods(), [])
   assert.throws(() => b.removeMod({ path: '/work/core/x.elemod' }), /only mods you added can be removed/)
 })
@@ -168,4 +171,11 @@ test('mods: the name, the JSON, the format', () => {
 test('the version field and the file name', () => {
   const b = new Bridge()
   assert.deepEqual(b.version({ version: '2.0a', enabled: [] }), { ok: true, name: 'custom-2.0a.syx' })
+})
+
+test('a build of many mods gets a short file name (issue #406)', () => {
+  const few = ['digihealth', 'digislicer'].map(id => ({ id }) as Desc)
+  assert.equal(suggestedName(few, '1.54'), 'custom-1.54-digihealth+digislicer.syx')
+  const many = Array.from({ length: 25 }, (_, i) => ({ id: `some-mod-${i}` }) as Desc)
+  assert.equal(suggestedName(many, '1.54'), 'custom-1.54-25-mods.syx')
 })

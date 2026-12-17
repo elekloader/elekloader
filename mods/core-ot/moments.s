@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core for the Octatrack, OS 1.40C: tempo settings, pattern picks and edits, the
 | arrangement, live trigs (core-ot 0.42). ColdFire V4 (MCF5445x); -mcpu=54455.
 |

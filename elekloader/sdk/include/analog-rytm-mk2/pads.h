@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.15: pad strikes before stock plays them (ev_pad) and pad and key
  * LEDs from mods (ev_leds, core_led) (docs/ADAPTING.md, "Pads and LEDs
  * (core-ar2 0.15, Analog Rytm MKII)"). A mod that uses them asks for
@@ -50,5 +52,14 @@ uint32_t core_pads_taken(void);
 #define CORE_LED_TRIG(k) (k)
 #define CORE_LED_PAD(p) (16 + (p))
 int core_led(int led, int colour);
+
+/* The four PAGE LEDs (logical 0x70..0x73, page 1..4), as stock's grid view
+ * sets them (0x4003bec4, traced 2026-12-10): colour row 0 of the palette,
+ * so the colour is a level 0..15. Stock lights the viewed page at
+ * core_led_level(0), the other pages the pattern has at core_led_level(1) / 2,
+ * and pages past its length dark. core_led_level follows LED INTENSITY:
+ * 0 the bright level (15, 12, 8), 1 the dim one (8, 6, 4). */
+#define CORE_LED_PAGE(n) (0x70 + (n))
+int core_led_level(int dim);
 
 #endif

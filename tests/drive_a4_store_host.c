@@ -225,11 +225,43 @@ int main(void)
         CHECK(ok && m > 10, "files' runs are apart, aligned and inside the data range");
     }
 
-    /* FORMAT +DRIVE */
-    ds_format();
-    CHECK(dl_list_dir("", 0, 0) == 0 && dl_fs_file_size(DL_DIR "/f0.elemod") < 0, "format empties the store");
+    /* the boot's update swap (0.2, ds_swap): the old name takes the .new's run in one write */
+    {
+        unsigned sn, zn, so, zo, l0, t0, l1, t1;
+        CHECK(put(DL_DIR "/sw.elemod", 5000, 21, 512) == 0 && put(DL_DIR "/sw.elemod.new", 9000, 22, 512) == 0,
+              "a file and its .new");
+        ds_file(DL_DIR "/sw.elemod.new", &sn, &zn);
+        ds_room(&l0, &t0);
+        CHECK(ds_swap(DL_DIR "/sw.elemod", DL_DIR "/sw.elemod.new") == 0
+              && same_as(DL_DIR "/sw.elemod", 9000, 22, 512) && dl_fs_file_size(DL_DIR "/sw.elemod.new") < 0,
+              "ds_swap puts the .new in its place and drops the .new");
+        ds_file(DL_DIR "/sw.elemod", &so, &zo);
+        ds_room(&l1, &t1);
+        CHECK(so == sn && zo == zn && t1 >= t0 + 5000, "... on the .new's run, the old run free");
+        remount();
+        CHECK(same_as(DL_DIR "/sw.elemod", 9000, 22, 512) && dl_fs_file_size(DL_DIR "/sw.elemod.new") < 0,
+              "... on the card");
+        CHECK(ds_swap(DL_DIR "/sw.elemod", DL_DIR "/sw.elemod.new") != 0, "no .new: refused");
+        CHECK(put(DL_DIR "/sw2.elemod.new", 700, 23, 100) == 0
+              && ds_swap(DL_DIR "/sw2.elemod", DL_DIR "/sw2.elemod.new") == 0
+              && same_as(DL_DIR "/sw2.elemod", 700, 23, 100) && dl_fs_file_size(DL_DIR "/sw2.elemod.new") < 0,
+              "no old file: the .new is renamed");
+        CHECK(put(DL_DIR "/sw.elemod.new", 3000, 24, 512) == 0, "another .new");
+        fail_at = writes;                 /* the directory's first write fails */
+        CHECK(ds_swap(DL_DIR "/sw.elemod", DL_DIR "/sw.elemod.new") != 0, "a failed write: refused");
+        fail_at = -1;
+        CHECK(same_as(DL_DIR "/sw.elemod", 9000, 22, 512) && same_as(DL_DIR "/sw.elemod.new", 3000, 24, 512),
+              "... both as they were");
+        remount();
+        CHECK(same_as(DL_DIR "/sw.elemod", 9000, 22, 512) && same_as(DL_DIR "/sw.elemod.new", 3000, 24, 512),
+              "... on the card too");
+    }
+
+    /* TELOS's FORMAT (FORMAT +DRIVE leaves the store alone from 0.5: nothing here empties it) */
+    CHECK(ds_clear() == 0 && dl_list_dir("", 0, 0) == 0 && dl_fs_file_size(DL_DIR "/f0.elemod") < 0,
+          "TELOS's FORMAT empties the store");
     remount();
-    CHECK(dl_list_dir("", 0, 0) == 0, "for good: both copies");
+    CHECK(dl_list_dir("", 0, 0) == 0, "for good: the older copy doesn't come back");
     CHECK(put(DL_DIR "/active", 20, 1, 20) == 0 && same_as(DL_DIR "/active", 20, 1, 20), "and it works after");
     CHECK(min_written >= DS_FIRST && max_written <= DS_END, "still nothing written outside the range");
 

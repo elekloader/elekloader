@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Toon Stegen and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-dt2 (Digitakt II, OS 1.17): the OS's static tasks (system.s's core_tasks).
         .text                           | after a core's C code: core-dn2 0.4's code keeps its place
 | ---- core_tasks: for a loader that writes the OS's code ---------------------

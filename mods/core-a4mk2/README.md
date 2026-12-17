@@ -38,9 +38,8 @@ What differs from the Rytm at these sites:
   object's fields moved (the idle counter +0x918, the Rytm's +0x748); it
   loads the view controller from +0x20 and skips the frame when it is null,
   as the Rytm's does.
-- **The key and encoder calls.** The main loop pushes the brain from the
-  stack, not from a frame (`2f2f0044`, `2f2f0048`); the callee sees the same
-  arguments.
+- **The key and encoder calls.** The main loop passes the brain from a
+  stack slot, not from a frame; the callee sees the same arguments.
 - **The settings menu** opens with the GLOBAL key (PROJECT, GLOBAL SLOT,
   MIDI CONFIG, CV CONFIG, SYSEX DUMP, …, AUDIO ROUTING, CONTROL, SYSTEM);
   rows added through `ev_settings` come after SYSTEM.
@@ -52,15 +51,15 @@ What differs from the Rytm at these sites:
 
 `pages.s` is core-ar2 0.4's parameter routines at the A4's
 (docs/ADAPTING.md, "Parameter pages (core-a4mk2 0.2, Analog Four MKII)"), and
-core builds core-ar2's `load.s` for `core_audio_load`. Each A4 site is the
+core builds `load.s` (core-ar2's) for `core_audio_load`. Each A4 site is the
 Rytm 1.74 routine's counterpart, found by its code and its callers:
 
-| routine | A4 1.56 | Rytm 1.74 | displaced | note |
+| routine | A4 1.56 | Rytm 1.74 | what the site covers | note |
 |---|---|---|---|---|
-| page_info | 0x400f6212 | 0x400ff5e0 | `moveq #47,%d1; movel %sp@(4),%d0` | stock's pages are 0..47 (the Rytm's 0..11); an entry is 0x2c bytes, the name and ten knob ids, in a table at 0x401b31e8 |
-| page_get_value | 0x40023d54 | 0x40038462 | `lea %sp@(-12),%sp; moveml %d2-%d3/%a2,%sp@` | the Rytm's prologue and frame; slot 21 of each of the 9 page views' vtables |
+| page_info | 0x400f6212 | 0x400ff5e0 | the page bound and the load of the page argument | stock's pages are 0..47 (the Rytm's 0..11); an entry is 0x2c bytes, the name and ten knob ids, in a table at 0x401b31e8 |
+| page_get_value | 0x40023d54 | 0x40038462 | the frame setup and register saves | the Rytm's prologue and frame; slot 21 of each of the 9 page views' vtables |
 | param_apply_delta | 0x400232e2 | 0x400378a6 | the same | slot 22 |
-| param_value_text | 0x4009ea68 | 0x400a864c | `movel %d3,%sp@-; movel %d2,%sp@-; movel %sp@(20),%d2` | the same arguments; slot 30 of the ParameterSet vtables (the Rytm's 21) |
+| param_value_text | 0x4009ea68 | 0x400a864c | two register saves and the load of the second argument | the same arguments; slot 30 of the ParameterSet vtables (the Rytm's 21) |
 
 The redraw after a turn a mod takes is VIEW_INVALIDATE, 0x40061a58 (the
 Rytm's 0x40078580, the same code). No page site overlaps one of 0.1's.
@@ -84,7 +83,7 @@ The current view is kept for each track type and saved: a signed byte
 each in the project settings (storage +8..+0xA, written by 0x4000aabe on
 project save and SysEx, and kept over power-off). The setter (0x400add08)
 keeps it to 0..28 and the loader (0x4000a6d2) takes anything above 28 to 0,
-PERFORMANCE. Core widens both to 0..44 (the moveqs at 0x400add22,
+PERFORMANCE. Core widens both to 0..44 (the bound constants at 0x400add22,
 0x400add28, 0x4000a758, 0x4000a774, 0x4000a790); an index with no view in
 a build falls back as stock's do (0x400c0470), and stock alone opens such a
 project on PERFORMANCE. Nothing else in the OS bounds a view index.
@@ -163,7 +162,7 @@ stock function gives up space:
 | sound | live sound +0xd4, +0xd5, +0xe0, +0xe1 (32 bits) | stored sound +0xdc, +0xdd, +0xe8, +0xe9 (stock's raw copy of the live bytes), the layout ID at +0xea, +0xeb, +0xf1, +0xf2 and the generation at +0xf3 |
 | kit | live kit +0x950..+0x95f (128 bits) | stored kit +0x5b0..+0x5bf (its FX block's +0x18, never saved or loaded), the ID at +0x5c0, the generation at +0x5c4 |
 | global | `core_store_globals` (8 bytes a slot) | stored slot: bytes +3..+7 of its first three 16-byte entries (+0xd1), which stock writes as 0 and never reads, with the ID and generation after the data |
-| pattern track | live track +0x2ea (64 bytes) | the tagged store |
+| pattern track | live track +0x371 (64 bytes) | the tagged store |
 | pattern | live pattern +0x16eda (64 bytes) | the tagged store |
 | project | the tagged store | the tagged store |
 
@@ -189,13 +188,11 @@ project and the stored project's name only. So:
   the pool reach the stored project through kit saves.
 - **SAVE PROJECT AS**: stock writes only the project's name into the stored
   project, its own data being there already. After a whole save of the live
-  project into another image (the file, a buffer), core copies the bytes it
-  owns from that image into the stored project, part by part as the save
-  wrote them (global slots, kits and their sounds, the pool, the tagged
-  store), so a power cycle straight after the save keeps the mods' fields as
-  it keeps stock's. Only core's bytes are written.
+  project into another image, core copies its own bytes from that image
+  into the stored project (`st_file_save`), so a power cycle straight after
+  the save keeps the mods' fields as it keeps stock's.
 
-The 28 storage sites, by `jmp` unless marked, each with its displaced
+The 30 storage sites, by `jmp` unless marked, each with its displaced
 instructions in `store.s`:
 
 | site | A4 1.56 | why | Rytm 1.74 |
@@ -215,9 +212,12 @@ instructions in `store.s`:
 | track save (`keep2`) | 0x400b40ee | an edited track saved by itself (0x40009b9c): the pattern's track and pattern fields too | 0x400bf818 |
 | pattern settings save (`keep2`) | 0x400a19f6 | the same, for the settings (0x40009834) | 0x400aacc4 |
 | locks save, one / all (`keep2`) | 0x400a2fda / 0x400a2ff6 | the same, for the parameter locks (0x4000a1e6, 0x4000a02c) | 0x400ac2ce / 0x400ac2ec |
+| slot load | 0x400aa196 | LOAD PROJECT: `core_project_slot` (at boot the active slot, 0x4045c8c1) | — |
+| slot clear | 0x400205c0 | `ev_project_slot`: multi CLEAR, Transfer's clear | 0x40034bd2 |
 
 After CREATE NEW and after every project load, core calls the mods'
 `ev_project` handlers with what happened and which scopes came in as zeros.
+Per-project calls: core-ar2 0.24 (`store.h`).
 
 What differs from core-ar2 0.3:
 
@@ -227,11 +227,8 @@ What differs from core-ar2 0.3:
   global slot sent and received as SysEx keeps its mod data in the same
   layout (the Rytm's slot has no room for one and drops it).
 - **The kit keeps 128 bits**, and a kit init site clears them.
-- **The current kit's write-through, and the copy into the stored project
-  after SAVE PROJECT AS** (above).
-- **Six tracks a pattern**: the pattern-track scope is 129 x 6 items, so a
-  track field of up to 2 bytes each fits the default split and 3 bytes fit
-  too (the Rytm's 13 tracks don't).
+- **Six tracks a pattern**: the pattern-track scope is 129 x 6 items, so 3
+  bytes a track fit (the Rytm's 13 tracks don't).
 
 What it does not do:
 
@@ -245,13 +242,17 @@ What it does not do:
   pattern-track and pattern fields with them; core clears the target slot's.
 - The spare sound and FX words reach the engine through stock's parameter
   pushes, into the slot every unused parameter goes to; that nothing reads
-  that slot is inferred from the code, and on a unit (21 Oct 2026) a
-  pattern sounded the same by ear before and after store-check set
-  every sound's markers.
+  that slot is inferred from the code; on a unit (21 Oct 2026) a pattern
+  sounded the same with store-check's markers in every sound.
+
+## Extension storage (0.14)
+
+docs/ADAPTING.md, "Extension storage". `ext.c` and `ext.h`: copies of
+core-ar2's (a fix there is copied by hand); `extio.c`: the A4's glue.
 
 ## Restarts
 
-An OS upgrade's restart builds core-ar2's `finish.s` (its README, "The OS
+An OS upgrade's restart builds `finish.s` (core-ar2's README, "The OS
 upgrade's restart") at 0x4007db24; on the A4 it is unchecked.
 `core_restart()` and `core_restart_now()`: `analog-four-mk2/system.h`,
 `restart.s`.
@@ -260,6 +261,10 @@ upgrade's restart") at 0x4007db24; on the A4 it is unchecked.
 image (0x4045c870) with stock's full repack job (0x40096d90) and writes it to
 the next +Drive copy (0x40106f04), so a restart after it keeps a mod's own
 fields, which no project event announces.
+
+## The USB-MIDI sender's wrap (0.11)
+
+`usbring.c`'s comments.
 
 ## Lockable parameters (0.5)
 
@@ -302,7 +307,7 @@ records by address, as core-ar2's does.
 | paste's lock set | 0x400b51f6 (`jmp`) | a listed column of 0x70 or more is a mod lock |
 | trig fire | 0x40079fbe (`jmp`) | after stock builds a trig's lock list (the immediate list, three scheduled, the note path's), core fills its own slot for that list with the step's mod locks and Param Slide's deltas |
 | event accept | 0x40101d58 (`jsr`), 0x40101fb2 (`jmp`) | when the audio interrupt copies an event's list to its channel's list (0x8000e670 + channel x 0x390, a channel per track), core keeps its slot for that channel; a slot filled before the ledger last changed is filled again first, as stock fills a stopped sequencer's first step at STOP and again on its own lock edits only |
-| voice apply | 0x401025ac (`jsr`) | when the interrupt applies a channel's list (%a5) to a voice the allocator gave its note (%d2; on a poly track the voice it picks, in UNISON each poly voice in turn), core copies the channel's locks into `core_lock_now` and `core_slide_delta` for that voice |
+| voice apply | 0x401025ac (`jsr`) | when the interrupt applies a channel's list to a voice the allocator gave its note (on a poly track the voice it picks, in UNISON each poly voice in turn), core copies the channel's locks into `core_lock_now` and `core_slide_delta` for that voice |
 | dump out | 0x4006b492 (`jmp`) | a pattern's SysEx dump: a marker row (`{0x7f, 0xfe}`, then the layout ID) for its mod rows, or, with no free row, no mod rows |
 | dump in | 0x40011d44 (`jmp`) | a received pattern's unpack: its mod rows stay only with a marker holding this build's layout ID; the marker goes |
 
@@ -511,7 +516,7 @@ project.
 
 ## Payloads and the mods' area (0.6)
 
-core-ar2 0.11's payloads (`../core-ar2/payload.c`, `core_payloads`;
+core-ar2 0.11's payloads (`payload.c`, `core_payloads`;
 docs/ADAPTING.md, "Payloads (core-a4mk2 0.6, Analog Four MKII)"). With core
 0.6 the linker lays the mods out from 0x45650000 to 0x47C00000 (the profile's
 `core_ddr`, 37.7 MB): the gap above the OS's fixed buffers, which
@@ -528,8 +533,8 @@ record of the mod's own; an id without one draws as record 0, as before.
 
 | lookup | A4 1.56 | Rytm 1.74 | what differs |
 |---|---|---|---|
-| `uirec(id)` | 0x400f6232 (18 calls) | 0x400ff5c2 | 84-byte records in RAM from 0x41856c44, ids below 0x127; the jmp ends inside the bound's `cmpi`, so the site is 10 bytes |
-| `range(id)` | 0x40007798 (81 calls) | 0x40006ff0 | 56-byte parameter records from 0x40186af4 (the Rytm's 52), the range at +8; the id is loaded into `%d1` |
+| `uirec(id)` | 0x400f6232 (18 calls) | 0x400ff5c2 | 84-byte records in RAM from 0x41856c44, ids below 0x127; a 6-byte detour would end inside the id bound check, so the site is 10 bytes |
+| `range(id)` | 0x40007798 (81 calls) | 0x40006ff0 | 56-byte parameter records from 0x40186af4 (the Rytm's 52), the range at +8; the id is passed in a register |
 | a knob's graphic | 0x4009eaaa, the parameter sets' vtable +0x84 (8 vtables) | 0x400a85e8, +88 | |
 
 ## Screen calls (0.6)
@@ -607,11 +612,11 @@ core-ar2 0.11's sequencer events: `seq.c`, `seq.s`, `analog-four-mk2/seq.h`,
 ## Moments
 
 core-ar2 0.11's moments (`analog-four-mk2/moments.h`, `moments.c`), without
-a sound pool or `ev_project_slot`.
+a sound pool.
 
 ## Checked so far
 
-The runs' logs are in their pull requests; what they established:
+Logs are in the runs' PRs:
 
 - **On a unit** (OS 1.56) [hw]: core with
   [hooks-check](../../examples/hooks-check-a4mk2) passed every event;
@@ -645,9 +650,8 @@ The runs' logs are in their pull requests; what they established:
   the voice and SOUND SETUP events with res-limit.
 - **0.6 on a unit** (OS 1.56, 11-12 Nov 2026) [hw]: the check mods'
   plans passed as in the emulator: `ev_project_save` around saves onto the
-  active slot, into another and of a new project into an empty slot (stock's
-  own load request with create-if-empty set, made from a page knob inside
-  the view dispatch: `CORE_SAVE_NEW`), the modified mark, payloads, knob
+  active slot, into another and of a new project into an empty slot
+  (`CORE_SAVE_NEW`), the modified mark, payloads, knob
   looks and the screen calls (fonts, overlays, the LEVEL readout's window,
   `core_key_native`, the progress box); CPU about 73 % with analoghealth
   (the emulator's about 50 %), the heap flat.

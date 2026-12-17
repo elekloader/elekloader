@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-a4mk2 0.1, mod storage (store.c): each hooked routine's first
 | instructions (the bytes its jmp site replaces), then a jump to the next.
 | Called like the stock routine. Analog Four MKII OS 1.56.
@@ -97,3 +99,21 @@ core_drive_format_site:
         addq.l  #4, %sp
         move.l  #0x24c18, %d0
         rts
+
+| (0.12) 0x400aa196(model, slot, progress), LOAD PROJECT's slot load
+| (store.c core_slot_load): its frame and saved registers, then the rest.
+        .globl  core_slot_load_body
+        .align  2
+core_slot_load_body:
+        link.w  %a6,#-72
+        movem.l %d2-%d7/%a2-%a4,(%sp)
+        jmp     0x400aa19e
+
+| (0.12) 0x400205c0(store, slot), the slot clear (moments.c core_slot_clear):
+| its first two instructions (the -1 test's operands), then the rest.
+        .globl  core_slot_clear_body
+        .align  2
+core_slot_clear_body:
+        moveq   #-1,%d1
+        move.l  8(%sp),%d0
+        jmp     0x400205c6

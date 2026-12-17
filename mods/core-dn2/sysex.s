@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Simon Johansson and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | ev_sysex: void f(const u8 *message, u32 length, u32 source).
 | MIDI task, before stock routing; observers must validate header/length/source.
 | Source 2/4 is USB, 8/16 DIN. Stock routing always continues unchanged.

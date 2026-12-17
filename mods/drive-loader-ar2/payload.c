@@ -1,13 +1,15 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* drive-loader-ar2 (from drive-loader-a4mk2, 0.8): the Drive payload table and its reader (skip.h). The boot notes each
  * payload dl_stage_file skipped, keeps those of the mods it loaded, and sidecar-core reads them
- * from the +Drive later, from its own task, when the Pi is ready. */
+ * from the +Drive later, from its own task, when the Pi is ready. From 0.12 the table is walked
+ * through the versioned API (analog-rytm-mk2/drivepay.h, drive_payload_abi), the route and the
+ * MODS page ask it which files are in use (dl_payload_held), and .status lists it. */
 #include "dl.h"
 #include "fs.h"
 #include "skip.h"
 
 struct drive_payload drive_payloads[DL_PAYLOADS];
-u32 drive_payloads_n, drive_payloads_lost;
+u32 drive_payloads_n;
 
 static int same_str(const char *a, const char *b)
 {
@@ -16,19 +18,30 @@ static int same_str(const char *a, const char *b)
     return *a == *b;
 }
 
+void dl_payload_reset(void)
+{
+    drive_payloads_n = 0;
+}
+
+/* dlink.c, before each round's pass 2: the notes start again, so only the files that round
+ * stages (the living mods, whose payloads the checks keep within DL_PAYLOADS) are in the table
+ * when dl_payload_keep runs. Pass 1 reads every chosen file, refused ones too, and could fill it. */
+void dl_payload_round(void)
+{
+    drive_payloads_n = 0;
+}
+
 void dl_payload_note(const char *path, const struct dl_pay *pay)
 {
     struct drive_payload *e = 0;
     u32 i, k;
-    unsigned sector, size;
-    for (i = 0; i < drive_payloads_n; i++)   /* pass 2 reads the file again */
+    unsigned size;
+    for (i = 0; i < drive_payloads_n; i++)   /* a file staged again */
         if (same_str(drive_payloads[i].path, path))
             e = &drive_payloads[i];
     if (!e) {
-        if (drive_payloads_n >= DL_PAYLOADS) {
-            drive_payloads_lost++;
-            return;
-        }
+        if (drive_payloads_n >= DL_PAYLOADS)
+            return;                      /* pass 1 only: the checks keep pass 2 within the table */
         e = &drive_payloads[drive_payloads_n++];
     }
     dl_memset(e, 0, sizeof *e);
@@ -37,7 +50,6 @@ void dl_payload_note(const char *path, const struct dl_pay *pay)
     e->len = pay->len;
     e->off = pay->off;
     dl_memcpy(e->sha256, pay->sha256, 32);
-    (void)sector;
     if ((size = (unsigned)dl_fs_file_size(path)) < 0x80000000u)   /* ekFS: no sector, the size alone */
         e->size = size;
 }
@@ -81,6 +93,128 @@ void dl_payload_keep(const struct dl_status *st, const struct dl_choice *ch, int
     drive_payloads_n = kept;
 }
 
+/* ---- the versioned API (analog-rytm-mk2/drivepay.h): sidecar-core imports these weakly ---- */
+
+u32 drive_payload_count(void)
+{
+    return drive_payloads_n;
+}
+
+const struct drive_payload *drive_payload_at(u32 i)
+{
+    return i < drive_payloads_n ? &drive_payloads[i] : 0;
+}
+
+static int handle_ok(const struct drive_payload *p)
+{
+    return p && p >= drive_payloads && p < drive_payloads + drive_payloads_n;
+}
+
+s32 drive_payload_info(const struct drive_payload *p, u32 *id, u32 *len, u8 *sha256)
+{
+    if (!handle_ok(p))
+        return -1;
+    if (id)
+        *id = p->id;
+    if (len)
+        *len = p->len;
+    if (sha256)
+        dl_memcpy(sha256, p->sha256, 32);
+    return 0;
+}
+
+/* ---- in use (route.c, page.c): a loaded mod's file whose payload the table keeps ---- */
+
+static int below_dir(const char *p, const char *dir)
+{
+    while (*dir && *p == *dir)
+        p++, dir++;
+    return !*dir && *p == '/';
+}
+
+int dl_payload_held(const char *path, int dir)
+{
+    u32 i;
+    for (i = 0; i < drive_payloads_n; i++)
+        if (dir ? below_dir(drive_payloads[i].path, path) : same_str(drive_payloads[i].path, path))
+            return 1;
+    return 0;
+}
+
+/* ---- .status's lines (route.c status_text) ---- */
+
+static char *put_s(char *at, char *end, const char *s)
+{
+    while (*s && at < end - 1)
+        *at++ = *s++;
+    *at = 0;
+    return at;
+}
+
+static char *put_u(char *at, char *end, u32 v)
+{
+    char t[11];
+    int k = 0;
+    do
+        t[k++] = (char)('0' + v % 10);
+    while (v /= 10);
+    while (k && at < end - 1)
+        *at++ = t[--k];
+    *at = 0;
+    return at;
+}
+
+static char *put_x(char *at, char *end, u32 v)
+{
+    int d;
+    for (d = 28; d >= 0 && at < end - 1; d -= 4)
+        *at++ = "0123456789abcdef"[v >> d & 15];
+    *at = 0;
+    return at;
+}
+
+u32 dl_payload_status_size(void)
+{
+    return DL_PAY_STATUS_HEAD + DL_PAY_STATUS_LINE * 2 * drive_payloads_n;
+}
+
+char *dl_payload_status(char *at, char *end)
+{
+    char pend[DL_PATH_MAX + 4];
+    u32 i, k;
+    at = put_s(at, end, "payloads: ");
+    at = put_u(at, end, drive_payloads_n);
+    at = put_s(at, end, " kept\n");
+    if (dl_updates[0] || dl_updates[1]) {   /* the boot's swaps of <name>.new (boot.c) */
+        at = put_s(at, end, "updates at boot: ");
+        at = put_u(at, end, dl_updates[0]);
+        at = put_s(at, end, " applied, ");
+        at = put_u(at, end, dl_updates[1]);
+        at = put_s(at, end, " failed\n");
+    }
+    for (i = 0; i < drive_payloads_n; i++) {
+        const struct drive_payload *p = &drive_payloads[i];
+        at = put_s(at, end, "payload ");
+        at = put_x(at, end, p->id);
+        at = put_s(at, end, " ");
+        at = put_u(at, end, p->len);
+        at = put_s(at, end, " ");
+        at = put_s(at, end, p->path);
+        at = put_s(at, end, "\n");
+    }
+    for (i = 0; i < drive_payloads_n; i++) {   /* an upload over a file in use waits as <name>.new */
+        for (k = 0; drive_payloads[i].path[k] && k < DL_PATH_MAX - 1; k++)
+            pend[k] = drive_payloads[i].path[k];
+        put_s(pend + k, pend + sizeof pend, DL_NEW);
+        if (dl_fs_file_size(pend) >= 0) {
+            at = put_s(at, end, "pending ");
+            at = put_s(at, end, drive_payloads[i].path);
+            at = put_s(at, end, "\n");
+        }
+    }
+    return at;
+}
+
 const struct drive_payload *drive_payload_find(u32 id)
 {
     u32 i;
@@ -96,19 +230,39 @@ static int nib(u8 c)
          : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
 }
 
+/* hex[0..2k) decoded into out[0..k), forward: out may be hex itself, since byte i reads hex 2i and
+ * 2i + 1, never below i. -> 0, or -3 for a byte that isn't hex */
+static s32 decode(u8 *out, const u8 *hex, u32 k)
+{
+    u32 i;
+    for (i = 0; i < k; i++) {
+        int a = nib(hex[2 * i]), b = nib(hex[2 * i + 1]);
+        if (a < 0 || b < 0)
+            return -3;
+        out[i] = (u8)(a << 4 | b);
+    }
+    return 0;
+}
+
+/* One seek, then the hex read straight into the caller's buffer and decoded in place (0.12): the
+ * free part of out, [got, n), takes that many hex bytes, which decode into its first half, so each
+ * read moves half the free part (2 KB for a 4 KB buffer at first, halving), with no RAM of the
+ * loader's. The last few bytes (DL_PAY_TAIL or fewer, and an odd one) go through a small buffer on
+ * the stack. The reads follow on from each other (ekFS adds each read to the file's position), so
+ * only the first seeks. */
+#define DL_PAY_TAIL 64
 s32 dl_payload_read(const struct drive_payload *p, u32 at, u8 *out, u32 n)
 {
     dl_file f;
-    unsigned sector, size;
-    u8 hex[128];
-    u32 got = 0, k, i;
+    unsigned size;
+    u8 hex[2 * DL_PAY_TAIL];
+    u32 got = 0, k;
     s32 r = 0;
-    if (!p || p < drive_payloads || p >= drive_payloads + drive_payloads_n || at > p->len)
+    if (!handle_ok(p) || at > p->len)
         return -1;
     if (n > p->len - at)
         n = p->len - at;
     dl_lock();
-    (void)sector;
     size = (unsigned)dl_fs_file_size(p->path);
     if (size >= 0x80000000u || size != p->size || p->off > size || p->len > (size - p->off) / 2) {
         dl_unlock();
@@ -117,22 +271,16 @@ s32 dl_payload_read(const struct drive_payload *p, u32 at, u8 *out, u32 n)
     dl_memset(&f, 0, sizeof f);
     if (dl_fs_open(&f, p->path, 0) < 0)
         r = -2;
+    else if (n)
+        dl_fs_seek(&f, p->off + 2 * at);       /* ekFS reads from where the file object says */
     while (!r && got < n) {
-        dl_fs_seek(&f, p->off + 2 * at + 2 * got);   /* ekFS reads from where the file object says */
-        k = n - got < sizeof hex / 2 ? n - got : sizeof hex / 2;
-        if (dl_fs_read(&f, hex, 2 * k) != (int)(2 * k)) {
+        u32 left = n - got;
+        u8 *dst = left > DL_PAY_TAIL ? out + got : hex;
+        k = left > DL_PAY_TAIL ? left / 2 : left;   /* payload bytes this read: hex fills dst */
+        if (dl_fs_read(&f, dst, 2 * k) != (int)(2 * k))
             r = -3;
-            break;
-        }
-        for (i = 0; i < k; i++) {
-            int a = nib(hex[2 * i]), b = nib(hex[2 * i + 1]);
-            if (a < 0 || b < 0) {
-                r = -3;
-                break;
-            }
-            out[got + i] = (u8)(a << 4 | b);
-        }
-        got += k;
+        else if ((r = decode(out + got, dst, k)) == 0)
+            got += k;
     }
     dl_fs_close(&f);
     dl_unlock();

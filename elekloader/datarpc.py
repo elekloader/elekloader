@@ -19,8 +19,11 @@ number at +2, its command | 0x80 at +4 and a status byte at +5 (1: done). The Da
   0x59 close a write   u32 job, u32 size -> u32 job, u32 size taken
   0x5c clear   path
 
+A Drive Loader from drive-loader-ar2 0.21 and drive-loader-a4mk2 0.9 has no `/mods` route:
+`elekloader mods` then goes over TELOS's SysEx (telos_unit.py), and what follows is an older one's.
+
 What goes through it is a data container (container.py). The Drive Loader's `/mods` route takes
-`.elemod` files and `active`, and serves `.build` (the build descriptor), `.status` and `.store`
+`.elemod` files and `active`, and serves `.build` (the build descriptor), `.status`, `.store` and `.units`
 (+Drive storage's places, read only). The router has
 no command for a folder and refuses its own Rename on the route's entries: an upload of an empty
 file to `FOLDER/.dir` asks the route to make FOLDER (`Mods.mkdir`), an upload of "FROM\nTO" to `.mv`
@@ -41,8 +44,25 @@ CHUNK = 0x2000
 # a read's chunk sizes, largest first: when a reply never arrives (a host whose MIDI input drops SysEx
 # over about 1 KB, as Firefox's Web MIDI and python-rtmidi on Windows), the read starts again with the
 # next; 0x300 bytes travel as a SysEx message of about 920 bytes
-READ_CHUNKS = (CHUNK, 0x300)
+READ_CHUNKS = (0x800, 0x300)
+# A read's largest chunk is 0x800, not CHUNK: a reply's SysEx must fit stock's USB-MIDI send ring.
+# Stock (Rytm 1.74 0x400029e0, A4 1.56 0x40003578) packs SysEx into 4-byte USB-MIDI events in a
+# 4 KB ring. A call that finds the write position at 0xfc0 or later waits only until fewer than
+# (position - 63) bytes are unsent, then writes from 0, while its room test still lets 4,092 bytes
+# be unsent: the first events written from 0 can land on ones the USB has not sent yet. A host that reads slowly then gets, in that event's place, the
+# one sent 1,008 events later (T480, T484: 10 damaged events in 4 reads of a 1.1 MB file, each one
+# event 1,008 later). A reply of at most 1,008 events (3,024 SysEx bytes, a chunk of up to about
+# 2,600 bytes) cannot wrap onto itself, as long as the ring is empty when it starts, which it is
+# between a request and its reply. 0x800 travels as 2,382 SysEx bytes (794 events).
+READ_RING_EVENTS = 1008
 NO_REPLY = 'no reply from the unit to command 0x%02x'
+# A read reply can arrive cut short, its F0 and F7 intact: T463 (2026-11-21, a Rytm behind the
+# Sidecar Pi's mirror port, Overbridge Engine open) lost 420 bytes of /mods/.build's 28,095, 480
+# SysEx bytes, ten full-speed USB packets' worth; T460 read a body whose hash did not match. So
+# each reply is checked against the size it gives and the job asked for, the whole
+# read against its container (length and CRC-32), and a damaged read is read again, READ_TRIES
+# times in all, the last with the small chunk.
+READ_TRIES = 3
 FOLDER = '/mods'
 DEPTH = 3                       # folders below FOLDER the route reaches (the loader's DL_DEPTH)
 MKDIR = '.dir'                  # an upload to FOLDER/.dir makes FOLDER (the loader's DL_MKDIR)
@@ -89,13 +109,24 @@ class RpcError(ModError):
     pass
 
 
+class DamagedRead(RpcError):
+    """A read whose bytes came through damaged: `raw` is what came (every chunk, as it came)."""
+
+    def __init__(self, text, raw=b''):
+        super().__init__(text)
+        self.raw = bytes(raw)
+
+
 class Client:
     """Requests over a port: an object with send(bytes) and receive(timeout) -> bytes or None (one
     whole SysEx message, F0 to F7)."""
 
     def __init__(self, port, timeout=5.0):
         self.port, self.timeout, self.seq = port, timeout, 0
-        self.read_chunk = CHUNK                 # the largest read chunk that has come through
+        self.read_chunk = READ_CHUNKS[0]        # the largest read chunk that has come through
+        # every damaged read, kept for the caller to log or save: (path, chunk size, why, raw)
+        self.damaged = []
+        self._chunk_used = READ_CHUNKS[0]
 
     def call(self, cmd, args=b''):
         seq = self.seq
@@ -140,31 +171,68 @@ class Client:
         return out
 
     def get(self, path):
-        """-> the bytes the unit serves (a data container). A read whose reply never arrives starts
-        again with a smaller chunk (READ_CHUNKS); the client keeps the size that worked."""
+        """-> the bytes the unit serves (a data container), whole: each reply checked as it comes
+        and the container's length and CRC-32 at the end. A damaged read is read again, READ_TRIES
+        times in all, the last with the smallest chunk; each one is kept in `damaged`. A read whose
+        reply never arrives starts again with a smaller chunk (READ_CHUNKS); the client keeps the
+        size that worked."""
+        whys = []
+        for attempt in range(READ_TRIES):
+            small = attempt > 0 and attempt + 1 == READ_TRIES
+            try:
+                return self._sized(path, small)
+            except DamagedRead as e:
+                why = str(e)
+                self.damaged.append((path, self._chunk_used, why, e.raw))
+                whys.append(why)
+        raise DamagedRead('reading %s: every one of %d reads came through damaged (%s)'
+                          % (path, READ_TRIES, '; '.join(whys)), self.damaged[-1][3])
+
+    def _sized(self, path, small=False):
         sizes = [c for c in READ_CHUNKS if c <= self.read_chunk]
+        if small:
+            sizes = sizes[-1:]
         for i, chunk in enumerate(sizes):
+            self._chunk_used = chunk
             try:
                 data = self._get(path, chunk)
+            except DamagedRead:
+                raise
             except RpcError as e:
                 if i + 1 == len(sizes) or not str(e).endswith(NO_REPLY % READ):
                     raise
                 continue
-            self.read_chunk = chunk
+            try:
+                container.parse(data)
+            except ModError as e:
+                raise DamagedRead('chunk size %d: %s' % (chunk, e), data)
+            if not small:
+                self.read_chunk = chunk
             return data
 
     def _get(self, path, chunk):
         # The bytes are counted here, never taken from a reply's progress word: stock's per-mille
         # progress (ReadPartial, done * 1000 in 32 bits) wraps past 4,294,967 bytes, and with the
-        # stage in the +Drive area's free tail a read can be larger than that.
+        # stage in the +Drive area's free tail a read can be larger than that. Nor is the word at +10
+        # the chunk asked for: the Rytm's route answers 0x40170bd8 there for every chunk (emulator,
+        # 2026-11-21). A reply for another job, or shorter than it says, is noted, and the read goes
+        # on to its last chunk, so the unit closes it as it closes any other; then it is a
+        # DamagedRead.
         msg = self.call(ROPEN, path.encode('latin-1') + b'\0' + struct.pack('>IB', chunk, 0))
         job = struct.unpack_from('>I', msg, 6)[0]
-        data, seq = bytearray(), 0
+        data, seq, bad = bytearray(), 0, []
         try:
             while True:
                 msg = self.call(READ, struct.pack('>II', job, seq))
+                if len(msg) < 27:
+                    raise DamagedRead('chunk %d: a %d-byte reply' % (seq, len(msg)), data)
+                rjob = struct.unpack_from('>I', msg, 6)[0]
                 last = msg[18]
                 n = struct.unpack_from('>I', msg, 23)[0]
+                if rjob != job:
+                    bad.append('chunk %d: the reply is job %d' % (seq, rjob))
+                elif len(msg) < 27 + n:
+                    bad.append('chunk %d: the reply carries %d bytes; it says %d' % (seq, len(msg) - 27, n))
                 data += msg[27:27 + n]
                 seq += 1
                 if last:
@@ -174,8 +242,12 @@ class Client:
                 self.call(RCLOSE, struct.pack('>I', job))   # the unit refuses to close an unfinished read
             except RpcError:
                 pass
+            if isinstance(e, DamagedRead):
+                raise DamagedRead('chunk size %d, %s' % (chunk, e), data)
             raise RpcError('reading %s, chunk %d: %s' % (path, seq, e))
         self.call(RCLOSE, struct.pack('>I', job))
+        if bad:
+            raise DamagedRead('chunk size %d, %s' % (chunk, '; '.join(bad)), data)
         return bytes(data)
 
     def put(self, path, data):
@@ -257,20 +329,51 @@ class Mods:
     def upload(self, name, raw, head):
         """`put`, then make sure the unit kept the file: the route can't refuse once the upload is
         in (a commit that fails, as into a folder that can't be made, still answers the upload), so
-        the `last:` line of `.status` says what happened to it, or without one, the listing."""
+        the `last:` line of `.status` says what happened to it, or without one, the listing.
+        -> 'saved', or 'pending' when the file is in use (drive-loader-ar2 0.12: a running mod's
+        file whose payload the unit keeps): the unit keeps the upload as <name>.new and its next
+        boot puts it in place."""
         self.put(name, raw, head)
         try:                                    # latin-1, as the route's names go out and come back
             last = last_of(self.get('.status')[1].decode('latin-1'))
         except (RpcError, ModError):
             last = None
         if last is not None:
+            if last == _note(PENDING, name):
+                return 'pending'
             if last != _note('saved', name):
                 raise ModError('the unit did not save %s: %s' % (self.path(name), last))
         elif not any(n == _base(name) and kind == 2 for n, kind, _s in self._ls(_parent(name))):
             raise ModError('the unit did not save %s (see %s/.status)' % (self.path(name), self.folder))
+        return 'saved'
+
+    def in_use(self, name):
+        """The file or folder `name` (below the folder) is in use or holds a file that is: a running
+        mod's file whose payload the unit keeps (`.status`'s `payload` lines, drive-loader-ar2
+        0.12). The unit refuses to delete or move it until the next boot."""
+        path = self.path(name)
+        for line in (self.status() or '').splitlines():
+            w = line.split(' ', 3)
+            if len(w) == 4 and w[0] == 'payload' and (w[3] == path or w[3].startswith(path + '/')):
+                return True
+        return False
+
+    def get_next(self, name):
+        """-> (header, bytes) of the file the unit's next boot links for `name`: its pending update
+        (<name>.new, an upload over a file in use) when there is one, else the file."""
+        if any(n == _base(name) + NEW and kind == 2 for n, kind, _s in self._ls(_parent(name))):
+            return self.get(name + NEW)
+        return self.get(name)
 
     def rm(self, name):
-        self.c.clear(self.path(name))
+        try:
+            self.c.clear(self.path(name))
+        except RpcError:
+            if self.in_use(name):
+                raise ModError(IN_USE % self.path(name))
+            raise
+        if last_of(self.status()) == _note(ROUTE_IN_USE + ':', name):
+            raise ModError(IN_USE % self.path(name))
 
     def folder_path(self, sub):
         """`sub`: a folder below the folder, up to DEPTH deep ("drums/kicks")."""
@@ -328,12 +431,18 @@ class Mods:
         self.put(MOVE, ('%s\n%s' % (frm, to)).encode('latin-1'), head)
         there = any(n == _base(to) and kind == (1 if folder else 2) for n, kind, _s in self._ls(_parent(to)))
         gone = not any(n == _base(frm) for n, _k, _s in self._ls(_parent(frm)))
+        if (not there or not gone) and self.in_use(frm):
+            raise ModError(IN_USE % self.folder_path(frm) if folder else IN_USE % self.path(frm))
         if not there or not gone:
             raise ModError('the unit did not move %s/%s to %s/%s (see %s/.status)'
                            % (self.folder, frm, self.folder, to, self.folder))
 
 
 NOTE_MAX = 63                                   # route.c's dl_note: 64 bytes with its 0
+PENDING = 'pending restart:'                    # route.c's note for an upload over a file in use
+ROUTE_IN_USE = 'In use: restart first'          # route.c IN_USE: a Clear or move of one refused
+NEW = '.new'                                    # skip.h DL_NEW: the update waiting for the next boot
+IN_USE = '%s is in use (its mod runs with a payload the unit keeps): restart the unit first'
 
 
 def _note(what, name):
@@ -411,8 +520,8 @@ def add_arguments(p):
     q = sub.add_parser('ls', help='list /mods, or one of its folders')
     q.add_argument('folder_path', nargs='?', help='a folder below /mods (default: /mods itself)')
     sub.add_parser('room', help='the most bytes one upload or read takes on the unit now '
-                   '(/mods/.status, stage: the +Drive area\'s free tail, or the loader\'s buffer)')
-    q = sub.add_parser('get', help='download a file (also .build, .status and .store)')
+                   '(/mods/.status, room: the store\'s largest free run; an older Rytm loader\'s stage)')
+    q = sub.add_parser('get', help='download a file (also .build, .status, .store and .units)')
     q.add_argument('name')
     q.add_argument('--out', help='where to write it (default: its name)')
     q = sub.add_parser('put', help='check the files against the unit\'s build, then upload them')
@@ -476,7 +585,7 @@ def run(a, mods, log=print):
         if not all(c.state == drive.LOADED for c in r.choices):
             log('REFUSED: nothing was uploaded')
             return 1
-        room = mods.room(build)                 # the live stage: it changes with each boot's set
+        room = mods.room(build)                 # the store's largest free run, or an older loader's stage
         over = [(n, raw) for n, raw in files if room and len(drive.staged(build, raw)) > room]
         if over:
             for n, raw in over:
@@ -485,8 +594,9 @@ def run(a, mods, log=print):
             log('REFUSED: nothing was uploaded')
             return 1
         for name, raw in files:
-            mods.upload(name, raw, head)
-            log('UPLOADED %s (%d bytes, CRC-32 %08x)' % (mods.path(name), len(raw), drive.file_crc(raw)))
+            kept = mods.upload(name, raw, head)
+            log('UPLOADED %s (%d bytes, CRC-32 %08x)%s' % (mods.path(name), len(raw), drive.file_crc(raw),
+                '; in use, so it replaces the running file at the next restart' if kept == 'pending' else ''))
         return 0
     chosen = []                                 # active
     for n in a.names:
@@ -494,13 +604,17 @@ def run(a, mods, log=print):
             with open(n, 'rb') as fh:
                 chosen.append((os.path.basename(n), fh.read()))
         else:
-            chosen.append((n, mods.get(n)[1]))
+            chosen.append((n, mods.get_next(n)[1]))   # a pending update: what the boot links
     r = drive.check(build, chosen)
     drive.print_result(r, log)
     if not all(c.state == drive.LOADED for c in r.choices):
         log('REFUSED: %s is unchanged' % mods.path('active'))
         return 1
     # no mods: a `#` line, as the MODS page writes one; an empty upload makes no file on the A4's store
+    if hasattr(mods, 'set_active'):             # TELOS (no /mods route): SET each, the others off
+        mods.set_active([n for n, _raw in chosen])
+        log('WROTE %s/active (%d mods)' % (mods.folder, len(chosen)))
+        return 0
     text = drive.active_text(chosen, build) or '# no mods chosen\n'
     mods.upload('active', text.encode('utf-8'), head)   # the route's note says whether it kept it
     log('WROTE %s (%d mods)' % (mods.path('active'), len(chosen)))
@@ -509,7 +623,10 @@ def run(a, mods, log=print):
 
 def main(a):
     try:
-        return run(a, Mods(Client(open_port(a.port)), a.folder))
+        port = open_port(a.port)
+        from .telos_unit import telos_mods     # drive-loader-ar2 0.21, -a4mk2 0.9: no /mods route
+        mods = telos_mods(port)
+        return run(a, mods or Mods(Client(port), a.folder))
     except (OSError, ModError) as e:
         print('REFUSED: %s' % e)
         return 2

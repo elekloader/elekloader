@@ -213,13 +213,17 @@ asks for (or whose mod leaves the build) moves to "freed_pool_ids" and comes
 back when it returns; new ones take the lowest never-used id of the pool, and
 only when none is left are freed ids given out again (lowest first). Without
 a lockfile the ids are given out the same way, in the order of the mods' ids.
+What the unit's +Drive holds of a pool (the "drive" key's "pool_ids", below)
+a new id skips, and a freed id is given out again only when it is not one of
+them; only when nothing else is left does a mod take one, with a note.
 What the +Drive keeps (docs/DRIVE.md, "+Drive storage"). The Drive Loader
 places +Drive mods' fields in the bits, lock codes and CCs the flashed build
 leaves free, from the top down, and keeps where in the unit's /mods/.store. A
 build given that file (`--drive-store`, drive_store.reserve) keeps it in one
 more key, which later builds read too until another .store replaces it:
 
-     "drive": {"id": "0x...", "low": {"sound": 56, ...}, "codes": [127], "ccs": [119]}
+     "drive": {"id": "0x...", "low": {"sound": 56, ...}, "codes": [127], "ccs": [119],
+               "pool_ids": {"smpl_machines": [29]}}
 
 On a device that numbers lock codes per track kind (the Analog Four MKII),
 "codes" gives them per kind: {"synth": [127], "fx": [], "cv": [126]}, and a
@@ -227,7 +231,8 @@ field skips only its own kind's.
 
 "low" is each scope's low mark (the +Drive's lowest bit; nothing below it is
 the +Drive's), "codes" and "ccs" the codes and CCs its fields and parked
-fields hold. A new lockable field's code skips the +Drive's codes, and a
+fields hold, "pool_ids" (only where it holds any) the ids its mods hold and
+freed in each id pool. A new lockable field's code skips the +Drive's codes, and a
 code freed longest ago is given out again only when it is not one of them;
 a CC likewise. Only when nothing else is left does a field take one, with a
 note: the loader then gives the +Drive field another at its next boot. Bits
@@ -236,6 +241,23 @@ one mark, so a build that grows past "low" (or repacks a scope the +Drive
 keeps bits in) is placed as before, with a note naming the scope the loader
 repacks at its next boot. The key is not stored data: it is not part of the
 layout ID.
+
+Extension storage (core-ar2 0.28). A core that imports `__ext_ram` keeps
+records for each project in raw eMMC beside its slot, so the linker (place)
+gives a field its item's spare bits or its scope's extension, "x" + scope
+(xsound, xkit, xglobal, xtrack, xpattern, xproject), by its "inline": true,
+false, or "prefer" (the default: the spare bits while they have room). Those
+scopes are placed here like the others, with their own generation and next
+bit (their room is the device's "ext" "room"), and a lockfile that holds
+them is format 3; their keys appear with the first extension field, so a
+lockfile without one keeps its layout ID. The core's own fields come with
+them, inline, in every such build: a handle in each sound, kit and pattern
+(EXT_HANDLES, the item's record; a pattern's record holds its tracks' parts
+too) and the project's stamp (EXT_STAMP). ext_geometry
+gives the records' sizes, counts and places, which the linker passes as
+EXT_GEO_SYMS, and the RAM the loaded project's extension
+takes after .bss. A core with the table MOVES_TABLE converts moved fields: the
+lockfile's "moves" keep where each field was (_moves, move_entries).
 
 Nothing here is random: the same lockfile (or none) and mods always link to
 the same bytes.
@@ -247,11 +269,49 @@ import re
 
 from .elemod import ModError, _int, version_key
 
-FORMAT = 2                                      # 2 only for a lockfile with a field's init (core-ar2 0.10)
+FORMAT = 4                                      # 2 for a field's init (core-ar2 0.10), 3 for extension fields (0.28),
+                                                # 4 for cold blobs (0.29)
 SCOPES = ('sound', 'kit', 'global', 'track', 'pattern', 'project')
-SCOPE_NUM = {s: i + 1 for i, s in enumerate(SCOPES)}
+# core-ar2 0.28: each scope's extension, records in raw eMMC beside the project ("Extension storage" above)
+XSCOPES = tuple('x' + s for s in SCOPES)
+SCOPE_NUM = {s: i + 1 for i, s in enumerate(SCOPES + XSCOPES)}
+# core-ar2 0.29: cold blobs' scopes, the project's and a global slot's part of a cold area (mods/core-ar2/cold.c).
+# Their numbers only order the lockfile: a cold field's FIELDS_TABLE entry carries its x scope's (KIND_COLD)
+CSCOPES = ('cproject', 'cglobal')
+COLD_OF = ('project', 'global')                 # the item scopes a field may be "cold" in
+SCOPE_NUM.update({'cproject': 14, 'cglobal': 15})
+EXT_SYM = '__ext_ram'                            # a core that keeps extension storage imports it (core-ar2 0.28)
+# the core's own handle fields: the item's record in its scope's extension (a pattern's holds its tracks')
+EXT_HANDLES = {'sound': 'core_xh_sound', 'kit': 'core_xh_kit', 'pattern': 'core_xh_pattern'}
+EXT_HANDLE_OF = {'xsound': 'sound', 'xkit': 'kit', 'xtrack': 'pattern', 'xpattern': 'pattern'}
+# the project's stamp: an ID and a save counter, inline in the project's bytes, which the extension's header repeats
+EXT_STAMP = (('core_x_id', 32), ('core_x_count', 32))
+# where the core's own extension fields sit: each handle at bit 0 of its scope, the stamp at the project's bits 0..63
+EXT_PINS = {'core_xh_sound': 0, 'core_xh_kit': 0, 'core_xh_pattern': 0, 'core_x_id': 0, 'core_x_count': 32}
+EXT_PAYLOAD = 504                                # each 512 B sector's bytes before its 8 B footer
+EXT_RUN = 128                                    # sectors core-ar2 writes in one call (ext.h EXT_RUN): their staging after the clip
+EXT_SECTORS = 4061                               # a slot's 2 MiB less its 2 header copies and 34 map sectors (ext.h EXT_SLOTSEC)
+SCENE_ELEMS = 12                                 # (0.28) a scene- or perf-scope field's elements: one a scene or performance
+SCENE_FLAG = 1 << 22                             # (0.28) in a FIELDS_TABLE entry: an array of a kit keyed by scene,
+PERF_FLAG = 1 << 21                              # or by performance; the element width in bits 0..5
+STEP_ELEMS = 64                                  # (core-a4mk2 0.14) a step-scope field's elements: one a step of its track
+STEP_FLAG = 1 << 20                              # (core-a4mk2 0.14) in a FIELDS_TABLE entry: an array of a track keyed by step
+SCENE_SCOPES = {'scene': SCENE_FLAG, 'perf': PERF_FLAG, 'step': STEP_FLAG}
+MAX_SCENE_FIELDS = 32                            # (0.28) scene- and perf-scope fields a build keeps, each (scenekeep.c SK_MAX)
+SCENE_SYM = 'core_scene_moved'                   # (0.28) a core that keeps scene- and perf-scope fields exports it
+PERF_SYM = 'core_perf_moved'                     # (core-a4mk2 0.14) a core that keeps perf-scope fields only exports it
+STEP_SYM = 'core_step_moved'                     # (core-a4mk2 0.14) a core that keeps step-scope fields exports it
+COLD_PAYLOAD = 500                               # (0.29) a cold data sector's bytes before its 12 B footer
+COLD_GEO_SYMS = ('__xcold1', '__xcold2')         # (0.29) the cold layout (symbols)
+SAMPLE_SLOTS = 127                               # (0.30) a sample-scope field's elements: one a project sample slot
+SAMPLE_FLAG = 1 << 23                            # (0.30) in a FIELDS_TABLE entry: the field is keyed by sample slot,
+                                                 # an array's element width in bits 0..5
+SAMPLE_IDS = 'core_sample_ids'                   # (0.30) the core's blob: a header, then each slot's 16-byte identity
+SAMPLE_IDS_BYTES = 16 * (SAMPLE_SLOTS + 1)
 MAX_ANCESTORS = 15
 MAX_BITS = 32
+MAX_COUNT = 1 << 16                             # an array's elements at most (core-ar2 0.28)
+MAX_BLOB = 1 << 21                              # a byte blob's bytes at most: the 2 MiB (core-ar2 0.28)
 GEN_SYMS = ('__store_gen', '__store_gen2')
 IDS_TABLE = 'core_store_ids'
 CODES_TABLE = 'core_lock_codes'
@@ -265,6 +325,12 @@ CV_FLAG = 0x800                                 # in core_lock_codes: a kit fiel
 FIRST_CODE, LAST_CODE = 42, 127                 # a device's codes unless its spec says others
 INITS_TABLE = 'core_field_inits'                # core-ar2 0.10: the fields' inits, by slot
 HANDLES_TABLE = 'core_handles'                  # core-ar2 0.11: the handle fields' descriptors
+MOVES_TABLE = 'core_ext_moves'                  # core-ar2 0.28: where moved fields were (move_entries)
+FIELDS_TABLE = 'core_ext_fields'                # core-ar2 0.28: the fields a descriptor can't place (field_entries)
+SC_TABLE = 13                                   # a descriptor's scope for them: bits 0..15 index FIELDS_TABLE
+WIDE = 1 << 16                                  # an extension field's first bit from here on is wide
+MOVES_KEY = 'moves'                             # the lockfile's moves (_moves): not part of the layout
+MAX_MOVES = 256
 KNOB_TOP = 0xFFFF                               # the last knob id: page knob lists hold 16 bits (abs16)
 MAX_INITS = 63                                  # slots 1..63, in the descriptor's bits 16..21
 LOCK_SCOPES = ('sound', 'kit')
@@ -287,6 +353,21 @@ DEVICES = {
         'fx_lock_dst': 7,                           # core_fx_lfo_dst (core-ar2 0.9): the same, for the FX LFO
         # of the pool, the CCs stock maps on the FX channel (0x413dcb14): a kit field (the FX track's) gets none of them
         'fx_ccs_taken': (84, 85),
+        # core-ar2 0.28: the extension, in raw eMMC beside each project slot (mods/core-ar2/ext.c). The
+        # scopes share its 2 MiB, which is also a record's own limit (ext_geometry refuses a layout past it;
+        # a field past a descriptor's 16-bit offset is a wide one, FIELDS_TABLE). The
+        # handle's width per scope that has one, and the records it keeps (decided 2026-12-09): as many as a
+        # project's items can name at once (mods/core-ar2/extio.c's scan): a sound in each of the 2 kit sets'
+        # 128 kits' 12 tracks, the 128 pool sounds and a kit's 12 in each of the copy and the undo; the 2 kit
+        # sets' kits and the copy's and undo's; the working pattern, the 128 and the copy's and undo's
+        'ext': {'from': '0.28', 'tracks': 13, 'kit_sounds': 12, 'track_copies': 0,
+                'room': {s: (EXT_SECTORS - 1) * EXT_PAYLOAD * 8 for s in ('xsound', 'xkit', 'xglobal', 'xtrack',
+                                                                          'xpattern', 'xproject')},
+                'handle_bits': {'sound': 12, 'kit': 9, 'pattern': 8},
+                'records': {'sound': 2 * 128 * 12 + 128 + 2 * 12, 'kit': 2 * 128 + 2, 'pattern': 1 + 128 + 2}},
+        # core-ar2 0.29: cold blobs, in an eMMC area of 1,256 data sectors per slot and working state
+        # (mods/core-ar2/cold.h): the project's part is the first 1,000, each global slot's 64 of the rest
+        'cold': {'from': '0.29', 'core': 'core-ar2', 'room': {'cproject': 1000 * COLD_PAYLOAD * 8, 'cglobal': 64 * COLD_PAYLOAD * 8}},
     },
     'analog-four-mk2': {                            # core-a4mk2 (mods/core-a4mk2/store.c)
         'fixed': {'sound': 32, 'kit': 128, 'global': 64},
@@ -305,6 +386,19 @@ DEVICES = {
         'ccs': (12, 13, 14, 15, 28, 29, 30, 31, 35, 36, 37) + tuple(range(39, 48)) + (60, 61, 62, 63, 96, 97, 100, 101),
         # of the pool, the CCs the FX (12..14, 28..31) or CV (12..15) tables map: a kit field gets none of them
         'fx_ccs_taken': (12, 13, 14, 15, 28, 29, 30, 31),
+        # core-a4mk2 0.14: the extension (its own ext.c, built with 6 tracks a pattern and an 11-bit sound handle:
+        # the sound keeps 32 inline bits), each project slot's at 20000000 + n x 2 MiB; the scopes share it as on
+        # the Rytm, and keep the records a project's items name at once: 4 sounds a kit. Its RAM keeps 2 track
+        # records more: a copied track's and the record its paste replaced (extio.c's track copy and paste)
+        'ext': {'from': '0.14', 'tracks': 6, 'kit_sounds': 4, 'track_copies': 2,
+                'room': {s: (EXT_SECTORS - 1) * EXT_PAYLOAD * 8 for s in ('xsound', 'xkit', 'xglobal', 'xtrack',
+                                                                          'xpattern', 'xproject')},
+                'handle_bits': {'sound': 11, 'kit': 9, 'pattern': 8},
+                'records': {'sound': 2 * 128 * 4 + 128 + 2 * 4, 'kit': 2 * 128 + 2, 'pattern': 1 + 128 + 2}},
+        # core-a4mk2 0.15: cold blobs, in its own cold.c's areas from 30000000 (mods/core-a4mk2/cold.h): the same
+        # area layout as core-ar2 0.29's, the project's part the first 1,000 data sectors, each global slot's 64
+        'cold': {'from': '0.15', 'core': 'core-a4mk2',
+                 'room': {'cproject': 1000 * COLD_PAYLOAD * 8, 'cglobal': 64 * COLD_PAYLOAD * 8}},
     },
 }
 
@@ -343,7 +437,7 @@ def kind_of(dev_key, scope, cv):
     """A lockable field's kind on the device: None where codes have no kinds."""
     if not kinds(dev_key):
         return None
-    return 'synth' if scope == 'sound' else 'cv' if cv else 'fx'
+    return 'synth' if base_scope(scope or '') == 'sound' else 'cv' if cv else 'fx'
 
 
 def check_flags(dev_key, scopes, lfos=(), routes=(), cvs=(), ccs=()):
@@ -355,7 +449,7 @@ def check_flags(dev_key, scopes, lfos=(), routes=(), cvs=(), ccs=()):
             raise ModError('%s: storage field %r: on the %s every modulation source can target a "mod" field; '
                            '"lfo" is the Analog Rytm MKII\'s' % (k[0], k[1], dev_key))
     for k in sorted(routes):
-        if scopes.get(k) == 'kit' and not kinds(dev_key):
+        if base_scope(scopes.get(k) or '') == 'kit' and not kinds(dev_key):
             raise ModError('%s: storage field %r: a kit field (the FX track\'s) cannot be a velocity or aftertouch '
                            'destination: the FX track has no routes' % k)
     for k in sorted(cvs):
@@ -370,6 +464,40 @@ def _spec(dev_key):
     if dev_key not in DEVICES:
         raise ModError('the %s has no mod storage' % dev_key)
     return DEVICES[dev_key]
+
+
+def ext_spec(dev_key, core=None):
+    """The device's extension (core-ar2 0.28, core-a4mk2 0.14) with a core of that version (None: the newest),
+    or None."""
+    x = _spec(dev_key).get('ext')
+    if x is None or core is not None and version_key(core) < version_key(x['from']):
+        return None
+    return x
+
+
+def cold_spec(dev_key, core=None):
+    """The device's cold blobs (core-ar2 0.29, core-a4mk2 0.15) with a core of that version (None: the newest), or
+    None. 'core' names the device's core, for messages."""
+    x = _spec(dev_key).get('cold')
+    if x is None or core is not None and version_key(core) < version_key(x['from']):
+        return None
+    return x
+
+
+def base_scope(scope):
+    """An extension or cold scope's item scope ('xsound' -> 'sound', 'cproject' -> 'project'); an item scope as
+    it is."""
+    return scope[1:] if scope in XSCOPES or scope in CSCOPES else scope
+
+
+def _scopes(gen):
+    return SCOPES + (XSCOPES if 'xsound' in gen else ()) + (CSCOPES if 'cproject' in gen else ())
+
+
+def scopes_of(lock):
+    """The scopes a lockfile keeps: SCOPES, then XSCOPES once it holds extension fields, then CSCOPES once it holds
+    cold blobs."""
+    return _scopes(lock.get('generation', {}))
 
 
 def _fixed(sp, core):
@@ -389,6 +517,10 @@ def capacity(dev_key, split, core=None):
     cap['pattern'] = 8 * split['pattern']
     left = sp['store'] - sp['items']['track'] * split['track'] - sp['items']['pattern'] * split['pattern']
     cap['project'] = 8 * left
+    if sp.get('ext'):
+        cap.update(sp['ext']['room'])
+    if sp.get('cold'):
+        cap.update(sp['cold']['room'])
     return cap
 
 
@@ -452,9 +584,109 @@ def parse_inits(m):
     return {f['sym']: f['init'] for f in m.get('storage', []) if isinstance(f, dict) and f.get('init')}
 
 
+def parse_offsets(m):
+    """A mod document's "storage" -> {sym: offset} of its fields with an "offset" (their pinned first bit).
+    parse_decls checks the rest."""
+    return {f['sym']: f['offset'] for f in m.get('storage', []) if isinstance(f, dict) and 'offset' in f}
+
+
 def parse_handles(m):
     """A mod document's "storage" -> the syms of its fields declared "handle": true, in order."""
     return [f['sym'] for f in m.get('storage', []) if isinstance(f, dict) and f.get('handle') is True]
+
+
+PREFER = 'prefer'
+
+
+def parse_inline(m):
+    """A mod document's "storage" -> {sym: where it goes where the core keeps extension storage (core-ar2
+    0.28)}: True, the item's own spare bits ("inline": true, refused without room); False, its extension
+    record ("inline": false); PREFER, the spare bits while they have room, else the extension (the key
+    absent, or "inline": "prefer"; place)."""
+    return {f['sym']: f.get('inline', PREFER) for f in m.get('storage', []) if isinstance(f, dict)}
+
+
+def parse_blobs(m):
+    """A mod document's "storage" -> {sym: bytes} of its byte blobs ("bytes", core-ar2 0.28)."""
+    return {f['sym']: f['bytes'] for f in m.get('storage', []) if isinstance(f, dict) and 'bytes' in f}
+
+
+def parse_cold(m):
+    """A mod document's "storage" -> [sym] of its cold blobs ("cold": true, core-ar2 0.29)."""
+    return [f['sym'] for f in m.get('storage', []) if isinstance(f, dict) and f.get('cold') is True]
+
+
+def expand_samples(m):
+    """A mod document -> (a copy whose "storage" has each sample-scope field ("scope": "sample", core-ar2 0.30)
+    as the project-scope field it is laid out as: "bits" an array of 127 ("count"), "bytes" a blob of 127 times
+    its bytes, slot n's element or part at n - 1; [sym] of those fields). The document itself when it has none.
+    Raises ModError."""
+    st = m.get('storage') if isinstance(m, dict) else None
+    if not isinstance(st, list) or not any(isinstance(f, dict) and f.get('scope') == 'sample' for f in st):
+        return m, []
+    out, syms = [], []
+    for f in st:
+        if not isinstance(f, dict) or f.get('scope') != 'sample':
+            out.append(f)
+            continue
+        if any(k in f for k in ('count', 'lock', 'handle', 'offset')) or f.get('inline') is True:
+            raise ModError('storage field %r: a sample-scope field ("scope": "sample") has one element a sample slot: '
+                           'no "count" or "offset", not lockable, a handle or inline' % (f.get('sym'),))
+        g = dict(f, scope='project')
+        if 'bytes' in f:
+            if not _whole(f['bytes']) or not 1 <= f['bytes'] <= MAX_BLOB // SAMPLE_SLOTS:
+                raise ModError('storage field %r: a sample-scope blob has "bytes" (1 to %d a slot)'
+                               % (f.get('sym'), MAX_BLOB // SAMPLE_SLOTS))
+            g['bytes'] = f['bytes'] * SAMPLE_SLOTS
+        else:
+            g['count'] = SAMPLE_SLOTS
+        out.append(g)
+        syms.append(f.get('sym'))
+    return dict(m, storage=out), syms
+
+
+def _steps_alias(f):
+    """A storage field with "steps": true (a track field, or one with no scope) -> the same field as
+    "scope": "step", which it is an alias of; any other field unchanged. Raises ModError."""
+    if not isinstance(f, dict) or 'steps' not in f:
+        return f
+    if f['steps'] is not True or f.get('scope', 'track') not in ('track', 'step'):
+        raise ModError('storage field %r: "steps": true is "scope": "step" (a track field, one element a step)'
+                       % f.get('sym'))
+    return dict({k: v for k, v in f.items() if k != 'steps'}, scope='step')
+
+
+def expand_scenes(m):
+    """A mod document -> (a copy whose "storage" has each scene-, perf- or step-scope field ("scope": "scene" or
+    "perf", core-ar2 0.28; "step", core-a4mk2 0.14) as the array it is laid out as: a kit array of 12, scene or
+    performance n's element at n, or a track array of 64, step n's element at n; {sym: 'scene', 'perf' or
+    'step'} of those fields). The document itself when it has none. Raises ModError."""
+    st = m.get('storage') if isinstance(m, dict) else None
+    if isinstance(st, list):
+        st = [_steps_alias(f) for f in st]
+    if not isinstance(st, list) or not any(isinstance(f, dict) and f.get('scope') in SCENE_SCOPES for f in st):
+        return m, {}
+    out, syms = [], {}
+    for f in st:
+        if not isinstance(f, dict) or f.get('scope') not in SCENE_SCOPES:
+            out.append(f)
+            continue
+        if any(k in f for k in ('count', 'bytes', 'lock', 'handle', 'offset')) or f.get('inline') is True:
+            raise ModError('storage field %r: a %s-scope field ("scope": "%s") has one element a %s: no "count", '
+                           '"bytes" or "offset", not lockable, a handle or inline'
+                           % (f.get('sym'), f['scope'], f['scope'],
+                              {'scene': 'scene', 'perf': 'performance', 'step': 'step'}[f['scope']]))
+        if f['scope'] == 'step':
+            out.append(dict(f, scope='track', count=STEP_ELEMS))
+        else:
+            out.append(dict(f, scope='kit', count=SCENE_ELEMS))
+        syms[f.get('sym')] = f['scope']
+    return dict(m, storage=out), syms
+
+
+def parse_counts(m):
+    """A mod document's "storage" -> {sym: elements} of its arrays ("count", core-ar2 0.28)."""
+    return {f['sym']: f['count'] for f in m.get('storage', []) if isinstance(f, dict) and 'count' in f}
 
 
 def parse_decls(m):
@@ -465,11 +697,12 @@ def parse_decls(m):
         raise ModError('"storage" is a list of fields')
     for f in st:
         if not isinstance(f, dict) or set(f) - {'sym', 'scope', 'bits', 'lock', 'cc', 'lfo', 'smooth', 'mod', 'track', 'init',
-                                                'handle'}:
+                                                'handle', 'offset', 'inline', 'count', 'bytes', 'cold'}:
             raise ModError('a storage field is {"sym", "scope", "bits"}, and "lock" for a lockable one')
-        for k in ('lock', 'cc', 'lfo', 'smooth', 'mod', 'handle'):
-            if k in f and not isinstance(f[k], bool):
-                raise ModError('storage field %r: "%s" is true or false' % (f.get('sym'), k))
+        for k in ('lock', 'cc', 'lfo', 'smooth', 'mod', 'handle', 'inline', 'cold'):
+            if k in f and not isinstance(f[k], bool) and not (k == 'inline' and f[k] == PREFER):
+                raise ModError('storage field %r: "%s" is true or false%s'
+                               % (f.get('sym'), k, ', or "prefer"' if k == 'inline' else ''))
         if f.get('cc') and not f.get('lock'):
             raise ModError('storage field %r: only a lockable field ("lock": true) can have a CC'
                            % (f.get('sym'),))
@@ -495,6 +728,19 @@ def parse_decls(m):
             raise ModError('storage field %r: "track" is "cv", on a lockable kit field (the CV track\'s)'
                            % (f.get('sym'),))
         sym, scope, bits = f.get('sym'), f.get('scope'), f.get('bits')
+        if f.get('cold') and ('bytes' not in f or scope not in COLD_OF):
+            raise ModError('storage field %r: a cold blob ("cold": true) is a byte blob ("bytes") in %s scope'
+                           % (sym, ' or '.join(COLD_OF)))
+        if 'bytes' in f:                # a byte blob (core-ar2 0.28): bytes, not bits
+            if 'bits' in f or not _whole(f['bytes']) or not 1 <= f['bytes'] <= MAX_BLOB:
+                raise ModError('storage field %r: a byte blob has "bytes" (1 to %d) and no "bits"'
+                               % (sym, MAX_BLOB))
+            if any(k in f for k in ('lock', 'handle', 'init', 'count')) or f.get('inline') is True:
+                raise ModError('storage field %r: a byte blob ("bytes") is kept in the extension record of its item, '
+                               'and has no init, count or lock and is not a handle' % (sym,))
+            if 'offset' in f and _whole(f['offset']) and f['offset'] % 8:
+                raise ModError('storage field %r: the offset of a byte blob is on a byte (a multiple of 8)' % (sym,))
+            bits = 8
         if not isinstance(sym, str) or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', sym):
             raise ModError('storage field %r: "sym" is a C name' % (sym,))
         if scope not in SCOPES:
@@ -504,6 +750,14 @@ def parse_decls(m):
         if 'init' in f and (not _whole(f['init']) or not 0 <= f['init'] < 1 << bits):
             raise ModError('storage field %s: init %r (0 to %d, what its %d bits hold)'
                            % (sym, f['init'], (1 << bits) - 1, bits))
+        if 'count' in f and (not _whole(f['count']) or not 1 <= f['count'] <= MAX_COUNT):
+            raise ModError('storage field %s: count %r (the elements of an array, 1 to %d)' % (sym, f['count'], MAX_COUNT))
+        if 'count' in f and (f.get('lock') or f.get('handle') or f.get('inline') is True):
+            raise ModError('storage field %s: an array ("count") is kept in the extension record of its item, and is '
+                           'not lockable or a handle' % sym)
+        if 'offset' in f and (not _whole(f['offset']) or f['offset'] < 0):
+            raise ModError('storage field %s: offset %r (its first bit in the scope, 0 or more)'
+                           % (sym, f['offset']))
         if sym in seen:
             raise ModError('storage field %s is declared twice' % sym)
         seen.add(sym)
@@ -520,11 +774,13 @@ def layout_id(lock):
     where data sits (not the ID or the ancestors), other than 0. Freed fields
     count: their bits still hold their values, which a field coming back
     reads."""
+    sc = scopes_of(lock)                # the extension's scopes count only where there are any: older IDs stay
     what = [lock['elekloader_store'], lock['device'], [lock['split']['track'], lock['split']['pattern']],
-            [lock['generation'][s] for s in SCOPES], [lock['next'][s] for s in SCOPES]]
+            [lock['generation'][s] for s in sc], [lock['next'][s] for s in sc]]
     for k in ('fields', 'freed'):       # a field's init counts only where there is one: older IDs stay
         what.append([[f['scope'], f['offset'], f['bits'], f['mod'], f['sym']] + ([f['init']] if f.get('init') else [])
-                     for f in sorted(lock[k], key=_field_key)])
+                     + ([['count', f['count']]] if f.get('count') else [])
+                     + ([['bytes', f['bytes']]] if f.get('bytes') else []) for f in sorted(lock[k], key=_field_key)])
     if lock.get('codes') or lock.get('freed_codes'):   # a lockfile with no codes keeps its ID
         if isinstance(lock['next_code'], dict):         # codes per track kind (core-a4mk2 0.5): the kind counts
             ks = kinds(lock['device'])
@@ -575,12 +831,18 @@ def check_lock(lock, dev_key):
     if cap['project'] < 0 or 8 * sp['track'] > _spec(dev_key)['live']['track'] or \
             8 * sp['pattern'] > _spec(dev_key)['live']['pattern']:
         raise ModError('lockfile: the split %d/%d does not fit the store' % (sp['track'], sp['pattern']))
+    sc = _scopes(lock['generation']) if isinstance(lock.get('generation'), dict) else SCOPES
+    if any(s in XSCOPES for s in sc) and (v < 3 or not _spec(dev_key).get('ext')):
+        raise ModError('lockfile: extension scopes in a lockfile of format %d, or for a device with no extension'
+                       % v)
+    if any(s in CSCOPES for s in sc) and (v < 4 or not _spec(dev_key).get('cold')):
+        raise ModError('lockfile: cold scopes in a lockfile of format %d, or for a device with no cold blobs' % v)
     for k in ('generation', 'next'):
         d = lock.get(k)
-        if not isinstance(d, dict) or set(d) != set(SCOPES) or \
-                not all(_whole(d[s]) for s in SCOPES):
+        if not isinstance(d, dict) or set(d) != set(sc) or \
+                not all(_whole(d[s]) for s in sc):
             raise ModError('lockfile: "%s" gives a number per scope' % k)
-    for s in SCOPES:
+    for s in sc:
         if not 1 <= lock['generation'][s] <= 255:
             raise ModError('lockfile: generation %r of %s' % (lock['generation'][s], s))
         if not 0 <= lock['next'][s] <= cap[s]:
@@ -590,13 +852,19 @@ def check_lock(lock, dev_key):
         if not isinstance(fs, list):
             raise ModError('lockfile: "%s" is a list' % k)
         for f in fs:
-            if not isinstance(f, dict) or set(f) - {'init'} != {'mod', 'sym', 'scope', 'offset', 'bits'} \
+            if not isinstance(f, dict) or set(f) - {'init', 'count', 'bytes'} != {'mod', 'sym', 'scope', 'offset', 'bits'} \
+                    or 'count' in f and (f['scope'] not in XSCOPES or not _whole(f['count']) or f['count'] < 1
+                                         or f['count'] > MAX_COUNT) \
+                    or f['scope'] in CSCOPES and 'bytes' not in f \
+                    or 'bytes' in f and (f['scope'] not in XSCOPES + CSCOPES or not _whole(f['bytes']) or f['bytes'] < 1
+                                         or f['bytes'] > MAX_BLOB or f['bits'] != 8 or 'count' in f or 'init' in f
+                                         or not _whole(f['offset']) or f['offset'] % 8) \
                     or not isinstance(f['mod'], str) or not isinstance(f['sym'], str) \
-                    or f['scope'] not in SCOPES or not _whole(f['offset']) or f['offset'] < 0 \
+                    or f['scope'] not in sc or not _whole(f['offset']) or f['offset'] < 0 \
                     or not _whole(f['bits']) or not 1 <= f['bits'] <= MAX_BITS \
                     or 'init' in f and (v < 2 or not _whole(f['init']) or not 0 < f['init'] < 1 << f['bits']):
                 raise ModError('lockfile: a bad entry in "%s"' % k)
-            if k == 'fields' and not 0 <= f['offset'] <= lock['next'][f['scope']] - f['bits']:
+            if k == 'fields' and not 0 <= f['offset'] <= lock['next'][f['scope']] - _span(f):
                 raise ModError('lockfile: field %s of %s lies past its scope\'s used bits'
                                % (f['sym'], f['mod']))
     if any(k in lock for k in ('codes', 'freed_codes', 'next_code')):
@@ -622,7 +890,8 @@ def check_lock(lock, dev_key):
                         or (c.get('kind'), c['code']) in seen:
                     raise ModError('lockfile: a bad entry in "%s"' % k)
                 seen.add((c.get('kind'), c['code']))
-        placed = {(f['mod'], f['sym']): f['scope'] for f in lock['fields'] if f['scope'] in LOCK_SCOPES}
+        placed = {(f['mod'], f['sym']): base_scope(f['scope']) for f in lock['fields']
+                  if base_scope(f['scope']) in LOCK_SCOPES}
         if any((c['mod'], c['sym']) not in placed for c in lock['codes']):
             raise ModError('lockfile: a code for a field that is not a placed sound or kit field')
         if ks and any((placed[(c['mod'], c['sym'])] == 'sound') != (c['kind'] == 'synth') for c in lock['codes']):
@@ -639,7 +908,7 @@ def check_lock(lock, dev_key):
                         or not _whole(c['cc']) or c['cc'] not in pool or c['cc'] in seen:
                     raise ModError('lockfile: a bad entry in "%s"' % k)
                 seen.add(c['cc'])
-        kits = {(f['mod'], f['sym']) for f in lock['fields'] if f['scope'] == 'kit'}
+        kits = {(f['mod'], f['sym']) for f in lock['fields'] if base_scope(f['scope']) == 'kit'}
         if any((c['mod'], c['sym']) in kits and c['cc'] in _spec(dev_key).get('fx_ccs_taken', ())
                for c in lock['ccs']):
             raise ModError('lockfile: a kit field with a CC stock uses on the FX channel')
@@ -648,6 +917,13 @@ def check_lock(lock, dev_key):
             raise ModError('lockfile: a CC for a field that has no lock code')
     if DRIVE_KEY in lock:
         check_drive(lock[DRIVE_KEY], dev_key)
+    if MOVES_KEY in lock:
+        ms = lock[MOVES_KEY]
+        if v < 3 or not isinstance(ms, list) or len(ms) > MAX_MOVES:
+            raise ModError('lockfile: "%s" is a list of at most %d, in format 3' % (MOVES_KEY, MAX_MOVES))
+        for m in ms:
+            if not isinstance(m, dict) or set(m) != {'mod', 'sym', 'scope', 'offset', 'bits', 'generation', 'split'}                     or not isinstance(m['mod'], str) or not isinstance(m['sym'], str) or m['scope'] not in SCOPES                     or not _whole(m['offset']) or not 0 <= m['offset'] < 1 << 16                     or not _whole(m['bits']) or not 1 <= m['bits'] <= MAX_BITS                     or not _whole(m['generation']) or not 1 <= m['generation'] <= 255                     or not isinstance(m['split'], dict) or set(m['split']) != {'track', 'pattern'}                     or not all(_whole(m['split'][k]) and 0 <= m['split'][k] <= 255 for k in m['split']):
+                raise ModError('lockfile: a bad entry in "%s"' % MOVES_KEY)
     _check_knobs(lock)
     _check_machines(lock)
     _check_pool_ids(lock)
@@ -691,48 +967,63 @@ def _check_pool_ids(lock):
                 ids.add((r['pool'], r['id']))
 
 
-def pool_ids(lock, pool, want, span):
+def pool_ids(lock, pool, want, span, taken=(), avoid=(), down=False):
     """Give each mod in want ({mod id: n}) n ids of the pool named pool, span = [first, last],
-    in lock (changed in place; {} for a build without a lockfile). -> ({mod id: [id, ...]},
-    [notes]). Raises ModError."""
+    in lock (changed in place; {} for a build without a lockfile). Never an id in taken (the ids
+    flashed modules hold, for the +Drive's); a new id skips those in avoid (the unit's +Drive's,
+    for a flashed build) until no other is left. down: new ids from the top down (the +Drive's).
+    -> ({mod id: [id, ...]}, [notes]). Raises ModError, with .mod the mod that got none."""
     first, last = span
+    taken = frozenset(taken)
+    avoid = frozenset(avoid) - taken
+    ids = range(last, first - 1, -1) if down else range(first, last + 1)
     mine = [r for r in lock.get('pool_ids', []) if r['pool'] == pool]
     freed0 = [r for r in lock.get('freed_pool_ids', []) if r['pool'] == pool]
     if not want and not mine and not freed0:
         return {}, []
     notes, held, freed = [], [], []
     for r in mine:
-        if r['index'] < want.get(r['mod'], 0) and first <= r['id'] <= last:
+        if r['index'] < want.get(r['mod'], 0) and first <= r['id'] <= last and r['id'] not in taken:
             held.append(dict(r))
+        elif r['id'] in taken:
+            notes.append('%s: id %d of pool %s given up: a flashed mod holds it' % (r['mod'], r['id'], pool))
         else:
             freed.append(dict(r))
             notes.append('%s: id %d of pool %s freed, kept for it until the unused ids run out'
                          % (r['mod'], r['id'], pool))
-    freed += [dict(r) for r in freed0 if first <= r['id'] <= last]
+    freed += [dict(r) for r in freed0 if first <= r['id'] <= last and r['id'] not in taken]
     kept = {(r['mod'], r['index']) for r in held}
+    hint = ', which the +Drive holds: the Drive Loader gives its mod another'
     for mod in sorted(want):
         for i in range(want[mod]):
             if (mod, i) in kept:
                 continue
-            taken = {r['id'] for r in held}
-            back = [r for r in freed if (r['mod'], r['index']) == (mod, i) and r['id'] not in taken]
+            held_ids = {r['id'] for r in held} | taken
+            back = [r for r in freed if (r['mod'], r['index']) == (mod, i) and r['id'] not in held_ids]
             freed = [r for r in freed if (r['mod'], r['index']) != (mod, i)]
             if back:
                 at = back[-1]['id']
-                notes.append('%s: id %d of pool %s back' % (mod, at, pool))
+                notes.append('%s: id %d of pool %s back%s' % (mod, at, pool, hint if at in avoid else ''))
             else:
-                busy = taken | {r['id'] for r in freed}
-                fit = [v for v in range(first, last + 1) if v not in busy]
+                busy = held_ids | avoid | {r['id'] for r in freed}
+                fit = [v for v in ids if v not in busy]
                 if not fit and freed:
                     notes.append('pool %s: ids freed by %s given out again'
                                  % (pool, ', '.join(sorted({r['mod'] for r in freed}))))
                     freed = []
-                    fit = [v for v in range(first, last + 1) if v not in taken]
+                    fit = [v for v in ids if v not in held_ids | avoid]
                 if not fit:
-                    raise ModError('%s asks for more ids from the pool %s than it has free (%d..%d)'
-                                   % (mod, pool, first, last))
+                    fit = [v for v in ids if v not in held_ids]
+                    if fit:
+                        notes.append('%s: id %d of pool %s%s; no other is left' % (mod, fit[0], pool, hint))
+                if not fit:
+                    e = ModError('%s asks for more ids from the pool %s than it has free (%d..%d)'
+                                 % (mod, pool, first, last))
+                    e.mod = mod                 # the +Drive linker refuses that mod (drive.py)
+                    raise e
                 at = fit[0]
-                notes.append('%s: id %d of pool %s' % (mod, at, pool))
+                if not avoid or at not in avoid:
+                    notes.append('%s: id %d of pool %s' % (mod, at, pool))
             held.append({'pool': pool, 'mod': mod, 'index': i, 'id': at})
     lock['pool_ids'] = sorted([r for r in lock.get('pool_ids', []) if r['pool'] != pool] + held,
                               key=lambda r: (r['pool'], r['id']))
@@ -824,8 +1115,8 @@ def check_drive(d, dev_key):
     """Validate what the +Drive keeps (the lockfile's "drive"). Raises ModError."""
     first, last = code_range(dev_key) if supports(dev_key) else (0, -1)
     pool = _spec(dev_key).get('ccs', ())
-    if not isinstance(d, dict) or set(d) != {'id', 'low', 'codes', 'ccs'}:
-        raise ModError('lockfile: "drive" gives id, low, codes and ccs')
+    if not isinstance(d, dict) or set(d) - {'pool_ids'} != {'id', 'low', 'codes', 'ccs'}:
+        raise ModError('lockfile: "drive" gives id, low, codes and ccs (and pool_ids)')
     _idval(d['id'], 'drive id')
     low = d['low']
     if not isinstance(low, dict) or set(low) != set(SCOPES) or \
@@ -845,6 +1136,9 @@ def check_drive(d, dev_key):
         raise ModError('lockfile: "drive" "codes" is a sorted list of the device\'s codes')
     if not sorted_in(d['ccs'], lambda c: c in pool):
         raise ModError('lockfile: "drive" "ccs" is a sorted list of the device\'s ccs')
+    if 'pool_ids' in d and (not isinstance(d['pool_ids'], dict) or not all(
+            isinstance(k, str) and sorted_in(v, lambda c: 0 <= c <= 0xFFFF) for k, v in d['pool_ids'].items())):
+        raise ModError('lockfile: "drive" "pool_ids" maps a pool\'s name to a sorted list of ids')
 
 
 def drive_codes(d):
@@ -951,16 +1245,210 @@ def _bump(g):
     return 1 if g >= 255 else g + 1
 
 
-def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=(), drive=None):
+def _span_of(bits, count=0):
+    """The bits a field takes: its width, or for an array of count elements (core-ar2 0.28) as many to a sector's
+    payload as fit, each payload's run from its first bit (no element crosses a sector)."""
+    if not count:
+        return bits
+    per = 8 * EXT_PAYLOAD // bits
+    return (count - 1) // per * 8 * EXT_PAYLOAD + ((count - 1) % per + 1) * bits
+
+
+def _span(f):
+    return 8 * f['bytes'] if f.get('bytes') else _span_of(f['bits'], f.get('count', 0))
+
+
+def _shape(f):
+    """What a field is, beyond where: (scope, bits, init, count, bytes), as allocate's want."""
+    return (f['scope'], f['bits'], f.get('init', 0), f.get('count', 0), f.get('bytes', 0))
+
+
+def _want_span(w):
+    return 8 * w[4] if w[4] else _span_of(w[1], w[3])
+
+
+def _fit(taken, f, cap, page):
+    """_first_fit for a field: a byte blob (core-ar2 0.28) on a byte and across sectors, anything else inside
+    page."""
+    if f.get('bytes'):
+        return _first_fit(taken, _span(f), cap, None, 8)
+    return _first_fit(taken, _span(f), cap, page)
+
+
+def _spans(fs):
+    return sorted((f['offset'], f['offset'] + _span(f)) for f in fs)
+
+
+def _first_fit(taken, bits, cap, page=None, align=1):
+    """The lowest bit where `bits` bits lie clear of the spans taken and inside cap, or None; with a page, inside
+    one page of that many bits (an extension field never crosses a sector)."""
+    at = 0
+    if page:
+        while True:
+            if bits > page:             # an array past a sector's payload: from a payload's first bit
+                at = -(-at // page) * page
+            elif at // page != (at + bits - 1) // page:
+                at = (at // page + 1) * page
+            hit = [b for a, b in taken if at < b and a < at + bits]
+            if not hit:
+                break
+            at = max(hit)
+        return at if at + bits <= cap else None
+    for a, b in sorted(taken):
+        if at + bits <= a:
+            break
+        at = -(-max(at, b) // align) * align
+    return at if at + bits <= cap else None
+
+
+def _page(scope):
+    """The bits an extension scope's field stays inside: a sector's payload (core-ar2 0.28). A cold blob crosses
+    sectors (core-ar2 0.29)."""
+    return 8 * EXT_PAYLOAD if scope in XSCOPES else None
+
+
+def _pack(fs, pins, cap, page=None):
+    """Place fields from bit 0: the pinned ones at their offsets, then the others in (mod id, symbol) order,
+    each at the lowest bits clear of those placed; where that leaves one out, the others widest first.
+    -> {(mod id, sym): offset}, or None where they don't fit in cap bits. With no pins, this is the order
+    and the bits the allocator has always packed."""
+    free = [f for f in fs if (f['mod'], f['sym']) not in pins]
+    for order in (lambda f: (f['mod'], f['sym']), lambda f: (-_span(f), f['mod'], f['sym'])):
+        out, taken = {}, []
+        for f in fs:
+            k = (f['mod'], f['sym'])
+            if k in pins:
+                out[k] = pins[k]
+                taken.append((pins[k], pins[k] + _span(f)))
+        for f in sorted(free, key=order):
+            at = _fit(taken, f, cap, page)
+            if at is None:
+                break
+            out[(f['mod'], f['sym'])] = at
+            taken.append((at, at + _span(f)))
+        else:
+            return out
+    return None
+
+
+def _ext_decls(decls, core_id, dev_key):
+    """decls with the core's own inline fields: a handle in each sound, kit and pattern and the project's
+    stamp, in every build whose core keeps extension storage (decided 2026-12-09), so a +Drive mod's
+    extension fields find them however the flashed mods placed theirs."""
+    out = list(decls)
+    for scope, sym in sorted(EXT_HANDLES.items()):
+        out.append((core_id, sym, scope, _spec(dev_key)['ext']['handle_bits'][scope]))
+    return out + [(core_id, sym, 'project', bits) for sym, bits in EXT_STAMP]
+
+
+def ext_pins(decls, pins, core_id):
+    """pins with the core's own extension fields on their fixed bits: each handle at its scope's bit 0, the
+    stamp at the project's bits 0..63, so another mod's fields never move them."""
+    out = dict(pins or {})
+    out.update({(core_id, d[1]): EXT_PINS[d[1]] for d in decls if d[0] == core_id and d[1] in EXT_PINS})
+    return out
+
+
+def place(lock, decls, where, dev_key, core_id, core=None, cold=(), **kw):
+    """Where a build whose core keeps extension storage (core-ar2 0.28) puts each field: decls [(mod id, sym,
+    scope, bits)] with each field's own scope; where {(mod id, sym): parse_inline's True, False or PREFER}
+    (absent: PREFER); kw as allocate takes them. A field kept in the lockfile stays where it is; a new PREFER
+    field goes inline while its scope's spare bits take it without moving another field, else to the extension;
+    a PREFER field already inline goes to the extension when an "inline": true field needs its bits (a move,
+    converted at load); cold: [(mod id, sym)] of the cold blobs (core-ar2 0.29), each in "c" + scope. -> (decls
+    with each field's scope, "x" + scope for the extension, "c" + scope for a cold blob, and the core's own fields;
+    [notes])."""
+    old = {(f['mod'], f['sym']): f for f in (lock or {}).get('fields', [])}
+    x = {}
+    for mid, sym, scope, bits in decls:
+        k, w = (mid, sym), where.get((mid, sym), PREFER)
+        if w is not PREFER and w != PREFER:
+            x[k] = not w
+        elif k in old and base_scope(old[k]['scope']) == scope and old[k]['bits'] == bits:
+            x[k] = old[k]['scope'] != scope         # where the lockfile has it
+        else:
+            x[k] = None                             # new: inline if it fits
+    fresh_ = sorted(k for k in x if x[k] is None)
+    for k in fresh_:
+        x[k] = False
+    notes, sticky = [], {k for k in x if where.get(k, PREFER) == PREFER and k not in fresh_}
+
+    cold = set(cold)
+
+    def build():
+        return _ext_decls([(mid, sym, 'c' + scope if (mid, sym) in cold else 'x' + scope if x[(mid, sym)] else scope,
+                            bits) for mid, sym, scope, bits in decls], core_id, dev_key)
+
+    def bumped(res, s):
+        return lock is not None and s in lock['generation'] and res['generation'][s] != lock['generation'][s]
+
+    scope_of = {(d[0], d[1]): d[2] for d in decls}
+    bits_of = {(d[0], d[1]): d[3] for d in decls}
+    for _ in range(4 * len(decls) + 4):
+        d = build()
+        try:
+            res, _n = allocate(lock, d, dev_key, core, **dict(kw, pins=ext_pins(d, kw.get('pins'), core_id)))
+        except ModError:
+            cap = capacity(dev_key, (lock or fresh(dev_key))['split'], core)
+            over = [s for s in SCOPES if sum(e[3] for e in d if e[2] == s) > cap[s]]
+            mv = [k for k in fresh_ if not x[k] and scope_of[k] in over]
+            if mv:                                  # a new field the spare bits can't take
+                x[mv[-1]] = True
+                continue
+            ev = sorted((k for k in sticky if not x[k] and scope_of[k] in over),
+                        key=lambda k: (-old[k]['offset'], k))
+            if ev:                                  # an "inline": true field needs its bits
+                x[ev[0]] = True
+                notes.append('%s %s: to its %s extension record, for the bits an "inline": true field needs; '
+                             'older items are converted at load' % (ev[0][0], ev[0][1], scope_of[ev[0]]))
+                continue
+            raise
+        # new fields inline must not repack a scope the lockfile already had: they go to the extension instead
+        rep = [s for s in SCOPES if bumped(res, s) and any(not x[k] and scope_of[k] == s for k in fresh_)]
+        if not rep:
+            break
+        trial = dict(x)
+        for k in fresh_:
+            if scope_of[k] in rep:
+                trial[k] = True
+        keep = x
+        x = trial
+        try:
+            d = build()
+            res2, _n = allocate(lock, d, dev_key, core, **dict(kw, pins=ext_pins(d, kw.get('pins'), core_id)))
+        except ModError:
+            x = keep
+            break
+        if any(bumped(res2, s) for s in rep):
+            x = keep                                # repacked anyway: not for them
+        break
+    for k in fresh_:
+        if x[k]:
+            notes.append('%s %s: %d bits in its %s extension record (the item\'s spare bits have no room)'
+                         % (k[0], k[1], bits_of[k], scope_of[k]))
+    return build(), notes
+
+
+def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=(), drive=None, pins=None,
+             moves=False, counts=None, blobs=None):
     """lock: a lockfile (dict) or None for a new one; decls: [(mod id, sym,
     scope, bits)]; core: the build's core's version (None: the newest core's
     room); locks: [(mod id, sym)] of the lockable fields; ccs: those of them
     with a CC; inits: {(mod id, sym): init} of the fields with an init other
     than 0 (core-ar2 0.10); cvs: those declared "track": "cv" (core-a4mk2 0.5);
     drive: what the unit's +Drive keeps (drive_store.reserve), None to keep the
-    lockfile's, False to drop it.
+    lockfile's, False to drop it; pins: {(mod id, sym): offset} of the fields
+    declared with an "offset", placed at that bit and nowhere else; moves:
+    the core converts moved fields (core-ar2 0.28, MOVES_TABLE), so the
+    lockfile keeps where each field it moves was ("moves"); counts: {(mod id,
+    sym): elements} of the arrays (core-ar2 0.28, extension scopes only), each
+    element the field's bits; blobs: {(mod id, sym): bytes} of the byte blobs
+    (core-ar2 0.28, extension scopes only: on a byte, across sectors).
     -> (the new lockfile, [notes]). The lockfile given is not changed."""
     inits = {k: v for k, v in (inits or {}).items() if v}
+    counts = {k: v for k, v in (counts or {}).items() if v}
+    blobs = {k: v for k, v in (blobs or {}).items() if v}
+    pins = dict(pins or {})
     notes = []
     if lock is None:
         lock = fresh(dev_key)
@@ -975,28 +1463,62 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
         check_drive(drive, dev_key)
         lock[DRIVE_KEY] = copy.deepcopy(drive)
     dr = lock.get(DRIVE_KEY)
+    if any(d[2] in XSCOPES for d in decls) and 'xsound' not in lock['generation']:
+        if not _spec(dev_key).get('ext'):
+            raise ModError('the %s keeps no extension storage' % dev_key)
+        for s in XSCOPES:               # the first extension field: its scopes start fresh
+            lock['generation'][s], lock['next'][s] = 1, 0
+    if any(d[2] in CSCOPES for d in decls) and 'cproject' not in lock['generation']:
+        if not _spec(dev_key).get('cold'):
+            raise ModError('the %s keeps no cold blobs' % dev_key)
+        for s in CSCOPES:               # the first cold blob (core-ar2 0.29): its scopes start fresh
+            lock['generation'][s], lock['next'][s] = 1, 0
     gen0, next0 = dict(lock['generation']), dict(lock['next'])
+    split0, was = dict(lock['split']), {(f['mod'], f['sym']): dict(f) for f in lock['fields']}
     want = {}
     for mid, sym, scope, bits in decls:
         if any(k[1] == sym for k in want):
             raise ModError('the storage field %s is declared by two mods' % sym)
-        want[(mid, sym)] = (scope, bits, inits.get((mid, sym), 0))
+        if counts.get((mid, sym)) and scope not in XSCOPES:
+            raise ModError('the storage field %s is an array, which only an extension scope keeps' % sym)
+        if blobs.get((mid, sym)) and scope not in XSCOPES + CSCOPES:
+            raise ModError('the storage field %s is a byte blob, which only an extension scope keeps' % sym)
+        if scope in CSCOPES and not blobs.get((mid, sym)):
+            raise ModError('the storage field %s: only a byte blob is cold' % sym)
+        if blobs.get((mid, sym)) and (mid, sym) in pins and pins[(mid, sym)] % 8:
+            raise ModError('the storage field %s is a byte blob: its offset is on a byte' % sym)
+        want[(mid, sym)] = (scope, bits, inits.get((mid, sym), 0), counts.get((mid, sym), 0), blobs.get((mid, sym), 0))
+    pins = {k: v for k, v in pins.items() if k in want}
+    # pinned fields of a scope must lie apart: nothing the allocator does can move one off the other
+    for s in scopes_of(lock):
+        ps = sorted((pins[k], pins[k] + _want_span(want[k]), k) for k in pins if want[k][0] == s)
+        for (a0, a1, ka), (b0, b1, kb) in zip(ps, ps[1:]):
+            if b0 < a1:
+                raise ModError('the storage fields %s (%s, bits %d..%d) and %s (%s, bits %d..%d) are both pinned '
+                               'on bits %d..%d of %s storage' % (ka[1], ka[0], a0, a1 - 1, kb[1], kb[0], b0, b1 - 1,
+                                                                 b0, min(a1, b1) - 1, s))
+
+    def pin_ok(f):
+        k = (f['mod'], f['sym'])
+        return k not in pins or pins[k] == f['offset']
     kept, gone = [], []
     for f in lock['fields']:
-        if want.get((f['mod'], f['sym'])) == (f['scope'], f['bits'], f.get('init', 0)):
+        if want.get((f['mod'], f['sym'])) == _shape(f) and pin_ok(f):
             kept.append(f)
         else:
             gone.append(f)
     have = {(f['mod'], f['sym']) for f in kept}
     added = [dict({'mod': mid, 'sym': sym, 'scope': want[(mid, sym)][0], 'offset': None,
-                   'bits': want[(mid, sym)][1]}, **({'init': want[(mid, sym)][2]} if want[(mid, sym)][2] else {}))
+                   'bits': want[(mid, sym)][1]}, **({'init': want[(mid, sym)][2]} if want[(mid, sym)][2] else {}),
+                  **({'count': want[(mid, sym)][3]} if want[(mid, sym)][3] else {}),
+                  **({'bytes': want[(mid, sym)][4]} if want[(mid, sym)][4] else {}))
              for mid, sym in sorted(want) if (mid, sym) not in have]
     # a freed field back with the same scope and width takes its old place: no
     # field was given those bits since, so its values are still there
     back = set()
     for f in added:
-        same = [g for g in lock['freed'] if (g['mod'], g['sym'], g['scope'], g['bits'], g.get('init', 0))
-                == (f['mod'], f['sym'], f['scope'], f['bits'], f.get('init', 0))]
+        same = [g for g in lock['freed'] if (g['mod'], g['sym']) + _shape(g) == (f['mod'], f['sym']) + _shape(f)
+                and pin_ok(g)]
         if same:
             f['offset'] = same[-1]['offset']
             lock['freed'].remove(same[-1])
@@ -1011,17 +1533,28 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
         repacked.add(scope)
         lock['generation'][scope] = _bump(lock['generation'][scope])
         lock['freed'] = [f for f in lock['freed'] if f['scope'] != scope]
-        at = 0
-        for f in sorted((f for f in fields if f['scope'] == scope),
-                        key=lambda f: (f['mod'], f['sym'])):
-            f['offset'] = at
-            at += f['bits']
-        lock['next'][scope] = at
+        fs = [f for f in fields if f['scope'] == scope]
+        at = _pack(fs, pins, cap[scope], _page(scope))     # without pins or pages, need() checked it fits
+        if at is None and _page(scope):
+            raise ModError('the mods\' %s fields do not fit in the %d bits of %s storage the %s has, each inside '
+                           'one sector\'s %d bits' % (scope, cap[scope], scope, dev_key, 8 * EXT_PAYLOAD))
+        if at is None:
+            raise ModError('the mods\' %s fields do not fit in the %d bits of %s storage the %s has, their pinned '
+                           'fields at their offsets' % (scope, cap[scope], scope, dev_key))
+        for f in fs:
+            f['offset'] = at[(f['mod'], f['sym'])]
+        lock['next'][scope] = max([0] + [f['offset'] + _span(f) for f in fs])
         notes.append('%s storage repacked (generation %d): older projects and sounds load it '
                      'at defaults' % (scope, lock['generation'][scope]))
 
     def need(scope):
-        return sum(f['bits'] for f in fields if f['scope'] == scope)
+        """The bits the scope's fields take packed: their sum, or with pins where the packing ends (a repack
+        refuses pinned fields that don't fit)."""
+        fs = [f for f in fields if f['scope'] == scope]
+        if not any((f['mod'], f['sym']) in pins for f in fs):
+            return sum(_span(f) for f in fs)
+        at = _pack(fs, pins, 1 << 30)
+        return max([0] + [at[(f['mod'], f['sym'])] + _span(f) for f in fs])
 
     def pending(scope):
         return [f for f in added if f['scope'] == scope and f['offset'] is None]
@@ -1034,7 +1567,7 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
         if n > sp['live'][k]:
             raise ModError('the mods need %d bits per %s; the %s keeps at most %d'
                            % (n, k, dev_key, sp['live'][k]))
-        fits = lock['next'][k] + sum(f['bits'] for f in pending(k)) <= 8 * split[k]
+        fits = lock['next'][k] + sum(_span(f) for f in pending(k)) <= 8 * split[k]
         if not fits and n > 8 * split[k]:
             split[k] = -(-n // 8)
     if split != lock['split']:
@@ -1052,34 +1585,70 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
                      % (split['track'], split['pattern']))
         for k in moved:
             repack(k)
-    for s in SCOPES:
-        if need(s) > cap[s]:
+    for k in sorted(pins):
+        s, bits = want[k][0], _want_span(want[k])
+        if pins[k] + bits > cap[s]:
+            more = capacity(dev_key, lock['split'])[s]
+            raise ModError('%s: storage field %s: offset %d with %d bits ends past the %d bits of %s storage '
+                           'the %s keeps for mods%s'
+                           % (k[0], k[1], pins[k], bits, cap[s], s, dev_key,
+                              ' with core %s (%d with core %s)' % (core, more, _room_core(dev_key, lock['split'], s, core))
+                              if more > cap[s] and pins[k] + bits <= more else ''))
+    leave = {f['scope'] for f in gone if want.get((f['mod'], f['sym']), ('',))[0] == 'x' + f['scope']}
+    for s in scopes_of(lock):
+        if sum(_span(f) for f in fields if f['scope'] == s) > cap[s]:
             more = capacity(dev_key, lock['split'])[s]
             raise ModError('the mods need %d bits of %s storage; the %s has %d%s'
-                           % (need(s), s, dev_key, cap[s],
+                           % (sum(_span(f) for f in fields if f['scope'] == s), s, dev_key, cap[s],
                               ' with core %s (%d with core %s)'
                               % (core, more, _room_core(dev_key, lock['split'], s, core))
                               if more > cap[s] else ''))
-        if any(f['offset'] is not None and f['offset'] + f['bits'] > cap[s]
+        if any(f['offset'] is not None and f['offset'] + _span(f) > cap[s]
                for f in fields if f['scope'] == s):
             repack(s)                   # placed by a newer core, past what this one keeps
+            continue
+        if s in leave and s not in repacked:
+            repack(s)                   # (0.28) a field left for its extension: older items are converted
             continue
         pend = pending(s)
         if not pend:
             continue
-        if lock['next'][s] + sum(f['bits'] for f in pend) <= cap[s]:
-            for f in pend:
-                f['offset'] = lock['next'][s]
-                lock['next'][s] += f['bits']
+        # bits a field holds or held (a freed one's values are still there) are taken; the gaps pinned fields
+        # leave below the used bits never held anything, so a new field may take them
+        taken = _spans([f for f in fields if f['scope'] == s and f['offset'] is not None]
+                       + [f for f in lock['freed'] if f['scope'] == s])
+        placed, ok = [], True
+        for f in sorted(pend, key=lambda f: (f['mod'], f['sym']) not in pins):    # pinned first, in order
+            k = (f['mod'], f['sym'])
+            if k in pins:
+                at = pins[k]
+                if any(at < b and a < at + _span(f) for a, b in taken):
+                    ok = False          # a field's bits, or a freed one's values: the scope is packed again
+                    break
+            else:
+                at = _fit(taken, f, cap[s], _page(s))
+                if at is None:
+                    ok = False
+                    break
+            placed.append((f, at))
+            taken.append((at, at + _span(f)))
+        if ok:
+            for f, at in placed:
+                f['offset'] = at
+                lock['next'][s] = max(lock['next'][s], at + _span(f))
         else:
             repack(s)
     for f in gone:
-        if (f['mod'], f['sym']) in want or f['scope'] in repacked:
-            w = want.get((f['mod'], f['sym']))
+        w = want.get((f['mod'], f['sym']))
+        if moves and w and f['scope'] in SCOPES and w[1:] == (f['bits'], f.get('init', 0), 0, 0):
+            continue                    # a move: _moves notes it, and the core converts it
+        if w or f['scope'] in repacked:
             notes.append('%s %s (%s): %s, its data is dropped'
                          % (f['mod'], f['sym'], f['scope'],
                             'no longer in the build' if w is None
-                            else 'changed its init' if w[:2] == (f['scope'], f['bits']) else 'changed size'))
+                            else 'moved to its offset' if w == _shape(f)
+                            else 'changed its init' if w[:2] == (f['scope'], f['bits']) and w[3:] == _shape(f)[3:]
+                            else 'changed size'))
         else:
             notes.append('%s %s (%s): no longer in the build; its bits are kept, so it gets its '
                          'values back if it returns' % (f['mod'], f['sym'], f['scope']))
@@ -1088,14 +1657,26 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
             notes.append('%s %s: back at bit %d of %s storage, with the values it had'
                          % (f['mod'], f['sym'], f['offset'], f['scope']))
         else:
-            notes.append('%s %s: %d bits of %s storage at bit %d'
-                         % (f['mod'], f['sym'], f['bits'], f['scope'], f['offset']))
+            notes.append('%s %s: %s of %s storage at bit %d'
+                         % (f['mod'], f['sym'], '%d bytes' % f['bytes'] if f.get('bytes') else
+                            '%d bits' % f['bits'] if not f.get('count') else
+                            '%d elements of %d bits (%d bits)' % (f['count'], f['bits'], _span(f)),
+                            f['scope'], f['offset']))
     lock['fields'] = sorted(fields, key=lambda f: (SCOPE_NUM[f['scope']], f['offset']))
+    if moves:
+        _moves(lock, was, gen0, split0, notes)
+    else:
+        lock.pop(MOVES_KEY, None)
     if dr:
         _drive_bits(lock, dr, gen0, next0, cap, notes)
-    # format 2 from the first init: an older elekloader refuses it rather than reading the inits' fields as 0
+    # format 2 from the first init: an older elekloader refuses it rather than reading the inits' fields as 0;
+    # 3 from the first extension field, which an older elekloader would read as no scope
     if any(f.get('init') for k in ('fields', 'freed') for f in lock[k]):
-        lock['elekloader_store'] = 2
+        lock['elekloader_store'] = max(lock['elekloader_store'], 2)
+    if 'xsound' in lock['generation']:
+        lock['elekloader_store'] = 3
+    if 'cproject' in lock['generation']:     # 4 from the first cold blob (core-ar2 0.29)
+        lock['elekloader_store'] = 4
     scope_of = {(f['mod'], f['sym']): f['scope'] for f in fields}
     cvs = set(cvs)
     recoded = _codes(lock, {k: kind_of(dev_key, scope_of.get(k), k in cvs) for k in locks},
@@ -1103,7 +1684,8 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
                      {(f['mod'], f['sym']) for f in added if (f['mod'], f['sym']) in back}, notes, dev_key,
                      dr['codes'] if dr else ())
     _ccs(lock, set(ccs), _spec(dev_key).get('ccs', ()), notes,
-         {(f['mod'], f['sym']) for f in fields if f['scope'] == 'kit'}, _spec(dev_key).get('fx_ccs_taken', ()),
+         {(f['mod'], f['sym']) for f in fields if base_scope(f['scope']) == 'kit'},
+         _spec(dev_key).get('fx_ccs_taken', ()),
          dr['ccs'] if dr else ())
     if new:
         lock['id'] = _idstr(layout_id(lock))
@@ -1120,7 +1702,58 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
                 anc.append(_idstr(v))
         lock['ancestors'] = anc[:MAX_ANCESTORS]
         notes.append('layout ID %s (from %s, whose projects it still reads)' % (lock['id'], old))
+    ext_geometry(lock, dev_key)                 # (core-ar2 0.28) the scopes share the extension: refuses past 2 MiB
     return lock, notes
+
+
+def _moves(lock, was, gen0, split0, notes):
+    """Each field this allocation moved (its scope or offset changed, or its scope was repacked) with its
+    width and init the same: where it was, under its scope's generation then, into lock[MOVES_KEY], so the
+    core reads it from an item that generation saved (core-ar2 0.28). The moves an earlier build kept stay
+    while their field still has their width; the newest MAX_MOVES are kept."""
+    now = {(f['mod'], f['sym']): f for f in lock['fields']}
+    out = []
+    for k, f0 in sorted(was.items(), key=lambda kv: _field_key(kv[1])):
+        f1 = now.get(k)
+        if f1 is None or f0['scope'] not in SCOPES or f1['bits'] != f0['bits'] or f1.get('count') or f1.get('bytes') or                 f1.get('init', 0) != f0.get('init', 0):
+            continue
+        if (f1['scope'], f1['offset']) == (f0['scope'], f0['offset']) and                 lock['generation'][f0['scope']] == gen0[f0['scope']]:
+            continue
+        out.append({'mod': k[0], 'sym': k[1], 'scope': f0['scope'], 'offset': f0['offset'], 'bits': f0['bits'],
+                    'generation': gen0[f0['scope']], 'split': dict(split0)})
+        notes.append('%s %s: moved from bit %d of %s storage (generation %d) to %s; the core converts it '
+                     'when it loads an item saved before' % (k[0], k[1], f0['offset'], f0['scope'],
+                                                             gen0[f0['scope']], f1['scope']))
+    seen = {(m['mod'], m['sym'], m['scope'], m['generation']) for m in out}
+    for m in lock.get(MOVES_KEY, []):
+        f1 = now.get((m['mod'], m['sym']))
+        if f1 is None or f1['bits'] != m['bits'] or (m['mod'], m['sym'], m['scope'], m['generation']) in seen                 or lock['generation'][m['scope']] == m['generation']:
+            continue                    # its field gone or resized, or its scope's generation back in use
+        seen.add((m['mod'], m['sym'], m['scope'], m['generation']))
+        out.append(m)
+    if len(out) > MAX_MOVES:
+        notes.append('%d moves from older layouts dropped: items those layouts saved load them at defaults'
+                     % (len(out) - MAX_MOVES))
+    if out:
+        lock[MOVES_KEY] = out[:MAX_MOVES]
+    else:
+        lock.pop(MOVES_KEY, None)
+
+
+def move_entries(lock):
+    """-> the table core_ext_moves' entries (core-ar2 0.28), 12 bytes each: where a field was (its scope,
+    width and offset as a descriptor with no init), its scope's generation then with the split then (bits
+    24..31, 8..15 and 0..7), and the field's descriptor now."""
+    desc = descriptors(lock)
+    out = []
+    for m in lock.get(MOVES_KEY, []):
+        d = desc.get((m['mod'], m['sym']))
+        if d is None:
+            continue
+        old = SCOPE_NUM[m['scope']] << 28 | m['bits'] << 22 | m['offset']
+        at = m['generation'] << 24 | m['split']['track'] << 8 | m['split']['pattern']
+        out.append(old.to_bytes(4, 'big') + at.to_bytes(4, 'big') + d.to_bytes(4, 'big'))
+    return out
 
 
 def _drive_bits(lock, dr, gen0, next0, cap, notes):
@@ -1288,13 +1921,55 @@ def _inited(lock):
     return out
 
 
+def _wide(lock):
+    """-> the placed fields a descriptor can't place: an extension field from bit WIDE, past its 16-bit offset,
+    and every array, in the lockfile's order: FIELDS_TABLE's entries 0.. (core-ar2 0.28)."""
+    return [f for f in lock['fields'] if f['offset'] >= WIDE or f.get('count') or f.get('bytes')]
+
+
 def descriptors(lock):
     """-> {(mod, sym): descriptor} of the placed fields: scope in bits 28..31,
     width in 22..27, the init's slot in 16..21 (0: none), the offset in
-    0..15."""
+    0..15; a wide field (_wide) has scope SC_TABLE and its FIELDS_TABLE
+    index in 0..15."""
     slot = {(f['mod'], f['sym']): i + 1 for i, f in enumerate(_inited(lock))}
-    return {(f['mod'], f['sym']): SCOPE_NUM[f['scope']] << 28 | f['bits'] << 22
-            | slot.get((f['mod'], f['sym']), 0) << 16 | f['offset'] for f in lock['fields']}
+    wide = {(f['mod'], f['sym']): i for i, f in enumerate(_wide(lock))}
+    out = {}
+    for f in lock['fields']:
+        k = (f['mod'], f['sym'])
+        out[k] = (SC_TABLE << 28 | wide[k] if k in wide else SCOPE_NUM[f['scope']] << 28 | f['offset'])             | (0 if f.get('bytes') else f['bits']) << 22 | slot.get(k, 0) << 16
+    return out
+
+
+KIND_FIELD, KIND_ARRAY, KIND_BLOB, KIND_COLD = 0, 1, 2, 3      # FIELDS_TABLE's kinds (KIND_COLD: core-ar2 0.29)
+
+
+def field_entries(lock, samples=(), scenes=None):
+    """-> the table FIELDS_TABLE's entries (core-ar2 0.28), 12 bytes each, by index: the field's scope in
+    bits 28..31 and its kind in 24..27 (KIND_FIELD, KIND_ARRAY, KIND_BLOB, KIND_COLD); SAMPLE_FLAG for a
+    sample-scope field (samples: [(mod, sym)], core-ar2 0.30) with an array's element width in bits 0..5, or
+    SCENE_FLAG, PERF_FLAG or STEP_FLAG for a scene-, perf- or step-scope field (scenes: {(mod, sym): 'scene',
+    'perf' or 'step'}) with its element width in bits 0..5; its first bit; an array's elements, a blob's bytes,
+    else 0. A cold blob's scope is its x scope's number, its first bit in the cold area's part of that scope."""
+    samples = set(samples)
+    scenes = scenes or {}
+
+    def kind(f):
+        return KIND_COLD if f['scope'] in CSCOPES else KIND_BLOB if f.get('bytes') else KIND_ARRAY if f.get('count') \
+            else KIND_FIELD
+
+    def num(f):
+        return SCOPE_NUM['x' + base_scope(f['scope']) if f['scope'] in CSCOPES else f['scope']]
+
+    def smp(f):
+        return SAMPLE_FLAG | (f['bits'] if f.get('count') else 0) if (f['mod'], f['sym']) in samples else 0
+
+    def per(f):
+        k = (f['mod'], f['sym'])
+        return SCENE_SCOPES[scenes[k]] | f['bits'] if k in scenes and f.get('count') else 0
+    return [(num(f) << 28 | kind(f) << 24 | smp(f) | per(f)).to_bytes(4, 'big')
+            + f['offset'].to_bytes(4, 'big')
+            + (f.get('bytes') or f.get('count', 0)).to_bytes(4, 'big') for f in _wide(lock)]
 
 
 def init_entries(lock):
@@ -1319,8 +1994,88 @@ def symbols(lock, dev_key):
     }
     for (mod, sym), d in descriptors(lock).items():
         out[sym] = d
+    geo = ext_geometry(lock, dev_key)
+    if geo is not None:                 # core-ar2 0.28: the extension's record sizes and generations
+        z, xg = geo['size'], lock['generation']
+        out.update({
+            '__xsz1': z['xsound'] << 16 | z['xkit'], '__xszg': z['xglobal'], '__xszp': z['xproject'],
+            '__xsz3': z['xtrack'] << 16 | z['xpattern'],
+            '__xgen1': xg['xsound'] << 24 | xg['xkit'] << 16 | xg['xglobal'] << 8 | xg['xtrack'],
+            '__xgen2': xg['xpattern'] << 24 | xg['xproject'] << 16 | geo['sectors'],
+        })
+    cg = cold_geometry(lock)
+    if cg is not None:                  # core-ar2 0.29: the cold layout (mods/core-ar2/cold.c, cold_layout_from)
+        out.update({'__xcold1': cg['cproject'],
+                    '__xcold2': g['cproject'] << 24 | g['cglobal'] << 16 | cg['cglobal']})
     ids = [_idval(lock['id'], 'id')] + [_idval(a, 'ancestor') for a in lock['ancestors']]
     return out, [i.to_bytes(4, 'big') for i in ids]
+
+
+EXT_GEO_SYMS = ('__xsz1', '__xszg', '__xszp', '__xsz3', '__xgen1', '__xgen2')
+EXT_ORDER = ('project', 'global', 'sound', 'kit', 'pattern', 'track')
+
+
+def _ext_sectors(rec, count):
+    """The sectors count records of rec bytes take: as many as fit in a sector's payload each, or a record
+    over several."""
+    if not rec or not count:
+        return 0
+    if rec <= EXT_PAYLOAD:
+        return -(-count // (EXT_PAYLOAD // rec))
+    return count * -(-rec // EXT_PAYLOAD)
+
+
+def ext_geometry(lock, dev_key, limit=True):
+    """The extension a lockfile's fields need (core-ar2 0.28), or None where it has none: {'size': {xscope:
+    bytes of an item's record part}, 'count': {scope: records}, 'at': {scope: first payload byte}, 'record':
+    {scope: bytes a record}, 'sectors': the header sector and the payload's, 'clip': bytes the core keeps the
+    clipboard's records in across a load (its largest item: a sound, a kit and its sounds, or a pattern and its
+    tracks), 'packed': the records' bytes in RAM, 'ram': packed and the sector map (2 bytes a sector) each rounded
+    to 16, then clip's and the device's 'track_copies' track records, each rounded to 16, then EXT_RUN sectors'
+    (the write runs')}. On the card the payload runs over
+    each sector's first EXT_PAYLOAD bytes from sector 1: the project's record, the 4 global slots', the sounds',
+    the kits', the patterns' and their tracks' (the device's tracks a pattern, under the pattern's handle), each scope from a
+    sector of its own. No record smaller than a sector's payload crosses one, and a larger one starts a sector,
+    so no field crosses a sector (_page). In RAM the records run back to back with none of the card's filler
+    (core-ar2's ext.c, place). Only what the fields need is kept: a scope with no field has no records. Raises
+    ModError when it passes 2 MiB."""
+    if 'xsound' not in lock.get('generation', {}):
+        return None
+    x = _spec(dev_key)['ext']
+    size = {s: -(-lock['next'][s] // 8) for s in XSCOPES}
+    if not any(size.values()):
+        return None
+    rec = {'project': size['xproject'], 'global': size['xglobal'], 'sound': size['xsound'], 'kit': size['xkit'],
+           'pattern': size['xpattern'], 'track': size['xtrack']}
+    count = {'project': 1, 'global': 4}
+    for s in ('sound', 'kit', 'pattern'):
+        count[s] = x['records'][s]
+    count['track'] = count['pattern'] * x['tracks']
+    at, p = {}, 0
+    for s in EXT_ORDER:
+        if not rec[s]:
+            count[s] = 0
+        at[s] = p
+        p += EXT_PAYLOAD * _ext_sectors(rec[s], count[s])
+    sectors = 1 + p // EXT_PAYLOAD
+    if sectors > EXT_SECTORS and limit:          # limit False: the geometry all the same (the boot allocator's fit)
+        raise ModError('the mods\' extension fields need %d sectors of a project\'s extension; it has %d'
+                       % (sectors, EXT_SECTORS))
+    clip = max(rec['sound'], rec['kit'] + x['kit_sounds'] * rec['sound'], rec['pattern'] + x['tracks'] * rec['track'])
+    packed = sum(rec[s] * count[s] for s in EXT_ORDER)
+    return {'size': size, 'count': count, 'at': at, 'record': rec, 'sectors': sectors, 'clip': clip,
+            'packed': packed,
+            'ram': (packed + 15 & ~15) + (2 * sectors + 15 & ~15) + (clip + 15 & ~15)
+            + x['track_copies'] * (rec['track'] + 15 & ~15) + 512 * EXT_RUN}
+
+
+def cold_geometry(lock):
+    """The cold blobs a lockfile's fields need (core-ar2 0.29): {'cproject': bytes of the project's part of a cold
+    area, 'cglobal': of a global slot's}, or None where it has none."""
+    if 'cproject' not in lock.get('generation', {}):
+        return None
+    out = {s: -(-lock['next'][s] // 8) for s in CSCOPES}
+    return out if any(out.values()) else None
 
 
 def code_entries(lock, lfos=(), rough=(), routes=()):

@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core for the Octatrack, OS 1.40C: the draw site's gate (core 0.2).
 | ColdFire V4 (MCF5445x); assemble with -mcpu=54455.
 |
@@ -11,15 +13,18 @@
 | .boot sets core_up once .run is in place; until then the gate only does
 | what the site replaced. The image is loaded from flash at every boot, so
 | core_up starts at 0 each time, whatever the reserve still holds.
+| The test reads core_up PC-relative through a local label: m68k-linux-gnu-as
+| leaves a global symbol as an abs.l with a relocation (24 bytes), m68k-elf-as
+| resolves it (22 bytes, as released in 0.42); the local label gives 22 on both.
 
         .text
         .globl  core_draw_gate, core_up
 core_draw_gate:
-        tst.b   core_up
+        tst.b   (.Lup,%pc)
         beq.s   1f
         jmp     core_draw
 1:      movea.l FRAME_PTR, %a5          | the instruction the site replaced
         rts
 core_up:
-        .byte   0
+.Lup:   .byte   0
         .balign 2

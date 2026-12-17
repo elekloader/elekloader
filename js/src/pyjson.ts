@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // Reading a .elemod as elekloader's Python does (raw.decode('utf-8'), then json.loads), so a file is accepted or
 // refused alike, with the same message: Python's UTF-8 errors and json's ("Expecting value: line 1 column 1 (char
 // 0)"). JSON.parse would differ: it refuses NaN and Infinity, which json accepts, and reads 4.0 as the integer 4,

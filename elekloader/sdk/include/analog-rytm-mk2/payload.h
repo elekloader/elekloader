@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.11: payloads (docs/ADAPTING.md, "Payloads (core-ar2 0.11,
  * Analog Rytm MKII)"). A mod ships data in a .payload section, in
  * assembly for example

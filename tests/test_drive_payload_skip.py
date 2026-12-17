@@ -43,11 +43,16 @@ def build_hosts(work):
     subprocess.run(['cc', '-O1', '-Wall', '-DDL_HOST', '-o', skip, os.path.join(HERE, 'drive_skip_host.c'),
                     os.path.join(AR2, 'skip.c')], check=True)
     link = os.path.join(work, 'drive_link_host_skip')
-    subprocess.run(['cc', '-O1', '-Wall', '-DDL_HOST', '-DDL_PAYLOAD_SKIP', '-o', link,
+    subprocess.run(['cc', '-O1', '-Wall', '-DDL_HOST', '-DDL_PAYLOAD_SKIP', '-I' + AR2, '-o', link,
                     os.path.join(HERE, 'drive_link_host.c'), os.path.join(AR2, 'dlink.c'),
                     os.path.join(AR2, 'json.c'), os.path.join(AR2, 'dstore.c'), os.path.join(AR2, 'sha256.c'),
                     os.path.join(AR2, 'skip.c')], check=True)
-    return skip, link
+    link_a4 = os.path.join(work, 'drive_link_host_skip_a4')       # the A4's: the payload table's room (33)
+    subprocess.run(['cc', '-O1', '-Wall', '-DDL_HOST', '-DDL_PAYLOAD_SKIP', '-I' + A4, '-o', link_a4,
+                    os.path.join(HERE, 'drive_link_host.c'), os.path.join(A4, 'dlink.c'),
+                    os.path.join(A4, 'json.c'), os.path.join(A4, 'dstore.c'), os.path.join(A4, 'sha256.c'),
+                    os.path.join(A4, 'skip.c')], check=True)
+    return skip, link, link_a4
 
 
 def c_stage(exe, data, work, max_=None, hex_range=None):
@@ -108,7 +113,7 @@ def blob(n, seed=b'payload'):
 
 def main():
     work = tempfile.mkdtemp()
-    skip_exe, link_exe = build_hosts(work)
+    skip_exe, link_exe, link_a4 = build_hosts(work)
     fails = []
 
     def check(name, cond, info=''):
@@ -240,7 +245,7 @@ def main():
         F = Built(B, 1024 * KB)
         F.build.payload_skip = True
 
-        def boot(mods, crc_of=lambda d: drive.file_crc(drive.stage(d)[0])):
+        def boot(mods, crc_of=lambda d: drive.file_crc(drive.stage(d)[0]), exe=None):
             d = tempfile.mkdtemp(dir=work)
             lines = []
             for m in mods:
@@ -256,7 +261,7 @@ def main():
                 fh.write(F.ram)
             with open(stockf, 'wb') as fh:
                 fh.write(F.B.img)
-            r = subprocess.run([link_exe, ramf, '0x%x' % F.ram_base, stockf, '0x%x' % F.B.dev.main_load,
+            r = subprocess.run([exe or link_exe, ramf, '0x%x' % F.ram_base, stockf, '0x%x' % F.B.dev.main_load,
                                 '0x%x' % F.desc_at, d, outf], capture_output=True, text=True,
                                env=dict(os.environ, DL_HOST_TOP='1'))
             if r.returncode:
@@ -306,6 +311,24 @@ def main():
         m = with_payload(code_mod(B, 'pay-a', 8 * KB), data)
         m['contribute'][0]['relocs'].append([0, 'abs32', 'sec:.payload', 0])
         refused('a contribution relocation into .payload', [m], (2, 7, 'relocs into .payload'))
+
+        # the payload table (dl.h DL_PAYLOADS, 64): the checks refuse a mod with a payload past it, the
+        # last in id order, so a loaded mod always has its payload kept (decided 2026-11-30)
+        def quiet(m):                    # no ev_tick entry: the bench's table has 16 spare
+            m['contribute'] = []
+            return m
+        many = [with_payload(quiet(code_mod(B, 'pay-%02d' % i, 64)), blob(32, b'%d' % i)) for i in range(66)]
+        many.insert(3, quiet(code_mod(B, 'pay-plain', 64)))           # no payload: never counted
+        sm, ram = boot(many, exe=link_a4)
+        r = twin(many)
+        st = states(sm)
+        want = [(1, 0, 0)] * 65 + [(2, 33, drive.PAYLOADS)] * 2
+        check('66 mods with payloads: the last 2 in id order refused (33, payload table full)',
+              st == want, st[-4:])
+        check('66 mods with payloads: C and twin agree', not compare(F, sm, ram, r), compare(F, sm, ram, r))
+        check('the twin names it', 'payload table is full (64' in r.choices[-1].why(), r.choices[-1].why())
+        sm, _ram = boot(many[:65], exe=link_a4)
+        check('64 mods with payloads: all load', all(x == (1, 0, 0) for x in states(sm)), states(sm)[-3:])
 
         # a loader without the skip (the Rytm's): any .payload stays a feature refusal
         F.build.payload_skip = False

@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Toon Stegen and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-dt2 1.1: the mods' project data and kit data (store.s calls these from
  * the firmware's saves, loads and kit copies; the format: docs/ADAPTING.md,
  * "Project data, kit data and value rows (core-dt2 1.1, Digitakt II)").

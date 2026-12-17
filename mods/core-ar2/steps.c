@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.11: step tags and ev_steps (README, "Step tags (0.11)"). Every
  * address is OS 1.74's.
  *
@@ -77,7 +79,7 @@ int core_rows_current(void);
 /* each owner's table: the handle + 1 at (object * 13 + track) * 64 + step,
  * 0 for none; and its tags in each object, so a copy that carries none
  * costs one look */
-/* the tables end at 0x47b00000, below the mods' area (0x47b10000) */
+/* the tables end at 0x47b00000, below the mods' area (0x47b10000, 0.21: 0x47b48000) */
 typedef char tables_fit[TAG_AREA + OWNERS * TABLE * 2 <= 0x47b00000u ? 1 : -1];
 static unsigned short *table[OWNERS];
 static unsigned short tagged[OWNERS][OBJECTS];
@@ -93,6 +95,15 @@ static unsigned short irq_mask(void)
 static void irq_restore(unsigned short sr)
 {
     __asm__ volatile("move.w %0,%%sr" : : "d"(sr) : "memory");
+}
+
+/* (0.33) core_boot_drive, after ev_boot_drive (the Drive Loader fills
+ * core_step_owners' spare entries there): byte 0 of rows.s's gate word,
+ * which starts at 1, says whether any mod keeps tags */
+extern volatile unsigned core_follow_flags;
+void core_steps_boot(void)
+{
+    ((volatile unsigned char *)&core_follow_flags)[0] = core_step_owners[0] != 0;
 }
 
 static int count_owners(void)
@@ -278,6 +289,17 @@ static int live_steps(unsigned a, unsigned b, int *g0, int *g1)
     if (*g1 > TABLE)
         *g1 = TABLE;
     return *g0 < *g1;
+}
+
+/* per-step fields (stepxio.c) walk the same steps */
+int core_steps_span(unsigned a, unsigned b, int *g0, int *g1)
+{
+    return live_steps(a, b, g0, g1);
+}
+
+unsigned core_steps_addr(int g)
+{
+    return addr_of(g);
 }
 
 static void set_at(int o, int g, unsigned v)

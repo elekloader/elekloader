@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core 3.0 (Digitakt mk1): firmware locations as exports. A mod that names
 | these instead of the addresses rebuilds for another OS version unchanged:
 | each OS's port in mod.json (defsym FW_*) gives their values, and the

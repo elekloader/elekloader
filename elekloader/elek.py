@@ -94,6 +94,7 @@ def _enc87(data, stale=b''):
     return bytes(out)
 
 
+# The 8-in-7 loop follows digikit's dt2/container.py, by Em D (GPL-2.0-or-later; see NOTICE).
 def _dec87(p):
     out, k = bytearray(), 0
     while k < len(p):

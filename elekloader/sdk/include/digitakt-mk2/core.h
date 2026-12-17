@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Toon Stegen and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* Core 1.2 for the Digitakt II (OS 1.17), in C: what core exports and the events it calls, for a mod
  * that links more mods on the unit (TELOS). The SDK puts this folder on the include path:
  *

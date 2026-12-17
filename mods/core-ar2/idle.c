@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.16: the silent-voice skip (SKIPS.md, "The silent-voice skip
  * (0.16)"). Every address is OS 1.74's.
  *
@@ -126,7 +128,7 @@ static uint32_t amp_rate[8], amp_need[8];
 static uint32_t skip_owner[8], skip_state[8];
 static uint8_t skip_idle[8];
 static uint32_t snap_a[SNAP_A_LONGS], snap_b[SNAP_B_LONGS], snap_c[SNAP_C_LONGS];
-uint8_t core_voice_due;                     /* slots skipped since their last SYN trig */
+extern volatile uint8_t core_voice_due;    /* slots skipped since their last SYN trig (sample.s, core_skip_line) */
 /* per slot: the frame bytes its quiet call sets, as offset << 8 | value */
 static uint32_t replay[8][REPLAY], replay_new[REPLAY];
 static uint8_t replays[8];
@@ -137,7 +139,7 @@ static uint32_t frame_before[FRAME_LONGS];
 extern void core_frame_save(uint32_t *dst);
 extern uint32_t core_frame_diff(const uint32_t *before);
 _Static_assert(FRAME_LONGS == 246, "idle.s copies 41 x 6 longs and checks 30 x 8 + 6");
-static uint8_t snapped;
+extern uint8_t core_voice_snapped;     /* hot.s (0.35): core_voice_boot's snapshot is taken */
 /* blocks skipped, for the emulator checks and a meter */
 uint32_t core_voice_skips;
 /* the checked call (a quiet call or a probe): at most one slot makes one in
@@ -172,10 +174,12 @@ static int check_turn(uint32_t s)
     return 1;
 }
 
-/* ev_render_in, after core_load_in: the boot's state, before any machine */
+/* ev_render_in, after core_load_in: the boot's state, before any machine.
+ * (0.35) In .text.core_hot, from a 16-byte line: every block calls it. */
+__attribute__((section(".text.core_hot"), aligned(16)))
 void core_voice_boot(void)
 {
-    if (snapped)
+    if (core_voice_snapped)
         return;
     for (int i = 0; i < SNAP_A_LONGS; i++)
         snap_a[i] = ((volatile uint32_t *)SNAP_A)[i];
@@ -183,7 +187,7 @@ void core_voice_boot(void)
         snap_b[i] = ((volatile uint32_t *)SNAP_B)[i];
     for (int i = 0; i < SNAP_C_LONGS; i++)
         snap_c[i] = ((volatile uint32_t *)SNAP_C)[i];
-    snapped = 1;
+    core_voice_snapped = 1;
 }
 
 /* the slot's digital state back to the boot's (not its sequence state and
@@ -310,7 +314,7 @@ uint32_t core_voice_quiet(uint32_t s, uint32_t owner, uint32_t ptr)
         return ptr;
     }
     uint32_t mach = MACH_REC[s];
-    if (mach > LAST_PUBLIC || mach == CP_CLASSIC || !snapped)
+    if (mach > LAST_PUBLIC || mach == CP_CLASSIC || !core_voice_snapped)
         return ptr;
     if (mode == BLOCKED) {
         v->m = count > 1 ? (BLOCKED << 16 | (count - 1)) : 0;

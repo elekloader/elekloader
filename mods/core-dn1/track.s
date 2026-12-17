@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-dn1 5.0.1 (Digitone mk1): a pool sound put on a track as the SOUND
 | BROWSER does, and the tracks' mutes as FUNC + a track key sets them.
 | ColdFire V4; assemble with -mcpu=54455. Beside core.s.

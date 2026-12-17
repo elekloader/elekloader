@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 irpina and the elekloader contributors.
+ * Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
  *
  * core-ot 0.29: rows mods add to the popup lists (docs/ADAPTING.md, "Popup rows on the Octatrack"; the
  * declarations are in elekloader/sdk/include/octatrack/core.h, the site in popup.s).

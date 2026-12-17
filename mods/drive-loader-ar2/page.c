@@ -9,7 +9,9 @@
  * which switches the list to the build. Every change runs the boot linker's own pass 1,
  * checks and layout on the new set (dl_check, dlink.c) against core_desc: a set that would
  * load whole is written to DL_DIR/active for the next boot, one that wouldn't is never saved
- * and a box says why. The page never loads or unloads code.
+ * and a box says why. The page never loads or unloads code: APPLY & RESTART, in the build
+ * list's action panel while the saved set differs from the running one, keeps the working
+ * project (core_project_keep) and reboots the unit (core_restart), so the next boot loads it.
  *
  * Everything here runs in the UI task. The route runs in the SysEx tasks: the page takes
  * the staging buffer only while it reads one file (the background check of the listed files,
@@ -23,6 +25,10 @@
 #include "fs.h"
 #include "park.h"
 #include "skip.h"
+#include "lib.h"
+#include "proj.h"
+#include "win.h"
+#include <analog-rytm-mk2/system.h>
 
 /* stock's menus (core-ar2 README; trace 2, section 1) */
 #define NEW ((void *(*)(unsigned))0x40082a40)
@@ -53,8 +59,9 @@ extern void dl_call_a0(unsigned fn, void *res, void *a, unsigned b);   /* route.
  * build takes mods from any folder. So the page keeps the ticks itself, one flag a file (pick),
  * and stock's tick vector only mirrors the open folder's. */
 
-struct file {                            /* a file the page knows: ticked, saved, loaded, or listed */
-    char name[DL_NAME_MAX + 1];          /* its path below DL_DIR */
+struct file {                            /* a mod the page knows: ticked, saved, loaded, or listed */
+    char name[DL_NAME_MAX + 1];          /* its library entry (".lib/x.elemod", lib.h), the name
+                                          * /mods/active keeps; a file not yet in the library: its path */
     u32 crc, size;
     u8 pick;                             /* ticked */
     u8 on;                               /* in the saved set */
@@ -65,6 +72,8 @@ struct file {                            /* a file the page knows: ticked, saved
     u8 boot_code;
     u16 boot_arg;                        /* the boot record's number (NO ROOM's KB, FULL's spare) */
     u8 checked;                          /* read and checked (crc, id, ver, file_code known) */
+    u8 held;                             /* loaded with its payload in the table: in use (skip.h) */
+    u8 pending;                          /* ... with an update waiting as <name>.new */
     u8 big;                              /* larger than the live stage but not the +Drive area:
                                           * read for its size and CRC, and its pass 1 and layout
                                           * left to the next boot (STAGE.md) */
@@ -79,8 +88,19 @@ struct lrow {                            /* a row of the open folder */
     u8 kind;
     u16 sel;                             /* a folder: its ticked files, at any depth below it */
     int f;                               /* a file: its index in files */
-    char name[DL_SEG_MAX + 1];           /* a folder: its name */
+    char name[DL_SEG_MAX + 1];           /* a folder's or a pointer's file name */
 };
+
+/* The pointers below DL_DIR (lib.h), every folder's, read with the open folder's listing: the open
+ * folder's rows, a folder row's count of ticked mods below it, and INFO's folder (LIBRARY.md). A
+ * mod can sit in several folders; its tick is one, the mod's. */
+struct ptr {
+    char rel[DL_NAME_MAX + 1];           /* the pointer's path below DL_DIR */
+    char ent[DL_NAME_MAX + 1];           /* its entry (rel itself for a file not yet in the library) */
+    int f;                               /* its mod in files, or -1 */
+};
+static struct ptr *ptrs;
+static int nptrs, ptrcap;
 
 /* The list grows like SAMPLES' (decided 2026-11-07): the arrays come from the heap when the page
  * reads a folder, sized to what it keeps (the ticked, saved and loaded files) and the folder's
@@ -99,12 +119,24 @@ static struct dl_status *cst;
 static char (*cdet)[32];
 static char label[48];
 
-/* Parked data (PAGE.md, "Parked data"): the mods /mods/.store keeps fields of that no chosen mod
- * declares any more, read when the page opens and after FORGET DATA. The build list shows them
- * after the build's rows. */
+/* TELOS's SysEx (telos.c): its writes of /mods/active, and its SET's check, which the page's checks
+ * wait for */
+extern volatile unsigned dl_active_gen;
+extern volatile u8 dl_telos_busy;
+static unsigned seen_agen;
+
+/* Saved data (PAGE.md, "Saved data"): the mods /mods/.store keeps fields, lock codes or CCs of,
+ * read when the page opens and after FORGET DATA. A build row of such a mod has "* " before its
+ * KEEP, ADD, DROP or "!" (decided 2026-11-18, the A4's, in place of PARK rows). The parked ones
+ * (fields no chosen mod declares any more) are parks; the build list shows those of mods not on
+ * it after the build's rows (prows, made with the list's rows in page_rows, so stock's row
+ * count never changes under it), and FORGET DATA drops a ticked row's parked data. */
 static struct dl_park *parks;
 static int npark;
 static u8 *forgetting;                   /* FORGET DATA's marks, one a parked mod */
+static int *prows, nprow;                /* the parks with a row of their own, after the build's */
+static u8 *stored;                       /* a copy of .store's bytes, for "* " */
+static s32 nstored;
 static u8 *store_raw, *store_out;        /* FORGET DATA's read of .store and its rewrite */
 static s32 store_len;
 
@@ -142,20 +174,42 @@ static void set_free(void)
     store_raw = store_out = 0;
 }
 
+/* MOVE (decision 2, 2026-11-30): the ticked mods' pointers in the open folder, taken by MOVE, go to
+ * the folder MOVE HERE is chosen in; only pointers move, the library stays as it is (LIBRARY.md) */
+static char (*moving)[DL_NAME_MAX + 1];
+static int nmoving;
+static char moving_from[DL_NAME_MAX + 1];
+
+static void move_stop(void)
+{
+    dl_free(moving);
+    moving = 0;
+    nmoving = 0;
+}
+
 static void page_free(void)
 {
+    move_stop();
+    dl_free(ptrs);
+    ptrs = 0;
+    nptrs = ptrcap = 0;
     dl_free(files);
     dl_free(lrows);
     dl_free(build_rows);
     dl_free(sel);
     dl_free(parks);
     dl_free(forgetting);
+    dl_free(prows);
+    dl_free(stored);
     files = 0;
     lrows = 0;
     build_rows = sel = 0;
     parks = 0;
     forgetting = 0;
-    nfiles = fcap = nlrows = nbuild = npark = 0;
+    prows = 0;
+    stored = 0;
+    nfiles = fcap = nlrows = nbuild = npark = nprow = 0;
+    nstored = 0;
     set_free();
 }
 
@@ -290,7 +344,8 @@ static const char *word(const char *s, char *at, char *end)
 }
 
 /* DL_R_STORE's second line from its detail "WHAT NEED HAVE" (decided 2026-11-10 with the
- * storage loader): "sound: 62 of 56 bits", "codes: 3 of 1 free", "core_handles: 3 of 2 spare" */
+ * storage loader): "sound: 62 of 56 bits", "codes: 3 of 1 free", "core_handles: 3 of 2 spare"; a field's
+ * "offset" on bits it can't have (WHAT "offset", NEED the bits): "offset: 4 bits taken" */
 static void store_line(char *at, char *end, const char *d)
 {
     char what[32], need[12], have[12];
@@ -298,6 +353,10 @@ static void store_line(char *at, char *end, const char *d)
     d = word(word(word(d, what, what + sizeof what), need, need + sizeof need), have, have + sizeof have);
     for (i = 0; i < DL_STORE_SCOPES; i++)
         scope |= !dl_strcmp(what, dl_store_scopes[i]);
+    if (!dl_strcmp(what, "offset")) {
+        cat(cat(cat(at, end, "offset: "), end, need), end, " bits taken");
+        return;
+    }
     at = cat(cat(cat(cat(cat(cat(at, end, what), end, ": "), end, need), end, " of "), end, have), end,
              scope ? " bits" : !dl_strcmp(what, "codes") ? " free" : " spare");
     (void)at;
@@ -341,7 +400,7 @@ static void reason_line(const char *line, char *at, char *end, int code, u32 arg
         "TOO MANY NAMES", "OVER 256 MODS",
         /* 21 to 28: TELOS's (DL_SITES, DL_REGIONS), which this loader doesn't build with */
         "REFUSED", "REFUSED", "REFUSED", "REFUSED", "REFUSED", "REFUSED", "REFUSED", "REFUSED",
-        "NO STORAGE ROOM", "SITE"};
+        "NO STORAGE ROOM", "SITE", "EVENT NOT MAPPED", "KNOB IDS", "PAYLOAD TABLE FULL"};
     at = cat(at, end, code < (int)(sizeof what / sizeof what[0]) ? what[code] : "REFUSED");
     if (code == DL_R_STORE) {            /* always on two lines: the detail is the whole of it */
         store_line(cat(at, end, "\n"), end, d ? d : "");
@@ -422,9 +481,29 @@ static int save_active(void)
     } else {
         dl_fs_delete(tmp);
     }
+    dl_active_gen++;                     /* TELOS's list (telos.c) reads it again */
+    seen_agen = dl_active_gen;           /* ... and the page has it */
     dl_unlock();
     dl_free(text);
     return r;
+}
+
+/* a loaded file's payload marks (skip.h), under dl_lock: in use, and an update pending for
+ * one in use (one size read each, for the files in use alone, never for every listed file) */
+static void pay_marks(struct file *r)
+{
+    char path[DL_PATH_MAX + 4];
+    u32 k;
+    r->held = r->pending = 0;
+    if (r->boot != DL_ST_LOADED)
+        return;
+    path_of(path, r->name);
+    r->held = (u8)dl_payload_held(path, 0);
+    if (!r->held)
+        return;
+    k = dl_strlen(path);
+    copy_str(path + k, DL_NEW, sizeof DL_NEW);
+    r->pending = dl_fs_file_size(path) >= 0;
 }
 
 /* the boot linker's record of a file: the line of the boot's set that named its path */
@@ -464,7 +543,7 @@ static int npicks(void)
 /* each folder row's count of ticked files below it */
 static void count_sel(void)
 {
-    int i, k;
+    int i, k, j;
     char p[DL_NAME_MAX + 1];
     for (i = 0; i < nlrows; i++) {
         struct lrow *l = &lrows[i];
@@ -473,10 +552,72 @@ static void count_sel(void)
         l->sel = 0;
         if (!join(p, cwd, l->name))
             continue;
-        for (k = 0; k < nfiles; k++)
-            if (files[k].pick && below(files[k].name, p))
-                l->sel++;
+        for (k = 0; k < nptrs; k++) {    /* each ticked mod once, whatever its pointers below */
+            int f = ptrs[k].f;
+            if (f < 0 || !files[f].pick || !below(ptrs[k].rel, p))
+                continue;
+            for (j = 0; j < k && !(ptrs[j].f == f && below(ptrs[j].rel, p)); j++)
+                ;
+            l->sel += j == k;
+        }
     }
+}
+
+/* ---- the pointers (struct ptr): every folder's .elemod files, listed with their sizes (no open;
+ * a pointer naming another entry than its own name is read) ---- */
+
+static int ptr_add(const char *rel, const struct dl_ent *e)
+{
+    struct ptr *p;
+    if (nptrs >= ptrcap) {
+        int cap = ptrcap ? 2 * ptrcap : 16;
+        struct ptr *n = dl_alloc((u32)cap * sizeof *n);
+        if (!n)
+            return -2;
+        if (ptrs)
+            dl_memcpy(n, ptrs, (u32)nptrs * sizeof *n);
+        dl_free(ptrs);
+        ptrs = n;
+        ptrcap = cap;
+    }
+    p = &ptrs[nptrs++];
+    copy_str(p->rel, rel, sizeof p->rel);
+    dl_lib_entry(rel, e->size, p->ent);
+    p->f = -1;
+    return 0;
+}
+
+/* rel's .elemod files and, to DL_DEPTH, its folders' (the library and dot names left out), under
+ * dl_lock. -> 0, -2 no memory */
+static int ptr_walk(const char *rel, int d)
+{
+    struct dl_ent *ents;
+    char sub[DL_NAME_MAX + 1];
+    int n, i, r = 0;
+    n = dl_list_dir(rel, 0, 0);
+    ents = dl_alloc((u32)(n > 0 ? n : 1) * sizeof *ents);
+    if (!ents)
+        return -2;
+    n = dl_list_dir(rel, ents, n);
+    for (i = 0; i < n && !r; i++) {
+        if (ents[i].name[0] == '.' || ents[i].name[0] == ' ' || !join(sub, rel, ents[i].name))
+            continue;
+        if (!ents[i].dir && ends_elemod(ents[i].name))
+            r = ptr_add(sub, &ents[i]);
+        else if (ents[i].dir && d < DL_DEPTH)
+            r = ptr_walk(sub, d + 1);
+    }
+    dl_free(ents);
+    return r;
+}
+
+static int find_ptr(const char *rel)
+{
+    int i;
+    for (i = 0; i < nptrs; i++)
+        if (!dl_strcmp(ptrs[i].rel, rel))
+            return i;
+    return -1;
 }
 
 static void build_list(void);
@@ -499,6 +640,12 @@ static int read_folder(void)
     char p[DL_NAME_MAX + 1];
     read_stop();                         /* the rows' names go */
     dl_lock();
+    nptrs = 0;
+    if (ptr_walk("", 0)) {
+        nptrs = 0;
+        dl_unlock();
+        return -2;
+    }
     n = dl_list_dir(cwd, 0, 0);
     if (n < 0)
         n = 0;
@@ -550,11 +697,13 @@ static int read_folder(void)
             lrows[nlrows].kind = R_DIR;
             copy_str(lrows[nlrows++].name, ents[i].name, DL_SEG_MAX + 1);
         }
-    for (i = 0; i < n; i++) {            /* then the .elemod files */
+    for (i = 0; i < n; i++) {            /* then the .elemod files: pointers, each its mod's row */
         struct file *r;
-        int f;
+        int f, q;
         if (ents[i].dir || !ends_elemod(ents[i].name) || ents[i].name[0] == ' ' || !join(p, cwd, ents[i].name))
             continue;
+        if ((q = find_ptr(p)) >= 0)
+            copy_str(p, ptrs[q].ent, sizeof p);
         f = find_file(p);
         if (f < 0) {
             if (nfiles >= fcap)
@@ -568,8 +717,13 @@ static int read_folder(void)
         }
         files[f].here = 1;
         lrows[nlrows].kind = R_FILE;
+        copy_str(lrows[nlrows].name, ents[i].name, DL_SEG_MAX + 1);
         lrows[nlrows++].f = f;
     }
+    for (i = 0; i < nptrs; i++)
+        ptrs[i].f = find_file(ptrs[i].ent);
+    for (i = 0; i < nfiles; i++)         /* an upload over USB may have left an update since */
+        pay_marks(&files[i]);
     dl_unlock();
     dl_free(ents);
     count_sel();
@@ -587,14 +741,26 @@ static int parks_from(const u8 *raw, s32 len)
     int n = len > 0 ? dl_park_list(raw, (u32)len, 0, 0) : 0;
     dl_free(parks);
     dl_free(forgetting);
+    dl_free(prows);
+    dl_free(stored);
     parks = 0;
     forgetting = 0;
-    npark = 0;
+    prows = 0;
+    stored = 0;
+    npark = nprow = 0;
+    nstored = 0;
+    if (len > 0) {
+        if (!(stored = dl_alloc((u32)len)))
+            return -2;
+        dl_memcpy(stored, raw, (u32)len);
+        nstored = len;
+    }
     if (n <= 0)
         return 0;
     parks = dl_alloc((u32)n * sizeof *parks);
     forgetting = dl_alloc((u32)n);
-    if (!parks || !forgetting)
+    prows = dl_alloc((u32)n * sizeof *prows);
+    if (!parks || !forgetting || !prows)
         return -2;
     npark = dl_park_list(raw, (u32)len, parks, n);
     if (npark < 0)
@@ -806,15 +972,7 @@ static int inspect(struct file *r)
  * vector of rows at +0x28/+0x2c */
 #define VCALL(off) ((*(unsigned **)view)[(off) / 4])
 #define V_WIDTH 0x88
-/* stock's confirm window and message box, as SAMPLES' LOAD TO PROJ and DELETE (0x400ea096,
- * 0x400e9d04) */
-#define CONFIRM_NEW ((void (*)(void *, unsigned, void *, void *, void *))0x4006e478)
-#define CONFIRM_SIZE 0x7c
-#define CONFIRM_SP ((void (*)(void *, void *))0x401a650c)   /* (&ctrl, window) */
-#define BOX_NEW ((void (*)(void *, void *))0x40076754)      /* (box, &string) */
-#define BOX_SIZE 0xa0
-#define BOX_SP ((void (*)(void *, void *))0x401832ec)       /* (&shared_ptr, box) */
-#define SHOW ((void (*)(void *, void *, int))0x40079462)    /* (*(view + 0x64), &sp, 0) */
+/* stock's confirm window and message box: win.c */
 #define FONT_LIST 0x4027aa28u            /* the browser's font */
 /* stock's text width in pixels (font, -1, &string), as its TEXT (0x4007154c) measures */
 #define TEXT_W ((int (*)(unsigned, int, void *))0x40071bf2)
@@ -840,10 +998,23 @@ struct fn {                              /* std::function: functor[2], manager, 
 };
 
 enum { M_DRIVE, M_BUILD };
-enum { P_NONE, P_LOAD, P_UNLOAD, P_DELETE, P_CLEAR, P_RMDIR, P_FORGET };
+enum { P_NONE, P_LOAD, P_UNLOAD, P_DELETE, P_CLEAR, P_RMDIR, P_FORGET, P_RESTART };
 static u8 mode;                          /* the list: the files, or the build */
 static u8 pending;                       /* what the open confirm window does */
 static void *view;                       /* the page's view while it shows (UI task only) */
+
+/* the saved data "*" column's right edge, from the row's x: STATE_GAP left of the widest build
+ * state word, so every row's "*" lines up whatever word follows it (decided 2026-11-18) */
+static int star_x(void)
+{
+    static const char *const words[] = {"ON", "+ON", "-OFF", "E33"};
+    int i, w, most = 0;
+    for (i = 0; i < 4; i++)
+        if ((w = text_w(words[i])) > most)
+            most = w;
+    return ((int (*)(void *))VCALL(V_WIDTH))(view) - 9 - most - STATE_GAP;
+}
+
 static char msg[80];
 static char rmdir_name[DL_SEG_MAX + 1];  /* the folder DELETE DIR asked about */
 
@@ -859,9 +1030,45 @@ static int build_empty(void)
     return 1;
 }
 
+/* a file's id names park pid: the whole id, or its first DL_ID_MAX - 1 bytes when the file's id
+ * was cut there */
+static int id_is(const char *fid, const char *pid)
+{
+    u32 i;
+    if (!fid[0])
+        return 0;
+    for (i = 0; fid[i]; i++)
+        if (fid[i] != pid[i])
+            return 0;
+    return !pid[i] || i == DL_ID_MAX - 1;
+}
+
+/* the park of file k's mod, or -1 */
+static int park_of_file(int k)
+{
+    int p;
+    for (p = 0; p < npark; p++)
+        if (id_is(files[k].id, parks[p].id))
+            return p;
+    return -1;
+}
+
+/* prows again: the parks whose mod has no build row (page_rows, with the list's rows) */
+static void park_rows(void)
+{
+    int p, i;
+    nprow = 0;
+    for (p = 0; p < npark && prows; p++) {
+        for (i = 0; i < nbuild && !id_is(files[build_rows[i]].id, parks[p].id); i++)
+            ;
+        if (i == nbuild)
+            prows[nprow++] = p;
+    }
+}
+
 static int list_n(void)
 {
-    return mode == M_BUILD ? nbuild + npark : nlrows;
+    return mode == M_BUILD ? nbuild + nprow : nlrows;
 }
 
 /* the file of list row i in this mode, or -1 for "..", a folder and a parked mod */
@@ -875,7 +1082,16 @@ static int file_k(int i)
 /* the parked mod of list row i (the build list's rows after the build's), or -1 */
 static int park_k(int i)
 {
-    return mode == M_BUILD && i >= nbuild && i < nbuild + npark ? i - nbuild : -1;
+    return mode == M_BUILD && i >= nbuild && i < nbuild + nprow ? prows[i - nbuild] : -1;
+}
+
+/* the parked data FORGET DATA drops for list row i: a parked row's, or a build row's mod's */
+static int park_of(int i)
+{
+    int k = park_k(i);
+    if (k >= 0)
+        return k;
+    return mode == M_BUILD && i >= 0 && i < nbuild ? park_of_file(build_rows[i]) : -1;
 }
 
 /* the build list: the saved set, then the mods the last boot loaded that have left it
@@ -917,10 +1133,31 @@ static int delete_dir_now(void)
     return row >= 0 && row < nlrows && lrows[row].kind == R_DIR;
 }
 
-static const char *const acts_drive[] = {"SELECT ALL", "DESELECT ALL", "LOAD TO BUILD", "CLEAR BUILD", "DELETE"};
-static const char *const acts_build[] = {"SELECT ALL", "DESELECT ALL", "UNLOAD", "INFO", "FORGET DATA"};
-#define NACT_DRIVE 5
-#define NACT_BUILD 5
+static const char *const acts_drive[] = {"SELECT ALL", "DESELECT ALL", "LOAD TO BUILD", "CLEAR BUILD", "DELETE",
+                                         "MOVE"};
+static const char *const acts_build[] = {"SELECT ALL", "DESELECT ALL", "UNLOAD", "INFO", "FORGET DATA",
+                                         "APPLY & RESTART"};
+#define NACT_DRIVE 6
+#define NACT_BUILD 5                     /* the build panel's rows, APPLY & RESTART not counted */
+
+/* The saved set differs from the running one: a build row reads ADD (saved, not loaded now) or
+ * DROP (loaded now, not saved), and a "!" row of a saved mod the last boot refused or dropped
+ * counts as ADD, since another boot tries it again. Saved data doesn't count: FORGET DATA
+ * rewrites it at once. As the A4 loader's. */
+static int set_differs(void)
+{
+    int i;
+    for (i = 0; i < nfiles; i++)
+        if (files[i].on != (files[i].boot == DL_ST_LOADED))
+            return 1;
+    return 0;
+}
+
+/* the action panel's rows: the build list adds APPLY & RESTART while the sets differ */
+static int n_acts(void)
+{
+    return mode == M_BUILD ? NACT_BUILD + set_differs() : NACT_DRIVE;
+}
 /* functor indices: list rows are 1..list_n(), and the list has no file limit (one row a file in
  * /mods), so the other rows sit far above any list row. At 100/200/300 the 256-mod emulator
  * record drew list row 100 as SELECT ALL, rows from 200 as NO MODS ON +DRIVE and rows from 300
@@ -948,16 +1185,16 @@ unsigned dl_page_text(int i)
         i -= I_ACT;
         if (mode == M_DRIVE && i < NACT_DRIVE)
             cat(label, end, i == 2 && !build_empty() ? "UPDATE BUILD"
-                            : i == 4 && view && delete_dir_now() ? "DELETE DIR" : acts_drive[i]);
-        else if (mode == M_BUILD && i < NACT_BUILD)
+                            : i == 4 && view && delete_dir_now() ? "DELETE DIR"
+                            : i == 5 && moving ? "MOVE HERE" : acts_drive[i]);
+        else if (mode == M_BUILD && i <= NACT_BUILD)
             cat(label, end, acts_build[i]);
     } else if (--i >= 0 && i < list_n()) {
         int k = file_k(i);
         if (park_k(i) >= 0) {            /* a parked mod: its id, clipped as the build's */
             const char *id = parks[park_k(i)].id;
             if (view)
-                clip_tail(label, end, id, ((int (*)(void *))VCALL(V_WIDTH))(view) - 9 - text_w("KEEP") -
-                          LABEL_X - STATE_GAP, text_w);
+                clip_tail(label, end, id, star_x() - text_w("*") - LABEL_X - STATE_GAP, text_w);
             else
                 cat(label, end, id);
         } else if (k >= 0) {
@@ -965,11 +1202,10 @@ unsigned dl_page_text(int i)
             char name[DL_SEG_MAX + 1];
             if (mode == M_BUILD && r->id[0])
                 copy_str(name, r->id, sizeof name);
-            else
-                bare_name(name, name + sizeof name, r->name);
+            else                         /* the file list: the pointer's own file name */
+                bare_name(name, name + sizeof name, mode == M_DRIVE ? lrows[i].name : r->name);
             if (mode == M_BUILD && view)     /* clipped left of the state column */
-                clip_tail(label, end, name, ((int (*)(void *))VCALL(V_WIDTH))(view) - 9 -
-                          text_w("KEEP") - LABEL_X - STATE_GAP, text_w);
+                clip_tail(label, end, name, star_x() - text_w("*") - LABEL_X - STATE_GAP, text_w);
             else
                 cat(label, end, name);
         } else if (lrows[i].kind == R_UP)
@@ -1008,81 +1244,74 @@ static void publish_check(void)
 }
 
 /* the right-hand column, where SAMPLES puts sizes (0x400e5f94: x + width - 9, right-aligned).
- * Files: whole KB rounded up once the check has read the file (blank before), "!" for a file pass 1 refuses (a file over the 512 KB staging
- * buffer included). Folders and "..": "(D)", as SAMPLES; a folder with n ticked files below it
- * "(n)" in its place (decided 2026-11-09). Build: KEEP
- * (loaded now, stays), ADD (loads at the next boot), DROP (loaded now, gone after the next boot),
- * "!" (the last boot refused it). */
-/* list row i's right-hand column into t */
-static void row_column(int i, char *t, char *end)
+ * The file list: whole KB rounded up once the check has read the file (blank before), E<n> for a
+ * file pass 1 refuses. The build list: the other boxes' TELOS words (decision 12, 2026-11-30; the
+ * KB size kept in the file list, decided 2026-12-01): ON (loaded now, stays), +ON (loads at the
+ * next boot), -OFF (loaded now, gone after the next boot), E<n> (the last boot refused it, a mod
+ * whose payload the table had no room for included; docs/FORMAT.md, "+Drive refusal codes"). A
+ * file with an update waiting shows its normal word. Folders and "..": "(D)", as SAMPLES; a
+ * folder with n ticked mods below it "(n)" in its place (decided 2026-11-09). */
+/* list row i's right-hand column into t -> 1 when the row also gets the saved data mark "*"
+ * (.store keeps data of the mod, live or parked), drawn in a column of its own at star_x; a
+ * parked mod not on the build has the "*" alone (decided 2026-11-18, the A4's, in place of PARK) */
+static int row_column(int i, char *t, char *end)
 {
-    int k = file_k(i);
+    int k = file_k(i), star = 0;
     const struct file *r;
     t[0] = 0;
     if (park_k(i) >= 0)                  /* parked data: its fields keep their bits */
-        cat(t, end, "PARK");
-    else if (k < 0) {
+        return 1;
+    if (k < 0) {
         if (lrows[i].kind == R_DIR && lrows[i].sel)   /* "(3)": 3 ticked files below it */
             cat(num(cat(t, end, "("), end, lrows[i].sel), end, ")");
         else
             cat(t, end, "(D)");
-    } else if (r = &files[k], mode == M_DRIVE) {
-        if (r->file_code)
-            cat(t, end, "!");
-        else if (r->checked)             /* the size once the check has read the file */
-            cat(num(t, end, (r->size + 1023) / 1024), end, "KB");
-    } else if (r->boot == DL_ST_REFUSED || r->boot == DL_ST_DROPPED)
-        cat(t, end, "!");
-    else if (!r->on)
-        cat(t, end, "DROP");
-    else
-        cat(t, end, r->boot == DL_ST_LOADED ? "KEEP" : "ADD");
+    } else {
+        r = &files[k];
+        if (mode == M_BUILD)
+            star = park_of_file(k) >= 0 || dl_store_has(stored, (u32)nstored, r->id, 1);
+        if (mode == M_DRIVE) {
+            if (r->file_code)            /* the file itself refused (pass 1) */
+                num(cat(t, end, "E"), end, r->file_code);
+            else if (r->checked)         /* the size once the check has read the file */
+                cat(num(t, end, (r->size + 1023) / 1024), end, "KB");
+        } else if (r->boot == DL_ST_REFUSED || r->boot == DL_ST_DROPPED)
+            num(cat(t, end, "E"), end, r->boot_code ? r->boot_code : DL_R_LIMIT);
+        else if (!r->on)
+            cat(t, end, r->boot == DL_ST_LOADED ? "-OFF" : "OFF");
+        else
+            cat(t, end, r->boot == DL_ST_LOADED ? "ON" : "+ON");
+    }
+    return star;
 }
 
 void dl_page_draw(void **f, void *item, void *canvas, int x, int y)
 {
-    int i = (int)*f - 1;
+    int i = (int)*f - 1, star;
     char t[16];
     (void)item;
     drawn_at = ticks;
     if (!view || i < 0 || i >= list_n())
         return;
-    row_column(i, t, t + sizeof t);
-    TEXT(canvas, FONT_LIST, x + ((int (*)(void *))VCALL(V_WIDTH))(view) - 9, y, 2, 0, "XXXXXXX", "%s", t);
+    star = row_column(i, t, t + sizeof t);
+    if (t[0])
+        TEXT(canvas, FONT_LIST, x + ((int (*)(void *))VCALL(V_WIDTH))(view) - 9, y, 2, 0, "XXXXXXX", "%s", t);
+    if (star)                            /* after the word: the word's "XXXXXXX" box clears what lies
+                                          * under it, the star with it (DMS1 emulator, 2026-11-18:
+                                          * "* KEEP" drew as "KEEP"); the star's own box is one "X" */
+        TEXT(canvas, FONT_LIST, x + star_x(), y, 2, 0, "X", "%s", "*");
 }
 
 static void show_box(const char *s)
 {
-    void *str, *box;
-    unsigned sp[2] = {0, 0};
-    STR_NEW(&str, s, 0);
-    box = NEW(BOX_SIZE);
-    BOX_NEW(box, &str);
-    BOX_SP(sp, box);
-    SHOW(*(void **)((char *)view + 0x64), sp, 0);
-    if (sp[1])
-        SP_RELEASE(&sp[1]);
-    STR_DEL(&str);
+    dl_win_box(*(void **)((char *)view + 0x64), s);
 }
 
 void dl_page_yes(void **f, int yes);
 
 static void confirm(const char *line1)
 {
-    void *a, *b, *win;
-    unsigned sp[2] = {0, 0};
-    struct fn cb = {{0, 0}, FN_MGR, (void *)dl_page_yes};
-    STR_NEW(&a, line1, 0);
-    STR_NEW(&b, "CONFIRM Y/N", 0);
-    win = NEW(CONFIRM_SIZE);
-    CONFIRM_NEW(win, FONT_LIST, &a, &b, &cb);
-    sp[0] = (unsigned)win;
-    CONFIRM_SP(&sp[1], win);
-    SHOW(*(void **)((char *)view + 0x64), sp, 0);
-    if (sp[1])
-        SP_RELEASE(&sp[1]);
-    STR_DEL(&b);
-    STR_DEL(&a);
+    dl_win_confirm(*(void **)((char *)view + 0x64), line1, "CONFIRM Y/N", dl_page_yes);
 }
 
 static int is_ticked(int row)
@@ -1328,7 +1557,7 @@ static void save_step(void)
 static int save_set(u8 what, int n, int k)
 {
     int i, m = 0;
-    if (job.what) {
+    if (job.what || dl_telos_busy) {     /* TELOS's SET checks a set (telos.c) */
         show_box("BUSY: TRY AGAIN");
         return -1;
     }
@@ -1429,6 +1658,7 @@ static void forget_step(void)
             job_end("NOT SAVED");
             return;
         }
+        pj_forget_rekey(&store_out, &store_len);   /* per-project: a new ID, the old its ancestor */
         path_of(tmp, DL_STORE_NAME ".tmp");
         dl_lock();
         dl_memset(&f, 0, sizeof f);
@@ -1459,6 +1689,7 @@ static void forget_step(void)
         return;
     }
     n = job.n;
+    pj_forgot(store_out, (u32)store_len);    /* the live project's entry names the forgotten layout */
     if (parks_from(store_out, store_len)) {
         job_end("NO MEMORY");
         return;
@@ -1488,7 +1719,7 @@ static int forget_marks(void)
     for (k = 0; k < npark; k++)
         forgetting[k] = 0;
     for (; v && v < e; v++)
-        if ((k = park_k(*v)) >= 0 && !forgetting[k]) {
+        if ((k = park_of(*v)) >= 0 && !forgetting[k]) {
             forgetting[k] = 1;
             n++;
         }
@@ -1501,6 +1732,10 @@ static void ask_forget(void)
     int n;
     if (!npark) {
         show_box("NO PARKED DATA");
+        return;
+    }
+    if (pj_guarded()) {                  /* S7: the project's mods aren't loaded (proj.h) */
+        show_box("LOAD PROJECT MODS FIRST");
         return;
     }
     n = forget_marks();
@@ -1573,29 +1808,61 @@ static void do_unload(void)
     save_set(J_UNLOAD, n, k);
 }
 
-/* DELETE: the open folder's ticked files, none of them in the saved build (as SAMPLES, whose
- * DELETE takes the ticked files of the folder it shows) */
+/* DELETE: the open folder's ticked mods' pointers there (as SAMPLES, whose DELETE takes the ticked
+ * files of the folder it shows). A mod's library entry goes with its last pointer, unless the saved
+ * build names it or it is in use (decided 2026-11-30: lib.h dl_lib_release; the boot's sweep takes
+ * it once neither holds). A file not yet in the library is the mod itself: refused while in the
+ * saved build or in use, as before the library. */
+extern volatile unsigned dl_fs_gen;
+
+/* DELETE's refusal of the files s[0..n-1], or 0: a file not yet in the library that is in the saved
+ * build (unload it first) or in use (running with its payload in the table, skip.h) */
+static const char *delete_why(const int *s, int n)
+{
+    int i;
+    for (i = 0; i < n; i++)
+        if (!dl_lib_in(files[s[i]].name) && files[s[i]].on)
+            return "MOD IN USE";
+    for (i = 0; i < n; i++)
+        if (!dl_lib_in(files[s[i]].name) && files[s[i]].held)
+            return "IN USE: RESTART FIRST";
+    return 0;
+}
+
 static void do_delete(void)
 {
-    char path[DL_PATH_MAX];
-    int n = ticked(sel, 1), i, k, done = 0;
-    for (i = 0; i < n; i++)
-        if (files[sel[i]].on) {
-            show_box("MOD IN USE");          /* unload it first */
-            return;
-        }
+    char path[DL_PATH_MAX], p[DL_NAME_MAX + 1];
+    int n = ticked(sel, 1), i, j, k, done = 0, fail = 0;
+    const char *why = delete_why(sel, n);
+    if (why) {
+        show_box(why);
+        return;
+    }
     if (!dl_staging_take_idle(ticks, READ_STALL)) {   /* no read of a file open */
         show_box("BUSY: TRY AGAIN");
         return;
     }
     dl_lock();
     for (i = 0; i < n; i++) {
-        path_of(path, files[sel[i]].name);
-        if (!dl_fs_delete(path)) {
-            done++;
-            files[sel[i]].pick = 0;      /* gone: read_folder drops it */
-        }
+        struct file *r = &files[sel[i]];
+        int gone = 0;
+        for (j = 0; j < nlrows; j++)     /* its rows here: one pointer each (or the file itself) */
+            if (lrows[j].kind == R_FILE && lrows[j].f == sel[i] && join(p, cwd, lrows[j].name)) {
+                path_of(path, p);
+                if (dl_fs_delete(path))
+                    fail = 1;
+                else
+                    gone = 1;
+            }
+        if (!gone)
+            continue;
+        done++;
+        if (dl_lib_in(r->name))
+            dl_lib_release(r->name);     /* with its last pointer, when not chosen and not in use */
+        if (!r->on)
+            r->pick = 0;                 /* gone from here: read_folder keeps a chosen one */
     }
+    dl_fs_gen++;                         /* as the route's changes: a reader of the files sees it */
     dl_unlock();
     dl_staging_give();
     k = read_folder();
@@ -1605,7 +1872,73 @@ static void do_delete(void)
     }
     page_rows();
     cursor_to(0);
-    show_box(done == n ? count_msg(done, "DELETED") : "DELETE FAILED");
+    show_box(done == n && !fail ? count_msg(done, "DELETED") : "DELETE FAILED");
+}
+
+/* MOVE: takes the open folder's ticked mods (their pointers here); MOVE HERE in another folder moves
+ * them there, a name already there kept where it was; MOVE HERE in the same folder drops the move.
+ * A file not yet in the library stays (the next boot moves it in). */
+static void do_move(void)
+{
+    char path[DL_PATH_MAX], to[DL_PATH_MAX], p[DL_NAME_MAX + 1], ent[DL_NAME_MAX + 1];
+    int i, n = 0, done = 0;
+    if (!moving) {
+        for (i = 0; i < nlrows; i++)
+            n += lrows[i].kind == R_FILE && files[lrows[i].f].pick;
+        if (!n) {
+            show_box("NO MODS SELECTED");
+            return;
+        }
+        moving = dl_alloc((u32)n * sizeof *moving);
+        if (!moving) {
+            show_box("NO MEMORY");
+            return;
+        }
+        for (i = 0; i < nlrows; i++)
+            if (lrows[i].kind == R_FILE && files[lrows[i].f].pick && join(moving[nmoving], cwd, lrows[i].name))
+                nmoving++;
+        copy_str(moving_from, cwd, sizeof moving_from);
+        show_box(nmoving == 1 ? "1 MOD TO MOVE:\nOPEN A FOLDER, MOVE HERE" : "MODS TO MOVE:\nOPEN A FOLDER, MOVE HERE");
+        VIEW_DIRTY((char *)view + 0x38);
+        return;
+    }
+    if (!dl_strcmp(cwd, moving_from)) {
+        move_stop();
+        show_box("MOVE CANCELLED");
+        VIEW_DIRTY((char *)view + 0x38);
+        return;
+    }
+    if (!dl_staging_take_idle(ticks, READ_STALL)) {   /* no read of a file open, as DELETE */
+        show_box("BUSY: TRY AGAIN");
+        return;
+    }
+    dl_lock();
+    for (i = 0; i < nmoving; i++) {
+        if (!dl_lib_entry(moving[i], -1, ent) || !join(p, cwd, base_of(moving[i])))
+            continue;                    /* not a pointer (any more): stays */
+        path_of(path, moving[i]);
+        path_of(to, p);
+        if (dl_fs_file_size(to) >= 0 || dl_fs_rename(path, to))
+            continue;                    /* a name taken here, or gone */
+        done++;
+    }
+    dl_fs_gen++;
+    dl_unlock();
+    dl_staging_give();
+    n = nmoving;
+    move_stop();
+    if (read_folder()) {
+        show_box("NO MEMORY");
+        return;
+    }
+    page_rows();
+    if (done == n)
+        show_box(count_msg(done, "MOVED"));
+    else {
+        char *end = msg + sizeof msg;
+        cat(num(cat(num(cat(msg, end, "MOVED "), end, (u32)done), end, " OF "), end, (u32)n), end, "");
+        show_box(msg);
+    }
 }
 
 /* DELETE DIR: an empty folder only, as SAMPLES (0x400e77b2, stock's rmdir: "ERROR (NOT EMPTY?)"
@@ -1619,6 +1952,8 @@ static void do_rmdir(void)
     path_of(path, p);
     dl_lock();
     r = dl_fs_rmdir(path);
+    if (!r)
+        dl_fs_gen++;
     dl_unlock();
     if (r) {
         show_box("ERROR (NOT EMPTY?)");
@@ -1632,6 +1967,18 @@ static void do_rmdir(void)
     for (i = 0; i < nlrows && lrows[i].kind != R_FILE; i++)
         ;
     cursor_to(i < nlrows ? i - 1 : nlrows - 1);   /* about where the folder was */
+}
+
+/* APPLY & RESTART's YES: a box says RESTARTING and the page takes no more keys (dl_key);
+ * dl_page_tick reboots RESTART_TICKS later (restart_tick) */
+static u8 restarting;
+static u32 restart_asked;
+
+static void do_restart(void)
+{
+    restarting = 1;
+    restart_asked = ticks;
+    show_box("RESTARTING");
 }
 
 void dl_page_yes(void **f, int yes)
@@ -1650,6 +1997,8 @@ void dl_page_yes(void **f, int yes)
             do_rmdir();
         else if (pending == P_FORGET)
             do_forget();
+        else if (pending == P_RESTART)
+            do_restart();
     }
     pending = P_NONE;
 }
@@ -1698,16 +2047,23 @@ static int row_reason(const struct file *r, char *out, char *end)
 static void info_text(const struct file *r, char *out, char *end)
 {
     char dir[DL_PATH_MAX];
-    const char *b = base_of(r->name);
+    const char *rel = r->name, *b;
     u32 n;
     char *at;
+    int i;
+    for (i = 0; i < nptrs; i++)          /* a mod in the library: its first pointer's folder and name */
+        if (!dl_strcmp(ptrs[i].ent, r->name)) {
+            rel = ptrs[i].rel;
+            break;
+        }
+    b = base_of(rel);
     at = cat(dir, dir + sizeof dir, DL_DIR);
-    if (b > r->name) {
+    if (b > rel) {
         at = cat(at, dir + sizeof dir, "/");
-        n = (u32)(b - r->name) - 1;
+        n = (u32)(b - rel) - 1;
         if (at + n > dir + sizeof dir - 1)
             n = (u32)(dir + sizeof dir - 1 - at);
-        dl_memcpy(at, r->name, n);
+        dl_memcpy(at, rel, n);
         at[n] = 0;
     }
     n = dl_strlen(dir);
@@ -1720,11 +2076,18 @@ static void info_text(const struct file *r, char *out, char *end)
     *at = 0;
 }
 
+/* INFO's last line for a loaded mod's payload (0.12): an update waiting */
+static void pay_info(const struct file *r, char *out, char *end)
+{
+    if (r->pending)
+        cat(out + dl_strlen(out), end, "\nUPDATE AT NEXT RESTART");
+}
+
 /* INFO in the build list: the cursor's mod's folder and file name, in a box closed with NO; on a
  * parked mod, its parked data */
 static void do_info(void)
 {
-    static char info[160];
+    static char info[192];
     int row = cursor_row();
     if (park_k(row) >= 0) {
         park_text(&parks[park_k(row)], info, info + sizeof info);
@@ -1736,6 +2099,7 @@ static void do_info(void)
         return;
     }
     info_text(&files[build_rows[row]], info, info + sizeof info);
+    pay_info(&files[build_rows[row]], info, info + sizeof info);
     show_box(info);
 }
 
@@ -1842,6 +2206,9 @@ void dl_page_select(void **f)
     else if (i == 3 && mode == M_DRIVE) {
         pending = P_CLEAR;
         confirm("CLEAR THE BUILD?");
+    } else if (i == NACT_BUILD && mode == M_BUILD && set_differs()) {
+        pending = P_RESTART;             /* the working project is kept (restart_tick) */
+        confirm("RESTART NOW?");
     } else if (i == 4 && mode == M_DRIVE) {
         if (delete_dir_now()) {          /* as SAMPLES: "DELETE DIR?" over CONFIRM Y/N */
             copy_str(rmdir_name, lrows[cursor_row()].name, sizeof rmdir_name);
@@ -1849,7 +2216,8 @@ void dl_page_select(void **f)
             confirm("DELETE DIR?");
         } else
             ask("DELETE", P_DELETE);
-    }
+    } else if (i == 5 && mode == M_DRIVE)
+        do_move();
 }
 
 static int nothing(void)
@@ -1877,6 +2245,7 @@ static void page_rows(void)
     void *right = (char *)view + PANE_RIGHT, *left = (char *)view + PANE_LEFT;
     LIST_CLEAR(view);
     ((int *)view)[11] = ((int *)view)[10];   /* no ticks carried across lists */
+    park_rows();                         /* the parked-only rows, fixed until the next rebuild */
     for (i = 0; i < list_n(); i++)
         add_item(view, i + 1, i);
     /* stock's list is never left with no row: its own lists never are (a folder has "..", VIEW
@@ -1893,7 +2262,8 @@ static void page_rows(void)
     if (!list_n())
         add_item(view, I_EMPTY, 0);
     LIST_CLEAR(right);
-    for (i = 0; i < (mode == M_BUILD ? NACT_BUILD : NACT_DRIVE); i++)
+    for (i = 0; i < n_acts(); i++)      /* LIST_CLEAR put its cursor on row 0, so it is never left
+                                          * on APPLY & RESTART once that row has gone (trace R3) */
         add_item(right, I_ACT + i, -1);
     LIST_CLEAR(left);
     add_item(left, I_LEFT, -1);
@@ -1947,6 +2317,8 @@ void dl_mods_open(void **f)
         show_box("NO MEMORY");
     else if (dl_skip_reason && dl_skip_reason < sizeof skip / sizeof skip[0])
         show_box(skip[dl_skip_reason]);
+    else if (pj_not_loaded)              /* NO at LOAD PROJECT MODS (proj.h; decided 2026-12-01) */
+        show_box("PROJECT MODS NOT LOADED\nSAVES KEEP ITS MOD DATA");
 }
 
 static const void *const mods_row[4] = {
@@ -1957,16 +2329,18 @@ static const void *const mods_row[4] = {
 /* ev_key, ev_enc: note the time, take nothing (the page's checks wait QUIET ticks after it) */
 int dl_key(void *brain, void *ev)
 {
-    (void)brain, (void)ev;
+    (void)brain;
     last_input = ticks;
-    return 0;
+    if (pj_key(ev))                      /* after a project prompt's YES, until the restart (proj.h) */
+        return 1;
+    return restarting;                   /* after APPLY & RESTART's YES: RESTARTING stays up */
 }
 
 int dl_enc(void *brain, void *ev)
 {
-    (void)brain, (void)ev;
+    (void)brain;
     last_input = ticks;
-    return 0;
+    return pj_enc(ev);
 }
 
 /* ev_settings: GLOBAL's rows are built; MODS goes last */
@@ -1999,7 +2373,7 @@ static u32 probed;                       /* the tick check_next last asked for a
 
 static void check_next(void)
 {
-    if (!view || !lrows || job.what)
+    if (!view || !lrows || job.what || dl_telos_busy)   /* TELOS's SET has the check (telos.c) */
         return;
     /* A frame asked for SHOWN ticks ago never came: the page has closed (or something covers it)
      * partway through a file's read. The staging buffer goes back, so the route no longer answers
@@ -2043,9 +2417,21 @@ int dl_page_shown(void)
     return 1;
 }
 
+/* TELOS (telos.c): a save or FORGET DATA of the page's runs; and a background read gives the
+ * staging buffer back before TELOS's SET checks (the file is read again later) */
+int dl_page_busy(void)
+{
+    return job.what != J_NONE;
+}
+
+void dl_page_yield(void)
+{
+    if (!job.what)
+        read_stop();
+}
+
 /* The route's changes over USB (route.c): dl_fs_gen counts them, and a move leaves its FROM and TO
  * until the page takes them (dl_move_seen). */
-extern volatile unsigned dl_fs_gen;
 extern volatile int dl_move_seen;
 extern char dl_move_from[], dl_move_to[];
 static unsigned seen_gen;
@@ -2090,6 +2476,31 @@ static void follow_route(void)
 {
     unsigned g;
     int i;
+    if (!job.what && seen_agen != dl_active_gen) {   /* /mods/active written over TELOS (telos.c) */
+        char keep[DL_NAME_MAX + 1];
+        seen_agen = dl_active_gen;
+        if (lrows) {                     /* the page has been opened: its build again, its folder kept */
+            copy_str(keep, cwd, sizeof keep);
+            if (scan() == 0 && keep[0]) {
+                dl_lock();
+                i = folder_there(keep);
+                dl_unlock();
+                if (i) {
+                    copy_str(cwd, keep, sizeof cwd);
+                    for (depth = 0, i = 0; cwd[i]; i++)
+                        depth += cwd[i] == '/';
+                    depth++;
+                    read_folder();
+                }
+            }
+            build_list();
+            if (view) {
+                page_rows();
+                cursor_to(0);
+            }
+            redraw = 1;
+        }
+    }
     if (job.what || (seen_gen == dl_fs_gen && dl_move_seen))
         return;
     dl_lock();
@@ -2135,6 +2546,30 @@ static void follow_route(void)
 #define TICK_US 50000u
 static u32 rest_until;                   /* the tick the background may work again */
 
+/* APPLY & RESTART, RESTART_TICKS after its YES: the box shows that long (as stock's SUCCESS!
+ * REBOOTING), and YES's release, and a remote key's status after it, are answered before the
+ * reset (the A4's emulator gate's first try reset inside the remote tap, 2026-11-16). Then the
+ * working project is kept as it is now (core_project_keep: written to the +Drive as stock's OS
+ * upgrade writes it before its reboot, mod fields included), before any lock is held. Then the
+ * crash guard comes off, since the restart is the user's and the running set got this far
+ * (boot.c keeps it on while the page shows after a boot that applied sites), then dl_lock, held
+ * for good, so no route upload or page write is cut between its ekFS calls, then core_restart,
+ * which waits for the +Drive and the panel link and UART, and resets. An upload the route hasn't
+ * committed is dropped, as at a power cut. As the A4 loader's (decided 2026-11-16). */
+#define RESTART_TICKS 40                 /* 2 s */
+
+void dl_guard_off(void);
+
+static void restart_tick(void)
+{
+    if (!restarting || ticks - restart_asked < RESTART_TICKS)
+        return;
+    core_project_keep();
+    dl_lock();
+    dl_guard_off();
+    core_restart();
+}
+
 void dl_page_tick(void *ctrl)
 {
     ticks++;
@@ -2153,4 +2588,5 @@ void dl_page_tick(void *ctrl)
         redraw = 0;
         *((volatile u8 *)ctrl + 0x20) = 1;
     }
+    restart_tick();
 }

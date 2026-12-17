@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* Core 3.0 for the Digitakt mk1, in C: the firmware locations core exports, and the page a machine
  * describes for the machine-pages mod (docs/ADAPTING.md, "Firmware locations" and "Machine pages").
  * The SDK puts this folder on the include path:

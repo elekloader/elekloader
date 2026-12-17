@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // Elektron OS .syx files of the ELE3 family (the Digitakt mk1 and II, the Digitone mk1, the Analog Rytm MKII): read, rebuild with a new
 // main OS, verify. Ported from elekloader's syx.py (GPL-2.0-or-later), which has the layout and its evidence.
 //

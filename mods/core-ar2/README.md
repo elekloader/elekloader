@@ -29,16 +29,13 @@ routing, so its sites and routines are 1.73's moved (+0x6c, `FN_MGR`
 +0x1cc), each found again by its own bytes. A core built for one release
 is refused with the other's stock file.
 
-**OS versions.** New core versions drop old OS support: 0.3 builds for
-1.74 only (`mod.json`'s `os`, with no `ports`), and is refused with a 1.73
-stock file. 0.1 and 0.2 build for 1.73 and 1.74 (1.73 their `os`, 1.74 their
-port) and keep their 1.73 support as released; 0.2 is the last core with
-1.73. A build takes the newest core it has for the stock OS
-([CORES.md](../../docs/CORES.md#how-a-build-picks-one)), so a 1.73 build
-takes 0.2, and a mod that needs 0.3 (`"core": "0.3"` in `resources`) is
-for 1.74 only. Core 0.2 for 1.73 is built from the tree before 0.3
-(commit 92a99c9: `git worktree add ../core-ar2-0.2 92a99c9`, then build its
-`mods/core-ar2` with the 1.73 stock file).
+**OS versions.** Core 0.3 and newer are for 1.74 only (`os`, no `ports`),
+refused with a 1.73 stock file; 0.1 and 0.2 build for both (1.74 their
+port), and 0.2 is the last for 1.73. A build takes the newest core for its
+stock OS ([CORES.md](../../docs/CORES.md#how-a-build-picks-one)): a 1.73
+build takes 0.2, and a mod that needs 0.3 or newer is for 1.74 only. Core
+0.2 is built from commit 92a99c9 (`git worktree add ../core-ar2-0.2
+92a99c9`, then build its `mods/core-ar2` with the 1.73 stock file).
 
 The routines `core_additem` calls are the Digitakt's, the same code with the
 addresses in it masked: `OP_NEW` 0x40082a40, `ITEM_CTOR` 0x40072fbc,
@@ -105,21 +102,14 @@ leaves them so, which needs no other aftertouch site. Kept in `route.s`.
 **Per-part saves (0.3).** After a front-panel edit and on a pattern change,
 stock saves each edited track, a pattern's settings and its parameter locks
 into the stored project one part at a time, not through the pattern
-serializer, so 0.2 kept a pattern-track or pattern field only when the whole
-pattern was saved (SAVE PROJECT, a project file): a field a mod set was lost
-at a power cycle. From 0.3 each of those saves also writes the pattern's
-track and pattern fields into the store. No stock routine loads one of
-those parts by itself: a pattern comes back whole, through the pattern
-load. Up to 0.6 a field a mod set from its own page reached the stored
-project only at the next stock save of that pattern's track, settings or
-locks, or the next whole save.
+serializer, so each of those saves also writes the pattern's track and
+pattern fields into the store. No stock routine loads one of those parts by
+itself: a pattern comes back whole, through the pattern load.
 
 **Write-through (0.7).** Stock writes each parameter edit of the current
 kit both into the live kit and into the stored project's copy of it (the
 working kit, stored +0x19c9c5, the copy of the kit whose index is at
-+0x19d3f7), which is what a power cycle brings back. Up to 0.6 a field set
-with `core_store_set` waited for a stock save of its part, and was lost at a
-power cycle before one. From 0.7 `core_store_set` writes the item's bytes
++0x19d3f7), which is what a power cycle brings back. `core_store_set` writes the item's bytes
 straight into its stored copy, with the item's layout ID and generation
 where it carries its own:
 
@@ -362,19 +352,18 @@ rarely engages (92%, a 94% peak).
 
 ## Machines (0.5)
 
-`machines.c` lets a mod add a machine in one of the hidden slots 34..43
-(docs/ADAPTING.md, "Machines (core-ar2 0.5, Analog Rytm MKII)"; the SDK
-header is `analog-rytm-mk2/machines.h`). The OS keeps its machines in three
+`machines.c` lets a mod add a machine in one of the hidden slots 34..52
+(docs/ADAPTING.md, "Machines (core-ar2 0.5, Analog Rytm MKII)"; SDK header
+`analog-rytm-mk2/machines.h`). The OS keeps its machines in three
 arrays indexed by the machine's number (names at 0x401bf254, home track and
-voice mask at 0x401bf42c, the engine at 0x402906dc, all data of the 1.74
-image) and in the parameter records each machine owns. Stock hides 34..52
+voice mask at 0x401bf42c, the engine at 0x402906dc, 1.74's data) and in
+the parameter records each machine owns. Stock hides 34..52
 with a voice mask of 0. From `.boot` (core.s's `BOOT_INIT`), before the OS
 reads any of it, `core_boot_init` writes each `core_machines` entry's engine,
 home track, voices and names into the arrays, and its knobs' names, ranges
-and defaults into the slot's records. The OS then lists, stores and maps the
-machine as it does its own. elekloader names an entry's slot as the resource
-`machine:<n>` (the profile's `slot_claims`), so two mods that take one slot
-are refused at link.
+and defaults into the slot's records; a +Drive entry after `ev_boot_drive`,
+then the project loads again. The OS lists, stores and maps it as its own. elekloader names an entry's slot as the resource
+`machine:<n>` (`slot_claims`), so two mods taking one slot are refused.
 
 Slots 44..52 (the TEST machines) are offered too ("Machine slots 44..52
 and the trig getters (0.13)" below). A kit saved with an added machine
@@ -451,17 +440,21 @@ away from stock. The addresses come from `mod.json` (`FINISH_PANEL`,
 `FINISH_UART`, `FINISH_DRAIN`); core-a4mk2 0.4 uses the same file with the
 A4's.
 
-Checked in analog-emu (25 Oct 2026; each flash a fresh emulator on the
-source OS, then an upgrade to a 1.74 build). From stock with only this routine patched in, 0 of 15
-hung; from the same build without it, 5 of 15 (one-sided Fisher p = 0.02).
-A source built on core 0.4 hung 0 of 15, so the race is rarer from core
-builds than from stock. With the emulator's panel link paced from its baud
-divider (the unit's 158.7 kbaud, where it had run about 6 times faster), none
-of 30 hung from any source, so on a unit the race is likely rare. On a unit (25 Oct 2026), the flashes away
+In analog-emu (25 Oct 2026) builds without it hung 5 of 15 upgrades, with
+it 0 of 15; with the panel link paced as the unit's, none of 30 hung. On a unit (25 Oct 2026), the flashes away
 from builds on this core (to other builds and to stock, five flashes)
 restarted in 15 s, and on an Analog Four MKII a flash from core 0.4
 back to stock 1.56 restarted in 21 s: no proof the hang is gone, only
 that the routine does no harm.
+
+## Restarts (0.18)
+
+`core_restart`, `core_restart_now` and `core_project_keep`: `restart.s`'s
+comments, `analog-rytm-mk2/system.h`.
+
+## The USB-MIDI sender's wrap (0.19)
+
+`usbring.c`'s comments.
 
 ## Lockable parameters (0.8)
 
@@ -780,8 +773,9 @@ true` has 0x400 in its code in `core_lock_codes`.
   velocity route's amount low byte (route.s, mod storage).
 - **The apply.** The engine push (0x4011f60a) writes each drum track's 8
   entries {s16 amount, s16 index} at 0x8000ea3c + 0x20 t, index =
-  t × 42 + 26 + code. `core_vel_index` (0x4011f6b2) and `core_at_index`
-  (0x4011f6d8) take each route's code there: up to 41 stock's add; above,
+  t × 42 + 26 + code. `core_route_push` (one site at 0x4011f6a8, the
+  velocity loop's first instruction) runs both loops and rejoins at the
+  push's exit: up to 41 stock's add; above,
   the entry gets index 25 and amount 0 (stock's empty entry, as its scene
   and performance builds give it) and core keeps {amount, code} in
   `core_routes`, laid out as the entries. The audio interrupt adds
@@ -906,27 +900,22 @@ record's place there. Tags are RAM only, so they need no lockfile entry.
   the handle + 1, 214,656 bytes an owner, from 0x47938000 (below core's
   area, which RAM canaries found untouched), zeroed at the first `ev_tick`. A tag is
   found from the step record's address. Not on stock's heap: OS 1.74's
-  buddy heap (state 0x40285b90) comes up in the emulator with a bad entry
-  at the head of its 512 KB free list (index 1: a stock decompression at
-  0x40099374 writes into a free block's header during boot), so a 256 KB
-  block taken there leaves stock's next large request (a pattern copy or
-  clear) to split that entry over live data, and the UI hangs on a broken
-  mutex. Whether a unit's heap has it too is not known.
+  buddy heap (0x40285b90) boots in the emulator with a bad head entry on its
+  512 KB free list (0x40099374 writes into a free block's header), which a
+  256 KB block taken there leaves the next large request to split over
+  live data (a hung UI); a unit's heap is unchecked.
 - **Tags outside the live patterns** (the clipboards, the undo buffers, a
   trig shift's temporaries) are entries in the lock ledger with the code
-  128 + owner, which rebuild never writes as rows. The ledger now keeps one
-  array for each live pattern object and one for everything else, so a
-  look at one pattern's steps reads only its own.
+  128 + owner, which rebuild never writes as rows; the ledger has an
+  array per live pattern object and one for the rest.
 - **The moves** are the lock ledger's (Mod p-locks): memcpy, memset,
   operator new, the track and step clears and row load (which clears its
   pattern's tags: RELOAD) carry or clear the tags of the step records they
   copy or clear, and trig copy and paste carry them through the lock list.
   A copy between live objects moves slices of the tables, skipping objects
   with no tags at either end.
-- **Live object 0** is stock's copy of the pattern that plays (a pattern
-  switch copies the pattern there; RELOAD PATTERN copies it back): its tags
-  follow, but no event names it, and `core_step_tags` reports them as
-  copies (pattern -1). Object k + 1 is pattern k.
+- **Live object 0** is the playing copy (steps.c): its tags follow, no
+  event names it, and `core_step_tags` reports them as pattern -1.
 - **`ev_steps`** goes out at `ev_tick` from a queue of 64: MOVED and
   DROPPED with a run of steps (a change that adjoins or overlaps a queued
   one of its kind and owner joins it, unless an event queued after that one
@@ -948,6 +937,21 @@ value):
 
 Nothing runs in an interrupt: the trig's locks site (`core_rows_trig`, the
 audio interrupt) skips the tag codes.
+
+## Per-step fields
+
+`stepx.c`, `stepxio.c` (their headers have the details): a step-scope
+field's 64 entries follow their steps through rows.c's sites as mod
+p-locks do; steps outside the live patterns keep theirs in a 16 KB side
+store, and a pattern object's go with its handle. Core walks
+`core_ext_fields` to its zero entry, so the Drive Loader's fields count;
+`core_step_moved` counts the moves. ADAPTING.md, "Extension storage", has
+`"scope": "step"`.
+
+rows.s sends a copy, clear or allocation of 88 bytes or more to rows.c
+only for a follower set in `core_follow_flags` whose span it meets; the
+Overbridge packers skip it (`core_memcpy_stream`). Sending all cost about
+10 points of idle CPU on a unit.
 
 ## Moments (0.11)
 
@@ -987,8 +991,7 @@ Analog Rytm MKII)"; `elekloader/sdk/include/analog-rytm-mk2/moments.h`).
   is not busy; otherwise it answers 0. The try-lock and the give are a
   task's (the owner is the current task, the give can switch tasks), so
   from an interrupt (the status register's level not 0) core uses neither:
-  it sends at once, at level 5 for the sender's call (as the Sidecar
-  companion's step clock did, so the audio interrupt can't cut in), when
+  it sends at once, at level 5 for the sender's call, when
   no task holds the mutex (its owner word 0), no other interrupt is
   sending and the same checks pass. Otherwise the message goes into core's
   ring (1,024 bytes, at most 128 a message), which the next sequencer tick
@@ -998,7 +1001,7 @@ Analog Rytm MKII)"; `elekloader/sdk/include/analog-rytm-mk2/moments.h`).
   another interrupt's send may go first. `core_midi_irq` (magic `MIRQ`)
   counts the interrupt path's sends at once, queued, drained and refused,
   and its longest time at level 5 in DMA timer 0 ticks. Only whole
-  messages: a status byte first, and a SysEx closed in the same call.
+  messages: a status byte first, a SysEx closed in the same call.
 - **The project model** (0x419f28a8) is read, never made: 0x4017fa0a
   makes it when it is 0, and the kit select site runs during boot, before
   stock makes it; a call there makes it too early and the boot hangs
@@ -1020,7 +1023,7 @@ Analog Rytm MKII)"; `elekloader/sdk/include/analog-rytm-mk2/moments.h`).
   NEW on the live project (0x400b3bd6), INIT, which the manager never
   passes (LOAD PROJECT's CREATE NEW reaches 0x400b3bd6 another way, with
   no slot event: `ev_project` and `ev_kit` tell it). Paste is the job
-  "Project Paste" (0x4005180e). There is no SysEx project dump;
+  "Project Paste" (0x4005180e); COPY 0x4003502c gives it its source (0.24). There is no SysEx project dump;
   Transfer's other slot commands read a project or write items into one
   (kits, patterns, sounds: item 11's copy events), not a whole slot.
 - **Handles** walk the live project: the 128 kits as edited and as last
@@ -1088,46 +1091,46 @@ lockable parameter narrower than the dial, whose knob the mod's
 `core_params` get answers on 0..127, shown on that scale everywhere else
 too (docs/ADAPTING.md, "Dial scale and held pads (core-ar2 0.11, Analog
 Rytm MKII)"; `core_param_scales` in `elekloader/sdk/include/analog-rytm-mk2/lock.h`).
-Opt-in, by the knob's id; a parameter without an entry is as in 0.10.
+Opt-in, by the knob's id.
 
 | where a value meets the page | what core does with an entry |
 |---|---|
-| a held trig's lock: get (vtable +60), set (+64), turn (+72) | get and turn answer `show(lock)`; set stores `unshow(value)`; a turn still moves a whole field step |
-| a held scene's lock (`core_held_get`) | `show(lock)` |
+| a held trig's lock: get (vtable +60), set (+64), turn (+72) | get and turn answer `show(lock)`; set stores `unshow(value)`; turn: below |
+| a held scene's lock (`core_held_get`, `core_scene_turn`) | `show(lock)`; turn: below |
 | a held performance's depth (`core_held_get`) | the depth in dial steps, `show(min + d) - show(min)`; and core writes the text as the signed depth first (`core_held_text`, param_value_text's first word) unless the entry has `CORE_SCALE_DEPTHS` |
 | the NRPN and CC in (midi.c `set`) | `unshow(value)`: 127 is the top of the dial |
 | PARAM OUTPUT (midi.c `core_midi_knob`) | sends `show(value)`, so the value comes back the same |
 | core's number text (`core_lock_text`) | prints `unshow(value)`, the field's value, except a depth |
 
 - **Field values stay field values** wherever no page reads them: the
-  ledger, stock's copy and paste of locks (the copy list), the scene turn
-  and push (they step and seed in field units), RANDOMIZE and RELOAD PAGE,
+  ledger, stock's copy and paste of locks (the copy list), the scene push,
+  RANDOMIZE and RELOAD PAGE,
   live recording, `core_lock_value`, `core_scene_value`,
   `core_perf_offset` and `core_param_value`.
+- **Turns (0.23)**: with its own `show` and `unshow`, a held trig's or
+  scene's turn goes through the dial (`core_scale_turn`), and
+  `core_scale_unshow` clamps the dial to `[show(min), show(max)]` first.
 - **`core_held_kind(view)`**: 0, `CORE_HELD_SCENE` or `CORE_HELD_PERF`,
-  for a mod that draws its knob. The text is drawn just after the value,
-  so a depth's get notes its id and DMA timer 0's count, and the text
-  within 4 ms takes it, as `core_held_step` does.
+  for a mod that draws its knob.
 
 ## Room for +Drive mods (0.12)
 
 In a build with the Drive Loader (`mods/drive-loader-ar2`, which loads mods
 from the +Drive at boot) each table gets spare entries the loader fills at
-boot. A linker without +Drive support reads only each table's `entry` and
-leaves the rest, so without the loader the tables are the same as 0.11's. Core's events (every `ev_*`
+boot. A linker without +Drive support reads only each table's `entry`, so
+without the loader the tables are 0.11's. Core's events (every `ev_*`
 table but 0.14's `ev_boot_drive`, which has none) declare 256, as many as the loader links, so each +Drive mod can add
-a handler to any event; `core_machines` caps at 10, its hidden slots
-34..43. The other tables declare what each can hold:
+a handler to any event. The other tables declare what each can hold:
 
 | table | spare | its limit |
 |---|---|---|
 | `core_pages`, `core_page_fns`, `core_view_pages` | 149 | the page key's room: 10 views of `VIEW_MAX` 16 pages (pages.s), 11 of them stock's; a view drops pages past its 16 |
 | `core_params`, `core_param_locks`, `core_param_scales` | 256 | none of their own (id ranges, from 555 for a mod's ids), so as many as the loader links |
+| `core_machines` | 19, `"max": 19` | slots 34..52; the loader's entries written after `ev_boot_drive` |
 | `core_step_owners` | 8, `"max": 8` | `OWNERS` 8 (steps.c), flashed and +Drive owners together: the spare ones are what the flashed build leaves |
 | `core_lock_params` | the linker's 16 | a +Drive mod has no storage, so no lock codes (42..127, all from the flashed lockfile) |
 
-A spare entry costs its 4 bytes of RAM in the flashed build, about 20 KB
-in all, which the +Drive area gives up.
+A spare entry costs 4 bytes of RAM, about 20 KB in all, taken from the +Drive area.
 
 ## Screen calls (0.13)
 
@@ -1154,8 +1157,7 @@ calls stock's own routines; nothing of their code or glyphs is copied.
 
 `looks.c`, `looks.s`: a mod's own knob id (555 up, `core_params` and
 `core_param_locks`) has no stock records, so stock drew every such knob as
-record 0's dial on record 0's range (0..0), whatever it showed: a switch
-like voice-dac's POL became a dial whose pointer never moves. An entry in
+record 0's dial on record 0's range (0..0). An entry in
 `core_knob_looks` (`elekloader/sdk/include/analog-rytm-mk2/pages.h`,
 docs/ADAPTING.md "Knob looks (core-ar2 0.13, Analog Rytm MKII)") gives its
 ids the look of any stock knob, a range of their own, or a UI record of the
@@ -1186,7 +1188,7 @@ different graphics; `examples/look-check-ar2` draws one of each. A mod that kept
 machines' records keeps their look by setting `look` to the record it used:
 COMP MIX's 94 (the same UI record as 191 and 82 other ids) for duck's and
 fx-sends' knobs, CB TEST's 457, a switch, for voice-dac's POL.
-## Skips and submenus (0.16)
+## Skips, mute, submenus
 
 [SKIPS.md](SKIPS.md).
 
@@ -1232,6 +1234,10 @@ lookups 0x400a9000 and 0x400a9022 (`lock.c`, with the page's sound), and
 `uirec`, `range` (which the setter 0x400a906c clamps to) and the graphic
 (`looks.c`, sound 0: the current track's). No code site of its own.
 
+## Knob flags (0.17)
+
+`flags.c`, `flags.s` (their top comments); docs/ADAPTING.md.
+
 ## Note ends, track mutes and DIN MIDI out (0.15)
 
 No new sites; the traces are in `machines.c` and `voiceio.c`.
@@ -1241,6 +1247,11 @@ No new sites; the traces are in `machines.c` and `voiceio.c`.
 | `core_voice_released(v)` | trig state 0x8000e508 + 4t in the trig latch: 2 (release) gives 1, 3 (cut) gives 2 | the engine |
 | `core_track_mutes()`, `core_set_track_mutes(mask)` | settings model (0x400ae492) data +0x20; 0x400b6d94, 0x400b6dd8 | UI task |
 | `core_midi_din_try_send(len, msg)`, `core_midi_din_up()` | DIN sender 0x40001dea, its room test under a mask; OUT PORT FUNC 0x400b5424 | any |
+
+## Standard events (0.17)
+
+std1: `std.c`, `ui.c`, `stdmidi.c`, `stdvoice.c` (their top comments);
+[std-check](../../examples/std-check-ar2), [ui-check](../../examples/ui-check-ar2).
 
 ## Checked so far
 
@@ -1254,9 +1265,8 @@ instructions.
 
 - **Mod storage (0.2)**, in an emulator (OS 1.74, 1.73) and on a unit (19 Oct
   2026), with [store-check-ar2](../../examples/store-check-ar2):
-  every field of every item kept through save, another project's load, the
-  load back, a power cycle, .arprj export and import, and a Total Recall
-  sync; an ancestor layout read all of it, a bumped kit generation read
+  every field of every item kept through save, another project's load and
+  back, a power cycle, .arprj export and import, and a Total Recall sync; an ancestor layout read all of it, a bumped kit generation read
   zeros for kits only, a fresh layout read zeros everywhere, CREATE NEW and
   a SysEx global cleared what they should, and `ev_project` came once at
   boot and once per load.
@@ -1460,7 +1470,7 @@ finds two values, sum 11, one of each field. Slot 121: INIT NEW (empty
 slot), CLEAR and a paste of itself (copy, paste, YES) give CLEARED,
 CLEARED, PASTED for slot 120; LOAD FROM loads it (`ev_kit`, no slot
 event); CLEAR of it while active gives CLEARED and leaves the live
-project; LOAD PROJECT's CREATE NEW gives no slot event. Finding 2 (the
+project. Finding 2 (the
 FX LFO keeps its destination after a stopped kit change) is stock's, so
 core keeps it: on stock 1.74 alone, kit 2's FX LFO on a stock destination
 (SPD, set in the stored kit, then RELOAD KIT) puts 5 in the FX track's

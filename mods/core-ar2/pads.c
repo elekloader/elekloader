@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.15: pad strikes before stock plays them, and pad and
  * key LEDs from mods (docs/ADAPTING.md, "Pads and LEDs (core-ar2 0.15,
  * Analog Rytm MKII)"; elekloader/sdk/include/
@@ -166,6 +168,14 @@ int core_led(int led, int colour)
         return -1;
     want[led] = colour < 0 ? CORE_LED_STOCK : (int16_t)(colour & 0xff);
     return 0;
+}
+
+/* stock's LED levels for LED INTENSITY (0x400a0f96 bright, 0x400a0fb0 dim):
+ * colour row 0 levels, as its PAGE LEDs take them */
+typedef int32_t (*led_level_t)(void);
+int core_led_level(int dim)
+{
+    return (int)(dim ? ((led_level_t)0x400a0fb0u)() : ((led_level_t)0x400a0f96u)());
 }
 
 /* ev_tick, after every mod's (order 1000000): ev_leds, then the changes to

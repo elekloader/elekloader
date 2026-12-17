@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // Bytes and hashes: SHA-256 and HMAC-SHA256 in plain TypeScript, synchronous, so the engine runs the same way in
 // a page, a worker and Node (Web Crypto's digest is asynchronous); hex; big-endian words.
 

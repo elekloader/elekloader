@@ -24,6 +24,10 @@ typedef int s32;
  * takes a .payload left as one empty hex part and refuses relocations into it, and the loaded mods'
  * payloads go into drive_payloads for sidecar-core. route.s exports drive_payload_skip. */
 #define DL_PAYLOAD_SKIP 1
+/* The Drive payload table's entries (skip.h, drive_payloads). The checks refuse a mod with a payload
+ * past them (DL_R_PAYLOADS), the last living one in id order first, as a full table's adder, so a
+ * mod that loads always has its payload in the table (decided 2026-11-30: no lost payloads). */
+#define DL_PAYLOADS 64
 
 /* +Drive collections (docs/DRIVE.md, "+Drive collections"; drive-loader 0.8, from the A4's
  * dlink.c): a +Drive mod may declare tables, which other +Drive mods add to; the layout places
@@ -37,6 +41,12 @@ typedef int s32;
  * (elekloader/devices/analog_rytm_mk2.py): stock's records are 0..468, core-ar2's lockable
  * parameters 469..554, a mod's own ids from 555 (pages.h CORE_PARAM_LOCK_FIRST), and the +Drive
  * runs 0x4000..0x7FFF, far past any flashed build's runs (as the A4's). */
+/* Id pools on the +Drive (docs/DRIVE-POOLS.md; decided 2026-12-06): a +Drive
+ * mod may declare "id_pools" and ask ids of a pool with "pool_ids", as a flashed mod does; it gets
+ * ids the flashed modules don't hold (the descriptor's claims of kind 6), from the pool's top down,
+ * kept from boot to boot in /mods/.store. route.s exports drive_id_pools, so the descriptor says so. */
+#define DL_POOLS 1
+#define DL_POOL_IDS_MAX 4096             /* a pool's size, and a mod's "pool_ids" from one (link.MAX_POOL_IDS) */
 #define DL_KNOBS 1
 #define DL_KNOB_LO 0x4000                /* the +Drive mods' runs: DL_KNOB_LO..DL_KNOB_HI */
 #define DL_KNOB_HI 0x7FFF
@@ -45,7 +55,7 @@ typedef int s32;
 #define DL_KNOB_CORE_HI 554
 #define DL_KNOBS_MAX 1024                /* a mod's "knobs" (link.MAX_KNOBS) */
 /* the tables whose entries name ids (the profile's param_ids): {table, own ids only} */
-#define DL_KNOB_TABLES {{"core_params", 0}, {"core_param_locks", 1}, {"core_knob_looks", 1}}
+#define DL_KNOB_TABLES {{"core_params", 0}, {"core_param_locks", 1}, {"core_knob_looks", 1}, {"core_knob_flags", 1}}
 
 /* ---- status records: /mods/.status and the MODS page (32 bytes per /mods/active line) -- */
 struct dl_status {
@@ -95,7 +105,12 @@ enum {
     /* +Drive storage and the boot-linked sites (without DL_SITES) */
     DL_R_STORE = 29,                     /* +Drive storage room is short (detail: "WHAT NEED HAVE") */
     DL_R_CLASH = 30,                     /* a site or copied block clashes (arg: kind << 8 | line; detail: address) */
+    DL_R_STD = 31,                       /* subscribes to a standard event the core does not map (detail: it) */
     DL_R_IDS = 32,                       /* knob ids its entries name are taken, or no run is left (detail) */
+    DL_R_PAYLOADS = 33,                  /* the payload table is full: more than DL_PAYLOADS mods with a
+                                          * skipped .payload (arg: DL_PAYLOADS) */
+    DL_R_POOL = 34,                      /* an id pool declared twice, declared by nothing, or with no id
+                                          * left (DL_POOLS; detail: "NAME taken", "undeclared", "full") */
 };
 enum { DL_SITE_CORE = 1, DL_SITE_MOD, DL_SITE_PRELINK, DL_SITE_STOCK };   /* DL_R_CLASH's kind */
 
@@ -201,6 +216,8 @@ int dl_link(u32 desc, const struct dl_choice *choice, int n, u8 *buf, u32 max);
 extern u32 *dl_inits;                    /* dl_status_n of them, from the heap */
 extern u32 dl_inits_n;
 extern u32 dl_used_lo, dl_used_hi;
+extern u32 dl_ext_lo;                    /* core-ar2 0.28: where the extension RAM the link grew starts (zeroed,
+                                          * up to dl_used_lo), 0 when it grew none */
 
 /* Top-staging (decided 2026-11-11; dl_boot sets it, the host tests choose): with it set,
  * dl_link given no buffer reads each file into the +Drive area itself, pass 1 from its
@@ -286,6 +303,7 @@ int dl_parse_active(const char *text, u32 len, struct dl_choice *out);
 #define DL_POOL_SITES 256                    /* +Drive sites and copied blocks */
 #define DL_POOL_SDATA 4096                   /* the sites' bytes */
 #define DL_POOL_COLLS 64                     /* +Drive tables (DL_COLLECTIONS) */
+#define DL_POOL_IDPOOLS 64                   /* id pools declared and asked of (DL_POOLS) */
 #define DL_POOL_CAP 0xFFF0                   /* every pool's most */
 
 #endif

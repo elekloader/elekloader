@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 irpina, Simon Johansson and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // DN2 OS 1.12 DSP peek: the end of the block handler (PC16 0x1c9e5f) answers the ColdFire's
 // request with one halfword of DSP memory per block, in reply word 2, which stock never writes.
 // The request is in the frame's tail (byte 0xa80), four DSP words:

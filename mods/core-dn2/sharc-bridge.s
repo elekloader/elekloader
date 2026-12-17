@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 irpina, Simon Johansson and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // Experimental DN2 H1 bridge: preserve full R0-R8 through PX; no MODE/bank changes.
 // Entry requires the measured stock runtime modifier constants and bounded circular stack.
 .SECTION/SW core_code;

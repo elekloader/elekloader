@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-a4mk2 0.6: knob looks (README, "Knob looks (0.6)"), core-ar2 0.13's
  * with the A4's addresses (OS 1.56). A mod's own knob id (above 0x126,
  * core_params, lock.h) has no stock records: stock reads record 0 for it,

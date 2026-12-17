@@ -38,7 +38,8 @@ STD = {'ev_boot': 'ev_x', 'ev_tick': 'ev_tick', 'ev_closed': 'core_handles'}
 
 
 def flashed(B, pad=0, store=False, stage_top=False, payload_skip=False, abs16=False, std_map=False,
-            collections=False, claims=False, stock_shadow=False):
+            collections=False, claims=False, stock_shadow=False, ext=False, cold=False, keyed=False,
+            offsets=False):
     core = B.core(collections={'ev_tick': {'entry': 4}, 'ev_draw': {'entry': 4},
                                'ev_x': {'entry': 4, 'spare': 1}, 'core_handles': {'entry': 4}})
     core['symbols']['core_zero'] = ['.boot', 0]
@@ -51,6 +52,26 @@ def flashed(B, pad=0, store=False, stage_top=False, payload_skip=False, abs16=Fa
         core['symbols']['core_store_gens'] = ['.bss', 0]
         core['symbols']['core_lfo_dsts'] = ['.bss', 8]
         core['exports'] += ['core_store_gens', 'core_lfo_dsts']
+        if ext:                                 # and core-ar2 0.28's extension storage
+            core['imports'].append('__ext_ram')
+            core['collections'].update({'core_ext_moves': {'entry': 12}, 'core_ext_fields': {'entry': 12, 'spare': 8}})
+            core['sections']['.bss']['size'] = 40
+            core['symbols']['core_ext_layout'] = ['.bss', 16]
+            core['exports'].append('core_ext_layout')
+            if cold:                            # and core-ar2 0.29's cold blobs
+                core['imports'] += ['__xcold1', '__xcold2']
+                core['sections']['.bss']['size'] = 48
+                core['symbols']['core_ext_cold'] = ['.bss', 40]
+                core['exports'].append('core_ext_cold')
+            if keyed == 'a4':                   # core-a4mk2 0.14's: perf and step fields, no scenes
+                core['sections']['.bss']['size'] = 48
+                core['symbols'].update({'core_perf_moved': ['.bss', 40], 'core_step_moved': ['.bss', 44]})
+                core['exports'] += ['core_perf_moved', 'core_step_moved']
+            elif keyed:                         # and core-ar2 0.29's keyed fields for loaded mods
+                core['sections']['.bss']['size'] = 56
+                core['symbols'].update({'core_sample_field': ['.bss', 48], 'core_scene_moved': ['.bss', 52],
+                                        'core_step_moved': ['.bss', 52]})
+                core['exports'] += ['core_sample_field', 'core_scene_moved', 'core_step_moved']
     loader = B.other('drive-loader', imports=['core_desc'],
                      relocs=[['.run', 4, 'abs32', 'sym:core_desc', 0]])
     loader['sections']['.bss'] = {'size': STAGING + pad}   # pad: a bigger build, a smaller area
@@ -85,6 +106,9 @@ def flashed(B, pad=0, store=False, stage_top=False, payload_skip=False, abs16=Fa
     if stock_shadow:                            # the descriptor carries the shadow for stock parts (the A4's)
         loader['symbols'][desc.STOCK_SHADOW] = ['abs', 1]
         loader['exports'].append(desc.STOCK_SHADOW)
+    if offsets:                                 # and its boot allocator places a field's "offset"
+        loader['symbols'][desc.OFFSETS] = ['abs', 1]
+        loader['exports'].append(desc.OFFSETS)
     return [core, loader, fa]
 
 
@@ -477,10 +501,12 @@ def test_every_refusal_has_a_fixture_that_is_refused_and_one_that_loads():
 
 TELOS_CODES = {'site', 'flashed', 'early', 'stock', 'region', 'outside'}   # test_telos_sites_and_regions has theirs
 KNOB_CODES = {'ids'}                                                # test_drive_knobs.py has its
+PAYLOAD_CODES = {'payloads'}                                        # test_drive_payload_skip.py has its
+POOL_CODES = {'pool'}                                               # test_drive_pools.py has its
 
 
 def test_every_code_has_a_fixture():
-    host = set(drive.CODE) - set(drive.BOOT_ONLY) - {'ok'} - TELOS_CODES - KNOB_CODES
+    host = set(drive.CODE) - set(drive.BOOT_ONLY) - {'ok'} - TELOS_CODES - KNOB_CODES - PAYLOAD_CODES - POOL_CODES
     assert host == set(ROWS), sorted(host ^ set(ROWS))
 
 
@@ -569,6 +595,83 @@ def test_telos_sites_and_regions():
         assert not b.telos and b.main_hi
         r = drive.check(b, files(hello(B, sites=[B.jmp_site(B.at(0x1000), 'fn_drive-hello')])))
         assert r.choices[0].state == drive.LOADED, r.choices[0].why()
+
+
+def test_a_region_in_the_mods_area_is_refused():
+    """A region inside the core's linker area (the flashed mods' RAM and the +Drive area above it) is
+    refused: by the twin 28, as dl_region_ok refuses it, and in a flashed build as an overlap. The Digitone
+    II's free 'ddr' area is that linker area, so a region there would sit on mods' code or .bss."""
+    with Bench('digitone-mk2') as B:
+        core = B.core(version='0.5', collections={'ev_tick': {'entry': 4}, 'ev_x': {'entry': 4}})
+        loader = B.other('telos', imports=['core_desc'], relocs=[['.run', 4, 'abs32', 'sym:core_desc', 0]])
+        fa = B.mod('flash-a', sites=[B.jmp_site(B.at(0x1000), 'fn_flash-a')])   # a site: the stock shadow
+        out = link.link([link.Mod2(d, d['id']) for d in (core, loader, fa)], B.img)
+        b = drive.load_build(out.image)
+        assert b.telos and b.lo < b.hi == 0x47F40000, (b.telos, b.lo, b.hi)
+        reg = lambda lo, hi: {'regions': [{'name': 'r', 'lo': hex(lo), 'hi': hex(hi)}]}
+        for lo in (b.lo, 0x47F3F000, 0x47F00000):       # the +Drive area, its top, the flashed mods' RAM
+            r = drive.check(b, files(hello(B, resources=reg(lo, lo + 0x1000))))
+            assert (r.choices[0].code, r.choices[0].detail) == (drive.CODE['outside'], '0x%08x' % lo), r.choices[0].why()
+        flashed = B.mod('flash-r', resources=reg(0x47F3F000, 0x47F40000))
+        try:
+            link.link([link.Mod2(d, d['id']) for d in (core, loader, fa, flashed)], B.img)
+            raise AssertionError('a flashed region in the mods area linked')
+        except link.ModError as e:
+            assert "the mods' area 0x47f00000-0x47f40000 and flash-r 1 region r overlap" in str(e), e
+
+
+# Where TELOS's dl_region_ok (telos.c) lets a region go, per device, and the core it is built on: DDR
+# alone, outside core's linker area. The rest of each device's areas (SRAM, and the linker area) take none.
+TELOS_REGIONS = {'digitone-mk1': ('5.4', ['ddr', 'bulk']), 'digitakt-mk1': ('4.5', []),
+                 'digitakt-mk2': ('1.2', ['ddr-low']), 'digitone-mk2': ('0.5', []),
+                 'model-cycles': ('0.4', ['bulk']), 'model-samples': ('0.4', [])}
+
+
+def telos_build(B, core_version):
+    """A made-up TELOS build of B's device (a loader importing core_desc, and a flashed site, so the
+    descriptor carries the stock shadow) -> its build descriptor's bytes. A device whose profile has
+    no +Drive area yet (drive_align 0: the Digitakt mk1 before core 4.5, the Models before core-mc/ms
+    0.4) gets what those cores' profiles give it (drive_align 4 KB, drive_shadow), for the link alone."""
+    core = B.core(version=core_version, collections={'ev_tick': {'entry': 4}, 'ev_x': {'entry': 4}})
+    loader = B.other('telos', imports=['core_desc'], relocs=[['.run', 4, 'abs32', 'sym:core_desc', 0]])
+    fa = B.mod('flash-a', sites=[B.jmp_site(B.at(0x1000), 'fn_flash-a')])
+    align, shadow = B.dev.drive_align, B.dev.drive_shadow
+    if not align:
+        B.dev.drive_align, B.dev.drive_shadow = 0x1000, True
+    try:
+        out = link.link([link.Mod2(d, d['id']) for d in (core, loader, fa)], B.img)
+    finally:
+        B.dev.drive_align, B.dev.drive_shadow = align, shadow
+    at = desc.find(out.image)[0]
+    return out.image[at:at + desc.decode(out.image, at)['size']]
+
+
+def telos_region_sets(B):
+    """(name, files) for a region at the start of each of B's device's areas, and one ending at its top."""
+    reg = lambda lo, hi: {'regions': [{'name': 'r', 'lo': hex(lo), 'hi': hex(hi)}]}
+    out = []
+    for k, (a, z) in B.dev.areas.items():
+        out += [('a region at the start of %s' % k, files(hello(B, resources=reg(a, a + 0x10)))),
+                ('a region at the top of %s' % k, files(hello(B, resources=reg(z - 0x10, z))))]
+    return out
+
+
+def test_regions_go_where_telos_takes_them():
+    """On a TELOS build the twin takes a region where dl_region_ok does, device by device: DDR outside
+    core's linker area. The SRAM areas (DT1/DT2 sram-block and sram-tail, the Models' sram-...) are
+    refused 28, as the unit refuses them; a build that is no TELOS refuses every region 7 first."""
+    for key, (core_v, ok) in TELOS_REGIONS.items():
+        with Bench(key) as B:
+            b = drive.load_build(telos_build(B, core_v))
+            assert b.telos, key
+            assert [k for k, az in B.dev.areas.items() if az in b.areas] == ok, (key, b.areas)
+            for name, fs in telos_region_sets(B):
+                c = drive.check(b, fs).choices[0]
+                if name.split(' of ')[1] in ok:
+                    assert c.state == drive.LOADED, (key, name, c.why())
+                else:
+                    lo = json.loads(fs[0][1])['resources']['regions'][0]['lo']
+                    assert (c.code, c.detail) == (drive.CODE['outside'], '0x%08x' % int(lo, 16)), (key, name, c.why())
 
 
 def test_each_feature_and_section_a_drive_mod_cannot_use_is_refused():
@@ -900,6 +1003,121 @@ def test_a_lost_read_reply_is_the_error_not_the_refused_close():
         assert mods.build()[0].crc                     # the next read is whole
 
 
+class DamagingUnit(FakeUnit):
+    """A FakeUnit whose port damages read replies, F0 and F7 intact: `cut` read replies lose 480
+    SysEx bytes from their middle (60 whole 7-bit groups, 420 bytes, as T463's /mods/.build read
+    through the Sidecar Pi lost), then `flip` replies have one data bit changed (the length right,
+    the hash wrong, as T460's read)."""
+
+    def __init__(self, build_blk, cut=0, flip=0, at=1):
+        super().__init__(build_blk)
+        self.cut, self.flip, self.at, self.reads = cut, flip, at, 0
+
+    def send(self, raw):
+        super().send(raw)
+        if datarpc.unframe(raw)[4] != datarpc.READ:
+            return
+        self.reads += 1
+        rep = bytearray(self.out[-1])
+        if self.reads < self.at or len(rep) < 6 + 8 * 70:
+            return
+        if self.cut:
+            self.cut -= 1
+            del rep[6 + 8 * 8:6 + 8 * 8 + 480]
+        elif self.flip:
+            self.flip -= 1
+            rep[6 + 8 * 40 + 3] ^= 1
+        self.out[-1] = bytes(rep)
+
+
+class RouteWordUnit(FakeUnit):
+    """A FakeUnit whose read replies carry what the Rytm's route answers at +10, the same word for
+    every chunk (0x40170bd8, emulator 2026-11-21), not the chunk asked for."""
+
+    def send(self, raw):
+        super().send(raw)
+        if datarpc.unframe(raw)[4] == datarpc.READ:
+            rep = bytearray(datarpc.unframe(self.out[-1]))
+            struct.pack_into('>I', rep, 10, 0x40170bd8)
+            self.out[-1] = datarpc.frame(bytes(rep))
+
+
+def test_the_routes_word_at_10_is_not_taken_for_the_chunk():
+    """The route's word at +10 is no chunk number: a whole read through it is whole, not damaged."""
+    body = bytes(range(256)) * 110
+    unit = RouteWordUnit(b'')
+    unit.files['big.elemod'] = body
+    client = datarpc.Client(unit, timeout=0.2)
+    assert datarpc.Mods(client).get('big.elemod')[1] == body
+    assert client.damaged == []
+
+
+def test_a_read_reply_cut_short_is_read_again():
+    """T463: a reply that lost 480 SysEx bytes on the way. The read is damaged, so it is read again,
+    whole; the damaged one is kept with its bytes and why."""
+    body = bytes(range(256)) * 110                     # 28,160 bytes: fourteen 2 KB chunks
+    unit = DamagingUnit(b'', cut=1, at=2)
+    unit.files['big.elemod'] = body
+    client = datarpc.Client(unit, timeout=0.2)
+    assert datarpc.Mods(client).get('big.elemod')[1] == body
+    assert len(client.damaged) == 1, client.damaged
+    path, chunk, why, raw = client.damaged[0]
+    assert (path, chunk) == ('/mods/big.elemod', 0x800)
+    assert why == 'chunk size 2048, chunk 1: the reply carries 1628 bytes; it says 2048', why
+    assert len(raw) == len(body) + container.HEADER + container.FOOTER - 420
+    assert client.read_chunk == 0x800                  # one damaged read keeps the large chunk
+
+
+def test_a_read_whose_hash_is_wrong_is_read_again():
+    """T460: one bit changed on the way, every length right. The container's CRC-32 says so."""
+    body = bytes(range(256)) * 110
+    unit = DamagingUnit(b'', flip=1)
+    unit.files['big.elemod'] = body
+    client = datarpc.Client(unit, timeout=0.2)
+    assert datarpc.Mods(client).get('big.elemod')[1] == body
+    assert [d[2] for d in client.damaged] == ['chunk size 2048: the data container\'s hash does not match its body']
+
+
+def test_reads_damaged_every_time_are_an_error_that_says_why():
+    """Every read damaged, the last one with the small chunk too: the error names each read's
+    damage, and every damaged read's bytes are kept."""
+    body = bytes(range(256)) * 110
+    unit = DamagingUnit(b'', cut=99)
+    unit.files['big.elemod'] = body
+    client = datarpc.Client(unit, timeout=0.2)
+    try:
+        datarpc.Mods(client).get('big.elemod')
+    except datarpc.DamagedRead as e:
+        assert str(e).startswith('reading /mods/big.elemod: every one of 3 reads came through damaged ('), e
+        assert e.raw == client.damaged[-1][3]
+    else:
+        raise AssertionError('a damaged read was taken')
+    assert [d[1] for d in client.damaged] == [0x800, 0x800, 0x300]
+    assert client.read_chunk == 0x800                  # damage is not a lost reply: the size stays
+    unit.cut = 0
+    assert datarpc.Mods(client).get('big.elemod')[1] == body
+
+
+def test_a_read_reply_fits_stocks_usb_midi_send_ring():
+    """T480/T484: stock's USB-MIDI send ring (Rytm 1.74 0x400029e0, A4 1.56 0x40003578) can put an
+    event 1,008 events later in place of one not yet sent, inside a reply longer than that. The
+    largest read reply, as the unit frames it, stays within 1,008 four-byte events."""
+    body = bytes(range(256)) * 40
+    unit = FakeUnit(b'')
+    unit.files['big.elemod'] = body
+    client = datarpc.Client(unit, timeout=0.2)
+    sizes = []
+    send = unit.send
+    def watch(raw):
+        send(raw)
+        if datarpc.unframe(raw)[4] == datarpc.READ:
+            sizes.append(len(unit.out[-1]))
+    unit.send = watch
+    assert datarpc.Mods(client).get('big.elemod')[1] == body
+    assert max(sizes) <= 3 * datarpc.READ_RING_EVENTS, max(sizes)
+    assert -(-max(sizes) // 3) <= datarpc.READ_RING_EVENTS
+
+
 class SmallBufferUnit(LossyUnit):
     """A FakeUnit behind a host MIDI input that drops every SysEx message over 1 KB (Firefox's Web
     MIDI, python-rtmidi on Windows): every reply longer than that is lost."""
@@ -936,7 +1154,7 @@ def test_a_loader_that_stages_at_the_top_says_so_in_the_descriptor():
     but within the area passes; one over the area is too big."""
     with Bench('analog-rytm-mk2') as B:
         out, b = built(B, 'top')
-        assert b.d['abi'] == desc.ABI == (1, 3) and b.d['flags'] == desc.F_STAGE_TOP and b.stage_top
+        assert b.d['abi'] == desc.ABI == (1, 4) and b.d['flags'] == desc.F_STAGE_TOP and b.stage_top
         assert 'files staged at the area\'s top' in desc.dump(b.d)
         _o, plain = built(B)
         assert plain.d['flags'] == 0 and not plain.stage_top
@@ -1127,6 +1345,74 @@ def test_an_upload_the_unit_did_not_save_is_an_error_not_uploaded():
             assert drive.parse_active(unit.files['active'].decode()) == [] and unit.files['active'].startswith(b'#')
     assert datarpc.last_of('drive-loader route\nstage: 1 bytes\n') is None
     assert datarpc.last_of(None) is None
+
+
+class InUseUnit(NotingUnit):
+    """A NotingUnit with drive-loader-ar2 0.12's files in use (a running mod's file whose payload the
+    unit keeps): .status lists them as `payload` lines, a Clear of one is refused (its entry has no
+    P_CLEAR), and an upload over one is kept as <name>.new with the note `pending restart: <name>`."""
+
+    def __init__(self, build_blk, held=()):
+        super().__init__(build_blk)
+        self.held = set(held)
+
+    def note(self, text):
+        super().note(text)
+        self.files['.status'] += b''.join(b'payload 0000abcd 4 /mods/%s\n' % n.encode('latin-1')
+                                          for n in sorted(getattr(self, 'held', ())))
+
+    def send(self, raw):
+        msg = datarpc.unframe(raw)
+        if msg[4] == datarpc.CLEAR and self.rel(msg[5:]) in self.held:
+            seq = struct.unpack_from('>H', msg)[0]
+            self.out.append(datarpc.frame(struct.pack('>HH', 0, seq) + bytes((msg[4] | 0x80, 0))))
+            return
+        if msg[4] == datarpc.WCLOSE:
+            j = struct.unpack_from('>I', msg, 5)[0]
+            name = self.jobs[j][0]
+            if name in self.held:
+                old = self.files[name]
+                super().send(raw)
+                self.files[name + '.new'], self.files[name] = self.files[name], old
+                self.note(('pending restart: %s' % name)[:63])
+                return
+        super().send(raw)
+
+
+def test_a_file_in_use_takes_its_upload_at_the_next_boot_and_refuses_rm():
+    """drive-loader-ar2 0.12: `mods put` over a file in use says the upload replaces the running file
+    at the next restart; `mods active` names that update's CRC, the file the next boot links; `mods
+    rm` of one is the error that says to restart. A file not in use is put and removed as before."""
+    import argparse
+    with Bench('analog-rytm-mk2') as B:
+        out, b = built(B)
+        blk = out.image[desc.find(out.image)[0]:]
+        unit = InUseUnit(blk[:struct.unpack_from('>I', blk, 8)[0]])
+        mods = datarpc.Mods(datarpc.Client(unit, timeout=0.5))
+        log = []
+        with tempfile.TemporaryDirectory() as tmp:
+            name, raw = files(hello(B))[0]
+            p = os.path.join(tmp, name)
+            open(p, 'wb').write(raw)
+            assert datarpc.run(argparse.Namespace(op='put', files=[p]), mods, log.append) == 0
+            assert not log[-1].endswith('next restart')
+            unit.files[name] = raw[:-1] + b' '            # what the running mod's file holds
+            unit.held.add(name)
+            unit.note('-')
+            assert datarpc.run(argparse.Namespace(op='put', files=[p]), mods, log.append) == 0
+            assert log[-1].endswith('; in use, so it replaces the running file at the next restart'), log[-1]
+            assert unit.files[name + '.new'] == raw and unit.files[name] != raw
+            assert datarpc.run(argparse.Namespace(op='active', names=[name]), mods, log.append) == 0
+            assert drive.parse_active(unit.files['active'].decode()) == [(name, drive.file_crc(raw))]
+            try:
+                datarpc.run(argparse.Namespace(op='rm', name=name), mods, log.append)
+                assert False, 'a file in use was removed'
+            except ModError as e:
+                assert str(e) == datarpc.IN_USE % ('/mods/' + name), e
+            assert name in unit.files
+            assert mods.in_use(name) and not mods.in_use(name + '.new')
+            assert datarpc.run(argparse.Namespace(op='rm', name=name + '.new'), mods, log.append) == 0
+            assert name + '.new' not in unit.files       # an update not wanted: removed as any file
 
 
 def test_the_7_bit_packing_round_trips():

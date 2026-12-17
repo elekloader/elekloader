@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | Core 3.0 for the Digitakt mk1, in assembly: the page a machine describes
 | for the machine-pages mod (core3.h has the same in C, and the firmware
 | locations, which assembly names directly: fw_kit, fw_track_blocks, ...).

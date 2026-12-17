@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-ar2 0.11: the length and scale setters, for ev_steps' LENGTH (steps.c).
 | Each is a jmp site at the setter's entry: core runs the setter (its
 | displaced instructions, then a jump back into it), then tells steps.c

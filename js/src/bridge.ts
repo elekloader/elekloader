@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // The web page's way into the engine: the calls of elekloader's web/bridge.py (GPL-2.0-or-later), with the same
 // names, arguments and results, so a page that ran the Python in Pyodide runs this instead unchanged. Files live in
 // a Store under the same paths (/work/stock, /work/mods, /work/core, /work/out); nothing here reads anything else or

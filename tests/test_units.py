@@ -1140,8 +1140,10 @@ def test_the_site_names_its_files_with_its_version_and_lists_the_devices():
         return      # under Pyodide (tests/test_web.mjs) the site has the package only: nothing to build
     sys.path.insert(0, pack)
     import build_web
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web', 'index.html'),
-              encoding='utf-8') as fh:
+    web = page_or_skip(build_web)
+    if web is None:
+        return
+    with open(os.path.join(web, 'index.html'), encoding='utf-8') as fh:
         html = fh.read()
     out = build_web.stamp(html, 'abc123')
     assert 'src="app.js?v=abc123"' in out and 'href="style.css?v=abc123"' in out
@@ -1153,10 +1155,17 @@ def test_the_site_names_its_files_with_its_version_and_lists_the_devices():
         pass
     else:
         raise AssertionError('a page without app.js was stamped')
-    # the same list the engine gives the page (bridge.info: key, name, releases), every device
+    # the same list the engine gives the page (bridge.info: key, name, releases, converters), every device
     ds = build_web.device_list()
     assert [d['key'] for d in ds] == [d.key for d in devices.devices()]
-    assert all(set(d) == {'key', 'name', 'releases'} and d['releases'] == sorted(d['releases']) for d in ds)
+    assert all(set(d) == {'key', 'name', 'releases', 'converters'} and d['releases'] == sorted(d['releases'])
+               for d in ds)
+    tt = next(d for d in devices.devices() if d.key == 'digitakt-mk1').converters['taktone']
+    assert [d['converters'] for d in ds if d['key'] == 'digitakt-mk1'] == [
+        [{'key': 'taktone', 'name': 'Taktone', 'oses': ['1.53', '1.54'], 'convert': tt.convert,
+          'recovery': tt.recovery, 'url': 'https://water-feature.github.io/taktone/',
+          'notes': 'Digitakt OS on an original Digitone'}]]
+    assert all(d['converters'] == [] for d in ds if d['key'] != 'digitakt-mk1')
 
 
 def test_the_shop_lists_what_each_file_may_not_share():
@@ -1525,6 +1534,53 @@ def test_shop_updates_take_only_newer_files_of_the_repositorys_own_mods():
         submit_mod.get, submit_mod.facts = real
     assert submit_mod.as_of('Ran on a unit.', '1.0') == 'As of 1.0: Ran on a unit.'
     assert submit_mod.release_text('') == {}
+
+
+def test_shop_updates_take_one_file_a_card():
+    """packaging/submit_mod.py's update check: two files of one release for the same card (two builds of one mod for
+    one OS) don't stop the update; the one without a suffix takes the card and the other is left out."""
+    submit_mod = submit_mod_module()
+    if submit_mod is None:
+        return
+    def mod(id_, version):
+        return {'id': id_, 'version': version, 'device': 'digitakt-mk1', 'os': '1.53', 'license': 'MIT',
+                'named_license': True, 'title': id_.upper(), 'core': id_ == 'core',
+                'requires': [] if id_ == 'core' else ['core'], 'needs_core': None, 'description': ''}
+    cases = [  # the release's files, in GitHub's order; the file that should take the card
+        (['x-1.1-nodep.elemod', 'x-1.1.elemod'], {'x-1.1-nodep.elemod': '1.1', 'x-1.1.elemod': '1.1'}, 'x-1.1.elemod'),
+        (['x-1.1-nd.elemod', 'x-1.1.elemod'], {'x-1.1-nd.elemod': '1.1-nd', 'x-1.1.elemod': '1.1'}, 'x-1.1.elemod'),
+        (['x-1.1a.elemod', 'x-1.1b.elemod'], {'x-1.1a.elemod': '1.1a', 'x-1.1b.elemod': '1.1b'}, 'x-1.1a.elemod')]
+    real = submit_mod.get, submit_mod.facts
+    try:
+        for files, versions, winner in cases:
+            def get(url, accept='', limit=0):
+                if '/releases/tags/' in url:
+                    return json.dumps({'tag_name': 'v1.1', 'published_at': '2026-10-03T00:00:00Z', 'prerelease': False,
+                                       'draft': False, 'body': '', 'assets': [{'name': n} for n in files],
+                                       'html_url': 'https://github.com/owner/x/releases/tag/v1.1'}).encode()
+                return ('file ' + url.rsplit('/', 1)[1]).encode()
+            facts = {n: mod('x', v) for n, v in versions.items()}
+            facts['x-1.0.elemod'] = mod('x', '1.0')
+            submit_mod.get, submit_mod.facts = get, lambda path, license='': dict(facts[os.path.basename(path)])
+            with tempfile.TemporaryDirectory() as tmp:
+                shop = os.path.join(tmp, 'shop')
+                os.mkdir(shop)
+                open(os.path.join(shop, 'x-1.0.elemod'), 'wb').close()
+                catalog = os.path.join(tmp, 'catalog.json')
+                items = [{'repo': 'owner/x', 'tag': 'v1.0', 'file': 'x-1.0.elemod', 'device': 'digitakt-mk1',
+                          'sha256': '0' * 64, 'summary': 'X.'}]
+                with open(catalog, 'w', encoding='utf-8') as fh:
+                    fh.write(submit_mod.render({'about': '', 'items': items}))
+                status, r = submit_mod.submit({'repo': 'owner/x', 'tag': 'v1.1'}, catalog, shop, None, update=True)
+                assert r['changed'] and not r['errors'], r['errors']
+                with open(catalog, encoding='utf-8') as fh:
+                    assert [i['file'] for i in json.load(fh)['items']] == [winner]
+                said = {row['file']: row['result'] for row in r['rows']}
+                for n in files:
+                    assert said[n] == ('replaces x-1.0.elemod' if n == winner
+                                       else 'left out: another file of this release takes the card'), (n, said[n])
+    finally:
+        submit_mod.get, submit_mod.facts = real
 
 
 def thumbs_module():
@@ -1986,6 +2042,16 @@ def shop_list_or_skip(path):
     return None
 
 
+def page_or_skip(build_web):
+    """The folder the page is in (build_web.web_dir: $ELEKLOADER_WEB, else site/ of the shop's repository beside its
+    list), or None, said, where there is none (docs/WEB.md, "Where the page is")."""
+    web = build_web.web_dir()
+    if os.path.isfile(os.path.join(web, 'index.html')):
+        return web
+    print('  skipped: no page at %s (git clone https://github.com/elekloader/shop build/shop-list)' % web)
+    return None
+
+
 def test_the_shops_list_can_come_from_another_repository():
     """$ELEKLOADER_CATALOG: the shop's list from a clone of its own repository (SHOP_REPO), sections beside it."""
     build_web = build_web_module()
@@ -2026,7 +2092,9 @@ def test_the_builder_page_names_the_shops_site():
         except SystemExit:
             pass
     # the page's parts: the shop's hidden on the builder, its links to the shop's site shown only there
-    web = os.path.join(build_web.ROOT, 'web')
+    web = page_or_skip(build_web)
+    if web is None:
+        return
     with open(os.path.join(web, 'style.css'), encoding='utf-8') as fh:
         css = fh.read()
     assert 'html[data-page="builder"] .shop-only { display: none !important; }' in css
@@ -2037,6 +2105,66 @@ def test_the_builder_page_names_the_shops_site():
         tag = page[page.rindex('<', 0, page.index(shop_part)):page.index('>', page.index(shop_part))]
         assert 'shop-only' in tag, shop_part
     assert page.count('data-shop-link') >= 4 and 'shop-banner builder-only' in page
+
+
+def test_the_page_comes_from_the_folder_named_and_the_engines_side_from_here():
+    """build_web.page_files: the page's files and devices/ from --web (or $ELEKLOADER_WEB), the worker and the Python
+    bridge always from this repository's web/; a page folder missing one of the page's files is refused."""
+    build_web = build_web_module()
+    if build_web is None:
+        return
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        for n in build_web.PAGE_FILES:
+            with open(os.path.join(d, n), 'wb') as fh:
+                fh.write(b'page ' + n.encode())
+        os.mkdir(os.path.join(d, 'devices'))
+        for n in ('a-poster.webp', 'notes.txt'):
+            with open(os.path.join(d, 'devices', n), 'wb') as fh:
+                fh.write(b'x')
+        site = build_web.page_files(d)
+        assert all(site[n] == b'page ' + n.encode() for n in build_web.PAGE_FILES)
+        assert site['devices/a-poster.webp'] == b'x' and 'devices/notes.txt' not in site
+        for n in build_web.ENGINE_FILES:
+            with open(os.path.join(build_web.ROOT, 'web', n), 'rb') as fh:
+                assert site[n] == fh.read(), n
+        old = os.environ.get('ELEKLOADER_WEB')
+        os.environ['ELEKLOADER_WEB'] = d
+        try:
+            assert build_web.web_dir() == os.path.abspath(d) and build_web.page_files()['app.js'] == b'page app.js'
+            assert build_web.web_dir('elsewhere') == os.path.abspath('elsewhere')      # --web wins
+            del os.environ['ELEKLOADER_WEB']                                            # neither: beside the shop's list
+            assert build_web.web_dir() == os.path.join(os.path.dirname(os.path.abspath(build_web.catalog_path())), 'site')
+        finally:
+            os.environ.pop('ELEKLOADER_WEB', None)
+            if old is not None:
+                os.environ['ELEKLOADER_WEB'] = old
+        os.remove(os.path.join(d, 'telos.js'))
+        try:
+            build_web.page_files(d)
+            raise AssertionError('half a page was taken')
+        except SystemExit:
+            pass
+
+
+def test_every_element_the_page_script_asks_for_is_on_the_page():
+    """app.js's $('id') lookups: each id is in index.html, or app.js makes it (el(..., {id: ...})). The TELOS page's
+    steps and its banner are among them (tg-*, telos-banner)."""
+    build_web = build_web_module()
+    if build_web is None:
+        return      # under Pyodide (tests/test_web.mjs) the site has the package only
+    web = page_or_skip(build_web)
+    if web is None:
+        return
+    with open(os.path.join(web, 'app.js'), encoding='utf-8') as fh:
+        js = fh.read()
+    with open(os.path.join(web, 'index.html'), encoding='utf-8') as fh:
+        page = fh.read()
+    asked = set(re.findall(r"\$\('([\w-]+)'\)", js))
+    there = set(re.findall(r'id="([\w-]+)"', page)) | set(re.findall(r"\bid: '([\w-]+)'", js))
+    assert {'tg-device', 'tg-build-text', 'tg-drop', 'tg-act', 'tg-step-build', 'telos-banner',
+            'telos-banner-close'} <= asked
+    assert asked <= there, sorted(asked - there)
 
 
 def test_the_shops_sections_are_checked():
@@ -2075,6 +2203,33 @@ def test_the_shops_sections_are_checked():
             except SystemExit:
                 pass
         assert build_web.sections([], os.path.join(d, 'none.json')) == []
+
+
+def test_the_shops_opt_in_groups_are_checked():
+    """optional.json: a group's repositories and files, shown only when ticked (app.js); bad groups refused."""
+    import tempfile
+    build_web = build_web_module()
+    if build_web is None:
+        return
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'optional.json')
+        with open(p, 'w') as fh:
+            json.dump({'groups': [{'id': 'mw', 'label': 'Theirs', 'repos': ['a/b'], 'files': ['c.elemod']}]}, fh)
+        assert build_web.optional([{'repo': 'a/b', 'file': 'x.elemod'}, {'repo': 'e/f', 'file': 'c.elemod'}], p) == [
+            {'id': 'mw', 'label': 'Theirs', 'blurb': '', 'repos': ['a/b'], 'files': ['c.elemod']}]
+        for bad in ({'groups': [{'id': 'A b', 'label': 'x', 'repos': ['a/b']}]},
+                    {'groups': [{'id': 'x', 'label': 'x', 'repos': ['a/b']}, {'id': 'x', 'label': 'y', 'repos': ['c/d']}]},
+                    {'groups': [{'id': 'x', 'repos': ['a/b']}]},
+                    {'groups': [{'id': 'x', 'label': 'x'}]},
+                    {'groups': [{'id': 'x', 'label': 'x', 'repos': ['nope']}]}):
+            with open(p, 'w') as fh:
+                json.dump(bad, fh)
+            try:
+                build_web.optional([], p)
+                raise AssertionError('not refused: %r' % bad)
+            except SystemExit:
+                pass
+        assert build_web.optional([], os.path.join(d, 'none.json')) == []
 
 def test_the_splash_maker_writes_a_mod_the_loader_takes():
     from elekloader import splash
@@ -2196,7 +2351,7 @@ def test_core_ar2_0_12_room_for_drive_mods():
             assert isinstance(v, dict) and v.get('spare') == 256, (name, v)
     # 0.14: the boot link's own event, which no +Drive mod joins (README, "+Drive storage at boot")
     assert cols['ev_boot_drive'] == {'entry': 4, 'spare': 0}
-    assert cols['core_machines'] == {'entry': 4, 'spare': 10, 'max': 10}   # less the flashed mods' machines
+    assert cols['core_machines'] == {'entry': 4, 'spare': 19, 'max': 19}   # slots 34..52, less the flashed mods' machines
     for name in ('core_pages', 'core_page_fns', 'core_view_pages'):
         assert cols[name] == {'entry': 4, 'spare': 10 * 16 - 11}, name
     for name in ('core_params', 'core_param_locks', 'core_param_scales'):
@@ -2286,6 +2441,193 @@ def test_core_a4mk2_0_7_voice_events():
     assert ln.index('jsr     core_voice_end') < ln.index('jsr     0x40105410') < ln.index('rts')
 
 
+def test_core_ar2_0_17_std_map():
+    """core-ar2 0.17 serves std1 at the sites it owns: each map entry is a std1.h event and one of
+    core's tables, the native table for the same prototype or its first part, a std_ table of its
+    own for the thunks (std.c) that core's own handlers, .boot and pages.s call, and for the UI and
+    system events (ui.c), the MIDI events (stdmidi.c) and the voice events (stdvoice.c, render
+    tables: they run in the audio interrupt) at new sites; ev_enc has its prototype in std1.h
+    (decided 2026-11-19)."""
+    import re
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+    mdir = os.path.join(root, 'mods', 'core-ar2')
+    if not os.path.exists(os.path.join(mdir, 'mod.json')):
+        return      # under Pyodide (tests/test_web.mjs): a few of the repository's files, not its folders
+    with open(os.path.join(mdir, 'mod.json'), encoding='utf-8') as fh:
+        doc = json.load(fh)
+    with open(os.path.join(root, 'elekloader', 'sdk', 'include', 'std1.h'), encoding='utf-8') as fh:
+        events = set(re.findall(r'\(\*std1_(ev_\w+)_fn\)', fh.read()))
+    std = doc['std']
+    native = {'ev_tick', 'ev_draw', 'ev_settings', 'ev_project', 'ev_render_in', 'ev_seq_tick'}
+    thunks = {'ev_boot', 'ev_key', 'ev_enc', 'ev_param_turn', 'ev_sysex_in'}
+    # the UI and system events at new sites (ui.c, ui.s)
+    thunks |= {'ev_boot_done', 'ev_idle', 'ev_crash', 'ev_usb', 'ev_key_leds', 'ev_mode', 'ev_param_set',
+               'ev_clip', 'ev_pattern', 'ev_mute', 'ev_view'}
+    # the MIDI events at new sites (stdmidi.c, stdmidi.s)
+    thunks |= {'ev_midi_in', 'ev_midi_cc', 'ev_midi_pc', 'ev_midi_out', 'ev_seq_midi'}
+    # the voice events at new sites in the audio interrupt (stdvoice.c, stdvoice.s)
+    audio = {'ev_voice_start', 'ev_voice_end'}
+    thunks |= audio
+    assert set(std) == native | thunks and set(std) <= events
+    assert {e for e, t in std.items() if t == e} == native
+    for e in native:
+        assert e in doc['collections'], e
+    csrc = ''
+    for name in doc['sources']:
+        if name.endswith('.c') and not name.startswith('..'):
+            with open(os.path.join(mdir, name), encoding='utf-8') as fh:
+                csrc += fh.read()
+    for e in thunks:
+        assert std[e] == 'std_' + e[3:], e
+        want = {'entry': 4, 'render': True, 'spare': 256} if e in audio else {'entry': 4, 'spare': 256}
+        assert doc['collections'][std[e]] == want, e
+        assert re.search(r'^extern const \w+ %s\[\];' % std[e], csrc, re.M), e
+    subs = {(x['event'], x['fn']): x['order'] for x in doc['subscribe']}
+    assert subs[('ev_key', 'core_std_key')] == 0
+    assert subs[('ev_enc', 'core_std_enc')] == 0
+    assert subs[('ev_sysex_in', 'core_std_sysex_in')] == 0
+    assert subs[('ev_tick', 'core_std_tick')] == -1000000
+    assert subs[('ev_tick', 'core_std_tick_end')] < subs[('ev_tick', 'core_leds_tick')]
+    assert 'core_std_boot();' in csrc and 'std.c' in doc['sources'] and 'stdui.s' in doc['sources']
+    with open(os.path.join(mdir, 'pages.s'), encoding='utf-8') as fh:
+        assert 'jsr     core_std_param_turn' in fh.read()
+
+
+def test_core_ar2_0_17_midi_sites():
+    """core-ar2 0.17's std1 MIDI events (stdmidi.c, stdmidi.s), core-a4mk2's stdmidi at the Rytm's
+    addresses: eight sites, each "len" and "stock_sha256" and a global of stdmidi.s; the two
+    dispatch sites are jsr (their stubs end in the handler's jmp or an rts), the others jmp and
+    resume right after the bytes they displaced; each std table is walked in stdmidi.c."""
+    import re
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+    mdir = os.path.join(root, 'mods', 'core-ar2')
+    if not os.path.exists(os.path.join(mdir, 'mod.json')):
+        return      # under Pyodide (tests/test_web.mjs): a few of the repository's files, not its folders
+    with open(os.path.join(mdir, 'mod.json'), encoding='utf-8') as fh:
+        doc = json.load(fh)
+    with open(os.path.join(mdir, 'stdmidi.s'), encoding='utf-8') as fh:
+        asm = fh.read()
+    with open(os.path.join(mdir, 'stdmidi.c'), encoding='utf-8') as fh:
+        src = fh.read()
+    globs = set(re.findall(r'^\s*\.globl\s+(.+)$', asm, re.M))
+    globs = {g.strip() for line in globs for g in line.split(',')}
+    sites = [x for x in doc['sites'] if x.get('target') in globs]
+    want = {'core_std_in_din_site': ('0x40082e18', 6, 'jsr'), 'core_std_in_usb_site': ('0x40082e9e', 6, 'jsr'),
+            'core_std_cc_site': ('0x40085652', 6, 'jmp'), 'core_std_pc_site': ('0x40083384', 10, 'jmp'),
+            'core_std_send_site': ('0x400857ca', 8, 'jmp'), 'core_std_bits_site': ('0x400856b8', 8, 'jmp'),
+            'core_std_rt_site': ('0x40085724', 10, 'jmp'), 'core_std_seq_midi_site': ('0x401200b2', 8, 'jmp')}
+    assert {x['target']: (x['addr'], x['len'], x['op']) for x in sites} == want
+    for x in sites:
+        assert 'stock' not in x and len(x['stock_sha256']) == 64, x
+        if x['op'] == 'jmp':
+            assert 'jmp     0x%08x' % (int(x['addr'], 16) + x['len']) in asm, x
+    # the sequencer note's stub, when taken, skips the post and its addq (0x401200ba..0x401200c1)
+    assert 'jmp     0x401200c2' in asm and 'jmp     0x401200ba' in asm
+    for t in ('std_midi_in', 'std_midi_cc', 'std_midi_pc', 'std_midi_out', 'std_seq_midi'):
+        assert re.search(r'^extern const \w+ %s\[\];' % t, src, re.M), t
+        assert doc['std']['ev' + t[3:]] == t
+    assert 'stdmidi.c' in doc['sources'] and 'stdmidi.s' in doc['sources']
+    with open(os.path.join(root, 'elekloader', 'sdk', 'include', 'analog-rytm-mk2', 'ports.h'), encoding='utf-8') as fh:
+        ports = fh.read()
+    for f in ('CORE_MIDI_CC_AUTO  0x01u', 'CORE_MIDI_PC_STOCK 0x02u', 'CORE_MIDI_CC_PERF  0x04u'):
+        assert f in ports, f
+
+
+def test_core_ar2_0_17_voice_sites():
+    """core-ar2 0.17's std1 voice events (stdvoice.c, stdvoice.s), in the audio interrupt's trig
+    intake: two jmp sites, each "len" and "stock_sha256", whose stubs run the displaced
+    instructions and resume right after them; a start ends a voice still started first, and an
+    end comes only for a started voice (one bit per voice)."""
+    import re
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+    mdir = os.path.join(root, 'mods', 'core-ar2')
+    if not os.path.exists(os.path.join(mdir, 'mod.json')):
+        return      # under Pyodide (tests/test_web.mjs): a few of the repository's files, not its folders
+    with open(os.path.join(mdir, 'mod.json'), encoding='utf-8') as fh:
+        doc = json.load(fh)
+    with open(os.path.join(mdir, 'stdvoice.s'), encoding='utf-8') as fh:
+        asm = fh.read()
+    with open(os.path.join(mdir, 'stdvoice.c'), encoding='utf-8') as fh:
+        src = fh.read()
+    sites = [x for x in doc['sites'] if x.get('target', '').startswith('core_std_voice_')]
+    want = {'core_std_voice_trig_site': ('0x401210ae', 8, 'jmp'), 'core_std_voice_rel_site': ('0x4012110e', 8, 'jmp')}
+    assert {x['target']: (x['addr'], x['len'], x['op']) for x in sites} == want
+    for x in sites:
+        assert 'stock' not in x and len(x['stock_sha256']) == 64, x
+        assert 'jmp     0x%08x' % (int(x['addr'], 16) + x['len']) in asm, x
+    # the displaced instructions, in stock's order
+    assert re.search(r'move\.l\s+\(0,%a2,%d6\.l\),%d6\s.*\n\s+move\.b\s+%d0,\(0,%a1,%d1\.l\)', asm)
+    assert re.search(r'lsl\.l\s+#5,%d1\n\s+moveq\s+#4,%d7\n\s+move\.l\s+%d7,\(0,%a0,%d1\.l\)', asm)
+    for t in ('std_voice_start', 'std_voice_end'):
+        assert re.search(r'^extern const \w+ %s\[\];' % t, src, re.M), t
+        assert doc['std']['ev' + t[3:]] == t
+    start = src[src.index('void core_std_voice_start'):]
+    assert start.index('core_std_voice_end(v);') < start.index('started |= 1u << v;')
+    assert 'stdvoice.c' in doc['sources'] and 'stdvoice.s' in doc['sources']
+
+
+def test_core_ar2_0_23_sample_intake():
+    """core-ar2 0.23's ev_sample_intake (intake.s, intake.c): the render's jsr to the sample
+    layer's trig intake (0x40121134) becomes core's, a render table declares the event, the stub
+    is stock's call when the table is empty and otherwise writes the masks back into %d3/%d5 and
+    the pushed copies; voice.h gives the prototype's indices. tests/test_core_ar2_sample.py runs it."""
+    import re
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+    mdir = os.path.join(root, 'mods', 'core-ar2')
+    if not os.path.exists(os.path.join(mdir, 'mod.json')):
+        return      # under Pyodide (tests/test_web.mjs): a few of the repository's files, not its folders
+    with open(os.path.join(mdir, 'mod.json'), encoding='utf-8') as fh:
+        doc = json.load(fh)
+    site = [x for x in doc['sites'] if x['addr'] == '0x40121134']
+    assert site == [{'addr': '0x40121134', 'stock': '4eb94011c1e0', 'op': 'jsr', 'target': 'core_sample_intake_s'}]
+    assert doc['defsym']['SAMPLE_INTAKE'] == '0x4011c1e0'
+    assert doc['collections']['ev_sample_intake'] == {'entry': 4, 'render': True, 'spare': 256}
+    assert 'intake.c' in doc['sources'] and 'intake.s' in doc['sources']
+    with open(os.path.join(mdir, 'intake.s'), encoding='utf-8') as fh:
+        asm = fh.read()
+    assert re.search(r'tst\.l\s+ev_sample_intake\n\s+beq\.s\s+9f', asm)
+    assert re.search(r'move\.l\s+%d3,4\(%sp\)[^\n]*\n\s+move\.l\s+%d5,8\(%sp\)\n9:\s+jmp\s+SAMPLE_INTAKE', asm)
+    with open(os.path.join(root, 'elekloader', 'sdk', 'include', 'analog-rytm-mk2', 'voice.h'), encoding='utf-8') as fh:
+        h = fh.read()
+    assert '#define CORE_INTAKE_START 0' in h and '#define CORE_INTAKE_STOP 1' in h
+
+
+def test_core_ar2_0_27_fx_sends():
+    """core-ar2 0.27's ev_fx_sends (fx.s), Modwerk's Rytm base's event: the delay's site, core's
+    since the FX skip, calls each entry with the delay's and the reverb's send buses before core's
+    delay routine (stock's delay itself while the skip is off, 0.34), the whole MAC unit saved
+    around them; a render table with spare room declares it, fx.h gives the prototype and modwerk/fx-sends.h Modwerk's name for it.
+    tests/test_core_ar2_fx_sends.py runs it."""
+    import re
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+    mdir = os.path.join(root, 'mods', 'core-ar2')
+    if not os.path.exists(os.path.join(mdir, 'mod.json')):
+        return      # under Pyodide (tests/test_web.mjs): a few of the repository's files, not its folders
+    with open(os.path.join(mdir, 'mod.json'), encoding='utf-8') as fh:
+        doc = json.load(fh)
+    site = [x for x in doc['sites'] if x['addr'] == '0x4010e7c4']
+    assert site == [{'addr': '0x4010e7c4', 'stock': '4ebaf25e36398000fbb6', 'op': 'jsr', 'target': 'core_fx_delay_site'}]
+    assert doc['collections']['ev_fx_sends'] == {'entry': 4, 'render': True, 'spare': 256}
+    with open(os.path.join(mdir, 'fx.s'), encoding='utf-8') as fh:
+        asm = fh.read()
+    body = asm[asm.index('core_fx_delay_site:'):asm.index('core_fx_reverb_site:')]
+    assert re.search(r'tst\.l\s+ev_fx_sends\n\s+beq\s+9f', body)
+    assert re.search(r'pea\s+REVERB_BUS\n\s+pea\s+DELAY_BUS\n\s+jsr\s+\(%a0\)', body)
+    # 0.34: core's delay while the skip is on, stock's itself while it is off
+    assert re.search(r'9:\s+tst\.b\s+core_fx_skip_want\n\s+beq\.s\s+8f\n\s+tst\.l\s+core_fx_skip_hold\n'
+                     r'\s+bne\.s\s+8f\n\s+jsr\s+core_fx_delay\n\s+move\.w\s+0x8000fbb6,%d3\n\s+rts', body)
+    assert re.search(r'8:\s+jsr\s+DELAY\s.*\n\s+move\.w\s+0x8000fbb6,%d3\n\s+rts', body)
+    assert re.search(r'\.equ\s+DELAY, 0x4010da24', asm) and re.search(r'\.equ\s+REVERB, 0x4010d434', asm)
+    for reg in ('macsr', 'acc0', 'acc1', 'acc2', 'acc3', 'accext01', 'accext23', 'mask'):      # read, then put back
+        assert re.search(r'move\.l\s+%' + reg + r',%d', body) and re.search(r'move\.l\s+%d[01],%' + reg + r'\n', body), reg
+    assert re.search(r'\.equ\s+DELAY_BUS, 0x80007a44', asm) and re.search(r'\.equ\s+REVERB_BUS, 0x80007b44', asm)
+    inc = os.path.join(root, 'elekloader', 'sdk', 'include', 'analog-rytm-mk2')
+    with open(os.path.join(inc, 'fx.h'), encoding='utf-8') as fh:
+        assert 'typedef void core_fx_sends_fn(int32_t *delay_bus, int32_t *reverb_bus);' in fh.read()
+    with open(os.path.join(inc, 'modwerk', 'fx-sends.h'), encoding='utf-8') as fh:
+        assert 'typedef void mw_fx_sends_fn(int *delay_send, int *reverb_send);' in fh.read()
+
+
 def test_core_a4mk2_0_7_std_map():
     """core-a4mk2 0.7 serves std1 at the sites it owns: each map entry is a std1.h event and one
     of core's tables, the native table for the same prototype or its first part, a std_ table of
@@ -2363,8 +2705,12 @@ def test_core_a4mk2_0_7_ui_sites():
         assert s['len'] == 8 and 'jmp     0x%08x' % (int(s['addr'], 16) + 8) in asm, s
     assert doc['collections']['ev_live_rec']['entry'] == 4 and 'ev_live_rec[]' in src
     ui_sites = [s for s in ui_sites if s not in live]
-    assert len(ui_sites) == 70
-    assert len([s for s in ui_sites if s['target'].startswith('core_clip_')]) == 36
+    # (0.14) page copy's and trig copy's sites go to stepkeep.c, which calls these two stubs
+    kept = {s['addr']: s['target'] for s in doc['sites'] if s.get('target') in ('core_st_page_copy', 'core_st_trig_copy')}
+    assert kept == {'0x400b933c': 'core_st_page_copy', '0x400b8e66': 'core_st_trig_copy'}, kept
+    assert 'CLIP    core_clip_page_copy,    0x400b933c' in asm and 'CLIP    core_clip_trigs_copy,   0x400b8e66' in asm
+    assert len(ui_sites) == 68
+    assert len([s for s in ui_sites if s['target'].startswith('core_clip_')]) == 34
     modset = [s for s in ui_sites if s['target'].startswith('core_modset_')]
     assert len(modset) == 6 and all(s['op'] == 'jmp' for s in modset)
     assert len([s for s in ui_sites if s['target'].startswith('core_view_')]) == 5
@@ -2386,6 +2732,33 @@ def test_core_a4mk2_0_7_ui_sites():
         assert os.path.isfile(os.path.join(inc, h)), h
     with open(os.path.join(inc, 'keys.h'), encoding='utf-8') as fh:
         assert '#define CORE_TICK_HZ 20' in fh.read()
+
+
+def test_core_a4mk2_0_14_keep_sites():
+    """core-a4mk2 0.14's perf, step and library sites (perfkeep.s, stepkeep.s, libkeep.s): each a jmp at a
+    routine's entry whose _body stub replays the bytes the site covers and resumes right after them, and the
+    track home off stock's LOOP PAGES list (+0x2ea) at +0x371."""
+    root = os.path.dirname(HERE)
+    mdir = os.path.join(root, 'mods', 'core-a4mk2')
+    with open(os.path.join(mdir, 'mod.json'), encoding='utf-8') as fh:
+        doc = json.load(fh)
+    assert tuple(int(x) for x in doc['version'].split('.')) >= (0, 14)
+    sites = {s['target']: s for s in doc['sites'] if 'target' in s}
+    n = 0
+    for f in ('stepkeep', 'perfkeep', 'libkeep'):
+        assert f + '.c' in doc['sources'] and f + '.s' in doc['sources']
+        with open(os.path.join(mdir, f + '.s'), encoding='utf-8') as fh:
+            asm = fh.read()
+        for name, body in re.findall(r'^(core_\w+)_body:(.*?)(?=^\S|\Z)', asm, re.M | re.S):
+            s = sites.get(name)
+            assert s and s['op'] == 'jmp' and s['len'] in (8, 10), name
+            assert 'jmp     0x%08x' % (int(s['addr'], 16) + s['len']) in body, name
+            n += 1
+    assert n == 21, n                   # 0.17 adds the trig clear (core_st_trig_clear)
+    assert sites['core_st_trig_clear']['addr'] == '0x400b752c'
+    assert sites['core_pk_rx_site']['addr'] == '0x400f8ba0' and sites['core_pk_rx_site']['len'] == 6
+    with open(os.path.join(mdir, 'store.c'), encoding='utf-8') as fh:
+        assert re.search(r'#define TRACK_HOME 0x371\b', fh.read())
 
 
 def test_core_a4mk2_0_8_track_key():
@@ -2590,6 +2963,118 @@ def test_the_rytm_pre_link_ranges_are_ordered_and_inside_the_main_os():
     assert any(lo <= 0x401006ee and hi == 0x401009e0 for lo, hi, _k, _w in pre)
     assert not any(lo <= 0x401009e0 < hi for lo, hi, _k, _w in pre)
     assert sum(k == 1 and w.startswith('constructor') for lo, hi, k, w in pre) == 146   # the table's count
+
+def test_the_typescript_profiles_carry_the_same_pre_link_ranges():
+    """js/src/devices.ts carries every release's pre-link ranges as the Python profile does: they go into the
+    build descriptor (core_desc), so a release missing them builds a shorter descriptor in the web page's engine
+    (the Analog Four MKII 1.56's were missing, 2026-12-09: 1968 bytes, 164 ranges of 12)."""
+    import re
+    from elekloader import devices
+    ts = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'js', 'src', 'devices.ts')).read()
+    seen = 0
+    for dev in devices.devices():
+        for rel in dev.releases.values():
+            at = ts.find("'%s'" % rel.syx_sha256)
+            assert at >= 0, (dev.key, rel.version)
+            nxt = ts.find('rel(', at)
+            head = ts[at:nxt if nxt >= 0 else len(ts)]
+            got = []
+            if 'prelink: [' in head:
+                body = head[head.index('prelink: ['):]
+                body = body[:body.index('\n      ]')]
+                got = [(int(lo, 16), int(hi, 16), int(k)) for lo, hi, k in
+                       re.findall(r'\[(0x[0-9a-f]+), (0x[0-9a-f]+), (\d)', body)]
+                for name, k in re.findall(r'\.\.\.(\w+)\.map\(.*?\[lo, hi, (\d)', body):   # a shared list of pairs
+                    table = ts[ts.index('const %s' % name):]
+                    table = table[:table.index('\n]')]
+                    got += [(int(lo, 16), int(hi, 16), int(k)) for lo, hi in
+                            re.findall(r'\[(0x[0-9a-f]+), (0x[0-9a-f]+)\]', table)]
+                got.sort()
+            assert got == sorted((lo, hi, k) for lo, hi, k, _w in rel.prelink), (dev.key, rel.version)
+            seen += bool(rel.prelink)
+    assert seen >= 2
+
+
+def test_core_ar2_0_21_starts_the_mods_area_above_the_usb_feedback_ring():
+    """Stock 1.74 rewrites 0x47B47440-0x47B47480 (its USB audio feedback ring) while a host has the
+    audio alternate setting selected: from core-ar2 0.21 the linker's area starts at the 4 KB boundary
+    above it; 0.11..0.20 keep theirs."""
+    from elekloader.devices.analog_rytm_mk2 import DEVICE as dev
+    ring = (0x47B47440, 0x47B47480)
+    assert dev.ddr_for('0.10') == dev.ddr
+    assert dev.ddr_for('0.11') == dev.ddr_for('0.20') == (0x47B10000, 0x47FFF000)
+    lo, hi = dev.ddr_for('0.21')
+    assert (lo, hi) == (0x47B48000, 0x47FFF000) == dev.ddr_for('0.22')
+    assert lo % 0x1000 == 0 and lo >= ring[1]
+    old = dev.ddr_for('0.20')
+    assert old[0] < ring[1] and ring[0] < old[1]
+    path = os.path.join(HERE, '..', 'mods', 'core-ar2', 'mod.json')
+    if not os.path.exists(path):
+        return      # under Pyodide (tests/test_web.mjs): a few of the repository's files, not its folders
+    with open(path, encoding='utf-8') as fh:
+        version = json.load(fh)['version']
+    assert tuple(map(int, version.split('.'))) >= (0, 21), version     # main's core-ar2 gets the new area
+
+
+def test_core_ar2_0_23_turns_through_the_dial():
+    """core-ar2 0.23's scale.c (issue 449): a held trig's or scene's turn through an entry's own
+    show and unshow, the dial clamped before its unshow, the linear map unchanged. Built for the
+    computer and run by tests/test_core_ar2_scale.py, whose cases this runs."""
+    import shutil
+    if not shutil.which('cc') or not os.path.exists(os.path.join(HERE, 'core_ar2_scale_host.c')):
+        print('  skipped: no cc, or not the repository\'s folders')
+        return
+    sys.path.insert(0, HERE)
+    import test_core_ar2_scale
+    assert test_core_ar2_scale.main() == 0
+
+
+def test_probed_cflags_go_in_only_when_the_compiler_takes_them():
+    """Issue #448: -fno-fold-mem-offsets is added for a gcc that takes it (14 and later), and
+    -fno-late-combine-instructions for one that takes that (15 and later), each asked alone, once
+    per compiler; a gcc that rejects them (13) or a missing one gets nothing, so its build is
+    unchanged."""
+    if os.name == 'nt' or sys.platform == 'emscripten':
+        print('  skipped: the stand-in compilers are shell scripts')
+        return
+    from elekloader.sdk import build
+    with tempfile.TemporaryDirectory() as d:
+        log = os.path.join(d, 'calls')
+
+        def fake(name, takes):
+            """A stand-in gcc that logs its arguments and accepts the flags in `takes`."""
+            path = os.path.join(d, name)
+            ok = ' '.join("'%s'" % f for f in takes)
+            with open(path, 'w') as fh:
+                fh.write('#!/bin/sh\necho "$@" >> %s\ncat > /dev/null\nfor f in %s; do\n'
+                         '  [ "$1" = "$f" ] && exit 0\ndone\nexit 1\n' % (log, ok))
+            os.chmod(path, 0o755)
+            return path
+
+        both = ['-fno-fold-mem-offsets', '-fno-late-combine-instructions']
+        gcc15, gcc14, gcc13 = fake('gcc15', both), fake('gcc14', both[:1]), fake('gcc13', [])
+        build._probed.clear()
+        assert build.probed_cflags(gcc15) == both
+        assert build.probed_cflags(gcc15) == both
+        assert build.probed_cflags(gcc14) == ['-fno-fold-mem-offsets']
+        assert build.probed_cflags(gcc13) == []
+        assert build.probed_cflags(os.path.join(d, 'no-such-gcc')) == []
+        with open(log) as fh:
+            calls = fh.read().splitlines()
+        assert len(calls) == 6, calls                       # each flag once per compiler, not per file
+        assert all(c.split()[0] in both and c.split()[1] == '-Werror' for c in calls), calls
+        build._probed.clear()
+
+
+def test_a_build_of_many_mods_gets_a_short_file_name():
+    """Issue #406: 25 mods' ids made a name past 255 characters, which the web
+    page's file system could neither write beside (.map.json) nor remove."""
+    from elekloader import gui
+    few = [{'id': 'digihealth'}, {'id': 'digislicer'}, {'id': 'core'}]
+    assert gui.suggested_name(few, '1.54') == 'custom-1.54-digihealth+digislicer.syx'
+    many = [{'id': 'some-mod-%d' % i} for i in range(25)]
+    assert gui.suggested_name(many, '1.54') == 'custom-1.54-25-mods.syx'
+
 
 if __name__ == '__main__':
     import traceback

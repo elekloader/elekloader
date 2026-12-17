@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 (0.15): track mutes and DIN MIDI out for mods
  * (OS 1.74). The voice note-off getter, core_voice_released, is beside
  * the trig latch in machines.c.

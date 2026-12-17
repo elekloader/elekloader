@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-a4mk2 0.2, 0.3: parameter pages and parameter overrides (docs/ADAPTING.md,
  * "Parameter pages (core-a4mk2 0.2, Analog Four MKII)"): core-ar2 0.4's
  * (analog-rytm-mk2/pages.h) at the A4's routines. Core owns the entries of

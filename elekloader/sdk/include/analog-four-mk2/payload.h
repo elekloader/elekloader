@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-a4mk2 0.6: payloads (docs/ADAPTING.md, "Payloads (core-a4mk2 0.6,
  * Analog Four MKII)"), core-ar2 0.11's. A mod ships data in a .payload
  * section, in assembly for example

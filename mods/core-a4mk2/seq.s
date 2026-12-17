@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-a4mk2: the sequencer's fired site (seq.c), OS 1.56. The tick is the
 | exception handler at 0x4007a9b0 (vector 121), 96 calls a quarter note, also
 | while stopped; its exit 0x4007badc is core's already (stdmidi.s), where

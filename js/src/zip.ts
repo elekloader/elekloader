@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 irpina and the elekloader contributors.
+// Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // Just enough of the zip format to take a stock OS file out of the .zip Elektron publishes it in, as elekloader's
 // formats._from_zip does with Python's zipfile: the central directory, stored and deflated members (deflate through
 // the platform's DecompressionStream), and the CRC-32 check. Its messages are zipfile's.

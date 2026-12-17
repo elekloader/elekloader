@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.13: knob looks (README, "Knob looks (0.13)"). A mod's own knob
  * id (555 up, core_params / core_param_locks) has no stock records: stock
  * reads record 0 for it, so the knob draws as record 0's dial with record
@@ -34,6 +36,7 @@
  * spans that range on look's scale, as an entry with min < max does. */
 #include <stdint.h>
 #include "analog-rytm-mk2/machines.h"
+#include "analog-rytm-mk2/screen.h"
 
 #define UIRECS ((uint8_t *)0x419a4888)  /* stock's UI records, 84 bytes an id */
 #define UIREC_SIZE 84
@@ -136,10 +139,15 @@ uint32_t core_uirec(int32_t id)
 
 /* looks.s, from 0x40006ff0: range(id) into out (12 bytes: min, max and the
  * record's third long, 8.8) */
+volatile unsigned char core_range_plain;    /* store.c: stock's sound init is asking (no face) */
+
 void core_param_range(int32_t *out, int32_t id)
 {
     const struct core_knob_look *l = (uint32_t)id < STOCK_IDS ? 0 : look_of(id);
-    const struct core_knob_face *f = core_knob_face(id, 0);
+    /* a sound stock is initializing takes the records' own defaults: a face
+     * is the current track's sound's, not that sound's, and core clears the
+     * sound's fields after (st_sound_init) */
+    const struct core_knob_face *f = core_range_plain ? 0 : core_knob_face(id, 0);
     int32_t from = f && f->look && (uint32_t)id >= STOCK_IDS ? f->look : l ? l->look : id;
     const int32_t *r = (const int32_t *)(PARAMS + 8 + PARAM_SIZE * ((uint32_t)from < STOCK_IDS ? from : 0));
     out[0] = r[0];
@@ -213,4 +221,93 @@ int32_t core_knob_dial(int32_t id, int32_t value)
         span >>= 1;
     }
     return lo + (int32_t)((off * out / (span ? span : 1)) << sh);
+}
+
+/* (0.34) number looks: stock's number graphic (0x400fbefc, SMP's,
+ * built only for record 41) prints the value itself ("OFF" for 0, else
+ * value >> 8, centred in font 16 at x, y - 2) and never asks the value
+ * text. A knob whose UI record carries that graphic (SMP, or a face or own
+ * id that takes look 41) shows the mod's core_params text there instead,
+ * when an entry answers 1 for the id and value; otherwise stock draws.
+ * looks.s calls it first at 0x400a85e8, with the graphic's own arguments
+ * (id, value before core_knob_dial, bitmap, x, y): 1 when it drew. */
+#define UIREC(id) ((const uint8_t *)((uint32_t (*)(int32_t))0x400ff5c2)(id))   /* answers in %d0 */
+#define NUMBER_GRAPHIC 0x400fbefcu
+struct core_text {                      /* pages.h */
+    void *obj;
+    int32_t id, value;
+    char *buf;
+};
+struct core_param {                     /* pages.h */
+    int32_t first, last;
+    int (*get)(int32_t id, int32_t *value);
+    int (*delta)(void *view, int32_t id, int32_t delta, int32_t func);
+    int (*text)(struct core_text *t);
+};
+extern const struct core_param *const core_params[];   /* zero-terminated */
+
+int core_number_look(int32_t id, int32_t value, void *bmp, int32_t x, int32_t y)
+{
+    const uint8_t *u = UIREC(id);
+    const struct core_param *const *p;
+    struct core_text t;
+    char buf[16];
+    int r;
+    if (!u || !*(const uint32_t *)(u + 0x2c) || *(const uint32_t *)(u + 0x30) != NUMBER_GRAPHIC)
+        return 0;
+    for (p = core_params; *p; p++) {
+        if (id < (*p)->first || id > (*p)->last || !(*p)->text)
+            continue;
+        buf[0] = 0;
+        t.obj = 0;
+        t.id = id;
+        t.value = value;
+        t.buf = buf;
+        r = (*p)->text(&t);
+        if (r == 0)
+            continue;                   /* not its id: the next entry */
+        if (r != 1)
+            return 0;                   /* 2: stock goes on with its own number */
+        buf[sizeof buf - 1] = 0;
+        core_text_draw(bmp, CORE_FONT_MAIN, x, y - 2, CORE_ALIGN_CENTRE, buf);
+        return 1;
+    }
+    return 0;
+}
+
+/* (0.34) core_knob_draws (pages.h): the SAMPLE view's knob draw is
+ * its vtable's slot +0x94 (0x401e34b4), stock's 0x40037a56(view, gfx, cx,
+ * cy, id, value, ?, locked, turned, compact): value is what the dial shows,
+ * turned (a byte) is set while the knob turns, and locked draws the knob
+ * inverted, as a p-locked step's knob (an XOR box
+ * through 0x40070726). looks.s points the slot at core_knob_draw_site,
+ * which lets the entries change those three arguments in place before it
+ * jumps to stock's. The first entry that answers 1 wins. */
+typedef int (*core_knob_draw_t)(int32_t id, int32_t *value, int32_t *locked, int32_t *turned);
+extern const core_knob_draw_t core_knob_draws[];    /* zero-terminated */
+
+void core_knob_draw_adjust(int32_t *args)
+{
+    const core_knob_draw_t *d;
+    int32_t turned = (args[8] & 0xff) != 0;
+    for (d = core_knob_draws; *d; d++)
+        if ((*d)(args[4], &args[5], &args[7], &turned) == 1) {
+            args[8] = turned != 0;      /* stock reads its byte */
+            return;
+        }
+}
+
+/* (0.34) core_knob_overdraws (pages.h): each entry draws over the
+ * knob stock has just drawn: the screen's bitmap, the knob's centre (cx,
+ * cy, as stock's draw has them), its id, compact (SMPL page 2's knobs, no
+ * dial) and locked (drawn inverted) */
+typedef void (*core_knob_overdraw_t)(void *gfx, int32_t cx, int32_t cy, int32_t id, int32_t compact,
+                                     int32_t locked);
+extern const core_knob_overdraw_t core_knob_overdraws[];    /* zero-terminated */
+
+void core_knob_draw_after(int32_t *args)
+{
+    const core_knob_overdraw_t *d;
+    for (d = core_knob_overdraws; *d; d++)
+        (*d)((void *)args[1], args[2], args[3], args[4], (args[9] & 0xff) != 0, (args[7] & 0xff) != 0);
 }

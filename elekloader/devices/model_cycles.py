@@ -98,12 +98,15 @@ DEVICE = Device(
         'bulk': (0x42800000, 0x47E00000),          # large buffers, claimed as regions (above)
     },
     ddr=(0x47E00000, 0x47E40000),
+    drive_align=0x1000,                       # +Drive mods' area (TELOS): what the flashed build leaves of ddr,
+                                              # from a 4 KB boundary
+    drive_shadow=True,                        # TELOS copies stock parts from RAM (desc.py, "shadow")
     recovery=('hold FUNC while powering on for the STARTUP MENU, press TRIG 4 (OS UPGRADE), '
               'then send the stock .syx over 5-pin MIDI (not USB)'),
     toolchain={
         'prefix': 'm68k-elf-',                      # bare-metal binutils (+ gcc for C)
         'asflags': ['-mcpu=54418'],                 # ColdFire V4 with EMAC (the MCF5441x's ISA)
-        'cflags': ['-mcpu=54418', '-O2', '-ffreestanding', '-fno-builtin', '-nostdlib',
+        'cflags': ['-mcpu=54418', '-std=gnu17', '-O2', '-ffreestanding', '-fno-builtin', '-nostdlib',
                    '-fno-pic', '-fno-pie', '-fomit-frame-pointer', '-Wall'],
     },
 )

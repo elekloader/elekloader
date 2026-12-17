@@ -1,4 +1,6 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
+| Copyright (C) 2026 irpina, Toon Stegen and the elekloader contributors.
+| Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-dt2 1.1: ev_key_leds, the key-LED frame after the LEDs are cleared and
 | before the stock views set theirs: the same event and prototype as
 | core-dn1 3.3's. ColdFire V4; assemble with -mcpu=54455. OS 1.17.
