@@ -4,7 +4,7 @@
     python -m elekloader.patch --stock Digitakt_OS1.53.syx \
         --mod core-2.1.elemod --mod sysinfo-2.0a.elemod ... --out CUSTOM.syx \
         [--version 2.0a] [--check] [--lockfile FILE] [--lockfile-from OLD.syx]
-        [--drive-store FILE|none]
+        [--drive-store FILE|none] [--drive-units FILE]
 
 In this order, stopping at the first failure:
   1. the stock file must be a release elekloader knows (by its sha256), and
@@ -38,7 +38,9 @@ A unit with the Drive Loader keeps its +Drive mods' storage in /mods/.store
 (`elekloader mods get .store`), and the build keeps the lock codes and CCs
 it holds free and says which scopes the loader repacks at the next boot. The
 lockfile keeps it for later builds, until another .store replaces it, or
---drive-store none drops it.
+--drive-store none drops it. A loader with per-project mods keeps the CCs in
+/mods/.units instead (mods/drive-loader-ar2/PROJECTS.md, "The files"): give that file
+too with --drive-units FILE (`elekloader mods get .units`).
 
 --check stops after step 4 and writes nothing. Nothing here talks to a
 device: you flash the file yourself, as with any OS update, and the stock
@@ -58,12 +60,14 @@ class PatchError(Exception):
     pass
 
 
-def build(stock_path, mod_paths, version=None, check_only=False, log=print, lock=None, drive=None):
+def build(stock_path, mod_paths, version=None, check_only=False, log=print, lock=None, drive=None,
+          converter=None):
     """-> (outputs {'syx': bytes[, 'bin': bytes]} or None, manifest dict).
     lock: the mod-storage lockfile (a dict), or None for a new one; the new
     one is the manifest's 'store'. drive: what the unit's +Drive keeps
     (read_drive_store), None to keep the lockfile's, False to drop it.
-    Raises PatchError."""
+    converter: a key of the device's converters ('taktone'): a build for
+    it, its needs checked (Device.for_converter). Raises PatchError."""
     try:
         stock, dev, rel = formats.load(stock_path)
     except OSError as e:
@@ -89,6 +93,13 @@ def build(stock_path, mod_paths, version=None, check_only=False, log=print, lock
         mods.append(m)
     if not mods:
         raise PatchError('no mods given')
+    if converter:
+        try:
+            dev = dev.for_converter(converter, rel)
+        except devices.UnknownFirmware as e:
+            raise PatchError(str(e))
+        mods = elemod.with_device(mods, dev)
+        log('for %s: %s' % (dev.converter.name, dev.converter.convert))
     v2 = [m for m in mods if isinstance(m, link.Mod2)]
     linked = None
     try:
@@ -114,6 +125,10 @@ def build(stock_path, mod_paths, version=None, check_only=False, log=print, lock
                 % (L['payload'][0], L['payload'][1], L['payload'][1] - L['payload'][0], L['ddr_spare']))
     man = {
         'patcher': 'elekloader', 'device': dev.key,
+        **({'converter': {'key': dev.converter.key, 'name': dev.converter.name,
+                          'convert': dev.converter.convert, 'recovery': dev.converter.recovery,
+                          'url': dev.converter.url}}
+           if dev.converter else {}),
         'stock': {'path': os.path.abspath(stock_path), 'sha256': stock.sha256,
                   'os': rel.version, 'main_sha256': sha(img0)},
         'mods': [{'id': m.id, 'version': m.version, 'file': m.name, 'sha256': m.sha256,
@@ -237,9 +252,7 @@ def lock_from_build(path):
     return None
 
 
-def read_drive_store(path):
-    """The unit's /mods/.store (as `elekloader mods get .store` writes it, or in its data container) ->
-    what the +Drive keeps (drive_store.reserve). Raises PatchError."""
+def _read_store_file(path):
     try:
         with open(path, 'rb') as fh:
             raw = fh.read()
@@ -250,22 +263,31 @@ def read_drive_store(path):
             raw = container.parse(raw)[1]
         except elemod.ModError as e:
             raise PatchError('%s: %s' % (path, e))
-    st = drive_store.decode(raw)
-    if st is None:
-        raise PatchError('%s is not a .store the Drive Loader wrote (its magic, format, size or CRC); '
+    if drive_store.decode(raw) is None:
+        raise PatchError('%s is not a .store or .units the Drive Loader wrote (its magic, format, size or CRC); '
                          'the loader places afresh from such a file: give --drive-store none' % path)
-    return drive_store.reserve(st)
+    return raw
 
 
-def default_lockfile(stock_path, out):
+def read_drive_store(path, units=None):
+    """The unit's /mods/.store (as `elekloader mods get .store` writes it, or in its data container), and
+    its /mods/.units when the loader keeps one (per-project layouts) -> what the +Drive keeps
+    (drive_store.reserve). Raises PatchError."""
+    raw = _read_store_file(path)
+    if units:
+        raw = drive_store.merge_units(raw, _read_store_file(units))
+    return drive_store.reserve(drive_store.decode(raw))
+
+
+def default_lockfile(stock_path, out, converter=None):
     """The lockfile a build keeps when --lockfile is not given: DEVICE.lock.json
-    in the output's folder; None when the stock file can't be read (the build
-    then says why)."""
+    (CONVERTER.lock.json for a converter's build: another unit) in the output's
+    folder; None when the stock file can't be read (the build then says why)."""
     try:
         _, dev, _ = formats.load(stock_path)
     except (OSError, devices.UnknownFirmware, formats.FormatError):
         return None
-    return os.path.join(os.path.dirname(os.path.abspath(out)), dev.key + '.lock.json')
+    return os.path.join(os.path.dirname(os.path.abspath(out)), (converter or dev.key) + '.lock.json')
 
 
 def main(argv=None):
@@ -285,13 +307,17 @@ def main(argv=None):
     ap.add_argument('--drive-store', metavar='FILE', help='the unit\'s /mods/.store (elekloader mods get '
                     '.store): keep the lock codes and CCs its +Drive mods hold free; "none" drops the '
                     'lockfile\'s')
+    ap.add_argument('--drive-units', metavar='FILE', help='with --drive-store: the unit\'s /mods/.units '
+                    '(elekloader mods get .units), which holds the CCs on a loader with per-project mods')
+    ap.add_argument('--converter', metavar='KEY', help='build for a converter to another product: '
+                    'taktone (a Digitakt 1.53/1.54 build Taktone puts on a Digitone)')
     a = ap.parse_args(argv)
     if not a.check and not a.out:
         ap.error('--out is required (or --check)')
     if a.out and os.path.exists(a.stock) and os.path.exists(a.out) \
             and os.path.samefile(a.stock, a.out):
         ap.error('--out is the stock file')
-    lockpath = a.lockfile or (default_lockfile(a.stock, a.out) if a.out else None)
+    lockpath = a.lockfile or (default_lockfile(a.stock, a.out, a.converter) if a.out else None)
     readpath = lockpath
     if not a.lockfile and lockpath and not os.path.exists(lockpath) \
             and os.path.exists(a.out + '.lock.json'):
@@ -325,14 +351,14 @@ def main(argv=None):
         drive = False
     elif a.drive_store:
         try:
-            drive = read_drive_store(a.drive_store)
+            drive = read_drive_store(a.drive_store, a.drive_units)
         except PatchError as e:
             print('REFUSED: %s' % e)
             return 1
         print('READ the +Drive\'s .store (layout ID %s) from %s: %d lock codes, %d CCs'
               % (drive['id'], a.drive_store, store.drive_codes(drive), len(drive['ccs'])))
     try:
-        outputs, man = build(a.stock, a.mod, a.version, a.check, lock=lock, drive=drive)
+        outputs, man = build(a.stock, a.mod, a.version, a.check, lock=lock, drive=drive, converter=a.converter)
     except PatchError as e:
         print('REFUSED: %s' % e)
         return 1
@@ -348,6 +374,9 @@ def main(argv=None):
         print('WROTE %s (keep it for your next build)' % lockpath)
     print('  sha256 %s, version %s, %d bytes' % (man['output']['sha256'], man['version'],
                                                  man['output']['bytes']))
+    if man.get('converter'):
+        t = man['converter']
+        print('NEXT for %s: %s (%s)' % (t['name'], t['convert'], t['url']))
     return 0
 
 

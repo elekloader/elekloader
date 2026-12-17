@@ -64,6 +64,11 @@ def _device(d, rel=None):
             'container': d.container, 'version_len': d.version_len,
             'exact_len': d.container == 'ele3', 'recovery': d.recovery,
             'card_file': d.container == 'elek', 'linkable': d.linkable(),
+            # builds for a converter to another product (Device.converters): the page offers each
+            # as a device of its own, on this device's stock file and mods
+            'converters': [{'key': c.key, 'name': c.name, 'oses': sorted(c.spans), 'convert': c.convert,
+                            'recovery': c.recovery, 'url': c.url, 'notes': c.notes}
+                           for c in d.converters.values()],
             # the window's default (gui.LoaderWindow.refresh_stock)
             'default_version': ((rel.version if rel else '') if d.version_optional
                                 else '2.0a' if d.container == 'ele3'
@@ -178,6 +183,7 @@ def tick(args, data):
 
 
 def check(args, data):
+    model.converter = args.get('converter') or None
     return model.check(sorted(args['enabled']))
 
 
@@ -227,9 +233,11 @@ def build(args, data, progress=None):
         if callable(progress):              # (JavaScript's null arrives as JsNull, not None)
             progress(line)
 
+    model.converter = args.get('converter') or None
     try:
         outputs, man = patch.build(model.stock['path'], sorted(args['enabled']),
-                                   args['version'] or None, log=say, lock=args.get('store'))
+                                   args['version'] or None, log=say, lock=args.get('store'),
+                                   converter=model.converter)
         patch.save(outputs, man, os.path.join(OUT, name))
     except patch.PatchError as e:
         return {'ok': False, 'error': str(e), 'log': log,
@@ -250,7 +258,9 @@ def build(args, data, progress=None):
             'flash_end': f['flash_end'], 'headroom': f['flash_headroom'],
             'gap': f['main'].get('inplace_min_gap'), 'inplace': f['main'].get('inplace', ''),
             'mods': [m['id'] + ' ' + m['version'] for m in man['mods']],
-            'untouched': f['untouched'], 'recovery': model.dev.recovery,
+            'untouched': f['untouched'],
+            'recovery': man['converter']['recovery'] if man.get('converter') else model.dev.recovery,
+            'converter': man.get('converter'),
             # a core with mod storage: the lockfile to keep for the next build
             'store': man.get('store')}
 

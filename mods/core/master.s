@@ -1,5 +1,5 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
-| Copyright (C) 2026 irpina and the elekloader contributors.
+| Copyright (C) 2026 gdeo607, irpina and the elekloader contributors.
 | Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core 4.1 (Digitakt mk1): the master output and the master pages. Three
 | things that mods which work on the whole mix all need, and which only one

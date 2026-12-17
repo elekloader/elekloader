@@ -99,8 +99,6 @@ void dl_read_close(struct dl_reader *rd);
 /* ---- the Drive payload table (payload.c): what the boot skipped, for sidecar-core ------------ */
 /* One loaded mod's skipped payload. sidecar-core looks a payload up by id in core_payloads (a
  * flashed mod's, in RAM) and then here, and reads it with dl_payload_read. */
-#define DL_PAYLOADS 64                   /* entries; a boot with more skipped payloads counts the rest
-                                          * in drive_payloads_lost */
 struct drive_payload {
     u32 id;                              /* FNV-1a of the mod's id, as core_payloads (link.payload_id) */
     u32 len;                             /* the payload's bytes */
@@ -111,15 +109,17 @@ struct drive_payload {
     char path[144];                      /* the file, as the store names it (fs.h DL_PATH_MAX) */
 };
 extern struct drive_payload drive_payloads[DL_PAYLOADS];
-extern u32 drive_payloads_n, drive_payloads_lost;
+extern u32 drive_payloads_n;
 
 /* the boot (boot.c): a staged file's skipped payload noted, then after the link the table kept
- * for the loaded mods only */
+ * for the loaded mods only. The notes start again with each round's pass 2 (dl_payload_round,
+ * called by dlink.c), which stages only the living mods: the checks keep their payloads within
+ * DL_PAYLOADS (DL_R_PAYLOADS), so every loaded mod's payload is in the table. */
 void dl_payload_note(const char *path, const struct dl_pay *pay);
+void dl_payload_round(void);
 void dl_payload_keep(const struct dl_status *st, const struct dl_choice *ch, int n);
 /* the table emptied, at each boot's start */
 void dl_payload_reset(void);
-#define DL_LOST_IDS 64                   /* lost payloads known by path (dl_payload_lost_of) */
 
 /* The versioned API (0.12; analog-rytm-mk2/drivepay.h, route.s drive_payload_abi = 1). A handle
  * is an entry's address; sidecar-core walks the table with count and at, or finds one by id, and
@@ -138,8 +138,6 @@ const struct drive_payload *drive_payload_find(u32 id);
  * fixed once the boot ends, so any task may ask. */
 #define DL_NEW ".new"
 int dl_payload_held(const char *path, int dir);
-/* a loaded mod's file whose payload found the table full (after the boot's keep) */
-int dl_payload_lost_of(const char *path);
 /* the boot's <name>.new swaps (boot.c, before staging): each of the n lines' <name>.new over
  * <name>, a line with one taking the new file's CRC (in ch and /mods/active, written before the
  * renames, so a power cut leaves no new file under the old CRC); dl_updates counts them applied
@@ -150,7 +148,7 @@ extern u32 dl_updates[2];
  * active.tmp a power cut left with no active put in first. -> its length, <= 0 none */
 s32 dl_read_active(char **text);
 
-/* .status's payload lines (route.c): "payloads: N kept, M lost", the boot's updates, one line per
+/* .status's payload lines (route.c): "payloads: N kept", the boot's updates, one line per
  * entry ("payload ID LEN PATH") and one per pending update ("pending PATH"). size: the most they
  * take; status writes them from at (NUL-ended, never past end) -> the NUL's address */
 #define DL_PAY_STATUS_HEAD 96

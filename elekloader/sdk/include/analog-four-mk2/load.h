@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
  * Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
- * core-a4mk2 0.2: the audio interrupt's load (mods/core-ar2/load.s, which core-a4mk2 builds).
+ * core-a4mk2 0.2: the audio interrupt's load (mods/core-a4mk2/load.s, its copy of core-ar2's).
  *
  * The last audio block's time, from core's ev_render_in (order 0) to its
  * ev_render_out (order 100), as a share of the time between two blocks, in

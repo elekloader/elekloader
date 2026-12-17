@@ -30,6 +30,10 @@
         .align  2
 
 | 0x4011fc98, in the audio interrupt: stock's `move.l USB_TO_MAIN,%d0`.
+| (0.35) In .text.core_hot, on its own 16-byte line; usb_in_held is in
+| line 1 of core's hot data (hot.s).
+        .section .text.core_hot, "ax", @progbits
+        .balign 16
 core_usb_in_site:
         move.l  usb_in_held, %d0        | the step + 1, 0 while nobody holds it
         beq.s   1f
@@ -37,6 +41,7 @@ core_usb_in_site:
         rts
 1:      move.l  USB_TO_MAIN, %d0
         rts
+        .section .run, "ax"
 
 | int32_t core_usb_in_gain(const void *who, int32_t step)
 | step 0..3 holds it for who, -1 lets who's hold go. 0 done, -1 refused:
@@ -82,7 +87,5 @@ core_usb_in_holder:
 
         .bss
         .align  2
-usb_in_held:
-        .space  4
 usb_in_holder:
         .space  4

@@ -9,7 +9,9 @@
     python packaging/build_web.py --catalog-list catalog.json [--thumbs]   # what to download
 
 The site holds:
-  - web/'s files (the page, its worker and the Python bridge);
+  - the page (--web, by default site/ of the shop's repository beside its
+    list: the page's files and devices/, the front page's pictures of the
+    devices), with web/'s worker and Python bridge;
   - elekloader.zip: the elekloader package exactly as the commit has it
     (`git archive HEAD elekloader`: committed files only, nothing changed),
     zipped the same way every time, so its sha256 follows from the commit:
@@ -31,7 +33,7 @@ The site holds:
     grouped by distance: the site has no stock file), and from the upstream
     lists (--upstream, by default web/upstream/*.json: the stock code
     octabam's newer modules hook, which the shop's files do not);
-  - engine/<hash>/: the TypeScript engine the page's +Drive mods view (drive.js)
+  - engine/<hash>/: the TypeScript engine the page's TELOS mods view (telos.js)
     loads (js/tools/build.ts's output; it needs Node);
   - devices.json: the devices the engine knows, for the page before it loads;
   - shop/claims.json: the leaderboard, the to-do list's entries claimed by
@@ -78,7 +80,12 @@ PYODIDE_URL = ('https://github.com/pyodide/pyodide/releases/download/%s/pyodide-
 # what the page needs: the loader, the runtime, the standard library, the lock file
 PYODIDE_FILES = ('pyodide.mjs', 'pyodide.asm.mjs', 'pyodide.asm.wasm', 'python_stdlib.zip',
                  'pyodide-lock.json')
-WEB_FILES = ('index.html', 'style.css', 'app.js', 'worker.js', 'bridge.py', 'splash.js', 'gif.js', 'drive.js')
+# The page: what a visitor sees. It is the shop's, kept in the shop's repository (elekloader/shop's site/), and read
+# from one folder: --web, or $ELEKLOADER_WEB, else site/ beside the shop's list (docs/WEB.md, "Where the page is").
+PAGE_FILES = ('index.html', 'style.css', 'app.js', 'splash.js', 'gif.js', 'telos.js')
+# The engine's side of the page, always this repository's web/: the worker that runs Pyodide and its Python layer
+# change with the package, not with the page.
+ENGINE_FILES = ('worker.js', 'bridge.py')
 # licences under which the site may pass a mod on (SPDX identifiers)
 SHOP_LICENCES = {'GPL-2.0', 'GPL-2.0-only', 'GPL-2.0-or-later', 'GPL-3.0', 'GPL-3.0-only',
                  'GPL-3.0-or-later', 'LGPL-2.1-or-later', 'LGPL-3.0-or-later', 'MIT',
@@ -183,6 +190,35 @@ def sections(items, path=None):
             tools.append({'href': t['href'], 'title': t['title']})
         out.append({'id': s['id'], 'title': s['title'], 'nav': s.get('nav') or s['title'],
                     'blurb': s.get('blurb', ''), 'tools': tools, 'packs': packs})
+    return out
+
+
+def optional(items, path):
+    """optional.json, checked: mods the shop carries but shows only to someone who ticks their group (app.js).
+    -> [{id, label, blurb, repos, files}]: a group's mods are its repositories' (owner/name) and its other files
+    (file names in the list). A name the shop does not carry (yet) is kept, and named."""
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding='utf-8') as fh:
+        doc = json.load(fh)
+    out, ids = [], set()
+    repos_have, files_have = {e['repo'] for e in items}, {e['file'] for e in items}
+    for g in doc.get('groups', []):
+        if not re.match(r'^[a-z][a-z0-9-]*$', g.get('id', '')) or g['id'] in ids:
+            sys.exit('optional.json: a group id is lowercase letters, digits and -, each once: %r' % g.get('id'))
+        ids.add(g['id'])
+        if not g.get('label') or not (g.get('repos') or g.get('files')):
+            sys.exit('optional.json: group %s needs a label, and repos or files' % g['id'])
+        for r in g.get('repos', []):
+            if not re.match(r'^[\w.-]+/[\w.-]+$', r):
+                sys.exit('optional.json: %s: a repository is owner/name: %r' % (g['id'], r))
+            if r not in repos_have:
+                print('optional.json: %s: the shop carries nothing from %s yet' % (g['id'], r))
+        for f in g.get('files', []):
+            if f not in files_have:
+                print('optional.json: %s: the shop does not carry %s yet' % (g['id'], f))
+        out.append({'id': g['id'], 'label': g['label'], 'blurb': g.get('blurb', ''),
+                    'repos': list(g.get('repos', [])), 'files': list(g.get('files', []))})
     return out
 
 
@@ -383,27 +419,32 @@ def clash(a, b):
 
 
 def device_list():
-    """-> devices.json: each device the engine knows, as bridge.info lists them (key, name, releases), so the
-    page shows them all before the engine has loaded."""
-    return [{'key': d.key, 'name': d.name, 'releases': sorted(d.releases)} for d in devices.devices()]
+    """-> devices.json: each device the engine knows, as bridge.info lists them (key, name, releases, and its
+    converters as the bridge's `converters` gives them), so the page shows them all, and what a converter's unit
+    needs, before the engine has loaded."""
+    return [{'key': d.key, 'name': d.name, 'releases': sorted(d.releases),
+             'converters': [{'key': c.key, 'name': c.name, 'oses': sorted(c.spans), 'convert': c.convert,
+                             'recovery': c.recovery, 'url': c.url, 'notes': c.notes}
+                            for c in d.converters.values()]}
+            for d in devices.devices()]
 
 
 def stamp(html, token, engine='engine'):
     """index.html with its script and stylesheet named as app.js?v=TOKEN and style.css?v=TOKEN: a deploy
     changes the names, so a browser never runs one deploy's page with another's files from its cache (app.js
     and worker.js pass the same ?v= on to every file they load). It also names the engine's folder
-    (engine/<sha256 of its files>/), for the +Drive mods view (drive.js), so its files never mix either."""
+    (engine/<sha256 of its files>/), for the TELOS view (telos.js), so its files never mix either."""
     out = html
     for a in ('src="app.js"', 'href="style.css"', '<meta name="engine" content="engine">'):
         if out.count(a) != 1:
-            sys.exit('web/index.html: expected one %s' % a)
+            sys.exit('index.html: expected one %s' % a)
     for a in ('src="app.js"', 'href="style.css"'):
         out = out.replace(a, a[:-1] + '?v=%s"' % token)
     return out.replace('<meta name="engine" content="engine">', '<meta name="engine" content="%s">' % engine)
 
 
 def engine_files():
-    """The TypeScript engine as the +Drive mods page loads it: js/tools/build.ts's output (Node's own type
+    """The TypeScript engine as the TELOS view loads it: js/tools/build.ts's output (Node's own type
     stripping). -> (its folder's name, {path in it: bytes})."""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
@@ -422,6 +463,35 @@ def engine_files():
 SHOP_URL = 'https://elekloader.github.io/shop/'
 
 
+def web_dir(given=None):
+    """The folder the page is in: --web, else $ELEKLOADER_WEB, else site/ beside the shop's list (catalog_path):
+    a clone of the shop's repository holds both."""
+    return os.path.abspath(given or os.environ.get('ELEKLOADER_WEB')
+                           or os.path.join(os.path.dirname(os.path.abspath(catalog_path())), 'site'))
+
+
+def page_files(web=None):
+    """The site's own files: the page from `web` (web_dir: PAGE_FILES and devices/, the front page's pictures of
+    the devices) and the engine's side from this repository's web/ (ENGINE_FILES). -> {path in the site: bytes}.
+    A page folder without one of the page's files is refused: half a page from each place would be neither."""
+    web = web_dir(web)
+    site = {}
+    for folder, names in ((web, PAGE_FILES), (os.path.join(ROOT, 'web'), ENGINE_FILES)):
+        for n in names:
+            p = os.path.join(folder, n)
+            if not os.path.isfile(p):
+                sys.exit('%s: the page needs it. The page is the shop\'s (--web, $ELEKLOADER_WEB, or site/ beside the '
+                         'list): git clone https://github.com/elekloader/shop build/shop-list' % p)
+            with open(p, 'rb') as fh:
+                site[n] = fh.read()
+    devices = os.path.join(web, 'devices')
+    for n in sorted(os.listdir(devices)) if os.path.isdir(devices) else ():
+        if n.endswith('.webp'):
+            with open(os.path.join(devices, n), 'rb') as fh:
+                site['devices/' + n] = fh.read()
+    return site
+
+
 def page_mode(html, page, shop_url=SHOP_URL):
     """index.html as the page `page` is: 'shop' (the whole page, as it is) or 'builder' (elekloader's page for your
     own .elemod files: <html data-page="builder" data-shop-url>; app.js and style.css hide the shop and send its
@@ -434,7 +504,7 @@ def page_mode(html, page, shop_url=SHOP_URL):
         sys.exit('--shop-url: an https:// address ending in /, not %r' % shop_url)
     tag = '<html lang="en">'
     if html.count(tag) != 1:
-        sys.exit('web/index.html: expected one %s' % tag)
+        sys.exit('index.html: expected one %s' % tag)
     return html.replace(tag, '<html lang="en" data-page="builder" data-shop-url="%s">' % shop_url)
 
 
@@ -499,6 +569,8 @@ def main(argv=None):
     ap.add_argument('--catalog', help="the mod shop's curated list (default: $ELEKLOADER_CATALOG, else "
                                       "catalog.json)")
     ap.add_argument('--sections', help="the shop's sections (default: sections.json beside the list)")
+    ap.add_argument('--optional', help="the shop's opt-in groups, shown only when ticked (default: optional.json "
+                                       "beside the list)")
     ap.add_argument('--catalog-dir', help='where its files were downloaded')
     ap.add_argument('--catalog-list', metavar='CATALOG',
                     help='print each item as "release repo tag file" or "commit repo '
@@ -510,10 +582,14 @@ def main(argv=None):
     ap.add_argument('--thumbs', action='store_true', help='with --catalog-list: the thumbnails too, as '
                                                          '"thumb-release repo tag file sha256" or "thumb-commit repo commit path sha256"')
     ap.add_argument('--no-thumbs', action='store_true', help="leave the shop's thumbnails out (SHOP_THUMBS=false)")
+    ap.add_argument('--web', metavar='DIR', help="the folder the page is in: %s and devices/ (default: "
+                                                 "$ELEKLOADER_WEB, else site/ beside the shop's list)" % ', '.join(PAGE_FILES))
     ap.add_argument('--page', default='shop', choices=('shop', 'builder'),
                     help="the page: the whole shop (default), or elekloader's builder for your own files, whose shop "
                          "links go to --shop-url")
     ap.add_argument('--shop-url', default=SHOP_URL, help="the shop's own site, for the builder's links (%(default)s)")
+    ap.add_argument('--telos', metavar='DIR', help="the TELOS builds' descriptors (the shop's telos/ folder, "
+                    "elekloader.telos_ready): each shop mod gets 'telos', whether it loads from the TELOS store")
     ap.add_argument('--out', help='the site folder to write (emptied first)')
     a = ap.parse_args(argv)
     if a.catalog is None and os.environ.get('ELEKLOADER_CATALOG'):
@@ -542,12 +618,12 @@ def main(argv=None):
         if not same_name:
             cs.append((c, raw))
     cs.sort(key=lambda x: x[0]['file'])
+    if a.telos:                              # TELOS-ready: each mod against its device's TELOS build
+        from elekloader import telos_ready
+        telos_ready.annotate([e for e, _ in items], a.telos, {e['sha256']: raw for e, raw in items if raw})
     if os.path.exists(a.out):
         shutil.rmtree(a.out)
-    site = {}
-    for n in WEB_FILES:
-        with open(os.path.join(ROOT, 'web', n), 'rb') as fh:
-            site[n] = fh.read()
+    site = page_files(a.web)
     for n in ('LICENSE', 'NOTICE'):
         with open(os.path.join(ROOT, n), 'rb') as fh:
             site[n + '.txt'] = fh.read()
@@ -570,6 +646,8 @@ def main(argv=None):
     site['shop/index.json'] = json.dumps([e for e, _ in items], indent=1).encode()
     site['shop/sections.json'] = json.dumps(sections([e for e, _ in items], a.sections or sections_path(a.catalog)),
                                             indent=1).encode()
+    site['shop/optional.json'] = json.dumps(optional([e for e, _ in items], a.optional or os.path.join(
+        os.path.dirname(a.sections or sections_path(a.catalog)), 'optional.json')), indent=1).encode()
     if a.upstream is None:                 # the upstream lists the repository has
         up = os.path.join(ROOT, 'web', 'upstream')
         a.upstream = sorted(os.path.join(up, n) for n in os.listdir(up)

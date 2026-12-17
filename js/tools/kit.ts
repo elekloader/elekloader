@@ -129,7 +129,7 @@ function verify() {
     else if (sha(new Uint8Array(readFileSync(f))) !== p.sha256) bad.push(`not the pinned file: ${p.file}`)
   }
   const named = new Set(pins.map(p => p.file))
-  for (const n of readdirSync(dir)) if (/\.(elemod|dtmod)$/.test(n) && !named.has(n)) bad.push(`not in the catalog: ${n}`)
+  for (const n of readdirSync(dir)) if (/\.(elemod|modwerk|dtmod)$/.test(n) && !named.has(n)) bad.push(`not in the catalog: ${n}`)
   const lockPath = flag('lock')
   if (lockPath) {
     const lock = json(lockPath)

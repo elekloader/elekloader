@@ -48,8 +48,8 @@ void *mp_shown_view;                                     /* pages.s: the view dr
 extern uint32_t mp_view_track(void *view);
 extern void mp_page_changed(void *view, void *event);
 
-/* The machines with a page, read from their descriptors once (the table is the linker's: it never
- * changes), the first time a site or the tick asks. */
+/* The machines with a page, read from their descriptors the first time a site or the tick asks, and
+ * again after mp_rescan (core_machines is the linker's, but a +Drive loader adds to it at boot). */
 static void find(void)
 {
     int i;
@@ -74,6 +74,24 @@ static void find(void)
         npages++;
     }
 }
+
+/* A +Drive loader (TELOS on the Digitakt) links more machines into core_machines after the boot has
+ * read it (the parameter constructor's mp_params_init runs before the card is mounted): it calls this
+ * after its link, through mp_rescan_hook, so their pages and extra values are found. */
+void mp_rescan(void)
+{
+    int i;
+    mp_src_rescan();
+    for (i = 0; i < npages; i++)
+        pages[i].ready = 0;                    /* a slot may now hold another machine */
+    found = 0;
+    npages = 0;
+    page_now = 0;
+}
+
+/* A pointer, not the function: a loader imports it weak, and an absent weak import reads as zeros
+ * (core_zero), where a weak function would be core_zero's address and be called. */
+void (*const mp_rescan_hook)(void) = mp_rescan;
 
 /* A machine's page; 0 for a stock machine or one without a page. */
 static struct page *page_of(uint32_t m)

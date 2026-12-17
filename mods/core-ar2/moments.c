@@ -477,15 +477,36 @@ unsigned core_slot_clear(void *store, int slot)
     return r;
 }
 
+/* (0.24) 0x4003502c(store, slot): the project manager's COPY (the "Project
+ * Copy" job): the slot's whole image into the clipboard's ProjectCopy, the
+ * only thing that fills it. The slot is kept for the paste's event. Job
+ * task. */
+unsigned core_slot_copy_body(void *store, int slot);
+static volatile int copied = -1;
+
+unsigned core_slot_copy(void *store, int slot)
+{
+    unsigned r = core_slot_copy_body(store, slot);
+    if (r & 255)
+        copied = (unsigned)slot < 128 ? slot : -1;
+    return r;
+}
+
 /* 0x400351d2(store, slot, from a file): the project manager's paste of a
- * copied project into a slot. Job task. */
+ * copied project into a slot; (0.24) the copied slot in how's bits 8..15
+ * (255: unknown). Job task. */
 unsigned core_slot_paste_body(void *store, int slot, int file);
+void core_ext_paste(int from, int to, int file);   /* extio.c (0.28) */
 
 unsigned core_slot_paste(void *store, int slot, int file)
 {
     unsigned r = core_slot_paste_body(store, slot, file);
+    int from = copied;
+    if (r & 255)
+        core_ext_paste(from, slot, file);  /* (0.28) the copied slot's extension, when it is the image's */
     if ((unsigned)slot < 128)
-        slot_event(slot, SLOT_PASTED | ((r & 255) ? 0 : SLOT_FAILED));
+        slot_event(slot, SLOT_PASTED | (unsigned)(from >= 0 ? from : 255) << 8 |
+                             ((r & 255) ? 0 : SLOT_FAILED));
     return r;
 }
 

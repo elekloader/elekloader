@@ -28,7 +28,7 @@ sys.path.insert(0, HERE)
 from elekloader import desc, drive                                  # noqa: E402
 from test_link_refusals import Bench                               # noqa: E402
 import test_drive as TD                                            # noqa: E402
-from test_drive_std import Std, boot, build_host, compare, raw     # noqa: E402
+from test_drive_std import A4, Std, boot, build_host, compare, raw     # noqa: E402
 from test_drive_abs16 import AR2, build_host as build_host_at      # noqa: E402
 
 C = drive.CODE['clash']
@@ -101,7 +101,8 @@ def main():
             print('ok     ', name)
 
     with Bench('analog-rytm-mk2') as B, tempfile.TemporaryDirectory() as work:
-        exes = (('', build_host(work)), ('drive-loader-ar2: ', build_host_at(work, AR2, 'drive_link_host_ar2')))
+        exes = (('', build_host(work, A4, 'drive_link_host_a4')),
+                ('drive-loader-ar2: ', build_host_at(work, AR2, 'drive_link_host_ar2')))
         B.dev.releases['SYN'] = B.rel = dataclasses.replace(
             B.rel, prelink=((B.at(0x3000), B.at(0x3010), desc.PRE_CODE, 'test'),))
         F = Std(B, 'claims')

@@ -19,8 +19,9 @@
 | value (smooth.c) steps its smoothers by it.
         .equ    DTCN0, 0xfc07000c
 
-        .section .run, "ax"
+        .section .text.core_hot, "ax", @progbits
         .globl  core_load_in, core_load_out
+        .balign 16
 core_load_in:
         addq.l  #1, core_block
         move.l  DTCN0, %d0
@@ -32,6 +33,7 @@ core_load_in:
         move.l  %d0, load_period
 1:      rts
 
+        .balign 16
 core_load_out:
         move.l  load_period, %d1
         beq.s   9f
@@ -47,14 +49,5 @@ core_load_out:
         move.l  %d0, core_audio_load
 9:      rts
 
-        .bss
-        .align  2
-        .globl  core_audio_load, core_block
-core_audio_load:
-        .space  4
-core_block:
-        .space  4
-load_t0:
-        .space  4
-load_period:
-        .space  4
+| core_audio_load, core_block and the two words they are made from are line 2
+| of core's hot data (hot.s, 0.35)

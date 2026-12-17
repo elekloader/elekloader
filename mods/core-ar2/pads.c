@@ -170,6 +170,14 @@ int core_led(int led, int colour)
     return 0;
 }
 
+/* stock's LED levels for LED INTENSITY (0x400a0f96 bright, 0x400a0fb0 dim):
+ * colour row 0 levels, as its PAGE LEDs take them */
+typedef int32_t (*led_level_t)(void);
+int core_led_level(int dim)
+{
+    return (int)(dim ? ((led_level_t)0x400a0fb0u)() : ((led_level_t)0x400a0f96u)());
+}
+
 /* ev_tick, after every mod's (order 1000000): ev_leds, then the changes to
  * the panel */
 void core_leds_tick(void *ctrl)

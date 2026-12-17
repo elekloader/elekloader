@@ -35,20 +35,20 @@ def format_four(kinded_store):
 
 def format_four_reads_as_none():
     data = json.load(open(t.A4_VECTORS, encoding='utf-8'))
-    exe = t.build(tempfile.mkdtemp(), t.A4_SRC)
+    exe, cap = t.build(tempfile.mkdtemp(), t.A4_SRC), t.caps(t.A4_SRC)
     fails = 0
     for run in data['runs'][:4]:
         (bj, (op, arg)), want = run['steps'][0], run['results'][0]
         if op != 'place' or 'error' in want:
             continue
         mods = [data['mods'][k] for k in arg]
-        fresh = subprocess.run([exe], input=t.step_input(bj, mods, None, op, arg), capture_output=True, text=True)
+        fresh = subprocess.run([exe], input=t.step_input(bj, mods, None, op, arg, cap), capture_output=True, text=True)
         raw = format_four(bytes.fromhex(want['store']))
-        four = subprocess.run([exe], input=t.step_input(bj, mods, raw, op, arg), capture_output=True, text=True)
+        four = subprocess.run([exe], input=t.step_input(bj, mods, raw, op, arg, cap), capture_output=True, text=True)
         ok = not fresh.returncode and not four.returncode and json.loads(four.stdout) == json.loads(fresh.stdout)
         # the loader's decoder takes the A4's own file and refuses the format-4 one (forget exits 3
         # when ds_decode gives none), so the placement above was a fresh one
-        dec = [subprocess.run([exe], input=t.step_input(bj, [], prev, 'forget', 'x'), capture_output=True,
+        dec = [subprocess.run([exe], input=t.step_input(bj, [], prev, 'forget', 'x', cap), capture_output=True,
                               text=True).returncode for prev in (bytes.fromhex(want['store']), raw)]
         ok = ok and dec == [0, 3]
         # the host's allocator takes it the same way: not the A4's kind, so a fresh placement

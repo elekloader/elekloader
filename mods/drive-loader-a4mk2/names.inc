@@ -19,7 +19,7 @@ static int seg_ok(const char *s)
  * them P_READ), which start with "." */
 static int name_ok(const char *s)
 {
-    if (same(s, ".build") || same(s, ".status") || same(s, DL_MOVE) || same(s, DL_STORE))
+    if (same(s, ".build") || same(s, ".status") || same(s, DL_MOVE) || same(s, DL_STORE) || same(s, DL_UNITS))
         return 1;
 #ifdef DL_TEST_ARMED
     if (same(s, ".armed"))               /* test builds only: plant the crash flag */

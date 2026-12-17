@@ -47,4 +47,24 @@ void core_fx_skip_hold_release(void);
 /* the audio blocks the skip has left a delay or reverb call out of, since boot */
 extern volatile uint32_t core_fx_skips;
 
+/* ---- ev_fx_sends (core-ar2 0.27) ----
+ * Once an audio block, after stock's send mixer has built the delay's and
+ * the reverb's send buses from the eight voices and before the delay, then
+ * the reverb, read them (mods/core-ar2/fx.s). A handler adds its own audio to
+ * either bus, and it comes out through the DELAY and the REVERB as a track's
+ * send does; the delay's REV still goes into the reverb's bus after it.
+ *
+ *   "subscribe": [{"event": "ev_fx_sends", "fn": "my_sends", "order": 50}],
+ *   "resources": {"core": "0.27"}
+ *
+ * Each bus is CORE_FX_BUS_FRAMES stereo frames, L then R, signed 32-bit words
+ * as the send mixer writes them. Lowest order first; every handler sees what
+ * the earlier ones left. Audio interrupt: short, nothing that blocks, little
+ * stack. A handler may use the MAC unit: it starts with the block's MACSR and
+ * MASK and the four accumulators clear, and core puts all of it back as it
+ * was. The FX skip (above) judges the buses after the handlers, so a bus a
+ * handler wrote into is played. A +Drive mod's handler joins at its link. */
+#define CORE_FX_BUS_FRAMES 32
+typedef void core_fx_sends_fn(int32_t *delay_bus, int32_t *reverb_bus);
+
 #endif

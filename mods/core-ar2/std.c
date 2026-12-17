@@ -343,7 +343,7 @@ extern int core_font_height(int font);
 
 void core_fill(void *fb, int x, int y, int w, int h, int on)
 {
-    int fw, fh, x1, y1, stride, c, r;
+    int fw, fh, x1, y1, stride, c;
     uint8_t *px;
     if (!fb || w <= 0 || h <= 0)
         return;
@@ -365,15 +365,27 @@ void core_fill(void *fb, int x, int y, int w, int h, int on)
     if (x > x1 || y > y1)
         return;
     stride = fh / 8;
-    for (c = x; c <= x1; c++) {
-        uint8_t *col = px + c * stride;
-        for (r = y; r <= y1; r++) {
-            int b = fh - 1 - r;                     /* stock's row, from the bottom */
-            uint8_t m = (uint8_t)(0x80u >> (b & 7));
-            if (on)
-                col[b >> 3] |= m;
-            else
-                col[b >> 3] &= (uint8_t)~m;
+    {   /* stock's rows b0..b1 (from the bottom), a whole byte at a time
+         * where the run covers it: 8 rows a write */
+        int b0 = fh - 1 - y1, b1 = fh - 1 - y, i0 = b0 >> 3, i1 = b1 >> 3, i;
+        uint8_t m0 = (uint8_t)(0xffu >> (b0 & 7)), m1 = (uint8_t)(0xffu << (7 - (b1 & 7)));
+        if (i0 == i1)
+            m0 = m1 = (uint8_t)(m0 & m1);
+        for (c = x; c <= x1; c++) {
+            uint8_t *col = px + c * stride;
+            if (on) {
+                col[i0] |= m0;
+                for (i = i0 + 1; i < i1; i++)
+                    col[i] = 0xff;
+                if (i1 != i0)
+                    col[i1] |= m1;
+            } else {
+                col[i0] &= (uint8_t)~m0;
+                for (i = i0 + 1; i < i1; i++)
+                    col[i] = 0;
+                if (i1 != i0)
+                    col[i1] &= (uint8_t)~m1;
+            }
         }
     }
 }

@@ -1,5 +1,5 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
-| Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
+| Copyright (C) 2026 irpina, Iced-Cream, npp1993 and the elekloader contributors.
 | Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-ar2 0.16: the FX skip's sites and switches (fx.c has the delay's and
 | the reverb's rules).
@@ -7,7 +7,7 @@
 | 0x4010e75e, in the FX block 0x4010e6bc, between the send gains' update and
 | the send loop 0x4010e780..0x4010e7aa: `move.l %d3,%d1; move.l %d3,%d0;
 | lsl.l #6,%d1`. The loop runs 32 frames of 8 voice slots for one bus (%d3: 0
-| delay, 1 reverb): per slot, ACC1 += gain L x the voice's sample, ACC0 +=
+| delay, 1 reverb): per slot, ACC0 += gain L x the voice's sample, ACC1 +=
 | gain R x it, and both gains move by their increments (0x419c9f98 + bus x
 | 0x40 + slot x 8, and %d7 = 0x419c9f58 + slot x 8); ACC0 and ACC1 go to the
 | bus (0x80007a44 + bus x 0x100) after each frame. Live here: %d3 the bus,
@@ -27,9 +27,11 @@
         .equ    TRIM_MAX, 5
         .equ    ENTRY, 24               | gain L, gain R, inc L, inc R, sample offset, gains' address
 
-        .text
+| (0.35) The three sites are in .text.core_hot, each from a 16-byte line;
+| core_fx_skip_want is in line 1 of core's hot data (hot.s).
+        .section .text.core_hot, "ax", @progbits
         .globl  core_fx_send_site, core_fx_skip_hold_add, core_fx_skip_hold_release
-        .align  2
+        .balign 16
 core_fx_send_site:
         tst.b   core_fx_skip_want
         beq     9f
@@ -79,8 +81,9 @@ core_fx_send_site:
 4:      move.l  (16,%a0),%d6
         move.l  (0,%a2,%d6.l),%d6       | the voice's sample
         movem.l (%a0),%d0/%d1
-        mac.l   %d0,%d6,%acc1
-        mac.l   %d1,%d6,%acc0
+        | gain L into ACC0, which is stored first (the bus's L word), gain R into ACC1
+        mac.l   %d0,%d6,%acc0
+        mac.l   %d1,%d6,%acc1
         add.l   (8,%a0),%d0
         add.l   (12,%a0),%d1
         movem.l %d0/%d1,(%a0)
@@ -128,15 +131,118 @@ core_fx_send_site:
 | its wrapper makes after core's routine (fx.c): `move.w 0x8000fbb6,%d3`
 | (the delay's send into the reverb) and `move.l #0x1000,%d4`. %d3 (0x80
 | at the reverb) passes through the C routine, which keeps %d2-%d7/%a2-%a6.
+|
+| 0.27: ev_fx_sends, Modwerk's Rytm base's event (its base/fxsends.s, by
+| npp1993: the name, the place, the prototype and the loop that calls the
+| entries are that base's, so its modules link here; NOTICE). It runs at the
+| delay's site before core's routine: both buses are
+| built (the send loop, or the trim above), stock's wait for the eDMA at
+| 0x4010e7b6 is over, and neither the delay nor the reverb has read them. Each
+| entry is a C function f(delay_bus, reverb_bus) (analog-rytm-mk2/fx.h), lowest
+| order first; what it adds, the delay and the reverb read, and so do core's
+| skip rules (fx.c), which look at the buses after it. Stock calls a C routine
+| here and loads %d0-%d3 and %a0-%a1 again after it, so the entries' calls cost
+| it nothing but %a2, kept here. The MAC unit is the FX block's (MACSR 0xa0
+| from 0x4010e6c4; the delay and the reverb add into accumulators they do not
+| clear first), so the site keeps all of it, the way the CPU manual saves it
+| (MACSR 0 first, so each accumulator reads and loads as it is; the extension
+| words after the accumulators): an entry may use the MAC unit as it likes. It
+| starts with the block's MACSR and MASK and the accumulators clear. With no
+| entry the site is one test more than before.
+|
+| 0.33: with the skip off (core_fx_skip_want 0 or core_fx_skip_hold above 0;
+| for the reverb also core_reverb_clear_want 0) each site calls stock's routine
+| itself, a test or three and a jsr, where 0.16..0.33 went through fx.c, which
+| reset its rules' state every block. fx.c now resets that state in the first
+| block it runs after a block it did not (core_block).
+        .equ    DELAY, 0x4010da24
+        .equ    REVERB, 0x4010d434
+        .equ    DELAY_BUS, 0x80007a44
+        .equ    REVERB_BUS, 0x80007b44
         .globl  core_fx_delay_site, core_fx_reverb_site
+        .balign 16
 core_fx_delay_site:
+        tst.l   ev_fx_sends
+        beq     9f
+        lea     (-36,%sp),%sp
+        move.l  %a2,(32,%sp)
+        move.l  %macsr,%d0
+        move.l  %d0,(%sp)
+        clr.l   %d1
+        move.l  %d1,%macsr
+        move.l  %acc0,%d1
+        move.l  %d1,(4,%sp)
+        move.l  %acc1,%d1
+        move.l  %d1,(8,%sp)
+        move.l  %acc2,%d1
+        move.l  %d1,(12,%sp)
+        move.l  %acc3,%d1
+        move.l  %d1,(16,%sp)
+        move.l  %accext01,%d1
+        move.l  %d1,(20,%sp)
+        move.l  %accext23,%d1
+        move.l  %d1,(24,%sp)
+        move.l  %mask,%d1
+        move.l  %d1,(28,%sp)
+        movclr.l %acc0,%d1
+        movclr.l %acc1,%d1
+        movclr.l %acc2,%d1
+        movclr.l %acc3,%d1
+        move.l  %d0,%macsr
+        lea     ev_fx_sends,%a2
+1:      movea.l (%a2)+,%a0
+        pea     REVERB_BUS
+        pea     DELAY_BUS
+        jsr     (%a0)
+        addq.l  #8,%sp
+        tst.l   (%a2)
+        bne.s   1b
+        clr.l   %d1
+        move.l  %d1,%macsr
+        move.l  (4,%sp),%d1
+        move.l  %d1,%acc0
+        move.l  (8,%sp),%d1
+        move.l  %d1,%acc1
+        move.l  (12,%sp),%d1
+        move.l  %d1,%acc2
+        move.l  (16,%sp),%d1
+        move.l  %d1,%acc3
+        move.l  (20,%sp),%d1
+        move.l  %d1,%accext01
+        move.l  (24,%sp),%d1
+        move.l  %d1,%accext23
+        move.l  (28,%sp),%d1
+        move.l  %d1,%mask
+        move.l  (%sp),%d1
+        move.l  %d1,%macsr
+        movea.l (32,%sp),%a2
+        lea     (36,%sp),%sp
+9:      tst.b   core_fx_skip_want
+        beq.s   8f
+        tst.l   core_fx_skip_hold
+        bne.s   8f
         jsr     core_fx_delay
         move.w  0x8000fbb6,%d3
         rts
+8:      jsr     DELAY                   | off: stock's call
+        move.w  0x8000fbb6,%d3
+        rts
+        .balign 16
 core_fx_reverb_site:
+        tst.b   core_fx_skip_want
+        beq.s   8f
+        tst.b   core_reverb_clear_want
+        beq.s   8f
+        tst.l   core_fx_skip_hold
+        bne.s   8f
         jsr     core_fx_reverb
         move.l  #0x1000,%d4
         rts
+8:      jsr     REVERB                  | off: stock's call
+        move.l  #0x1000,%d4
+        rts
+        .text
+        .align  2
 
 | a mod that needs stock's exact FX render holds the skip off while it does
 core_fx_skip_hold_add:
@@ -148,15 +254,10 @@ core_fx_skip_hold_release:
 
         .bss
         .align  2
-        .globl  core_fx_skip_hold, core_fx_skip_want, core_reverb_clear_want
-        .globl  core_delay_clear_want
+        .globl  core_fx_skip_hold
 fx_trim:
         .space  8*ENTRY
 core_fx_skip_hold:
         .space  4
-core_fx_skip_want:
-        .space  1
-core_reverb_clear_want:
-        .space  1
-core_delay_clear_want:
-        .space  1
+| core_fx_skip_want, core_reverb_clear_want and core_delay_clear_want are in
+| line 1 of core's hot data (hot.s, 0.35)

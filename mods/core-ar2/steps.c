@@ -97,6 +97,15 @@ static void irq_restore(unsigned short sr)
     __asm__ volatile("move.w %0,%%sr" : : "d"(sr) : "memory");
 }
 
+/* (0.33) core_boot_drive, after ev_boot_drive (the Drive Loader fills
+ * core_step_owners' spare entries there): byte 0 of rows.s's gate word,
+ * which starts at 1, says whether any mod keeps tags */
+extern volatile unsigned core_follow_flags;
+void core_steps_boot(void)
+{
+    ((volatile unsigned char *)&core_follow_flags)[0] = core_step_owners[0] != 0;
+}
+
 static int count_owners(void)
 {
     int n = 0;
@@ -280,6 +289,17 @@ static int live_steps(unsigned a, unsigned b, int *g0, int *g1)
     if (*g1 > TABLE)
         *g1 = TABLE;
     return *g0 < *g1;
+}
+
+/* per-step fields (stepxio.c) walk the same steps */
+int core_steps_span(unsigned a, unsigned b, int *g0, int *g1)
+{
+    return live_steps(a, b, g0, g1);
+}
+
+unsigned core_steps_addr(int g)
+{
+    return addr_of(g);
 }
 
 static void set_at(int o, int g, unsigned v)

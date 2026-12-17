@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * Copyright (C) 2026 irpina and contributors */
+ * Copyright (C) 2026 Toon Stegen, irpina and contributors */
 /* perform-direct: PERFORM mode without [FUNC] on a Digitakt II (OS 1.17).
  *
  * Stock, [PRESET] opens the PRESET/KIT menu and [FUNC] + [PRESET] toggles

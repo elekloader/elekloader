@@ -65,6 +65,9 @@ there, so say in the pull request which of them you ran.
 ```bash
 python tests/test_units.py        # includes SHARC; missing optional inputs are reported as skips
 python tests/test_link_refusals.py   # needs nothing: every refusal of the linker, refused and passed
+python tests/test_core_ar2_scale.py   # needs a C compiler (cc): core-ar2's dial scale; test_units.py runs it too
+python tests/test_core_ar2_sample.py  # needs the unicorn module and m68k-linux-gnu (or ELEKLOADER_CROSS); skipped without them
+python tests/test_core_ar2_fx_sends.py   # the same needs: core-ar2 0.27's ev_fx_sends, run on a ColdFire
 ELEKLOADER_STOCK=Digitakt_OS1.53.syx ELEKLOADER_MODS=path/to/mods python tests/test_link.py
 ELEKLOADER_STOCK=... ELEKLOADER_STOCK_154=Digitakt_OS1.54.syx ELEKLOADER_MODS=... python tests/test_sdk.py   # the example needs the cross compiler
 ELEKLOADER_RELEASES=folder/of/stock/files python tests/test_releases.py   # every known release, and its cores
@@ -76,9 +79,10 @@ ELEKLOADER_DN_SYX=Digitone_and_Digitone_Keys_OS1.43.syx python tests/test_digito
 ELEKLOADER_DT2_SYX=Digitakt_II_OS1.17.syx python tests/test_digitakt2.py
 ELEKLOADER_AR2_SYX=Analog-Rytm_MKII_OS1.74.syx python tests/test_rytm_mk2.py   # or 1.73
 ELEKLOADER_A4_SYX=Analog-Four_MKII_OS1.56.syx python tests/test_analog_four_mk2.py
+ELEKLOADER_AR2_SYX=... ELEKLOADER_A4_SYX=... python tests/test_portable.py   # one std1 mod on several devices
 ELEKLOADER_AR1_SYX=Analog-Rytm_OS1.74.syx python tests/test_rytm_mk1.py    # the Analog Rytm MKI (1.74 only)
 ELEKLOADER_DN2_SYX=Digitone_II_OS1.12.syx ELEKLOADER_DN2_ZIP=Digitone_II_OS1.12_dist.zip python tests/test_digitone2.py
-ELEKLOADER_MC_SYX=Model_Cycles_OS1.13.syx python tests/test_model_cycles.py   # core-mc 0.3 against 0.2 and 0.1, its exports and ev_boot
+ELEKLOADER_MC_SYX=Model_Cycles_OS1.13.syx ELEKLOADER_MS_SYX=Model_Samples_OS1.13.syx python tests/test_model_cycles.py   # core-mc 0.4 against 0.3, 0.2 and 0.1, its exports, ev_boot; core-ms 0.4
 ELEKLOADER_DN2_SYX=... ELEKLOADER_CROSS=... ELEKLOADER_DIGIKIT=... ELEKLOADER_DIGI_EMUD_COUPLED=... ELEKLOADER_DN2_EMU_READY=... SELACHE=... python tests/test_dn2_filter_capture.py
 ELEKLOADER_DN2_SYX=... ELEKLOADER_CROSS=... ELEKLOADER_DIGIKIT=... ELEKLOADER_DIGI_EMUD_COUPLED=... ELEKLOADER_DN2_EMU_READY=... python tests/test_dn2_machine_memory.py
 ELEKLOADER_DN2_SYX=... ELEKLOADER_CROSS=... ELEKLOADER_DIGIKIT=... ELEKLOADER_DIGI_EMUD_COUPLED=... ELEKLOADER_DN2_EMU_READY=... SELACHE=... python tests/test_dn2_machine_stack.py
@@ -217,7 +221,10 @@ More inputs some suites take:
 - `ELEKLOADER_CROSS`: the cross toolchain's prefix, when it is not
   `m68k-linux-gnu-` (Homebrew's is `m68k-elf-`). The suites that build code
   need it on the path: test_sdk, test_releases, test_catalog_link,
-  test_octatrack, test_octabam and test_digitakt2.
+  test_octatrack, test_octabam, test_digitakt2, test_core_ar2_sample and
+  test_core_ar2_fx_sends (these two also need the unicorn module,
+  `pip install unicorn`, and run core-ar2 0.23's sample intake and mute
+  and 0.27's `ev_fx_sends` on a ColdFire).
 - `ELEKLOADER_DN_SYX` and `ELEKLOADER_DN_SYX_144` (the Digitone's 1.43 and
   1.44 files) for test_sdk's Digitone core and its 1.44 port;
   `ELEKLOADER_CORE_21` (a released `core-2.1.elemod`) for its core 3.0

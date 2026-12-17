@@ -123,6 +123,57 @@ def test_build_refuses_wrong_stock_bytes():
             raise AssertionError('built with the wrong stock bytes')
 
 
+def test_kept_names_cover_every_loader_export():
+    """Every export name desc.py reads off a loader (drive_*) stays exported under "exports":
+    a loader that lists none must still give the linker its staging, area and flags."""
+    from elekloader import desc
+    from elekloader.sdk import build as sdkbuild
+    names = set()
+    for v in vars(desc).values():
+        for x in (v if isinstance(v, tuple) else (v,)):
+            if isinstance(x, str) and x.startswith('drive_') and x.isidentifier():
+                names.add(x)
+    assert names, 'no drive_ names found in desc.py'
+    missing = sorted(names - set(sdkbuild.KEPT))
+    assert not missing, missing
+
+
+def test_exports_list_and_hidden_globals():
+    """mod.json "exports" keeps only the names listed (and the loader flags the linker reads); a
+    hidden global is never exported. Either way the mod keeps every symbol for its own relocations."""
+    tc = devices.devices()[0].toolchain
+    if not shutil.which(os.environ.get('ELEKLOADER_CROSS', tc['prefix']) + 'gcc'):
+        raise Skip('no m68k cross compiler')
+    with tempfile.TemporaryDirectory() as tmp:
+        d = os.path.join(tmp, 'vis')
+        os.makedirs(d)
+        with open(os.path.join(d, 'vis.c'), 'w') as fh:
+            fh.write('typedef unsigned long size_t;\n'
+                     'void *memcpy(void *d, const void *s, size_t n)\n'
+                     '{ char *o = d; const char *i = s; while (n--) *o++ = *i++; return d; }\n'
+                     '__attribute__((visibility("hidden"))) int vis_inner(int x) { return x + 1; }\n'
+                     'int drive_std_map;\n'
+                     'int vis_draw(int x) { return vis_inner(x); }\n')
+
+        def made(**more):
+            with open(os.path.join(d, 'mod.json'), 'w') as fh:
+                json.dump(dict({'id': 'vis', 'version': '0.1', 'device': 'digitakt-mk1', 'os': '1.53',
+                                'sources': ['vis.c']}, **more), fh)
+            return build.build(d, stock(), os.path.join(tmp, 'out'))[1]
+        m = made()
+        assert m.exports == ['drive_std_map', 'memcpy', 'vis_draw'] and 'vis_inner' in m.symbols
+        m = made(exports=['vis_draw'])
+        assert m.exports == ['drive_std_map', 'vis_draw'] and 'memcpy' in m.symbols
+        assert not m.imports                 # memcpy and vis_inner resolve inside the mod
+        for bad in (['vis_inner'], ['nothing'], 'vis_draw'):
+            try:
+                made(exports=bad)
+            except build.BuildError as e:
+                assert 'exports' in str(e)
+            else:
+                raise AssertionError('built with "exports": %r' % (bad,))
+
+
 def test_build_site_by_length_and_hash():
     # "len" and "stock_sha256" in place of "stock": the same site, the stock bytes left out of
     # the manifest; a hash that isn't the stock bytes' is refused
@@ -199,6 +250,11 @@ CORE_42_TABLES = ['ev_live_note']
 CORE_42_EXPORTS = ['fw_note_on', 'fw_note_off']
 # What core 4.3 adds, in midi.s after 4.2: the MIDI CCs the unit receives (ev_midi_cc at the CC router).
 CORE_43_SITES = ['core_midi_cc']
+# core 4.5 (TELOS): the stock copy's site, the card, the file system, the slot writer, project save and load, the crash handler and SysEx.
+CORE_45_SITES = ['core_stock_site', 'core_card_ready', 'core_fs_ready', 'core_slot_write', 'core_project_saved', 'core_project_loaded',
+                 'core_crash_install', 'core_sysex']
+CORE_45_TABLES = ['ev_card_ready', 'ev_crash', 'ev_fs_ready', 'ev_project_loaded', 'ev_project_saved',
+                  'ev_project_slot_write', 'ev_sysex']
 CORE_43_TABLES = ['ev_midi_cc']
 # What core 4.4 adds: two firmware locations, absolute exports in fw.s (no site, no code): the filter envelope by
 # its right name (fw_amp_env is it too) and the AMP envelope.
@@ -220,9 +276,10 @@ def test_core_builds_and_lints():
     with open(path) as fh:
         doc = json.load(fh)
     assert doc['id'] == 'core' and doc['version'] == DT_VERSION
-    assert '.boot' in doc['sections'] and len(doc['sites']) == 39 + len(CORE_41_SITES + CORE_42_SITES + CORE_43_SITES)
-    assert site_targets(doc['sites'][39:]) == [[x] for x in CORE_41_SITES + CORE_42_SITES + CORE_43_SITES]
-    assert sorted(doc['collections']) == sorted(HOOK_BUS + ['core_machines'] + CORE_41_TABLES + CORE_42_TABLES + CORE_43_TABLES)
+    assert '.boot' in doc['sections'] and len(doc['sites']) == 39 + len(CORE_41_SITES + CORE_42_SITES + CORE_43_SITES + CORE_45_SITES)
+    assert site_targets(doc['sites'][39:]) == [[x] for x in CORE_41_SITES + CORE_42_SITES + CORE_43_SITES + CORE_45_SITES]
+    assert sorted(doc['collections']) == sorted(HOOK_BUS + ['core_machines'] + CORE_41_TABLES + CORE_42_TABLES + CORE_43_TABLES
+                                                + CORE_45_TABLES)
     assert set(FW + CORE_41_EXPORTS + CORE_42_EXPORTS + CORE_44_EXPORTS + ['core_machine', 'core_machine_ui']) <= set(doc['exports'])
     assert all(doc['symbols'][x][0] == 'abs' for x in FW + CORE_44_EXPORTS)
     assert doc['symbols']['fw_filter_env'] == doc['symbols']['fw_amp_env']
