@@ -6,6 +6,7 @@
  * stdin, one request a line:
  *   file REL TEXT     DL_DIR "/" REL holds TEXT ("|" a newline)
  *   dir REL           an empty folder
+ *   strictdirs        from here a file is written only into a folder that is there (the raw store)
  *   boot REL STATE CODE   the boot's record of REL (DL_ST_*, DL_R_*)
  *   held REL          REL's mod runs with its payload kept: in use
  *   pagebusy 0|1      the MODS page saves a build (dl_page_busy)
@@ -147,6 +148,21 @@ int dl_fs_rename(const char *a, const char *b)
     strcpy(fsn[i].rel, rb);
     return 0;
 }
+/* "strictdirs": as the raw store (0.21), a file is written only into a folder that is there */
+static int strict_dirs;
+static int parent_missing(const char *rel)
+{
+    char parent[DL_NAME_MAX + 8], *s;
+    int i;
+    if (!strict_dirs)
+        return 0;
+    strcpy(parent, rel);
+    if ((s = strrchr(parent, '/')) == 0)
+        return 0;
+    *s = 0;
+    i = find(parent);
+    return i < 0 || !fsn[i].dir;
+}
 struct hf { int i; unsigned at; };
 int dl_fs_open(dl_file *f, const char *p, int write)
 {
@@ -154,6 +170,8 @@ int dl_fs_open(dl_file *f, const char *p, int write)
     const char *r = rel_of(p);
     h->i = r ? find(r) : -1;
     h->at = 0;
+    if (write && r && parent_missing(r))
+        return h->i = -1;
     if (write && r) {
         put(r, "", 0);
         h->i = find(r);
@@ -338,6 +356,8 @@ int dl_commit_file(const char *rel, const unsigned char *src, unsigned n, int *p
     snprintf(path, sizeof path, "%s/%s", DL_DIR, rel);
     *pending = dl_payload_held(path, 0);
     snprintf(r, sizeof r, "%s%s", rel, *pending ? ".new" : "");
+    if (parent_missing(r))
+        return 1;                            /* route.c's commit_to: 1, the open failed */
     put(r, (const char *)src, n);
     dl_fs_gen++;
     return 0;
@@ -445,6 +465,8 @@ int main(void)
                 if (*c == '|')
                     *c = '\n';
             put(rel, text, (unsigned)strlen(text));
+        } else if (!strcmp(line, "strictdirs")) {
+            strict_dirs = 1;
         } else if (!strncmp(line, "dir ", 4)) {
             add(line + 4, 1);
         } else if (!strncmp(line, "boot ", 5)) {
