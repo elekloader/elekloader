@@ -10,6 +10,9 @@
  *   - ev_kit: a kit made the UI's current one (the active-item setter
  *     0x4016796c on the kit object) and a whole kit pushed to the engine
  *     (0x401012ec), at the next ev_tick.
+ *   - (0.12) ev_project_slot: a +Drive slot cleared or pasted by the PROJECT
+ *     list (ui.c's project copy, paste and clear), at the next ev_tick, the
+ *     paste with the slot it was copied from.
  */
 
 #include <stdint.h>
@@ -188,13 +191,58 @@ void core_kit_push(const unsigned char *kit)
     irq_restore(sr);
 }
 
+/* ---- (0.12) ev_project_slot, delivered at ev_tick (UI task) ----
+ * core-ar2 0.11's event, with core-ar2 0.24's copied slot in a paste's how.
+ * The PROJECT list's paste and clear are the only panel actions on 1.56 that
+ * write a slot outside a project save; ui.c queues the PROJECT list's
+ * single CLEAR and PASTE from their jobs' done callbacks (those report only
+ * what worked), core_slot_clear below the rest. */
+typedef void (*ev_project_slot_t)(int32_t slot, uint32_t how);
+extern const ev_project_slot_t ev_project_slot[];
+
+#define SLOTS 16
+static volatile short slot_ev[SLOTS];
+static volatile unsigned slot_how[SLOTS];
+static volatile unsigned slots_in, slots_out;
+
+void core_project_slot_event(int slot, unsigned how)
+{
+    unsigned short sr = irq_mask();
+    if (slots_in - slots_out < SLOTS) {
+        slot_ev[slots_in % SLOTS] = (short)slot;
+        slot_how[slots_in % SLOTS] = how;
+        slots_in++;
+    }
+    irq_restore(sr);
+}
+
+/* (0.12) 0x400205c0(store, slot): the slot clear, which MANAGE PROJECTS'
+ * multi-slot CLEAR ("Projects Clear") and Transfer's slot clear call (the
+ * PROJECT list's single CLEAR inits the image itself: ui.c). Slot -1, from
+ * Transfer, initializes the live project in place: CORE_SLOT_INIT with the
+ * slot that was active (255: none). Job or MIDI task. */
+unsigned core_slot_clear_body(void *store, int slot);
+
+unsigned core_slot_clear(void *store, int slot)
+{
+    int active = *(volatile signed char *)0x4045c8c1;   /* stock's active slot (store.c ACTIVE_BYTE) */
+    unsigned r = core_slot_clear_body(store, slot);
+    if (slot == -1)
+        core_project_slot_event((unsigned)active < 128 ? active : 255, 2 /* CORE_SLOT_INIT */ |
+                                ((r & 255) ? 0 : 0x10000 /* CORE_SLOT_FAILED */));
+    else if ((unsigned)slot < 128)
+        core_project_slot_event(slot, 1 /* CORE_SLOT_CLEARED */ | ((r & 255) ? 0 : 0x10000));
+    return r;
+}
+
 /* ev_tick (order 2): the events, in the UI task */
 void core_moments_tick(void *ctrl)
 {
     const ev_kit_t *f;
-    unsigned p[4], other, i;
+    const ev_project_slot_t *g;
+    unsigned p[4], other, i, how;
     unsigned short sr;
-    int k;
+    int k, s;
     (void)ctrl;
     sr = irq_mask();
     k = selected;
@@ -216,4 +264,13 @@ void core_moments_tick(void *ctrl)
     if (other)
         for (f = ev_kit; *f; f++)
             (*f)(-1, KIT_PUSHED);
+    while (slots_out != slots_in) {
+        sr = irq_mask();
+        s = slot_ev[slots_out % SLOTS];
+        how = slot_how[slots_out % SLOTS];
+        slots_out++;
+        irq_restore(sr);
+        for (g = ev_project_slot; *g; g++)
+            (*g)(s, how);
+    }
 }

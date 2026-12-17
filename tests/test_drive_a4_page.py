@@ -103,24 +103,24 @@ class Page(unittest.TestCase):
 
     def test_the_build_list_after_a_load(self):
         frames, _takes, _states = self.run_page('oyrddyyTnlyf', 'a.elemod', 'b.elemod')
-        self.assertEqual(self.texts(frames[-1]), ['ADD', 'a'])
+        self.assertEqual(self.texts(frames[-1]), ['+ON', 'a'])
 
     def test_saved_data_marks_a_build_row_with_a_star_in_its_own_column(self):
         frames, _takes, _states = self.run_page('oyrddyyTnlyf', 'a.elemod', '@store=a', '@park=dist')
         rows = [(x, y, t) for x, y, _inv, t in frames[-1]]
-        self.assertIn((106, 0, 'ADD'), rows)                # the state word as before
+        self.assertIn((106, 0, '+ON'), rows)                # the build list's word (0.4: TELOS's)
         star = [(x, y) for x, y, t in rows if t == '*']
-        self.assertEqual(star, [(95, 0), (95, 8)])          # "* ADD", then the parked mod: one column
+        self.assertEqual(star, [(95, 0), (95, 8)])          # "* +ON", then the parked mod: one column
         self.assertIn((8, 8, 'dist'), rows)
         self.assertNotIn('PARK', [t for _x, _y, t in rows])
 
     def test_no_star_without_saved_data(self):
         frames, _takes, _states = self.run_page('oyrddyyTnlyf', 'a.elemod', '@store=b')
-        self.assertEqual(self.texts(frames[-1]), ['ADD', 'a'])
+        self.assertEqual(self.texts(frames[-1]), ['+ON', 'a'])
 
     def test_a_parked_mod_back_in_the_build_has_one_row_and_forget_data_reaches_it(self):
         frames, _takes, states = self.run_page('oyrddyyTnlyfyrddddys', 'a.elemod', '@park=a')
-        self.assertEqual(self.texts(frames[-1]), ['ADD', '*', 'a'])   # no second row for its parked data
+        self.assertEqual(self.texts(frames[-1]), ['+ON', '*', 'a'])   # no second row for its parked data
         self.assertEqual(states[-1]['pending'], '6')        # FORGET DATA? on the ticked build row
 
     def run_lines(self, script, tag, *files):
@@ -129,34 +129,86 @@ class Page(unittest.TestCase):
         return [line[len(tag) + 1:] for line in out if line.startswith(tag + ' ')]
 
     PAY = ['a.elemod', 'b.elemod', 'c.elemod', '@active=a.elemod', '@active=c.elemod', '@boot=a.elemod',
-           '@boot=b.elemod', '@boot=c.elemod', '@inuse=a.elemod', '@inuse=b.elemod', '@update=a.elemod',
-           '@lost=c.elemod']
+           '@boot=b.elemod', '@boot=c.elemod', '@inuse=a.elemod', '@inuse=b.elemod', '@update=a.elemod']
 
-    def test_files_in_use_show_their_update_and_lost_payload_and_refuse_delete(self):
+    def test_files_in_use_keep_their_word_and_refuse_delete(self):
         """drive-loader-a4mk2 0.2, as the Rytm's 0.12: a loaded mod whose payload the table keeps is
-        in use. An upload over it waits as <name>.new (UPDATE in both lists, a line in INFO), one
-        whose payload found the table full reads LOST, and DELETE refuses a file in use even after
-        it left the saved build."""
-        self.assertEqual(self.run_lines('oc', 'C', *self.PAY), ['a.elemod=UPDATE|b.elemod=|c.elemod='])
-        self.assertEqual(self.run_lines('olyc', 'C', *self.PAY), ['a.elemod=UPDATE|c.elemod=LOST|b.elemod=DROP'])
+        in use. An upload over it waits as <name>.new (a line in INFO; from 0.4 the lists show its
+        normal word, UPDATE is gone, as the Rytm's 0.14), and DELETE refuses a file not yet in the
+        library that is in use even after it left the saved build. No LOST state (0.3): a payload
+        the table has no room for is a boot refusal."""
+        self.assertEqual(self.run_lines('oc', 'C', *self.PAY), ['a.elemod=|b.elemod=|c.elemod='])
+        self.assertEqual(self.run_lines('olyc', 'C', *self.PAY), ['a.elemod=ON|c.elemod=ON|b.elemod=-OFF'])
         self.assertEqual(self.run_lines('ow', 'W', *self.PAY),
                          ['a.elemod=MOD IN USE|c.elemod=MOD IN USE|b.elemod=IN USE: RESTART FIRST'])
         self.assertEqual(self.run_lines('olyi', 'I', *self.PAY),
-                         ['/mods~a.elemod~UPDATE AT NEXT RESTART', '/mods~c.elemod~PAYLOAD LOST: TABLE FULL',
+                         ['/mods~a.elemod~UPDATE AT NEXT RESTART', '/mods~c.elemod',
                           '/mods~b.elemod'])
         self.assertEqual(self.run_lines('ow', 'W', 'b.elemod', '@boot=b.elemod'), ['b.elemod=ok'])   # no payload kept
 
-    def test_the_star_column_makes_room_for_update_only_while_a_row_shows_it(self):
+    def test_a_build_telos_wrote_shows_in_the_build_list(self):
+        """drive-loader-a4mk2 0.3, as the Rytm's 0.13: a SET over TELOS writes /mods/active and bumps
+        dl_active_gen (telos.c); the open page reads the build again at its next tick."""
+        files = ['a.elemod', 'b.elemod', '@active=a.elemod', '@boot=a.elemod']
+        self.assertEqual(self.run_lines('olyc', 'C', *files), ['a.elemod=ON'])
+        self.assertEqual(self.run_lines('olyGtc', 'C', *files), ['a.elemod=ON|b.elemod=+ON'])
+
+    def test_the_star_column_stays_put_with_an_update_waiting(self):
+        """0.4: UPDATE is gone, so the "*" column sits left of the widest of ON, +ON, -OFF, E33
+        whatever the rows show."""
         files = ['a.elemod', 'b.elemod', '@active=a.elemod', '@active=b.elemod', '@boot=a.elemod',
                  '@boot=b.elemod', '@inuse=a.elemod', '@store=a', '@store=b']
         frames, _takes, _states = self.run_page('olyf', *files)
-        self.assertEqual([x for x, _y, _i, t in frames[-1] if t == '*'], [95, 95])   # as before 0.2
+        self.assertEqual([x for x, _y, _i, t in frames[-1] if t == '*'], [95, 95])
         frames, _takes, _states = self.run_page('olyf', *files, '@update=a.elemod')
         rows = [(x, t) for x, _y, _i, t in frames[-1]]
-        self.assertIn((94, 'UPDATE'), rows)
-        star = [x for x, t in rows if t == '*']
-        self.assertEqual(star, [87, 87])                    # one column, left of UPDATE
-        self.assertLessEqual(star[0] + 4, 94)
+        self.assertIn((110, 'ON'), rows)
+        self.assertEqual([x for x, t in rows if t == '*'], [95, 95])
+
+    # 0.4, the hidden library (lib.h, LIBRARY.md), as the Rytm's 0.14: a 4-byte file is a pointer
+    LIB = ['a/', 'b/', 'a/x.elemod:4', 'a/y.elemod:4', '.lib/x.elemod:2000', '.lib/y.elemod:2000']
+
+    def test_a_pointer_is_its_library_entry_under_its_own_name(self):
+        frames, _takes, _states = self.run_page('oyf', *self.LIB)
+        self.assertEqual(self.texts(frames[-1])[-2:], ['x', 'y'])   # the pointers' file names
+        self.assertEqual(self.run_lines('oyc', 'C', *self.LIB), ['-=(D)|.lib/x.elemod=|.lib/y.elemod='])
+        self.assertEqual(self.run_lines('oc', 'C', *self.LIB), ['-=(D)|-=(D)'])   # .lib is hidden
+
+    def test_a_mod_in_two_folders_counts_once_in_a_folder_above_them(self):
+        files = ['top/', 'top/a/', 'top/b/', 'top/a/x.elemod:4', 'top/b/x.elemod:4', '.lib/x.elemod:2000',
+                 '@active=.lib/x.elemod']
+        self.assertEqual(self.run_lines('oc', 'C', *files), ['-=(1)'])
+
+    def test_move_takes_the_ticked_pointers_and_move_here_puts_them_in_another_folder(self):
+        _frames, _takes, states = self.run_page('oydyrdddddysnnuuysdysrdddddys', *self.LIB)
+        self.assertEqual(states[0]['box'], '1_MOD_TO_MOVE:|OPEN_A_FOLDER,_MOVE_HERE')
+        self.assertEqual(states[-1]['box'], '1_MOD_MOVED')
+        self.assertEqual(self.run_lines('oydyrdddddysnnuuysdysrdddddye', 'E', *self.LIB),
+                         ['.lib/x.elemod|.lib/y.elemod|a|a/y.elemod|b|b/x.elemod released=0'])   # the library as it was
+
+    def test_move_here_in_the_same_folder_drops_the_move(self):
+        _frames, _takes, states = self.run_page('oydyrdddddynys', *self.LIB)
+        self.assertEqual(states[-1]['box'], 'MOVE_CANCELLED')
+        self.assertEqual(self.run_lines('oydyrdddddynye', 'E', *self.LIB),
+                         ['.lib/x.elemod|.lib/y.elemod|a|a/x.elemod|a/y.elemod|b released=0'])
+
+    def test_delete_takes_this_folders_pointer_and_the_entry_only_with_its_last(self):
+        files = ['a/', 'a/x.elemod:4', 'x.elemod:4', '.lib/x.elemod:2000']
+        self.assertEqual(self.run_lines('oydyrddddyye', 'E', *files),
+                         ['.lib/x.elemod|a|x.elemod released=1'])          # another pointer: kept
+        self.assertEqual(self.run_lines('oydyrddddyye', 'E', 'a/', 'a/x.elemod:4', '.lib/x.elemod:2000'),
+                         ['a released=1'])                                 # its last: gone with it
+        self.assertEqual(self.run_lines('oydrddddyye', 'E', 'a/', 'a/x.elemod:4', '.lib/x.elemod:2000',
+                                        '@active=.lib/x.elemod', '@inuse=.lib/x.elemod'),   # ticked: saved
+                         ['.lib/x.elemod|a released=1'])                   # chosen or in use: kept
+        self.assertEqual(self.run_lines('ow', 'W', 'x.elemod:4', '.lib/x.elemod:2000', '@active=.lib/x.elemod',
+                                        '@boot=.lib/x.elemod', '@inuse=.lib/x.elemod'),
+                         ['.lib/x.elemod=ok'])                             # a pointer's DELETE is never refused
+
+    def test_the_build_words(self):
+        files = ['a.elemod', 'b.elemod', 'c.elemod', '@active=a.elemod', '@active=b.elemod', '@boot=a.elemod',
+                 '@boot=c.elemod']
+        self.assertEqual(self.run_lines('olyc', 'C', *files), ['a.elemod=ON|b.elemod=+ON|c.elemod=-OFF'])
 
     def test_the_cursor_scrolls_with_up_down_func_and_the_data_encoder(self):
         files = ['m%02d.elemod' % i for i in range(10)]

@@ -9,6 +9,8 @@
  *     bitmap record over a mod's own buffers to draw into;
  *   - a key event handed to stock alone (Brain::key), later or from inside
  *     ev_key;
+ *   - keys held while one of stock's wait popups covers a background job
+ *     (0.32, "wait popups" below);
  *   - whether a stock overlay or window is on the view stack;
  *   - the TRK LEVEL readout's window after a LEVEL turn reached stock, and
  *     a copy of the header field it shows in;
@@ -31,6 +33,7 @@
 #define STRING_DEL ((void (*)(void *))0x401bb540)
 #define FONTS 0x417e381cu                                                    /* 17 x {vtable, data} */
 #define NFONTS 17
+#define FONT_LIST 0x4027aa28u      /* the menus' small font (SAMPLING, the +Drive browser): font 17 */
 #define KEYDISP ((int (*)(void *, void *))0x400a0336)                         /* Brain::key */
 
 /* the progress box: ProgressWindow (0x88 bytes), its shared_ptr's count
@@ -81,6 +84,8 @@ void core_bitmap_init(void *bmp, int w, int h, void *bits, void *mask)
 
 static const void *font_data(int font)
 {
+    if (font == NFONTS)
+        return (const void *)FONT_LIST;
     if ((unsigned)font >= NFONTS)
         return 0;
     return (const void *)FONT_DATA((const void *)(FONTS + 8u * (unsigned)font));
@@ -123,6 +128,111 @@ int core_font_descent(int font)
 
 /* ================================ keys ==================================== */
 
+/* ---- wait popups (0.32) ----
+ * Stock covers some background jobs with a popup that never closes by itself
+ * (DELETING... and CLEARING... in MANAGE PROJECTS, WAIT in the sound manager)
+ * and closes it in the job's done step. The popup's own key handler closes it
+ * when NO is let go, whatever the job is doing, and gives every other key
+ * event to the view below; the done step of DELETING... and CLEARING... then
+ * calls MANAGE PROJECTS through a plain pointer, closed or not. So core takes
+ * every key press while such a popup is on the view list and a job is
+ * pending, with every later event of that key up to its release (which may
+ * come after the popup has gone), and the popup stays until the done step
+ * closes it. A release whose press stock had before the popup came passes,
+ * but not NO's.
+ *
+ *   the view list   brain +0x20 the manager; its list's end node at +0x14
+ *                   (+0 the first node, +4 the last); a node's +0 the next
+ *                   node, +8 its view. Windows a view opens go on the same
+ *                   list.
+ *   a wait popup    class PopupWindow itself (vtable 0x401d70c8, not a
+ *                   subclass) whose +0x6c, the time it shows for, is 0: its
+ *                   tick only counts a time above 0 down.
+ *   a job pending   the worker (pointer at 0x419f2898, 0 until first used)
+ *                   has a job queued or running while its queue's read
+ *                   position +0x2c differs from the write position +0x3c;
+ *                   the read position moves on after the done step was
+ *                   posted to the UI task, in one of 256 records of 0x1c
+ *                   bytes at 0x413de018 whose +0x18 is 1 from the post until
+ *                   the UI task has run the step.
+ */
+#define BRAIN_MGR 0x20
+#define MGR_END 0x14
+#define VT_POPUP 0x401d70c8u
+#define POPUP_TIME 0x6c
+#define BGWORKER 0x419f2898u
+#define BG_READ 0x2c
+#define BG_WRITE 0x3c
+#define DONE_RECS 0x413de018u
+#define DONE_SIZE 0x1cu
+#define DONE_COUNT 256u
+#define DONE_PENDING 0x18u
+#define KEY_CODE 12                 /* KeyEvent +12: the key */
+#define KEY_FLAGS 16                /* +16: bit 0 down, 0x10 a release, bit 3 a repeat */
+#define KEY_NO 0x45
+
+static uint8_t wait_took[32];       /* a bit a key whose press core took */
+
+static int wait_popup_up(const uint8_t *b)
+{
+    const uint8_t *mgr = *(const uint8_t *const *)(b + BRAIN_MGR);
+    const uint32_t *n;
+    int k;
+    if (!mgr)
+        return 0;
+    n = *(const uint32_t *const *)(mgr + MGR_END);
+    for (k = 0; k < 32 && n && (const uint8_t *)n != mgr + MGR_END; k++) {
+        const uint32_t *v = (const uint32_t *)n[2];
+        if (v && v[0] == VT_POPUP && v[POPUP_TIME / 4] == 0)
+            return 1;
+        n = (const uint32_t *)n[0];
+    }
+    return 0;
+}
+
+static int job_pending(void)
+{
+    const uint8_t *w = *(const uint8_t *const *)BGWORKER;
+    unsigned i;
+    if (w && *(const uint32_t *)(w + BG_READ) != *(const uint32_t *)(w + BG_WRITE))
+        return 1;
+    for (i = 0; i < DONE_COUNT; i++)
+        if (*(const uint32_t *)(DONE_RECS + DONE_SIZE * i + DONE_PENDING))
+            return 1;
+    return 0;
+}
+
+/* nonzero when this key event is one to hold */
+static int wait_hold(const void *b, const void *ev)
+{
+    uint32_t key, flags;
+    uint8_t *m, bit;
+    int down, repeat, active;
+    if (!b || !ev)
+        return 0;
+    key = *(const uint32_t *)((const uint8_t *)ev + KEY_CODE);
+    flags = *(const uint32_t *)((const uint8_t *)ev + KEY_FLAGS);
+    m = &wait_took[(key >> 3) & 31];
+    bit = (uint8_t)(1u << (key & 7));
+    down = (flags & 1) && !(flags & 0x10);
+    repeat = down && (flags & 8);
+    if (*m & bit) {                 /* its press was taken: so is the rest of it */
+        if (!down) {
+            *m &= (uint8_t)~bit;
+            return 1;
+        }
+        if (repeat)
+            return 1;
+        *m &= (uint8_t)~bit;        /* a new press: the release never came */
+    }
+    if (!down && key != KEY_NO)
+        return 0;
+    active = wait_popup_up(b) && job_pending();
+    if (active && down)
+        *m |= bit;
+    return active;
+}
+
 /* ev_key, before every other handler: keeps the brain for core_stock_key */
 int core_screen_key(void *b, void *ev)
 {
@@ -131,12 +241,22 @@ int core_screen_key(void *b, void *ev)
     return 0;
 }
 
+/* ev_key, right after core_screen_key and before every mod: a key held
+ * while a wait popup covers a pending job is taken, from mods and stock */
+int core_wait_key(void *b, void *ev)
+{
+    return wait_hold(b, ev);
+}
+
 /* the event to stock alone, as if no mod had taken it; -1 before the first
- * key event of the boot (no brain yet), else stock's answer */
+ * key event of the boot (no brain yet), else stock's answer. An event
+ * core_wait_key would take is not handed on: the answer is 1, taken. */
 int core_stock_key(void *ev)
 {
     if (!brain || !ev)
         return -1;
+    if (wait_hold(brain, ev))
+        return 1;
     return KEYDISP(brain, ev);
 }
 
@@ -271,6 +391,25 @@ int core_stock_overlay(void)
     return bits;
 }
 
+/* the topmost view on the controller's list (the list runs bottom to top),
+ * a window included; 0 before the first ev_tick */
+void *core_top_view(void)
+{
+    const uint8_t *c = ctrl_seen;
+    const uint32_t *n;
+    void *top = 0;
+    int k;
+    if (!c)
+        return 0;
+    n = *(const uint32_t *const *)(c + CTRL_FIRST);
+    for (k = 0; k < 32 && n && (const uint8_t *)n != c + CTRL_END; k++) {
+        if (n[2])
+            top = (void *)n[2];
+        n = (const uint32_t *)n[0];
+    }
+    return top;
+}
+
 /* ============================ LEVEL readout =============================== */
 
 /* ev_enc, after every other handler: only a turn no mod took reaches here,
@@ -364,6 +503,19 @@ void core_progress_set(int h, int done, int total)
     PROGRESS_SET(win, done, total);
 }
 
+/* the box drawn again into bmp (ev_draw's): a mod that draws a full
+ * screen in ev_draw covers the box stock drew before it, and puts it back
+ * on top with this. The window's draw is its vtable's +0x10, as every
+ * view's (drawAll's call). */
+#define WIN_DRAW 0x10
+void core_progress_draw(int h, void *bmp)
+{
+    void *win;
+    if ((unsigned)h >= NBOX || !(win = box[h].win) || !bmp)
+        return;
+    (*(void (**)(void *, void *))(*(uint8_t *const *)win + WIN_DRAW))(win, bmp);
+}
+
 void core_progress_close(int h)
 {
     void *win;
@@ -382,4 +534,53 @@ void core_screen_tick(void *ctrl)
     ctrl_seen = ctrl;
     if (level_left > 0)
         level_left--;
+}
+
+/* ======================= the name popup (0.34) ====================== */
+
+/* 0x40037300(w, gfx) draws the popup at the bottom left that names a knob as
+ * it turns (pages.h, core_name_popups): while the header object *(w + 0x8c)
+ * is not showing UNDO POSSIBLE (0x40036512) and its timer runs
+ * (0x40036122), it clears (0, 0x37)..(0x43, 0x3f) (0x40070726 mode 0),
+ * draws the name, the std::string at w + 0xa0, from x 2, y 0x39 in the
+ * font at w + 0x9c, as many characters as fit in 0x42 pixels (0x40071cf4
+ * counts them), and XORs the box (mode -1). looks.s takes its entry; core
+ * calls stock's, then the entries with the name and the pixel width of the
+ * characters drawn (0x40071bf2 on a copy cut to that count), while the name
+ * is showing. */
+#define POPUP_UNDO ((int (*)(uint32_t))0x40036512)        /* a byte in %d0 */
+#define POPUP_TIMER ((int (*)(uint32_t))0x40036122)
+#define TEXT_FIT ((int (*)(const void *, int, const void *))0x40071cf4)    /* characters that fit */
+#define POPUP_NAME_MAX 0x42
+
+typedef void (*core_name_popup_t)(void *gfx, const char *name, int32_t width);
+
+extern const core_name_popup_t core_name_popups[];      /* zero-terminated */
+extern void core_name_popup_stock(void *w, void *gfx);   /* looks.s */
+
+void core_name_popup(void *w, void *gfx)
+{
+    const core_name_popup_t *p;
+    uint32_t hdr;
+    const char *name;
+    int width;
+    core_name_popup_stock(w, gfx);
+    if (!core_name_popups[0] || !w)
+        return;
+    hdr = *(const uint32_t *)((const uint8_t *)w + 0x8c);
+    name = *(const char *const *)((const uint8_t *)w + 0xa0);
+    if (!hdr || !name || (POPUP_UNDO(hdr) & 0xff) || !(POPUP_TIMER(hdr) & 0xff) ||
+        !*(const int32_t *)(name - 0xc))
+        return;
+    {
+        const void *font = *(const void *const *)((const uint8_t *)w + 0x9c);
+        int count = TEXT_FIT(font, POPUP_NAME_MAX, (const uint8_t *)w + 0xa0);
+        uintptr_t str;
+        char alloc;
+        STRING_NEW(&str, name, &alloc);
+        width = TEXT_WIDTH(font, count, &str);      /* cuts the copy to count */
+        STRING_DEL(&str);
+    }
+    for (p = core_name_popups; *p; p++)
+        (*p)(gfx, name, width);
 }

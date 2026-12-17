@@ -16,6 +16,7 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+LIB = os.path.join(os.path.dirname(HERE), 'mods', 'drive-loader-ar2', 'lib.c')   # the library (lib.h)
 SDK = os.path.join(os.path.dirname(HERE), 'elekloader', 'sdk', 'include')
 sys.path.insert(0, os.path.dirname(HERE))
 
@@ -24,7 +25,7 @@ from elekloader import datarpc                                   # noqa: E402
 SRC = os.path.join(os.path.dirname(HERE), 'mods', 'drive-loader-ar2')
 DEPTH = 3                                  # fs.h DL_DEPTH: the route's patterns go to /mods/*/*/*/*
 FLOOR = 0x10000                            # fs.h DL_STAGING_SIZE: the stage's floor
-TOO_LARGE = 'Too large for the free room (see /mods/.status, stage)'   # route.c dl_pre
+NO_ROOM = 'No room in the store (see /mods/.status, room)'   # route.c dl_pre
 
 
 # A /mods with a folder at every level to one past DL_DEPTH, each holding a file
@@ -168,7 +169,7 @@ class Moves(unittest.TestCase):
     def setUpClass(cls):
         cls.work = tempfile.TemporaryDirectory()
         cls.exe = os.path.join(cls.work.name, 'drive_move_host')
-        subprocess.run(['cc', '-O1', '-w', '-no-pie', '-I', SDK, '-o', cls.exe, os.path.join(HERE, 'drive_move_host.c'),
+        subprocess.run(['cc', '-O1', '-w', '-no-pie', '-I', SDK, '-o', cls.exe, os.path.join(HERE, 'drive_move_host.c'), LIB,
                         '-Wl,--unresolved-symbols=ignore-all'], check=True)
 
     @classmethod
@@ -194,99 +195,102 @@ class Moves(unittest.TestCase):
 
     def test_a_file_in_use_refuses_clear_and_move_and_its_upload_waits(self):
         """drive-loader 0.12: a loaded mod's file whose payload the Drive payload table keeps is in use
-        (skip.h dl_payload_held). Its entry and listing have no Clear (a Clear that gets through is
-        noted, the file kept); a move of it or of a folder holding it is refused; an upload over it
-        goes to <name>.new for the next boot. A file not in use behaves as before, and its upload
-        removes an update left from before."""
-        tree = ['~T A/x.elemod=hello', '~T A/y.elemod=yy', '~T A/y.elemod.new=old', '~T A/~T B/z.elemod=zz',
-                '~T C/', 'active=~T A/x.elemod 1234abcd|']
+        (skip.h dl_payload_held). A file not yet in the library: its entry and listing have no Clear
+        (a Clear that gets through is noted, the file kept), and a move of it or of a folder holding it
+        is refused. From 0.14 a mod in the library is in use as its entry (.lib/<name>): its pointers
+        clear and move freely (the link alone, decided 2026-11-30), and an upload through any of them
+        goes to the entry's <name>.new for the next boot. A mod not in use: its upload removes an
+        update left from before."""
+        tree = ['~T A/x.elemod=hello', '~T A/~T B/z.elemod=zz', '~T C/', 'active=~T A/x.elemod 1234abcd|']
         got = self.run_('inuse ~T A/x.elemod', 'inuse ~T A/~T B/z.elemod', 'ops ~T A', 'entry ~T A/x.elemod',
-                        'entry ~T A/y.elemod', 'clear ~T A/x.elemod', 'mv ~T A/x.elemod|~T C/x.elemod',
-                        'mv ~T A/~T B|~T C/~T B', 'mv ~T A|~T D', 'mv ~T A/y.elemod|~T C/y.elemod',
-                        'stage 4096', 'put ~T A/x.elemod 100', 'put ~T A/~T B/z.elemod 7', tree=tree)
-        answers = [a for a, _, _ in got]
-        self.assertEqual(answers[2:10], [
-            'OPS x.elemod=rw- y.elemod=rwc y.elemod.new=r-c', 'ok 5 read write', 'ok 2 read write clear',
-            '5 In use: restart first: ~T A/x.elemod', 'In use: restart first', 'In use: restart first',
-            'In use: restart first', 'ok'])
-        self.assertEqual(answers[11:], ['pending restart: ~T A/x.elemod 5 GUARD ok',
-                                        'pending restart: ~T A/~T B/z.elemod 2 GUARD ok'])
+                        'clear ~T A/x.elemod', 'mv ~T A/x.elemod|~T C/x.elemod', 'mv ~T A/~T B|~T C/~T B',
+                        'mv ~T A|~T D', tree=tree)
+        self.assertEqual([a for a, _, _ in got[2:]], [
+            'OPS x.elemod=rw-', 'ok 5 read write', '5 In use: restart first: ~T A/x.elemod',
+            'In use: restart first', 'In use: restart first', 'In use: restart first'])
+        lib = ['.lib/x.elemod=hello', '~T A/x.elemod=LIB:', '.lib/y.elemod=yy', '.lib/y.elemod.new=old',
+               '~T A/y.elemod=LIB:', '.lib/z.elemod=zz', '~T A/~T B/z.elemod=LIB:', '~T C/',
+               'active=.lib/x.elemod 1234abcd|']
+        got = self.run_('inuse .lib/x.elemod', 'inuse .lib/z.elemod', 'ops ~T A', 'entry ~T A/x.elemod',
+                        'mv ~T A/~T B|~T C/~T B', 'put ~T A/x.elemod 100',
+                        'put ~T C/~T B/z.elemod 7', 'clear ~T A/x.elemod', tree=lib)
+        self.assertEqual([a for a, _, _ in got[2:]], [
+            'OPS x.elemod=rwc y.elemod=rwc', 'ok 5 read write clear', 'ok',
+            'pending restart: ~T A/x.elemod 5', 'pending restart: ~T C/~T B/z.elemod 2',
+            '5 deleted ~T A/x.elemod'])
         tree_after = got[-1][1]
-        self.assertIn('~T A/x.elemod.new', tree_after)       # the upload, for the next boot
-        self.assertIn('~T A/~T B/z.elemod.new', tree_after)
-        self.assertIn('~T A/y.elemod.new', tree_after)       # a .new is no .elemod: a move leaves it
-        got = self.run_('stage 4096', 'put ~T A/y.elemod 50', tree=tree)
-        self.assertEqual(got[1][0], 'saved ~T A/y.elemod 50 GUARD ok')
-        self.assertNotIn('~T A/y.elemod.new', got[1][1])    # not in use: the old update goes
+        self.assertIn('.lib/x.elemod.new', tree_after)       # the upload, for the next boot
+        self.assertIn('.lib/z.elemod.new', tree_after)
+        self.assertIn('.lib/x.elemod', tree_after)           # its link gone, the entry kept: in use, chosen
+        self.assertNotIn('~T A/x.elemod', tree_after)
+        got = self.run_('put ~T A/y.elemod 50', tree=lib)
+        self.assertEqual(got[0][0], 'saved ~T A/y.elemod 50')
+        self.assertNotIn('.lib/y.elemod.new', got[0][1])    # not in use: the old update goes
 
-    def test_a_file_larger_than_staging_resolves_for_clear_and_listing(self):
-        # dl_entry refused a file over DL_STAGING_SIZE for every use, Clear included, so one left by
-        # a build with a larger buffer couldn't be deleted over Data. It resolves now without P_READ
-        # (the read is served from the stage); an upload over it checks its own payload (dl_pre, dl_hdr).
-        big = FLOOR + 1                   # one past the stage, here the floor
-        tree = self.TREE + ['~T A/big.elemod=@%d' % big, '~T A/fit.elemod=@%d' % FLOOR,
-                            '~T A/notes.txt=@%d' % big]
-        got = [a for a, _, _ in self.run_('entry ~T A/big.elemod', 'entry ~T A/fit.elemod',
-                                          'entry ~T A/notes.txt', 'entry ~T A/new.elemod',
-                                          'entry ~T A/new.txt', tree=tree)]
-        self.assertEqual(got, ['ok %d write clear' % big, 'ok %d read write clear' % FLOOR,
-                               'ok %d clear' % big, 'ok 0 read write clear', 'Invalid name'])
+    def test_a_file_of_any_size_reads_writes_and_clears(self):
+        # 0.21: reads stream from the file's sectors and uploads go straight to them (eMMC entries),
+        # so the stage bounds neither; a name with no file yet has no Clear (its writer never runs)
+        big = FLOOR * 5
+        tree = self.TREE + ['~T A/big.elemod=@%d' % big, '~T A/notes.txt=@%d' % big]
+        got = [a for a, _, _ in self.run_('entry ~T A/big.elemod', 'entry ~T A/notes.txt',
+                                          'entry ~T A/new.elemod', 'entry ~T A/new.txt',
+                                          'readpre ~T A/big.elemod', tree=tree)]
+        self.assertEqual(got, ['ok %d read write clear' % big, 'ok %d read clear' % big,
+                               'ok 0 read write clear', 'Invalid name', 'ok'])
 
-    def test_a_read_follows_the_live_stage(self):
-        # with the stage in the area's free tail (dl_stage_tail), a file the floor can't hold reads
-        big = FLOOR * 3
-        tree = self.TREE + ['~T A/big.elemod=@%d' % big]
-        got = [a for a, _, _ in self.run_('stage %d' % (big - 1), 'entry ~T A/big.elemod',
-                                          'stage %d' % big, 'entry ~T A/big.elemod', tree=tree)]
-        self.assertEqual(got, ['ok', 'ok %d write clear' % big, 'ok', 'ok %d read write clear' % big])
-
-    def test_an_upload_over_the_stage_is_refused_before_its_first_chunk(self):
-        # stock 1.74 writes the first chunk to the entry's address before the +0x6c check
-        # (FUN_4008c1c6) and has no size cap of its own: +0x1c refuses first, +0x6c is the second line
+    def test_an_upload_past_the_free_room_is_refused_before_its_first_chunk(self):
+        # stock 1.74 writes the first chunk before the +0x6c check (FUN_4008c1c6): +0x1c refuses an
+        # upload the store has no run for; +0x6c refuses one larger than the run +0x3c reserved
         n = 200000
-        got = [a for a, _, _ in self.run_('stage %d' % n, 'pre %d' % n, 'pre %d' % (n + 1),
-                                          'hdr %d' % n, 'hdr %d' % (n + 1))]
-        self.assertEqual(got[1:], ['ok GUARD ok', TOO_LARGE + ' GUARD ok', 'ok GUARD ok',
-                                   'Invalid payload size GUARD ok'])
-        # at the floor (no free tail), the floor is the limit
-        got = [a for a, _, _ in self.run_('pre %d' % FLOOR, 'pre %d' % (FLOOR + 1))]
-        self.assertEqual(got, ['ok', TOO_LARGE])
+        got = [a for a, _, _ in self.run_('room %d' % n, 'pre %d' % n, 'pre %d' % (n + 1),
+                                          'hdr %d' % n, tree=self.TREE)]
+        self.assertEqual(got[1:], ['ok', NO_ROOM, 'Invalid payload size'])
 
-    def test_reads_and_uploads_stay_inside_the_stage(self):
-        # the stage sits next to the mods' live code: every byte the route writes is inside it
-        n = 300001
-        tree = self.TREE + ['~T A/full.elemod=@%d' % n, '~T A/small.elemod=@%d' % 1000]
-        got = [a for a, _, _ in self.run_('stage %d' % n, 'put ~T A/full.elemod %d' % n, 'read ~T A/full.elemod',
-                                          'put ~T A/small.elemod 1000', 'read ~T A/small.elemod',
-                                          'put ~T A/over.elemod %d' % (n + 1), tree=tree)]
-        self.assertEqual(got[1:], ['saved ~T A/full.elemod %d GUARD ok' % n, 'read %d GUARD ok' % n,
-                                   'saved ~T A/small.elemod 1000 GUARD ok', 'read 1000 GUARD ok',
-                                   'upload dropped: ~T A/over.elemod -1 GUARD ok'])
+    def test_an_upload_saves_through_its_reservation(self):
+        n = FLOOR * 4 + 1
+        tree = self.TREE + ['~T A/full.elemod=@100']
+        got = [a for a, _, _ in self.run_('put ~T A/full.elemod %d' % n, 'room 1000',
+                                          'put ~T A/over.elemod 1001', tree=tree)]
+        self.assertEqual(got, ['saved ~T A/full.elemod %d' % n, 'ok', 'upload dropped: ~T A/over.elemod -1'])
 
-    def test_a_clear_of_a_file_over_the_stage_zeroes_nothing_outside_it(self):
-        # DTS1 in the emulator (2026-11-11): a Clear of a /mods file over the stage froze the unit.
-        # Stock's Clear (0x4002d0b4) zeroes [addr, addr + size) of a RAM entry before the +0x4c call,
-        # so the entry's size is 0 for such a file (entry_size); the +0x4c call still deletes it.
-        n = 100000
-        tree = self.TREE + ['~T A/big.elemod=@%d' % (n + 1), '~T A/fit.elemod=@%d' % n]
-        got = self.run_('stage %d' % n, 'clear ~T A/big.elemod', 'clear ~T A/fit.elemod', tree=tree)
-        self.assertEqual([a for a, _, _ in got[1:]], ['0 deleted ~T A/big.elemod GUARD ok',
-                                                      '%d deleted ~T A/fit.elemod GUARD ok' % n])
-        self.assertNotIn('~T A/big.elemod', got[1][1])
-        self.assertNotIn('~T A/fit.elemod', got[2][1])
+    def test_a_clear_deletes_a_file_of_any_size(self):
+        n = FLOOR * 2
+        tree = self.TREE + ['~T A/big.elemod=@%d' % n]
+        got = self.run_('clear ~T A/big.elemod', tree=tree)
+        self.assertEqual(got[0][0], '%d deleted ~T A/big.elemod' % n)
+        self.assertNotIn('~T A/big.elemod', got[0][1])
 
-    def test_a_read_of_a_file_over_the_stage_is_still_refused(self):
-        # its entry's size is 0 (entry_size), so dl_pre refuses it from the closure's size
-        n = 100000
-        tree = self.TREE + ['~T A/big.elemod=@%d' % (n + 1), '~T A/fit.elemod=@%d' % n]
-        got = [a for a, _, _ in self.run_('stage %d' % n, 'readpre ~T A/big.elemod',
-                                          'readpre ~T A/fit.elemod', tree=tree)]
-        self.assertEqual(got[1:], [TOO_LARGE + ' GUARD ok', 'ok GUARD ok'])
+    def test_the_status_names_the_room(self):
+        # the store's largest free run: the most one upload takes (drive.stage_of reads it)
+        got = [a for a, _, _ in self.run_('status', 'room 4000000', 'status')]
+        self.assertEqual(got[0], 'room: %d bytes in one run, %d free; directory generation 0' % (1 << 24, 1 << 24))
+        self.assertEqual(got[2], 'room: 4000000 bytes in one run, 4000000 free; directory generation 0')
 
-    def test_the_status_names_the_stage(self):
-        got = [a for a, _, _ in self.run_('status', 'stage 4000000', 'status')]
-        self.assertRegex(got[0], r'^stage: %d bytes at 0x[0-9a-f]{8}, floor$' % FLOOR)
-        self.assertRegex(got[2], r'^stage: 4000000 bytes at 0x[0-9a-f]{8}, free tail GUARD ok$')
+    def test_uploads_clears_and_renames_through_pointers(self):
+        """drive-loader 0.14 (decision 23): an upload into a folder stores the body in the library (the
+        entry of its file name, or the one its pointer there names) and writes a pointer; a Clear of a
+        pointer takes the link, and the entry with its last one; a renamed pointer keeps its entry."""
+        tree = ['.lib/x.elemod=hello', '~T A/x.elemod=LIB:', '~T B/x.elemod=LIB:', '.lib/w-2.elemod=ww',
+                '~T A/w.elemod=LIB:w-2.elemod', '~T C/', 'active=# none|']
+        got = self.run_('put ~T C/x.elemod 9', 'put ~T A/w.elemod 3', 'put ~T C/n.elemod 4',
+                        'mv ~T A/x.elemod|~T C/y.elemod', 'clear ~T B/x.elemod', 'clear ~T C/x.elemod',
+                        'clear ~T C/y.elemod', tree=tree)
+        self.assertEqual([a for a, _, _ in got[0:3]], ['saved ~T C/x.elemod 9', 'saved ~T A/w.elemod 3',
+                                                       'saved ~T C/n.elemod 4'])
+        t = got[2][1]
+        self.assertIn('.lib/x.elemod', t)                    # one entry for the three x pointers
+        self.assertIn('.lib/w-2.elemod', t)                  # w's pointer names w-2: replaced there
+        self.assertNotIn('.lib/w.elemod', t)
+        self.assertIn('.lib/n.elemod', t)
+        self.assertIn('~T C/n.elemod', t)
+        self.assertEqual(got[3][0], 'ok')
+        self.assertIn('~T C/y.elemod', got[3][1])
+        self.assertEqual([a for a, _, _ in got[4:]],
+                         ['9 deleted ~T B/x.elemod', '9 deleted ~T C/x.elemod',
+                          '9 deleted with its entry ~T C/y.elemod'])
+        self.assertNotIn('.lib/x.elemod', got[-1][1])
+        got = self.run_('mv ~T A/x.elemod|~T C/y.elemod', 'entry ~T C/y.elemod', tree=tree)
+        self.assertEqual(got[1][0], 'ok 5 read write clear')  # y.elemod reads x's entry
 
     def test_a_file_is_renamed(self):
         (why, tree, active), = self.run_('mv ~T A/x.elemod|~T A/w.elemod')
@@ -400,7 +404,7 @@ class PastTheThirdLevel(unittest.TestCase):
         for m in ('PAGE', 'ROUTE'):
             cls.exe[m] = os.path.join(cls.work.name, 'drive_depth_' + m.lower())
             subprocess.run(['cc', '-O1', '-w', '-no-pie', '-I', SDK, '-DDEPTH_' + m, '-o', cls.exe[m],
-                            os.path.join(HERE, 'drive_depth_host.c'),
+                            os.path.join(HERE, 'drive_depth_host.c'), LIB,
                             '-Wl,--unresolved-symbols=ignore-all'], check=True)
 
     @classmethod

@@ -7,6 +7,7 @@ SHT_SYMTAB, SHT_RELA, SHT_NOBITS, SHT_REL = 2, 4, 8, 9
 SHN_UNDEF, SHN_ABS, SHN_COMMON = 0, 0xFFF1, 0xFFF2
 STB_LOCAL, STB_GLOBAL, STB_WEAK = 0, 1, 2
 STT_NOTYPE, STT_OBJECT, STT_FUNC, STT_SECTION, STT_FILE = 0, 1, 2, 3, 4
+STV_DEFAULT, STV_INTERNAL, STV_HIDDEN, STV_PROTECTED = 0, 1, 2, 3
 # m68k relocation types
 R_68K_NONE, R_68K_32, R_68K_16, R_68K_8, R_68K_PC32, R_68K_PC16, R_68K_PC8 = range(7)
 RNAMES = {R_68K_32: 'abs32', R_68K_PC32: 'pc32', R_68K_PC16: 'pc16', R_68K_16: 'abs16',
@@ -21,9 +22,9 @@ class Section:
 
 
 class Symbol:
-    def __init__(self, idx, name, value, size, bind, typ, shndx):
+    def __init__(self, idx, name, value, size, bind, typ, shndx, vis=0):
         self.idx, self.name, self.value, self.size = idx, name, value, size
-        self.bind, self.type, self.shndx = bind, typ, shndx
+        self.bind, self.type, self.shndx, self.vis = bind, typ, shndx, vis
 
 
 class Elf:
@@ -52,9 +53,9 @@ class Elf:
             st = symtab[0]
             strs = self.sections[st.link].data
             for k in range(st.size // 16):
-                n, value, size, info, _other, shndx = struct.unpack_from('>IIIBBH', st.data, 16 * k)
+                n, value, size, info, other, shndx = struct.unpack_from('>IIIBBH', st.data, 16 * k)
                 self.symbols.append(Symbol(k, cstr(strs, n) if n else '', value, size,
-                                           info >> 4, info & 15, shndx))
+                                           info >> 4, info & 15, shndx, other & 3))
         self.relocs = {}                   # target section index -> [(offset, type, sym, addend)]
         for s in self.sections:
             if s.type == SHT_REL:

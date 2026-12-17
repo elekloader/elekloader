@@ -53,6 +53,10 @@ for (const file of [
   'tests/test_sdk_alpha.py', 'tests/sdk_alpha_harness.py', 'tests/sdk_alpha_devices.py',
   'tests/test_sdk_alpha_render.py', 'tests/test_sdk_alpha_host.py',
   'tests/fixtures/sharc.json',
+  // test_units reads these by path: core-a4mk2 0.14's keep sites, and the TypeScript device profiles
+  ...readdirSync(join(HERE, '../mods/core-a4mk2')).filter(n => /\.(c|h|s|json)$/.test(n))
+    .map(n => 'mods/core-a4mk2/' + n),
+  'js/src/devices.ts',
   'examples/sharc-sine/sine.sharc.json', 'examples/sharc-sine/build.py',
   'examples/sharc-sine-probe/execute.py', 'examples/sharc-sine-probe/h1_spills.py',
   'examples/sharc-sine-probe/qualify.py',
@@ -103,7 +107,7 @@ check('the check asks for the stock file first', !chk.ok && /stock firmware firs
 const b = JSON.parse(bridge.call('build', JSON.stringify({ enabled: [], version: '2.0a', name: 'x.syx' }), undefined, null));
 check('the build asks for the stock file first', !b.ok && /stock firmware first/.test(b.error), b.error);
 
-// the Splash screen maker (web/splash.js): its frames -> a mod the page adds as a file of yours
+// the Splash screen maker (the page's splash.js): its frames -> a mod the page adds as a file of yours
 const sp = info.splash || { targets: [] };
 check('the splash maker knows its devices', sp.targets.length >= 4 && sp.rate === 15,
   sp.targets.map(t => `${t.device} ${t.os}`).join(', '));

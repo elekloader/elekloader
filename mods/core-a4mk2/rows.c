@@ -457,12 +457,15 @@ static void changed(unsigned a, unsigned b)
 
 /* ---- the follow sites ---- */
 
+void core_ext_copied(unsigned dst, unsigned src, unsigned n);    /* (0.14) extio.c: an item's handle copied */
+
 /* memcpy (dst, src, n), after the copy (rows.s): n >= 0xe4 */
 void core_rows_memcpy(unsigned dst, unsigned src, unsigned n)
 {
     struct ledger *l = led;
     struct ent *add;
     int i, k, first;
+    core_ext_copied(dst, src, n);
     if (!l || !l->n || dst == src || (!any_in(l, dst, dst + n) && !any_in(l, src, src + n)))
         return;
     first = lower(l, src);

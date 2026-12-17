@@ -5,7 +5,10 @@
  * through it, one step a run. The step comes on stdin as words:
  *
  *   ROOM USED GEN x6  FLASHED_ID  NANC ANC...  NCODES (DESC CODE)...  NCCS (DESC CC)...
- *   INITS  SPARE_CODES SPARE_CCS SPARE_INITS SPARE_HANDLES  N (MODHEX SYMHEX SCOPE BITS INIT FLAGS)...
+ *   INITS  SPARE_CODES SPARE_CCS SPARE_INITS SPARE_HANDLES  LIVE_DST
+ *   [HAS_EXT (XUSED XGEN)x6 SECTORS NFIELDS SPARE_FIELDS [KEEPS FKEYS x4]]   (a loader with extension storage;
+ *                                                     KEEPS and FKEYS one with keyed fields)
+ *   N (MODHEX SYMHEX SCOPE BITS INIT FLAGS [WHERE COUNT BYTES [KEY]])...
  *   PREV_HEX|-  place|fit|forget [MODHEX]
  *
  * and the result goes to stdout as JSON, in drive_store.Placed.summary()'s terms. */
@@ -129,6 +132,30 @@ int main(void)
         b.spare[i] = (s32)num();
     b.live_dst = num();
     b.core = "core";
+#ifdef DS_ALL
+    b.has_ext = num();
+    if (b.has_ext) {
+        for (s = 0; s < DS_SCOPES; s++) {
+            b.xused[s] = num();
+            b.xgen[s] = num();
+        }
+        b.xsectors = num();
+        b.nfields = num();
+        b.spare[DS_T_FIELDS] = (s32)num();
+#ifdef DS_CPROJECT
+        b.has_cold = num();              /* core-ar2 0.29: cproject's and cglobal's flashed bits and gen */
+        for (s = 0; b.has_cold && s < 2; s++) {
+            b.cused[s] = num();
+            b.cgen[s] = num();
+        }
+#endif
+#ifdef DS_MAX_KEYED
+        b.keeps = num();                 /* keyed fields: the keys the core keeps (bit k), its flashed entries' */
+        for (s = 1; s < DS_KEYS; s++)
+            b.fkeys[s] = num();
+#endif
+    }
+#endif
     n = num();
     for (i = 0; i < n; i++) {
         w[i].mod = hexstr();
@@ -137,6 +164,23 @@ int main(void)
         w[i].bits = (u8)num();
         w[i].init = num();
         w[i].flags = (u8)num();
+#ifdef DS_ALL
+        w[i].where = (u8)num();
+        w[i].count = num();
+        w[i].bytes = num();
+#ifdef DS_MAX_KEYED
+        w[i].key = (u8)num();
+#endif
+#endif
+#ifdef DS_PINS
+        {                                /* a loader that places "offset" fields: "-", or the first bit */
+            char t[64];
+            if (scanf("%63s", t) != 1)
+                exit(2);
+            w[i].pinned = strcmp(t, "-") != 0;
+            w[i].pin = w[i].pinned ? (u32)strtoll(t, 0, 0) : 0;
+        }
+#endif
     }
     prev = hexbytes();
     nprev = prev ? hexlen : 0;
@@ -192,6 +236,26 @@ int main(void)
         printf("], \"gens\": [");
         for (s = 0; s < DS_SCOPES; s++)
             printf("%s%d", s ? ", " : "", o.gen[s]);
+#ifdef DS_ALL
+        if (o.has_ext) {
+            for (s = DS_SCOPES; s < 2 * DS_SCOPES; s++)
+                printf(", %d", o.gen[s]);
+#ifdef DS_CPROJECT
+            for (; o.has_cold && s < DS_ALL; s++)
+                printf(", %d", o.gen[s]);
+            if (o.has_cold)
+                printf("], \"cold_layout\": [\"0x%08x\", \"0x%08x\"", o.cold_layout[0], o.cold_layout[1]);
+#endif
+            printf("], \"ext_layout\": [");
+            for (s = 0; s < 6; s++)
+                printf("%s\"0x%08x\"", s ? ", " : "", o.ext_layout[s]);
+            printf("], \"ext_ram\": %u, \"ext_fields\": [", o.ext_ram);
+            for (i = 0; i < o.nfents; i++) {
+                printf("%s", i ? ", " : "");
+                hexout(o.fents + 12 * i, 12);
+            }
+        }
+#endif
         printf("], \"fields\": {");
         for (i = 0; i < n; i++) {
             printf("%s\"%s/%s\": \"0x%08x\"", i ? ", " : "", w[i].mod, w[i].sym, o.desc[i]);
@@ -199,8 +263,12 @@ int main(void)
         printf("}, \"parked\": [");
         for (i = 0; i < st->npk; i++) {
             const struct ds_field *f = &st->pk[i];
+#ifdef DS_ALL
+            printf("%s\"%s/%s 0x%08x\"", i ? ", " : "", f->mod, f->sym, o.pdesc[i]);
+#else
             printf("%s\"%s/%s 0x%08x\"", i ? ", " : "", f->mod, f->sym,
                    (u32)f->scope << 28 | (u32)f->bits << 22 | f->off);
+#endif
         }
         printf("], \"codes\": [");
         for (i = 0; i < o.ncodes; i++) {

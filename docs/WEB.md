@@ -1,13 +1,13 @@
 # elekloader in the browser
 
-elekloader's patcher as a static web page, in two builds of the same `web/`
-(`build_web.py --page`):
+elekloader's patcher as a static web page, in two builds of the same page
+(`build_web.py --page`; the page is the shop's, see "Where the page is"):
 
 - **The Mod Shop**, <https://elekloader.github.io/shop/>: the whole page below, built by
   [elekloader/shop](https://github.com/elekloader/shop) with its list.
 - **The builder**, <https://elekloader.github.io/elekloader/> (`--page builder`,
   this repository's `pages.yml`): the build, Make your own mod, Contribute and
-  the +Drive mods view, for your own `.elemod` files. The library, the sections, the Splash screen
+  the TELOS view, for your own `.elemod` files. The library, the sections, the Splash screen
   maker and Submit are the shop's: the builder hides them, says where the shop
   is (the side bar, the top bar, a banner over the build, the phone's tab bar),
   and sends their addresses (`#library`, `#s/...`, `#splash`, `#submit`) to the
@@ -21,23 +21,36 @@ drop in your stock OS file, tick mods, and download the patched `.syx` (and,
 for the Octatrack, the `.bin`), with the build manifest. The build runs in
 the page. Nothing is uploaded, and the site hosts no firmware.
 
-The page is an app with two views:
-- **Mods** (`#library`), where the page opens. Until a stock file is in, it
-  starts with **Get started**: what the page does, and three steps.
-  1. **Pick your device**: a tile per device, with its OS versions and how
-     many mods it has. It also filters the cards.
-  2. **Add its stock OS file**: a link to the device's page on Elektron's
-     site, for its newest OS, and a drop zone. A file that is not a stock OS
-     gets a message naming the files the page knows.
-  3. **Add mods, then build**, with a link to how to flash and how to go
-     back.
+The shop opens on its front page (`#home`, and the site's address alone):
+what the page does, and a tile per device with its count of mods. A tile
+opens the Mod Shop with that device in the filter; a device elekloader has
+no profile for yet (the Syntakt, the Analog Heat) links to Contribute.
+The tiles' pictures are `devices/`: still line drawings of our own models,
+without Elektron's name or symbol, used as masks (`DEVICE_TILES` in app.js).
+With a mouse, its light glints in the device's colour on the border of the
+devices near it, and moving past a picture nudges it; nothing runs while
+the mouse is still. For a visitor who asked for less motion the nudge goes
+(`?motion` brings it back). The builder has no front page.
+
+Its two main views:
+- **Mods** (`#library`). The filter field above the cards is
+  where you pick your device, and the stock OS file goes in on the Build
+  page (which links the device's newest OS on Elektron's site). A file
+  dropped while the engine loads goes in once it is ready.
 
   Once a stock file is in, the head shows the device and OS, and a strip of
   what is done and what is next: **✓ Stock OS**, then **+ Add** a mod (or
-  **✓ n mods in your build**), then **Build your firmware**. Below are the
+  **✓ n mods in your build**), then **Build your firmware**. With TELOS in
+  the build, a line under it tells Send to TELOS from Add to Build. Below
+  are the
   mods, every mod as a card on a shelf per kind (Sampling, Performance, ...;
-  your own files last). The sidebar's Categories, the device chips and the search
-  filter them, and Sort orders them.
+  your own files last). One filter field under Sources filters them: words
+  search the mods, and a device or a category picked from the list under the
+  field sits in it as a chip (its × or Backspace takes it out). The list shows
+  each with its count of mods, the biggest categories first. Kinds that mean
+  the same go under one name (`KIND_SAME` in app.js: Effects is Effect,
+  Utilities is Utility, MIDI is MIDI and USB, Machines and the sequencer is
+  Machines). Sort orders them.
 - **Build** (`#build`): your stock OS file, your mods (the list, the profile,
   the details), the check, and Build firmware, then the downloads. Under the
   list are the two ways to add a mod: **Add from the library**, and **Add
@@ -45,8 +58,7 @@ The page is an app with two views:
   `.elemod` dropped anywhere on the page is added too.)
 
 Around them:
-- **The sidebar**: the two views, the categories of mod with their counts,
-  and your profiles.
+- **The sidebar**: the views and your profiles.
 - **Profiles**: a profile is one stock OS (its device, OS version and file)
   and the mods you tick for it. Each shows its stock OS under its name and
   how many mods it has ticked. Picking one switches both: its stock file
@@ -95,7 +107,7 @@ the worker returns (`blob:` URLs).
 
 The page shows the device's recovery text before it lets you download.
 Flash the file yourself, as with any OS update ([BUILDING.md](BUILDING.md#flash-it)).
-The build never talks to a device. Only [the +Drive mods view](#the-drive-mods-view)
+The build never talks to a device. Only [the TELOS view](#the-telos-view)
 does, over Web MIDI, and it never flashes firmware.
 
 ## The mod shop: the library's cards
@@ -110,14 +122,21 @@ of its own instead of crowding the shelves: the shop repository's `sections.json
 section (`id`, `title`, `nav`, `blurb`, optional `tools`: pages of the site such
 as `#splash`, listed under it) and its
 packs, one repository each. Its mods leave the Mod Shop's shelves; the side
-bar links the section's page (`#s/<id>`, a shelf per pack, the device chips
-and the search work there), and the Mod Shop shows one row that opens it
+bar links the section's page (`#s/<id>`, a shelf per pack; the filter field
+moves there, with the section's devices), and the Mod Shop shows one row that opens it
 (with a search, how many match there). A repository's later releases land in
 its section by themselves. `build_web.py` checks the file and publishes it as
 `shop/sections.json`. The first: **Splash & screens**, DigiSplash and
 DigiCandy, with the Splash screen maker as its tool: while either page is
 open, the side bar lists Mods and Splash screen maker under the section, and
 both pages show the same row of tabs.
+
+**Opt-in groups.** Mods the shop carries but lists only for someone who asks:
+the shop repository's `optional.json` names each group (`id`, `label`,
+`blurb`, `repos`, and `files` such as the companions only its mods need). A
+chip in the Mod Shop's Sources row, beside Elekloader Shop, brings the group's mods onto the shelves, and
+this browser keeps the choice. `build_web.py` checks the file and publishes
+it as `shop/optional.json`. The first: **Modwerk's mods**.
 
 **Picture packs: a few examples, not the whole set.** Anyone can make a
 splash in the maker, so the shop lists five of DigiSplash's (`rare-splash`,
@@ -169,6 +188,22 @@ and the files with their sha256.
   Each shop file's `footprint` in `shop/index.json` (`build_web.footprint`)
   carries what they need, and your own files have it from the engine. The
   check as you tick still has the last word.
+- **TELOS-ready** (a pill in the card's foot) says the file loads from the
+  TELOS store of its device's TELOS build: on its own, or with other shop
+  mods beside it in the store. **TELOS + flash** says it loads there once
+  the mods the details sheet names are flashed in the build (fxkit for the
+  pedals, say). A mod the store refuses gets no pill; its sheet gives the
+  E-code the MODS page would show after the restart, and why. Each file's
+  `telos` in `shop/index.json` comes from `elekloader.telos_ready`: the
+  boot linker's host twin (`drive.py`) run on each mod against the TELOS
+  build's descriptor (`build_web.py --telos <folder>`; the shop's `telos/`
+  folder holds the descriptors, with the stock shadow's bytes zeroed, and
+  `python -m elekloader.telos_ready --targets ... --write-builds <folder>`
+  makes them from your stock files). A descriptor alone leaves the stock
+  bytes under each site to the unit. A card whose file the store takes has
+  **Send to TELOS** in its **+ Add** menu (hover, focus or a tap opens it;
+  its sheet has one per OS): the TELOS view
+  sends the file to the connected unit, or holds it until you connect one.
 
 A mod built for several OS versions of a device (its files for 1.53 and
 1.54, say) is one card, which lists the OS versions it has. With a stock
@@ -361,7 +396,10 @@ elekloader/shop's `.github/workflows/shop-updates.yml` runs elekloader's `packag
 - **It checks them, oldest first,** with the submission's check in its update mode: only newer
   files of mods the repository already has in the shop go in, for any OS of the same mod (a new OS
   version's file joins its card). It leaves out new mods (they come through the form), clashes,
-  cores, older files, held entries, and a pre-release over a file that came from a release.
+  cores, older files, held entries, and a pre-release over a file that came from a release. Where
+  several files of one release replace the same entry (two builds of one mod for one OS), one takes
+  the card: the one whose version, then file name, has no suffix (`1.7` before `1.7-nodep`), else
+  the first; the others are left out.
 - **It opens a pull request** from branch `shop-update/<owner>-<name>`, or refreshes the one open,
   and closes one that main has caught up with. When every change is such an update, the unit tests
   run and it merges, and pages redeploys; otherwise it waits for a maintainer, with the check
@@ -395,85 +433,92 @@ python packaging/shop_updates.py --apply owner/name --catalog /tmp/catalog.json 
     --files-dir build/shop --cores-dir build/core
 ```
 
-## The +Drive mods view
+## The TELOS view
 
-The page's +Drive mods view (`#drive`, `drive.js`) manages the `/mods`
-folder of a unit running a build with the Drive Loader (FORMAT.md, "+Drive
-mods"), over Web MIDI with SysEx. The browser asks for MIDI the first time
-the view opens, not before. It only puts mods on the unit: the build
-itself (`/mods/active`) is chosen on the unit, on its MODS page (SETTINGS >
-GLOBAL > MODS, LOAD TO BUILD), and the view never writes it. The view writes
-nothing but files in `/mods`:
-every request goes through `datarpc.Mods`, whose paths are inside that
-folder. It runs `js/`'s engine as the site serves it (`engine/`), not
-Pyodide, and `app.js` loads it only when the view first opens:
-- **Connect** picks a MIDI port (one named like "Rytm" first) and reads
-  `/mods/.build`, the build descriptor. The view shows the build (its
-  modules, the +Drive area's size with its addresses in brackets, the
-  largest file the loader takes) and each table's spare entries, folded
-  until clicked. Reads ask for
-  8 KB chunks; where a reply never arrives (Firefox's Web MIDI on Windows
-  drops SysEx over about 1 KB), the read starts again with 768-byte chunks
-  and the view keeps that size, so the first read there takes one timeout
-  (5 s) longer.
-- **Mods on +Drive** (the card for `/mods`) shows one folder at a time: its path on top (`/mods/fx/a`),
-  each part of which opens that folder, then its folders (`/NAME`) and its
-  `.elemod` files. A folder opens with a click. The view reads every folder when it connects, so an empty
-  folder shows too, and each file is downloaded for its id and version
-  (and for what it requires, when an upload needs it), with Download and Delete (one press deletes). A mod
-  `/mods/active` names, the saved build, can't be deleted, as the unit's
-  MOD IN USE: unload it there first. A folder row says how many mods are
-  below it. In a
-  folder 3 deep, a note says that nothing deeper shows: the route lists no
-  folder there, and the loader can't reach one.
-  The table spans the card: the Name column takes what the others leave.
-- **Move and rename**: a file or folder row dragged onto a folder row, or
-  onto a part of the path, moves there, and **Rename** on a row makes its
-  name a text box (Enter renames, Escape keeps it). Either is one upload of
-  `FROM\nTO` to `/mods/.mv` (`Mods.move`); the route moves a folder with what
-  is in it and keeps `/mods/active`'s lines naming them, so a mod in the
-  build can move too. The view refuses first a name already there, a folder
-  into itself, a file without a `.elemod` name, and a result past 3 deep or
-  127 bytes; while the MODS page hasn't caught up with the last move, the
-  route answers `Busy: the MODS page`, which the view shows.
-- **New folder** makes a folder in the open one (no `/`, not starting with
-  `.`, at most 63 bytes, 3 deep at most) on the unit, empty, and opens it.
-  The Data router has no request for a folder, so the view uploads nothing
-  to `FOLDER/.dir`, which the loader's route takes as one (`Mods.mkdir`),
-  and then reads the parent's listing to see it there. **Delete** on a folder row
-  deletes an empty folder (one press, no second ask), as SAMPLES' DELETE DIR;
-  a folder with anything in it can't be deleted, and the route refuses one
-  with `Folder not empty`.
-- **Uploads**, dropped or chosen, go into the open folder; files dropped on
-  a folder row, or on a part of the path, go into that folder. They are checked
-  first, together with the files in `/mods`, in any folder, that they
-  require. If one would not load, nothing is sent.
-- **The last boot** shows `/mods/.status`; its `stage:` line is the
-  largest upload the room shows, and a file over it is refused before
-  anything is sent.
-- **The shop's mods** for the build's device and OS are each marked
-  **+Drive** or **flash** (`drive.flashOnly`: sites, storage and the other
-  things only a flashed build carries), and a +Drive one can be uploaded from
-  there, into the open folder. A shop mod already in `/mods`, in any folder
-  (found by its file name), reads Upload again and replaces that copy where
-  it is.
+It opens with three steps (`renderTelosGuide`): **Build** (device, stock
+file, **Add TELOS to your build**: the shop's `telos` file for that OS
+(its `drive-loader` on the Rytm and A4) with its core; Connect below then
+looks for that device; the builder links to the shop's view), **Flash** (yours,
+with Transfer), **See the mods** (below). A banner on the shop's Mods (the
+builder's Build) points here; its × hides it in this browser.
 
-`tests/test_drive_view.mjs` runs the view in Chromium (Playwright) against a
-mocked MIDI port: a fake unit with the made-up build of
-`js/test/drive-vectors.json`, whose uploads must be the requests
-`elekloader mods` sent, byte for byte. The fake unit keeps folders as the
-route does, and the test makes one, uploads into it, keeps a mod of the
-saved build from being deleted, checks the view never writes `/mods/active`, goes 3 deep, drops onto folder rows and the path, finds a shop mod's
-copy in a folder, deletes an empty folder, and moves and renames files and
-folders (its `.mv` moves them, and `/mods/active`'s lines, as the route does).
+Its `telos.js` (loaded when the view first opens) talks to TELOS's store
+over Web MIDI SysEx, as `telos unit ...` does, on the devices whose TELOS
+takes the store over USB: the Digitone mk1 and Keys, the Digitakt mk1 and
+II, the Digitone II, the Models, the Analog Rytm MKII and the Analog Four
+MKII (the Octatrack's reads the CF card). `#drive`, the old +Drive mods
+view's address, opens this view. It writes nothing but the store, through
+TELOS's own requests (`js/src/telos.ts`, a port of `tools/telos.py`'s
+`Unit`):
+- **Connect** takes the device and a MIDI port; a port named like a device
+  (the longest match: "Digitone II" before "Digitone") picks both. With
+  several, the device last chosen or connected in this browser comes first,
+  then a unit's own port (its name starts "Elektron", maybe after Windows's
+  "2 - ") before an emulator's or a virtual one. It asks
+  for INFO, and lists the store's mods.
+- **The list** gives each mod's file, title and size, what the last boot
+  did with it (loaded, refused with the boot linker's code `E<n>` and its
+  text, or dropped), and an ON/off button for the next boot. Remove takes
+  it out of the store (one press). A change loads at the next boot.
+- **Sending**, dropped or chosen: each file must be a `.elemod` (or
+  `.modwerk`) for the chosen device. It goes under its store name
+  (`telos.storeName`, as `store_name`): `.elemod`, and past the store's 31
+  bytes without `-experimental`, then `-os<version>`, then cut with a
+  CRC tag. The first send formats a store the unit doesn't have yet,
+  and a file of the same name is replaced. "Send them switched off" sends
+  them off. If one is refused, nothing is sent.
+- **The check**: TELOS's requests carry no build descriptor, so the view
+  checks files against a build only when it is given the build's `.syx`
+  (`drive.loadBuild` finds the descriptor in its main OS, then
+  `drive.check`, the boot linker's twin). A file that would not load is
+  refused with its code before anything is sent. Without the `.syx`, the
+  unit's boot checks it and the list shows the code. The stock bytes'
+  check (code 24) is always the unit's.
+- **Restart the unit** sends RESTART: the unit answers, then restarts into
+  the mods that are on. **Format the store** asks first, then empties the
+  store's directory.
+- **On the Analog Rytm MKII and Analog Four MKII** TELOS is the Drive
+  Loader, which answers the same requests on the +Drive's `/mods`
+  (`mods/drive-loader-ar2/TELOS.md`, `mods/drive-loader-a4mk2/TELOS.md`;
+  `telos.DEVICES`' `drive`, as `tools/telos.py`'s `DRIVE`). The list is
+  every `.elemod` file below `/mods` by file name, and INFO gives the
+  largest upload, not a store's room. Sending (`telos.sendDrive`) formats
+  nothing and removes nothing first: a file over the largest upload is
+  refused before anything is sent, and a same-name upload replaces the file
+  where it is. A file sent on that the build would not load with is saved
+  but left off (`S_NO_FIT`, 12, with the refusal code and its text, as
+  `E33 payloads 64`). Remove is refused for a file that is on or running
+  (`S_IN_USE`, 13), and the format, which removes everything under `/mods`,
+  while +Drive mods run (`S_RUNNING`, 14). Restart is the MODS page's APPLY
+  & RESTART, the working project kept. Folders, moves and renames are the
+  unit's MODS page's.
+- **On the Analog Four MKII** the Drive Loader keeps its own store on the
+  +Drive (`telos.DEVICES`' `driveStore`, as `tools/telos.py`'s
+  `DRIVE_STORE`), so INFO gives that store's free room and its largest free
+  run, the largest upload. A same-name upload is written next to the old
+  file, which is freed only once the new one is in, so it needs a free run
+  that long too: when the unit has none (`S_NO_ROOM`, 6) the send stops
+  there, names the files sent before it, and removes nothing to make room
+  (`telos.NoRoom`).
+
+Each request waits for its reply: 5 s on the Digitone mk1 and II, 30 s on
+the stores that are a file on the +Drive (their block write). A unit that
+is busy (its MODS page writing the store) answers BUSY, and the request is
+sent again. `js/test/telos.test.ts` replays what `tools/telos.py` sent and
+read against its tests' fake unit (`js/tools/telos_vectors.py --telos
+<telos checkout>` writes `js/test/telos-vectors.json`): the same requests,
+byte for byte, and the same results and messages, the Rytm's against its
+`FakeRytm` and the A4's against its `FakeA4`. `tests/test_telos_view.mjs`
+runs the view in Chromium (Playwright) against a mocked MIDI port answering
+as the Rytm's handler, then as the A4's.
 
 ## What stays private, and how
 
 - **Nothing is sent anywhere.** No request ever carries your files. The
   page fetches only its own files (the page, the worker, Pyodide, the
   elekloader package, the engine, the cores, the shop's list and its mods),
-  all from this site. The +Drive mods view sends the files you choose to
-  the unit you connect over USB MIDI, and nowhere else. There are no
+  all from this site. The TELOS view sends the files you
+  choose to the unit you connect over USB MIDI, and nowhere else. There are no
   analytics, no fonts or scripts from elsewhere, and no server side.
 - **The page** carries a Content Security Policy in a `<meta>` tag:
   `default-src 'self'`, scripts from this site only, plus
@@ -503,8 +548,8 @@ folders (its `.mv` moves them, and `/mods/active`'s lines, as the route does).
 
 | path | what |
 |---|---|
-| `index.html`, `style.css`, `app.js`, `worker.js`, `bridge.py`, `drive.js` | `web/`, as committed, but for one change: index.html names `app.js?v=` and `style.css?v=` with the site's version (a hash of every other file), and the page and its worker pass that `?v=` on to every file they load, so a browser's cache never mixes two deploys |
-| `engine/<hash>/` | the TypeScript engine the [+Drive mods view](#the-drive-mods-view) loads (`js/tools/build.ts`'s output, in a folder named by its files' hash, which index.html names: a deploy never mixes two engines) |
+| `index.html`, `style.css`, `app.js`, `worker.js`, `bridge.py`, `telos.js` | `web/`, as committed, but for one change: index.html names `app.js?v=` and `style.css?v=` with the site's version (a hash of every other file), and the page and its worker pass that `?v=` on to every file they load, so a browser's cache never mixes two deploys |
+| `engine/<hash>/` | the TypeScript engine the [TELOS view](#the-telos-view) loads (`js/tools/build.ts`'s output, in a folder named by its files' hash, which index.html names: a deploy never mixes two engines) |
 | `devices.json` | the devices the engine knows (key, name, OS versions), so the page lists them all before the engine has loaded |
 | `elekloader.zip` | the elekloader package, exactly as the commit has it (`git archive HEAD elekloader`), stored, sorted, fixed dates: its sha256 follows from the commit |
 | `core/*.elemod`, `core/index.json` | the cores of the latest release, and the cores the catalog lists, with their sha256; the worker loads and checks each one, and the page lists the one a build takes |
@@ -519,6 +564,20 @@ folders (its `.mv` moves them, and `/mods/active`'s lines, as the route does).
 The Pyodide release is pinned by version and sha256 in `build_web.py`
 (`PYODIDE_VERSION`, `PYODIDE_SHA256`). To move to a newer one, change both,
 then build and run the checks below.
+
+## Where the page is
+
+The page (`index.html`, `style.css`, `app.js`, `splash.js`, `gif.js`,
+`telos.js`, `devices/`) is the shop's:
+[elekloader/shop](https://github.com/elekloader/shop)'s `site/`. A change
+to it is a pull request there, and a merge there redeploys both sites.
+`build_web.py` and the page tests read it from one folder: `--web DIR`,
+else `$ELEKLOADER_WEB`, else `site/` beside the shop's list (the workflows'
+clone, `build/shop-list`); without it the page tests are skipped, said.
+This repository's `web/` is the engine's side, `worker.js` and `bridge.py`.
+A change the page and the engine's side must make together goes in here
+first, keeping the old page working; the shop then moves `elekloader.ref`
+with its page.
 
 ## The workflow
 
@@ -545,6 +604,7 @@ cores, run the workflow by hand to put them on the site.
 ## Build and try it locally
 
 ```bash
+git clone https://github.com/elekloader/shop build/shop-list    # the list and the page
 curl -fLO "$(python packaging/build_web.py --pyodide-url)"
 python packaging/build_web.py --pyodide pyodide-core-314.0.7.tar.bz2 --core core-*.elemod --out build/site   # the release's cores
 node tests/test_web.mjs build/site

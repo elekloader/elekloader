@@ -115,6 +115,52 @@ export type Device = {
   dspPayloads: Record<string, Range>            // tag -> [address, length]: DSP code the main OS uploads at boot
   dspAreas: [string, number, number, string, string][]   // [tag, lo, hi, name, what]: P words a mod frees by claiming name
   recovery: string
+  converters?: Record<string, Converter>         // key -> Converter: products built through one
+  converter?: Converter | null                   // the Converter this profile was made for (forConverter)
+}
+
+/** Another product a device's builds are made for: a converter of someone else's turns the finished build into
+ * that product's firmware. Its build is the device's, with the converter's needs added (forConverter). */
+export type Converter = {
+  key: string
+  name: string
+  spans: Record<string, [number, number][]>      // OS version -> [address, bytes]: the main OS bytes it rewrites
+  guard: number                                  // ... and the bytes either side it also wants stock
+  allow: [number, number][]                      // spans it takes over from a build (its startup call): exempt
+  ddrTop: number                                 // the linker's areas end here at most (0: no limit)
+  convert: string                                // where the user converts the build, said to them
+  recovery: string                               // how to get the converted unit back to stock (the device's own is not)
+  url: string
+  notes: string
+}
+
+// Taktone (water-feature/taktone, its converter at 306b930): a Digitakt 1.53 or 1.54 build on an original
+// Digitone. The evidence is in elekloader/devices/digitakt_mk1.py.
+const TT_COMMON: [number, number][] = [[0x4000053b, 3], [0x40000fcd, 1], [0x40000fdb, 1], [0x40001fab, 1], [0x40001fad, 1],
+  [0x40068f4c, 8], [0x40068f67, 1], [0x40068f6b, 3], [0x40068f71, 1], [0x40068f78, 2],
+  [0x40068f7d, 1], [0x40068f87, 1], [0x40068f91, 1], [0x40068fba, 6], [0x40068fc2, 8],
+  [0x4008d5ae, 3], [0x4008d5b2, 5], [0x4008d5b8, 8]]
+export const TAKTONE: Converter = {
+  key: 'taktone',
+  name: 'Taktone',
+  spans: {
+    '1.53': [...TT_COMMON, [0x400d35d4, 4], [0x400d3762, 4], [0x400d377c, 4], [0x400d381c, 4],
+      [0x400d385a, 4], [0x400d387e, 4], [0x400d3922, 4], [0x400d3930, 4],
+      [0x400e64ee, 4], [0x400e67ba, 4], [0x4020db00, 4]],
+    '1.54': [...TT_COMMON, [0x400d37fc, 4], [0x400d398a, 4], [0x400d39a4, 4], [0x400d3a44, 4],
+      [0x400d3a82, 4], [0x400d3aa6, 4], [0x400d3b4a, 4], [0x400d3b58, 4],
+      [0x400e6716, 4], [0x400e69e2, 4], [0x4020deb0, 4]],
+  },
+  guard: 32,
+  allow: [[0x4000053b, 3]],
+  ddrTop: 0x47be0000,
+  convert: 'convert the .syx with Taktone (it also needs the stock Digitakt OS of the same version '
+    + 'and the Digitone OS 1.43); send its -recovery.syx to a Digitone on stock, its other .syx '
+    + 'to one already on Taktone',
+  recovery: 'hold FUNC while powering on the Digitone, press TRIG 4 (OS UPGRADE) and send the stock '
+    + 'Digitone OS .syx over DIN MIDI',
+  url: 'https://water-feature.github.io/taktone/',
+  notes: 'Digitakt OS on an original Digitone',
 }
 
 const rel = (version: string, syxSha256: string, mainSha256: string, mainLen: number, binSha256 = ''): Release =>
@@ -147,6 +193,7 @@ export const DIGITAKT_MK1: Device = {
   slotClaims: [['core_machines', 0, 128, 'machine']],   // a machine's descriptor names its id at +0
   tableLimits: { sdk_alpha_machines: 32 },   // machine-pages' SDK machines
   recovery: 'hold FUNC while powering on for the startup menu, then send the stock .syx',
+  converters: { taktone: TAKTONE },
 }
 
 export const DIGITAKT_MK2: Device = {
@@ -245,6 +292,8 @@ export const MODEL_CYCLES: Device = {
     'sram-chord-a': [0x80001c5c, 0x800074b4], 'sram-chord-b': [0x8000cac0, 0x8000eae0],
     bulk: [0x42800000, 0x47e00000] },
   ddr: [0x47e00000, 0x47e40000],
+  driveAlign: 0x1000,                              // +Drive mods' area (TELOS): what the flashed build leaves of ddr's, from a 4 KB boundary
+  driveShadow: true,                               // TELOS copies stock parts from RAM (desc.ts, shadow)
   recovery: 'hold FUNC while powering on for the STARTUP MENU, press TRIG 4 (OS UPGRADE), '
     + 'then send the stock .syx over 5-pin MIDI (not USB)',
 }
@@ -419,8 +468,175 @@ export const ANALOG_FOUR_MK2: Device = {
   ...base,
   key: 'analog-four-mk2', name: 'Analog Four MKII', sysexId: 0x0b,
   releases: [
-    rel('1.56', '5aea489db3e747547f71d5e08a2d20253149fe6258defad60306402d2fc23cb5',
+    { ...rel('1.56', '5aea489db3e747547f71d5e08a2d20253149fe6258defad60306402d2fc23cb5',
       '748fec15ddc61bc3ff66047facba74328934c5fb59f427ddaf34a4e2629a474c', 2500408),
+      prelink: [                                   // boot-order trace (Ghidra, 2026-11-14): run or read only
+                                                   // before 0x401061e8, ev_boot_drive's site in main()
+        [0x40000fbc, 0x40001076, 1, 'FUN_40000fbc reset helper'],
+        [0x40001076, 0x4000108e, 1, 'FUN_40001076, FUN_40001082 callback registration'],
+        [0x400010a4, 0x400011ba, 1, 'data copy, OS .bss clear, reset entry'],
+        [0x400017cc, 0x40001816, 1, 'FUN_400017cc'],
+        [0x40001944, 0x4000197c, 1, 'FUN_40001944 vector/timer setup'],
+        [0x4000203a, 0x40002070, 1, 'FUN_4000203a, FUN_40002046, FUN_40002064 reset helpers'],
+        [0x400027ae, 0x40002982, 1, 'FUN_400027ae'],
+        [0x40002bb4, 0x40002d88, 1, 'FUN_40002bb4'],
+        [0x40002f60, 0x40002fec, 1, 'FUN_40002f60'],
+        [0x4000318e, 0x400031b2, 1, 'FUN_4000318e'],
+        [0x400638d6, 0x400638e4, 1, 'FUN_400638d6'],
+        [0x40063d7c, 0x40063e18, 1, 'FUN_40063d7c'],
+        [0x4006478a, 0x400647a2, 1, 'FUN_4006478a'],
+        [0x40064f00, 0x40064f52, 1, 'FUN_40064f00'],
+        [0x40071714, 0x40071cf8, 1, 'SD bring-up'],
+        [0x40071d64, 0x40071db8, 1, 'SD bring-up'],
+        [0x40075b9a, 0x40075bac, 1, 'FUN_40075b9a'],
+        [0x4007608c, 0x400760e8, 1, 'FUN_4007608c'],
+        [0x40099068, 0x40099074, 1, 'FUN_40099068'],
+        [0x400f6ada, 0x400f6b6a, 1, 'FUN_400f6ada'],
+        [0x400f6ff8, 0x400f7006, 1, 'state header check'],
+        [0x400f706a, 0x400f70da, 1, 'state header'],
+        [0x40105fb6, 0x401061e8, 1, 'main() up to the hook'],
+        [0x4010630a, 0x40106338, 1, 'start task prologue'],
+        [0x40106388, 0x401063b6, 1, 'creates the start task'],
+        [0x40106f9c, 0x401071ca, 1, 'first-boot seed, power-off image read'],
+        [0x40118368, 0x401186c6, 1, 'FUN_40118368..FUN_40118518'],
+        [0x40142e1a, 0x40142e98, 1, 'RTOS init'],
+        [0x4014735e, 0x4014737c, 1, 'constructor FUN_4014735e'],
+        [0x40147c68, 0x40147c86, 1, 'constructor FUN_40147c68'],
+        [0x4014897a, 0x40148ac6, 1, 'constructor (walk extent)'],
+        [0x40149472, 0x40149490, 1, 'constructor (walk extent)'],
+        [0x40149644, 0x40149662, 1, 'constructor (walk extent)'],
+        [0x4014a3ac, 0x4014a3ca, 1, 'constructor (walk extent)'],
+        [0x4014a9a6, 0x4014aa9e, 1, 'constructor (walk extent)'],
+        [0x4014ac34, 0x4014ac52, 1, 'constructor (walk extent)'],
+        [0x4014ae46, 0x4014ae78, 1, 'constructor (walk extent)'],
+        [0x4014b0c0, 0x4014b0de, 1, 'constructor (walk extent)'],
+        [0x4014b124, 0x4014b160, 1, 'constructor FUN_4014b124'],
+        [0x4014b32e, 0x4014b374, 1, 'constructor (walk extent)'],
+        [0x4014bbbc, 0x4014bc32, 1, 'constructor FUN_4014bbbc'],
+        [0x4014c910, 0x4014c96a, 1, 'constructor (walk extent)'],
+        [0x4014ce2a, 0x4014ce98, 1, 'constructor (walk extent)'],
+        [0x4014d0b2, 0x4014d10c, 1, 'constructor (walk extent)'],
+        [0x4014d29a, 0x4014d2b8, 1, 'constructor (walk extent)'],
+        [0x4014d484, 0x4014d4a2, 1, 'constructor (walk extent)'],
+        [0x4014d8a6, 0x4014d8d8, 1, 'constructor (walk extent)'],
+        [0x4014da9c, 0x4014dace, 1, 'constructor (walk extent)'],
+        [0x4014dc48, 0x4014dc7a, 1, 'constructor (walk extent)'],
+        [0x4014deb0, 0x4014dece, 1, 'constructor (walk extent)'],
+        [0x4014dfd0, 0x4014dfee, 1, 'constructor (walk extent)'],
+        [0x4014e0f0, 0x4014e10e, 1, 'constructor (walk extent)'],
+        [0x4014e21e, 0x4014e23c, 1, 'constructor (walk extent)'],
+        [0x4014e4fe, 0x4014e530, 1, 'constructor (walk extent)'],
+        [0x4014e654, 0x4014e6ae, 1, 'constructor (walk extent)'],
+        [0x4014e8ee, 0x4014e920, 1, 'constructor (walk extent)'],
+        [0x4014eaae, 0x4014eacc, 1, 'constructor (walk extent)'],
+        [0x4014ecd4, 0x4014ed1a, 1, 'constructor (walk extent)'],
+        [0x4014f45c, 0x4014f4de, 1, 'constructor (walk extent)'],
+        [0x4014fa5c, 0x4014faa2, 1, 'constructor (walk extent)'],
+        [0x4014fb80, 0x4014fbc6, 1, 'constructor (walk extent)'],
+        [0x4014fcb0, 0x4014fce2, 1, 'constructor (walk extent)'],
+        [0x4014fdee, 0x4014fe48, 1, 'constructor (walk extent)'],
+        [0x401500ea, 0x4015011c, 1, 'constructor (walk extent)'],
+        [0x401502e2, 0x40150328, 1, 'constructor (walk extent)'],
+        [0x40151284, 0x401512f2, 1, 'constructor (walk extent)'],
+        [0x401513dc, 0x401513fa, 1, 'constructor (walk extent)'],
+        [0x40151400, 0x4015145a, 1, 'constructor (walk extent)'],
+        [0x4015152e, 0x40151574, 1, 'constructor (walk extent)'],
+        [0x401517c0, 0x401517f2, 1, 'constructor (walk extent)'],
+        [0x40151be0, 0x40151bfe, 1, 'constructor (walk extent)'],
+        [0x40151c04, 0x40151c36, 1, 'constructor (walk extent)'],
+        [0x40151d14, 0x40151d46, 1, 'constructor (walk extent)'],
+        [0x40151e48, 0x40151e66, 1, 'constructor (walk extent)'],
+        [0x40151f26, 0x40151f44, 1, 'constructor (walk extent)'],
+        [0x40152046, 0x40152064, 1, 'constructor (walk extent)'],
+        [0x401520fa, 0x40152118, 1, 'constructor (walk extent)'],
+        [0x401521e6, 0x40152370, 1, 'constructor (walk extent)'],
+        [0x4015246a, 0x40152604, 1, 'constructor (walk extent)'],
+        [0x401530b4, 0x401530ec, 1, 'constructor FUN_401530b4'],
+        [0x4015325c, 0x4015327a, 1, 'constructor (walk extent)'],
+        [0x40153b4e, 0x40153b6c, 1, 'constructor (walk extent)'],
+        [0x40153d28, 0x40153d46, 1, 'constructor (walk extent)'],
+        [0x40156952, 0x401569cc, 1, 'constructor (walk extent)'],
+        [0x401577de, 0x40157944, 1, 'constructor (walk extent)'],
+        [0x40159d78, 0x40159d96, 1, 'constructor (walk extent)'],
+        [0x4015a1dc, 0x4015a1fa, 1, 'constructor (walk extent)'],
+        [0x4015a608, 0x4015a662, 1, 'constructor (walk extent)'],
+        [0x4015a870, 0x4015a928, 1, 'constructor (walk extent)'],
+        [0x4015ab34, 0x4015ac04, 1, 'constructor (walk extent)'],
+        [0x4015af6a, 0x4015b076, 1, 'constructor (walk extent)'],
+        [0x4015b51c, 0x4015b53a, 1, 'constructor (walk extent)'],
+        [0x4015b920, 0x4015b93e, 1, 'constructor (walk extent)'],
+        [0x4016451a, 0x401645d2, 1, 'constructor (walk extent)'],
+        [0x40165432, 0x401654f0, 1, 'constructor (walk extent)'],
+        [0x401659cc, 0x40165bb4, 1, 'constructor (walk extent)'],
+        [0x40166824, 0x40166856, 1, 'constructor (walk extent)'],
+        [0x40167030, 0x40167062, 1, 'constructor (walk extent)'],
+        [0x401677a8, 0x401677da, 1, 'constructor (walk extent)'],
+        [0x401682e2, 0x40168328, 1, 'constructor (walk extent)'],
+        [0x40168ade, 0x40168b10, 1, 'constructor (walk extent)'],
+        [0x4016997a, 0x401699d4, 1, 'constructor (walk extent)'],
+        [0x40169db0, 0x40169de2, 1, 'constructor (walk extent)'],
+        [0x4016a578, 0x4016a5aa, 1, 'constructor (walk extent)'],
+        [0x4016bb52, 0x4016bc24, 1, 'constructor (walk extent)'],
+        [0x4016c5a2, 0x4016c5c0, 1, 'constructor (walk extent)'],
+        [0x4016c8ec, 0x4016c946, 1, 'constructor (walk extent)'],
+        [0x4016d2f0, 0x4016d35e, 1, 'constructor (walk extent)'],
+        [0x4016d95e, 0x4016ddfe, 1, 'constructor (walk extent)'],
+        [0x4016e1a6, 0x4016e1d8, 1, 'constructor (walk extent)'],
+        [0x4016f834, 0x4016f87a, 1, 'constructor (walk extent)'],
+        [0x4016fc26, 0x4016fc6c, 1, 'constructor (walk extent)'],
+        [0x4016fd2c, 0x4016fd72, 1, 'constructor (walk extent)'],
+        [0x4016fe32, 0x4016fe78, 1, 'constructor (walk extent)'],
+        [0x401701a2, 0x40170210, 1, 'constructor (walk extent)'],
+        [0x40172ed8, 0x40172f82, 1, 'constructor (walk extent)'],
+        [0x401731d2, 0x4017322c, 1, 'constructor (walk extent)'],
+        [0x401732ec, 0x40173346, 1, 'constructor (walk extent)'],
+        [0x4017341a, 0x40173474, 1, 'constructor (walk extent)'],
+        [0x40173534, 0x4017357a, 1, 'constructor (walk extent)'],
+        [0x4017364e, 0x40173694, 1, 'constructor (walk extent)'],
+        [0x40173976, 0x40173994, 1, 'constructor (walk extent)'],
+        [0x40173a54, 0x40173a9a, 1, 'constructor (walk extent)'],
+        [0x40173c98, 0x40173d06, 1, 'constructor (walk extent)'],
+        [0x40173eee, 0x40173f34, 1, 'constructor (walk extent)'],
+        [0x40174036, 0x40174090, 1, 'constructor (walk extent)'],
+        [0x401742c2, 0x401742e0, 1, 'constructor (walk extent)'],
+        [0x401744de, 0x401744fc, 1, 'constructor (walk extent)'],
+        [0x4017463c, 0x40174682, 1, 'constructor (walk extent)'],
+        [0x401748ce, 0x40174900, 1, 'constructor (walk extent)'],
+        [0x40174a02, 0x40174a5c, 1, 'constructor (walk extent)'],
+        [0x40174b5e, 0x40174b7c, 1, 'constructor (walk extent)'],
+        [0x40174b82, 0x40174bc8, 1, 'constructor (walk extent)'],
+        [0x40174dba, 0x40174dd8, 1, 'constructor (walk extent)'],
+        [0x40174e98, 0x40174eb6, 1, 'constructor (walk extent)'],
+        [0x40174f7e, 0x40174fc4, 1, 'constructor (walk extent)'],
+        [0x40175280, 0x401752b2, 1, 'constructor (walk extent)'],
+        [0x40175412, 0x40175444, 1, 'constructor (walk extent)'],
+        [0x40175664, 0x401756be, 1, 'constructor (walk extent)'],
+        [0x401757c0, 0x4017581a, 1, 'constructor (walk extent)'],
+        [0x4017591c, 0x4017593a, 1, 'constructor (walk extent)'],
+        [0x40175a3c, 0x40175a5a, 1, 'constructor (walk extent)'],
+        [0x40175f72, 0x40175ff4, 1, 'constructor (walk extent)'],
+        [0x40176364, 0x401763aa, 1, 'constructor (walk extent)'],
+        [0x40176518, 0x4017655e, 1, 'constructor (walk extent)'],
+        [0x401766ce, 0x40176714, 1, 'constructor (walk extent)'],
+        [0x401768ec, 0x40176932, 1, 'constructor (walk extent)'],
+        [0x40176a06, 0x40176a4c, 1, 'constructor (walk extent)'],
+        [0x40176a7c, 0x40176b44, 1, 'parameter object helpers'],
+        [0x40176e04, 0x4017d6c4, 1, 'constructor FUN_40176e04 (parameter objects)'],
+        [0x4017da7a, 0x4017db24, 1, 'constructor (walk extent)'],
+        [0x4017e48c, 0x4017e4d2, 1, 'constructor (walk extent)'],
+        [0x4017e710, 0x4017e76a, 1, 'constructor (walk extent)'],
+        [0x4017e83e, 0x4017e898, 1, 'constructor (walk extent)'],
+        [0x4017ec8e, 0x4017ecc0, 1, 'constructor (walk extent)'],
+        [0x4017efec, 0x4017f01e, 1, 'constructor (walk extent)'],
+        [0x4017f120, 0x4017f152, 1, 'constructor (walk extent)'],
+        [0x4017f40a, 0x4017f450, 1, 'constructor (walk extent)'],
+        [0x4017f720, 0x4017f73e, 1, 'constructor (walk extent)'],
+        [0x4017f85e, 0x4017f86c, 1, 'constructor (walk extent)'],
+        [0x401849f4, 0x40184a14, 1, 'constructor FUN_401849f4'],
+        [0x401b4984, 0x401b498c, 2, 'first-boot seed addresses'],
+        [0x4024d99c, 0x4024d9a8, 2, 'FUN_40118518 data'],
+        [0x40252728, 0x4025293c, 2, 'constructor table'],
+      ] },
   ],
   stage: 0x40200000, flashAt: 0x80000, flashLimit: 0x300000,
   areas: { ddr: [0x47be0000, 0x47c00000], gap: [0x456472c0, 0x47be0000] },
@@ -515,7 +731,25 @@ export function releaseFor(d: Device, syxSha256?: string, mainSha256?: string): 
 }
 
 /** Whether format-2 mods (a core, the linker's areas) exist for it. */
-export const linkable = (d: Device): boolean => d.ddr[1] > d.ddr[0]
+export const linkable = (d: Device): boolean => d.ddr[1] > d.ddr[0] || d.coreDdr.some(([, a]) => a[1] > a[0])
+
+/** -> this profile as a build for converter `key` sees it: the converter's spans (and their guard) protected, the
+ * linker's areas below its RAM. The key, the releases and the mods that fit stay the device's own. */
+export function forConverter(d: Device, key: string, r: Release): Device {
+  const t = (d.converters ?? {})[key]
+  if (t === undefined)
+    throw new UnknownFirmware(`${d.name} builds are not made for ${key} (known: ${Object.keys(d.converters ?? {}).sort().join(', ') || 'none'})`)
+  const spans = t.spans[r.version]
+  if (spans === undefined) throw new UnknownFirmware(`${t.name} takes ${d.name} OS ${Object.keys(t.spans).sort().join(', ')}, not ${r.version}`)
+  const prot = spans.filter(([a, n]) => !t.allow.some(([x, m]) => x === a && m === n))
+    .map(([a, n]): [number, number, string] => [a - t.guard, a + n + t.guard, `${t.name} rewrites 0x${a.toString(16).padStart(8, '0')}`])
+  const cap = (a: Range): Range => (t.ddrTop ? [a[0], Math.min(a[1], t.ddrTop)] : a)
+  return {
+    ...d, protected: [...d.protected, ...prot], ddr: cap(d.ddr),
+    coreDdr: d.coreDdr.map(([v, a]): [string, Range] => [v, cap(a)]),
+    areas: Object.fromEntries(Object.entries(d.areas).map(([k, a]) => [k, k === 'ddr' ? cap(a) : a])), converter: t,
+  }
+}
 
 /** Where an appended blob loads: the stock main OS's end. */
 export const imageEnd = (d: Device, r: Release): number => d.mainLoad + r.mainLen

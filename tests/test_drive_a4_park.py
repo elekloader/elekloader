@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Parked data on the A4's MODS page: mods/drive-loader-a4mk2/park.c, built for the computer by
 tests/drive_a4_park_host.c, reads /mods/.store in the A4's formats 2 and 3 (lock codes per track kind,
-elekloader/drive_store.py FORMAT_KINDS) as drive_store.decode does, and FORGET DATA rewrites it byte
+elekloader/drive_store.py FORMAT_KINDS), 7 (with the extension scopes) and 8 (and the cold scopes,
+core-a4mk2 0.15), with the pool ids' flag, as drive_store.decode does, and FORGET DATA rewrites it byte
 for byte as drive_store.forget then encode. A format 1 file is one the A4's boot drops (dstore.c
 DS_FORMAT), so nothing in it is parked. tests/drive_a4_page_host.c stubs park.c; this is its test.
 
@@ -48,6 +49,20 @@ def state(kinded=True):
         'ccs': [{'mod': '~T live', 'sym': 'gain', 'cc': 70}],
         'freed_ccs': [{'mod': '~T cc-mod', 'sym': 'amt', 'cc': 71}],
     }
+
+
+def far_state(cold=True):
+    """state() with the extension scopes and, with cold, the cold scopes (formats 7 and 8): a parked
+    extension field and array, and a parked cold blob in each cold scope."""
+    st = state()
+    far = store.XSCOPES + (store.CSCOPES if cold else ())
+    st['scopes'].update({s: {'fgen': 1, 'gen': 1, 'low': 0} for s in far})
+    st['knobs'], st['freed_knobs'], st['next_knob'] = [], [], 0
+    st['parked'] += [field('~T xa', 'wide', 'xsound', 0, 9), dict(field('~T xa', 'arr', 'xkit', 64, 3), count=40)]
+    if cold:
+        st['parked'] += [dict(field('~T cold', 'cp', 'cproject', 800, 8), bytes=5300),
+                         dict(field('~T cold', 'cg', 'cglobal', 0, 8), bytes=100)]
+    return st
 
 
 def parked_mods(st):
@@ -130,6 +145,82 @@ class Park(unittest.TestCase):
             want, _ch = ds.forget(want, m)
         self.assertEqual(g, 'FORGET ' + ds.encode(want).hex())
         self.assertEqual(ds.decode(bytes.fromhex(g[7:]))['knobs'], st['knobs'])
+
+    def test_formats_7_and_8_list_and_forget_as_drive_store(self):
+        """With the extension scopes (format 7) and the cold scopes (format 8): an extension field's bits
+        count in its item's scope (an array's and a blob's whole span), and FORGET DATA as drive_store's."""
+        for cold, fmt in ((False, ds.FORMAT_EXT_KINDS), (True, ds.FORMAT_COLD_KINDS)):
+            st = far_state(cold)
+            raw = ds.encode(st)
+            self.assertEqual(raw[4:6], bytes([0, fmt]))
+            mods = parked_mods(st)
+            out = self.ask(raw, 'list')
+            self.assertEqual(out[0], 'LIST %d' % len(mods))
+            span = {'~T xa': {'sound': 9, 'kit': 120}, '~T cold': {'project': 8 * 5300, 'global': 8 * 100}}
+            for line, m in zip(out[1:], mods):
+                bits = [sum(f['bits'] for f in st['parked'] if f['mod'] == m and f['scope'] == s)
+                        + span.get(m, {}).get(s, 0) for s in store.SCOPES]
+                want = [sum(1 for f in st['parked'] if f['mod'] == m),
+                        sum(1 for c in st['freed_codes'] if c['mod'] == m),
+                        sum(1 for c in st['freed_ccs'] if c['mod'] == m)] + bits
+                self.assertEqual(line, 'PARK %s %s' % (m, ' '.join(map(str, want))), (fmt, m))
+            for a in [[m] for m in mods] + [mods]:
+                g = self.ask(raw, 'forget ' + '|'.join(a))[0]
+                want = st
+                for m in a:
+                    want, _ch = ds.forget(want, m)
+                self.assertEqual(g, 'FORGET ' + ds.encode(want).hex(), (fmt, a))
+                self.assertIsNotNone(ds.decode(bytes.fromhex(g[7:])))
+
+    def test_a_store_with_pool_ids_keeps_them(self):
+        """With +Drive pool ids (the header's flags bit 0; the GD1K gate bug, 2026-12-06): the same mods listed, and FORGET
+        DATA as drive_store's, the runs and pool ids kept."""
+        pooled = dict(pool_ids=[{'pool': 'smpl_machines', 'mod': 'gridslice', 'index': 0, 'id': 29}],
+                      freed_pool_ids=[{'pool': 'smpl_machines', 'mod': 'a-gone-mod', 'index': 0, 'id': 28}])
+        for st in (dict(state(), **pooled), dict(state(), knobs=[{'mod': 'ka', 'first': 0x4000, 'count': 4}],
+                                                 freed_knobs=[], next_knob=0x4004, **pooled)):
+            raw = ds.encode(st)
+            self.assertEqual(raw[4:8], bytes([0, ds.FORMAT_KNOBS, 0, ds.FLAG_POOLS]))
+            mods = parked_mods(st)
+            self.assertEqual(self.ask(raw, 'count')[0], 'COUNT %d' % len(mods))
+            g = self.ask(raw, 'forget ' + '|'.join(mods))[0]
+            want = st
+            for m in mods:
+                want, _ch = ds.forget(want, m)
+            self.assertEqual(g, 'FORGET ' + ds.encode(want).hex())
+            out = ds.decode(bytes.fromhex(g[7:]))
+            self.assertEqual((out['pool_ids'], out['freed_pool_ids']), (st['pool_ids'], st['freed_pool_ids']))
+
+    def test_formats_7_and_8_with_pool_ids_keep_them(self):
+        """Pool ids ride on the extension and cold formats (the header's flags bit 0): listed and forgotten
+        as drive_store's, the ids kept whole."""
+        pooled = dict(pool_ids=[{'pool': 'smpl_machines', 'mod': 'temposlice', 'index': 0, 'id': 29}],
+                      freed_pool_ids=[{'pool': 'smpl_machines', 'mod': 'a-gone-mod', 'index': 0, 'id': 28}])
+        for cold, fmt in ((False, ds.FORMAT_EXT_KINDS), (True, ds.FORMAT_COLD_KINDS)):
+            st = dict(far_state(cold), **pooled)
+            raw = ds.encode(st)
+            self.assertEqual(raw[4:8], bytes([0, fmt, 0, ds.FLAG_POOLS]))
+            self.assertEqual(ds.encode(ds.decode(raw)), raw)
+            mods = parked_mods(st)
+            self.assertEqual(self.ask(raw, 'list')[0], 'LIST %d' % len(mods))
+            g = self.ask(raw, 'forget ' + '|'.join(mods))[0]
+            want = st
+            for m in mods:
+                want, _ch = ds.forget(want, m)
+            self.assertEqual(g, 'FORGET ' + ds.encode(want).hex(), fmt)
+            out = ds.decode(bytes.fromhex(g[7:]))
+            self.assertEqual((out['pool_ids'], out['freed_pool_ids']), (st['pool_ids'], st['freed_pool_ids']))
+
+    def test_an_unknown_flag_reads_as_none(self):
+        """A flag bit other than 0, or the pool ids' flag in a format without the knob runs, reads as no file."""
+        import struct
+        import zlib
+        for st, flags in ((dict(far_state(True), pool_ids=[], freed_pool_ids=[]), 2), (state(), 1)):
+            raw = bytearray(ds.encode(st))
+            struct.pack_into('>H', raw, 6, flags)
+            struct.pack_into('>I', raw, 0x0c, 0)
+            struct.pack_into('>I', raw, 0x0c, zlib.crc32(bytes(raw)) & 0xFFFFFFFF)
+            self.assertIsNone(ds.decode(bytes(raw)), flags)
 
     def test_nothing_parked_after_forgetting_all(self):
         st = state()

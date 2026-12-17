@@ -1,47 +1,56 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* drive-loader (Analog Rytm MKII, OS 1.74): the /mods route of stock's Data
- * router (README, "The /mods route"). A RouteTypeHandler added to the
- * router's resolver (route.s) lists DL_DIR's files plus .build, .status and .store,
- * and resolves /mods/<name> to a RAM entry over the live stage (fs.h,
- * dl_stage_at). Stock streams every transfer through it inside Elektron's data
- * container; the entry's functions fill it from the file before a read and
- * commit it to the file after a successful upload (stock calls the entry's
- * +0x4c function from WriteClose), or delete the file after a Clear.
+/* drive-loader (Analog Rytm MKII, OS 1.74): the /mods route of stock's Data router (README, "The
+ * /mods route"). A RouteTypeHandler added to the router's resolver (route.s) lists DL_DIR's files
+ * plus .build, .status and .store, and from 0.21 resolves /mods/<name> to an eMMC entry (kind 2)
+ * over the file's own sectors in the store (store.c), as drive-loader-a4mk2's route does: stock's
+ * eMMC reader streams a read straight from them, and an upload goes straight into a free run the
+ * store reserves when stock makes the writer (+0x3c), which the commit (+0x4c, from WriteClose
+ * after the content hash passed) makes the file, replacing any older one. No RAM stage. A Clear
+ * deletes the file. .mv and .dir stay RAM entries over the staging floor.
  *
- * Calls come from the SysEx receive tasks, never the UI task. Struct
- * results come back through a hidden pointer in %a0, which route.s's thunks
- * pass to these functions as their first argument. */
+ * A pointer (lib.h) lists, reads and takes an upload as its library entry. Its entry points at the
+ * pointer's own run, so a Clear's writer, which trims or zeroes the first sector it points at,
+ * never reaches the library entry; +0x1c, which runs before a read and an upload but not before a
+ * Clear, points the copy at the entry's run for the read (an upload's +0x3c points it at its
+ * reservation after that).
+ *
+ * The entry's functions, in stock 1.74's order (Ghidra, KB analog-rytm-mkii work/data-router-kind2-
+ * trace.md): an upload runs +0x1c (the entry's copy, its +0x10 already the header's payload size),
+ * then +0x3c just before the writer is made from +0x0c and +0x10, +0x6c after the first chunk, and
+ * +0x4c at WriteClose; a read runs +0x1c, then +0x2c; a Clear runs +0x3c alone, then +0x4c(0). So
+ * a reservation is made only when +0x1c ran first for the same resolution. Each function slot holds
+ * its own copy of the closure, so that state is the route's (`up`, one upload at a time per Data
+ * handler), tagged with the resolution's serial.
+ *
+ * Calls come from the SysEx receive tasks, never the UI task. Struct results come back through a
+ * hidden pointer in %a0, which route.s's thunks pass to these functions as their first argument. */
 
 #include "fs.h"
+#include "lib.h"
 
 /* std::string: copy-on-write, one pointer to the chars */
 #ifndef STR_NEW                                /* tests/drive_move_host.c: its own */
 #define STR_NEW ((void (*)(void *, const char *, void *))0x401bcff0)
 #endif
 #define STR_EMPTY 0x419f2a0cu                  /* the empty string, never freed */
-#ifndef DL_HOST_FS                             /* tests/drive_move_host.c: its own heap and ekFS */
+#ifndef NEW                                    /* the host tests: their own heap */
 #define NEW ((void *(*)(unsigned))0x40082a40)  /* operator new */
 #define DELETE ((void (*)(void *))0x40082a4c)  /* operator delete */
 #endif
 
-/* ekFS's Directory (0x130 bytes) */
-#define DIR_NEW ((void (*)(void *, const char *, int))0x4007ed48)
-#define DIR_DEL ((void (*)(void *))0x4007ee02)
-#define DIR_COUNT ((int (*)(void *))0x4007e1bc)
-#define DIR_CHILD 0x4007e794                   /* (dir, i) -> %a0: shared_ptr {node, ctrl} */
-#define SP_RELEASE ((void (*)(void *))0x40170bd8)     /* (&ctrl) */
-#define NODE_KIND 4                            /* u16, 1: a folder */
-#define NODE_NAME 0x14
-
 /* the resolver's route tables and their vector calls (move-construct, realloc-insert) */
 #define PATTERN ((int (*)(void *, void *))0x4002f1d0)     /* (&pattern, &segments) */
+#ifndef STR_DEL
 #define STR_DEL ((void (*)(void *))0x401bb540)
+#endif
 #define LIST_TABLE 0x0c
 #define ENTRY_TABLE 0x18
 
 #define EMOD 0x454d4f44u                       /* 'EMOD', the file type of a /mods upload */
 #define TYPE_DESC 0x454c4b44u                  /* 'ELKD', .build */
 #define TYPE_TEXT 0x54455854u                  /* 'TEXT', .status */
+#define KIND_RAM 1
+#define KIND_DRIVE 2                           /* +0x0c is an absolute eMMC byte address */
 #define P_READ 0x2
 #define P_WRITE 0x4
 #define P_CLEAR 0x8
@@ -56,6 +65,7 @@
 #define E_VERSION 0x18
 #define E_PRE 0x1c                             /* expected<void,string>(const Entry *) */
 #define E_FILL 0x2c                            /* void(), after a read stream is made */
+#define E_RESERVE 0x3c                         /* void(), kind 2: before the eMMC writer is made */
 #define E_CHANGE 0x4c                          /* void(const u8 *header or 0) */
 #define E_HEADER 0x6c                          /* expected<bool,string>(const u8 *header) */
 #define ENTRY_SIZE 0x7c
@@ -101,6 +111,9 @@ extern volatile int dl_check_all __attribute__((weak)); /* ... of the open folde
 extern char dl_check_dir[] __attribute__((weak));       /* ... that folder, below DL_DIR */
 extern unsigned char dl_store_io __attribute__((weak)); /* /mods/.store: 0 none, 1 kept, 2 written, 3 failed */
 extern unsigned dl_store_info[] __attribute__((weak));  /* ... the live layout ID, fields, parked fields */
+extern unsigned char pj_mode __attribute__((weak));     /* per-project mods (proj.h) */
+extern unsigned char pj_not_loaded __attribute__((weak));
+extern unsigned pj_stats[] __attribute__((weak));       /* known layouts, entries, migrated, writes failed */
 
 /* the live stage (fs.h): the floor until the boot gives it the area's free tail */
 unsigned char *volatile dl_stage_at = drive_staging;
@@ -117,13 +130,11 @@ void dl_stage_tail(unsigned lo, unsigned hi)
 
 static char dl_note[64];
 static unsigned dl_upload_epoch;               /* dl_staging_epoch when the upload's header came */
-int dl_last_io[4];                             /* the last commit's raw results, for .status */                       /* the route's last commit or delete */
 static char *dl_status_text;                  /* from the heap, sized to the boot's records */
 static unsigned dl_status_cap;
-#define STATUS_HEAD 640                        /* the lines before the records */
+#define STATUS_HEAD 1024                       /* the lines before the records */
 #define STATUS_LINE 84                         /* id 28, state, code, arg, detail 32, at most */
 #define STATUS_SITE 56                         /* "site ", id 28, " 0x", 8 digits, " ", len */
-static unsigned dl_dir_obj[0x130 / 4];         /* under dl_lock */
 
 /* ---- small helpers (no libc) ---- */
 
@@ -253,38 +264,26 @@ enum { C_FILE = 1, C_BUILD, C_STATUS, C_DIR, C_MKDIR, C_MOVE };
 #define MOVE_MAX (2 * (DL_NAME_MAX + 1))    /* a .mv upload: "FROM\nTO\n" */
 struct clo {
     int what;
-    int reading;                          /* set by the fill: counted in dl_reads */
     char name[DL_NAME_MAX + 1];           /* a path below DL_DIR */
-    unsigned size;                        /* a file's size when its entry was made */
-    int big;                              /* over the stage then: the entry's size is 0 (entry_size) */
+    char entry[DL_NAME_MAX + 1];          /* a pointer's library entry (lib.h), else "" */
+    unsigned size;                        /* a file's size when its entry was made (a pointer's: its entry's) */
+    unsigned char exists;                 /* a file of that name was there */
+    unsigned serial;                      /* the resolution (dl_entry call) the entry came from */
 };
 
-/* A read's reader copies the entry, closures and all, after the fill, and destroys the
- * copies at the read's close or drop (ReadClose 0x4008b716, or the next transfer's open,
- * 0x4008af8e). The fill marks its own closure, so the copies of it that live count the
- * open reads: while any does, the MODS page keeps off the staging buffer
- * (dl_staging_take_idle). An upload's entry stays in the Data handler until the next
- * upload, so only reads are counted. The router never calls a manager with dl_lock
- * held. */
-/* stock's reader (ctor 0x4002beba): its vtable, and where it keeps its copy of the
- * entry's fill function */
-#define READER_VT 0x401ca970u
-#define READER_FILL 0x30
-unsigned dl_page_now(void);                   /* page.c */
-
-static void count(const struct clo *c, void *const *where, int by)
-{
-    unsigned char *r = (unsigned char *)where - READER_FILL;
-    if (!c->reading)
-        return;
-    dl_lock();
-    dl_reads += by;
-    if (by < 0)
-        dl_reader_remove(r);
-    else if (*(unsigned *)r == READER_VT)
-        dl_reader_add(r, dl_page_now());
-    dl_unlock();
-}
+/* The upload in flight: one at a time per Data handler, so one record, shared by all of an entry's
+ * functions. Each std::function slot holds a closure of its own (set_fn, and the manager's clone
+ * copies again), so nothing one function writes into its closure reaches another: +0x1c keeps the
+ * entry copy here, tagged with its resolution's serial, and +0x3c takes it only when its own
+ * closure carries the same serial. +0x3c fills the rest with the run the store reserved, +0x4c
+ * commits it when the name and the payload size match. Under dl_lock. */
+static struct {
+    unsigned serial;                      /* +0x1c ran for this resolution: pre is its copy */
+    unsigned char *pre;
+    char name[DL_NAME_MAX + 1];
+    unsigned token, sector, size;
+} up;
+static unsigned dl_serial;                /* the last resolution's serial; 0 never */
 
 /* the manager of every closure here: 0 type, 1 pointer, 2 clone, 3 destroy */
 static const int dl_typeinfo[2];
@@ -301,11 +300,9 @@ int dl_clo_mgr(void **dest, void *const *src, int op)
         struct clo *c = NEW(sizeof *c);
         copy(c, *src, sizeof *c);
         *dest = c;
-        count(c, (void *const *)dest, 1);
         break;
     }
     case 3:
-        count(*dest, (void *const *)dest, -1);
         DELETE(*dest);
         break;
     }
@@ -332,89 +329,146 @@ static void set_fn(unsigned char *slot, const struct clo *proto, void *inv)
     put32(slot + 12, (unsigned)inv);
 }
 
-/* +0x1c, before a read stream and before an upload's first chunk:
- * {u8 ok, string msg}. For an upload, the entry stock hands over already holds the
- * header's payload size at +0x10, and stock 1.74 writes the first chunk's body to the
- * entry's address before the +0x6c check (FUN_4008c1c6) and puts no limit of its own on
- * a RAM entry's size (traced 2026-11-11): so this is the check that keeps an upload inside
- * the stage, and dl_hdr's is the second line. A read's size is the file's: 0 in the entry
- * for one over the stage (entry_size), which the closure's size refuses here. */
-unsigned dl_pre(unsigned char *res, void **f, const unsigned char *entry)
+/* the byte address a file entry points at with no run of its own (a new name, an empty file): the
+ * store's scratch sector, so no writer stock makes for it can reach a file. Stock's writer takes any
+ * address on the card (it bounds nothing), so the route only ever gives it the store's own sectors. */
+#define SCRATCH_AT (DS_SCRATCH * 512u)
+
+/* Where an upload to c's file lands (lib.h): a pointer's entry; a mod into a folder, the library
+ * entry of its file name (which a same-name upload anywhere replaces); anything else (active, a
+ * file in the library) itself. out holds DL_NAME_MAX + 1 bytes. -> 1 for a library entry the
+ * upload makes a pointer to (rel is not one yet), else 0 */
+static int target_of(const struct clo *c, char *out)
 {
-    const struct clo *c = *f;
-    unsigned size = *(const unsigned *)(entry + E_SIZE);
+    const char *b = c->name;
+    unsigned i;
+    if (c->entry[0]) {
+        copy(out, c->entry, len(c->entry) + 1);
+        return 0;
+    }
+    if (dl_lib_in(c->name) || !ends(c->name, ".elemod") || same(c->name, "active")) {
+        copy(out, c->name, len(c->name) + 1);
+        return 0;
+    }
+    for (i = 0; c->name[i]; i++)
+        if (c->name[i] == '/')
+            b = c->name + i + 1;
+    copy(out, DL_LIB "/", sizeof DL_LIB);
+    copy(out + sizeof DL_LIB, b, len(b) + 1);
+    return 1;
+}
+
+/* an upload over a file in use goes to <name>.new: the store's paths (DS_PATH, below its root)
+ * must hold the longer name */
+static int new_fits(const char *rel)
+{
+    return len(DL_DIR "/") - 1 + len(rel) + len(NEW_SUFFIX) < DS_PATH;
+}
+
+/* +0x1c, before a read stream and before an upload's first chunk: {u8 ok, string msg}. For an
+ * upload the entry stock hands over is its copy with the header's payload size at +0x10; stock
+ * writes the first chunk's body before the +0x6c check, so this is where an upload that can't fit
+ * is refused. A read's size is the file's, at any size. The copy is kept in `up` for +0x3c, which
+ * stock calls next on the same copy when it makes a writer. */
+unsigned dl_pre(unsigned char *res, void **f, unsigned char *entry)
+{
+    struct clo *c = *f;
+    unsigned size = *(const unsigned *)(entry + E_SIZE), largest, total;
     zero(res, 8);
     if (dl_staging_owner) {
         set_str(res + 4, "Busy: the loader is using /mods");
         return (unsigned)res;
     }
-    if (c->what == C_FILE && c->big && size == 0)
-        size = c->size;                   /* a read of a file over the stage (entry_size) */
-    if (size > (c->what == C_MOVE ? MOVE_MAX : c->what == C_FILE ? dl_stage_len : DL_STAGING_SIZE)) {
-        set_str(res + 4, "Too large for the free room (see /mods/.status, stage)");
-        return (unsigned)res;
+    if (c->what != C_FILE) {              /* .dir and .mv: the floor holds them */
+        if (size > (c->what == C_MOVE ? MOVE_MAX : DL_STAGING_SIZE)) {
+            set_str(res + 4, "Too large");
+            return (unsigned)res;
+        }
+    } else {
+        char target[DL_NAME_MAX + 1];
+        target_of(c, target);
+        if (held(target, 0) && !new_fits(target)) {
+            set_str(res + 4, IN_USE);     /* no room in the name for <name>.new */
+            return (unsigned)res;
+        }
+        ds_room(&largest, &total);
+        if (size > largest && !(c->exists && size == c->size)) {
+            set_str(res + 4, "No room in the store (see /mods/.status, room)");
+            return (unsigned)res;
+        }
+        dl_lock();
+        if (c->entry[0]) {                /* a pointer: a read streams its entry's run */
+            char path[DL_PATH_MAX];
+            unsigned sector = 0, bytes = 0;
+            path_of(path, c->entry, "");
+            if (ds_file(path, &sector, &bytes) == 0 && sector && bytes)
+                put32(entry + E_ADDR, sector * 512u);
+        }
+        up.serial = c->serial;
+        up.pre = entry;
+        dl_unlock();
     }
     res[0] = 1;
     put32(res + 4, STR_EMPTY);
     return (unsigned)res;
 }
 
-/* +0x2c, a read stream is made: put the file into the staging buffer. The
- * router serves the entry's size from it, so a file that can't be read
- * reads as zeros. */
-void dl_fill(void **f)
+/* +0x3c, kind 2, before stock makes the eMMC writer, which then reads +0x0c and +0x10 from the same
+ * copy: reserve the run and point the copy at it. Without +0x1c first in the same resolution (a
+ * Clear resolves on its own) nothing changes: the writer stays inside the file's own run (or the
+ * scratch sector). When no run is free the copy is pointed at the scratch sector with size 0, so
+ * the writer writes nothing and the upload fails its count. */
+void dl_reserve(void **f)
 {
     struct clo *c = *f;
-    char path[DL_PATH_MAX];
-    dl_file fl;
-    unsigned char *stage = dl_stage_at;
-    unsigned cap = c->size < dl_stage_len ? c->size : dl_stage_len;   /* what the router serves */
-    int n = 0, want;
+    unsigned char *e;
+    unsigned size, token = 0, at;
     if (c->what != C_FILE)
         return;
-    path_of(path, c->name, "");
     dl_lock();
-    if (!c->reading) {
-        c->reading = 1;                   /* this read is open until its copies go */
-        dl_reads++;
-    }
-    if (dl_staging_owner) {               /* not while the entry lives (dl_staging_take_idle) */
-        note("read during a check:", c->name);
-        dl_unlock();
+    e = up.serial == c->serial ? up.pre : 0;
+    up.serial = 0;
+    up.pre = 0;
+    dl_unlock();
+    if (!e)
         return;
+    size = *(const unsigned *)(e + E_SIZE);
+    at = size ? ds_reserve(size, &token) : 0;
+    dl_lock();
+    zero(&up, sizeof up);
+    if (at) {
+        copy(up.name, c->name, len(c->name) + 1);
+        up.token = token;
+        up.sector = at;
+        up.size = size;
+        put32(e + E_ADDR, at * 512u);
+    } else {
+        put32(e + E_ADDR, SCRATCH_AT);
+        put32(e + E_SIZE, 0);
     }
-    want = dl_fs_file_size(path);         /* its own open: a small file's size is read */
-    if (dl_fs_open(&fl, path, 0) == 0) {
-        if (want > (int)cap)
-            want = (int)cap;
-        if (want > 0)
-            n = dl_fs_read(&fl, stage, want);
-        if (n < 0)
-            n = 0;
-    }
-    dl_fs_close(&fl);
-    if ((unsigned)n < cap)                /* the entry's size, not the whole stage */
-        zero(stage + n, cap - n);
-    if (n == 0)
-        note("read failed:", c->name);
     dl_unlock();
 }
 
-/* +0x6c, the container's header has arrived: {u8 ok, string msg +4, u8 value +8}.
- * The router has already checked the family and replaced the entry's size
- * with the header's payload size. dl_pre has refused an upload over the stage
- * before its first chunk; this is the second line. */
+/* +0x2c, a read stream is made: nothing to fill, the reader streams from the sectors */
+void dl_fill(void **f)
+{
+    (void)f;
+}
+
+/* +0x6c, the container's header has arrived: {u8 ok, string msg +4, u8 value +8}. The router has
+ * already checked the family and replaced the entry's size with the header's payload size. */
 unsigned dl_hdr(unsigned char *res, void **f, const unsigned char *h)
 {
     const char *why = 0;
     const struct clo *c = *f;
+    unsigned n = be32(h + H_PAYLOAD);
     zero(res, 12);
     if (be32(h + H_TYPE) != EMOD)
         why = "Invalid file type";
     else if (h[H_COMPRESSED])
         why = "Compressed uploads are not supported";
-    else if (be32(h + H_PAYLOAD) > (c->what == C_MOVE ? MOVE_MAX : c->what == C_FILE ? dl_stage_len
-                                                                       : DL_STAGING_SIZE))
+    else if (c->what == C_FILE ? !up.token || n > up.size || !same(up.name, c->name)
+             : n > (c->what == C_MOVE ? MOVE_MAX : DL_STAGING_SIZE))
         why = "Invalid payload size";
     else if (dl_staging_owner)
         why = "Busy: the loader is using /mods";
@@ -429,6 +483,7 @@ unsigned dl_hdr(unsigned char *res, void **f, const unsigned char *h)
     return (unsigned)res;
 }
 
+static int make_parent(const char *rel);
 static int make_folder(const char *rel);
 extern volatile unsigned dl_fs_gen;
 extern volatile int dl_move_seen;
@@ -437,13 +492,13 @@ static const char *move(unsigned n);
 /* +0x4c: after an upload (the header) or a Clear (0). An upload goes to
  * <name>.tmp, then over <name>, or over <name>.new when <name> is in use
  * (held). It can't refuse: a failure is noted for .status. */
+int dl_commit_file(const char *rel, const unsigned char *src, unsigned n, int *pending);
+
 void dl_change(void **f, const unsigned char *h)
 {
     struct clo *c = *f;
-    char path[DL_PATH_MAX], tmp[DL_PATH_MAX], nw[DL_PATH_MAX];
-    dl_file fl;
+    char path[DL_PATH_MAX];
     unsigned n;
-    int r, pend;
     if (c->what == C_DIR && !h) {          /* a Clear of a folder: stock's rmdir, empty only */
         path_of(path, c->name, "");
         dl_lock();
@@ -480,6 +535,14 @@ void dl_change(void **f, const unsigned char *h)
         return;
     path_of(path, c->name, "");
     dl_lock();
+    if (!h && c->entry[0]) {               /* a pointer: that link goes, and its entry with its last
+                                            * link unless chosen or in use (lib.h) */
+        int gone = dl_fs_delete(path) ? -1 : dl_lib_release(c->entry);
+        note(gone < 0 ? "delete failed:" : gone ? "deleted with its entry" : "deleted", c->name);
+        dl_fs_gen++;
+        dl_unlock();
+        return;
+    }
     if (!h && held(c->name, 0)) {          /* its entry has no P_CLEAR (file_perm): stock refuses first */
         note(IN_USE ":", c->name);
         dl_unlock();
@@ -492,20 +555,89 @@ void dl_change(void **f, const unsigned char *h)
         return;
     }
     n = be32(h + H_PAYLOAD);
-    if (dl_staging_owner || n > dl_stage_len || dl_upload_epoch != dl_staging_epoch) {
+    if (dl_staging_owner || !up.token || !same(up.name, c->name) || n > up.size) {
         note("upload dropped:", c->name);
-        dl_unlock();
-        return;
+    } else {
+        char nw[DL_PATH_MAX], target[DL_NAME_MAX + 1];
+        int r, pend, link = target_of(c, target);
+        if (make_parent(target) || (link && make_parent(c->name))) {
+            note("commit failed: no folder for", c->name);   /* the store keeps no file without its folder */
+        } else {
+            path_of(path, target, "");
+            path_of(nw, target, NEW_SUFFIX);
+            pend = held(target, 0);        /* in use: the next boot renames <target>.new over it */
+            r = pend && !new_fits(target) ? -4 : ds_commit(pend ? nw : path, up.token, n);
+            if (!r && !pend)
+                dl_fs_delete(nw);          /* an update left from before is not the file now */
+            if (!r && link && dl_lib_put(c->name, target))
+                note("saved, no link:", c->name);   /* the next boot's sweep removes the entry */
+            else if (!r && same(c->name, "active") && dl_lib_fix_active())
+                note("saved, not fixed (library):", c->name);   /* a client's active may name folder paths */
+            else
+                note(r ? "commit failed:" : pend ? "pending restart:" : "saved", c->name);   /* the clients
+                                                            * read the name they sent */
+        }
+        dl_fs_gen++;
     }
-    path_of(tmp, c->name, ".tmp");
+    zero(&up, sizeof up);
+    dl_unlock();
+}
+
+/* An upload's commit (the route's, and TELOS's END, telos.c): n bytes from src to <rel>.tmp, then
+ * over <rel>, or over <rel>.new when <rel> is in use (held: *pending 1), noted for .status. The
+ * caller holds dl_lock. -> 0, or the failure (1 open, 2 write, 3 size, 4 rename) */
+static int commit_to(const char *rel, const unsigned char *src, unsigned n, int *pending);
+
+int dl_commit_file(const char *rel, const unsigned char *src, unsigned n, int *pending)
+{
+    char entry[DL_NAME_MAX + 1];
+    const char *b = rel;
+    unsigned i;
+    int r, p, pend = 0;
+    if (same(rel, "active")) {             /* a client's active may name folder paths: their entries */
+        r = commit_to(rel, src, n, pending);
+        if (!r && dl_lib_fix_active())
+            note("saved, not fixed (library):", rel);
+        return r;
+    }
+    if (dl_lib_in(rel) || !ends(rel, ".elemod"))
+        return commit_to(rel, src, n, pending);
+    /* a mod into a folder: its body to the library entry (the one rel points to, else the entry of
+     * its file name, which a same-name upload anywhere replaces), then rel points to it */
+    p = dl_lib_entry(rel, -1, entry);
+    if (!p) {
+        for (i = 0; rel[i]; i++)
+            if (rel[i] == '/')
+                b = rel + i + 1;
+        copy(entry, DL_LIB "/", sizeof DL_LIB);
+        copy(entry + sizeof DL_LIB, b, len(b) + 1);
+    }
+    r = commit_to(entry, src, n, &pend);
+    if (!r && !p && dl_lib_put(rel, entry)) {
+        note("saved, no link:", rel);
+        r = 4;
+    } else if (!r)
+        note(pend ? "pending restart:" : "saved", rel);   /* the clients read the name they sent */
+    if (pending)
+        *pending = pend;
+    return r;
+}
+
+static int commit_to(const char *rel, const unsigned char *src, unsigned n, int *pending)
+{
+    char path[DL_PATH_MAX], tmp[DL_PATH_MAX], nw[DL_PATH_MAX];
+    dl_file fl;
+    int r, pend;
+    path_of(path, rel, "");
+    path_of(tmp, rel, ".tmp");
     r = dl_fs_open(&fl, tmp, 1) ? 1 : 0;      /* 1 open, 2 write, 3 size, 4 rename */
-    if (!r && dl_fs_write(&fl, dl_stage_at, n))
+    if (!r && dl_fs_write(&fl, src, n))
         r = 2;
     dl_fs_close(&fl);
     if (!r && dl_fs_file_size(tmp) != (int)n)
         r = 3;
-    path_of(nw, c->name, NEW_SUFFIX);
-    pend = held(c->name, 0);               /* in use: the next boot renames <name>.new over it */
+    path_of(nw, rel, NEW_SUFFIX);
+    pend = held(rel, 0);                   /* in use: the next boot renames <name>.new over it */
     if (!r) {
         dl_fs_delete(pend ? nw : path);
         if (dl_fs_rename(tmp, pend ? nw : path))
@@ -517,12 +649,14 @@ void dl_change(void **f, const unsigned char *h)
         dl_fs_delete(tmp);
     if (r) {
         static const char *const what[] = {"", "open failed:", "write failed:", "size differs:", "rename failed:"};
-        note(what[r], c->name);
+        note(what[r], rel);
     } else {
-        note(pend ? "pending restart:" : "saved", c->name);
+        note(pend ? "pending restart:" : "saved", rel);
     }
     dl_fs_gen++;
-    dl_unlock();
+    if (pending)
+        *pending = pend;
+    return r;
 }
 
 /* ---- .status ---- */
@@ -556,10 +690,19 @@ static int status_text(void)
     at = dl_status_text;
     at = cat(at, end, "drive-loader route\nfolder " DL_DIR "\nlast: ");
     at = cat(at, end, dl_note[0] ? dl_note : "-");
-    at = cat(at, end, "\nio:");
-    for (i = 0; i < 4; i++) {
-        at = cat(at, end, " ");
-        at = num(at, end, (unsigned)dl_last_io[i]);
+    {                                    /* the boot's move off ekFS (migrate.c) */
+        static const char *const mig[] = {"none", "done", "failed at ", "done, ekFS " DL_DIR " partly left"};
+        at = cat(at, end, "\nmoved from ekFS: ");
+        at = cat(at, end, mig[dl_mig_result < 4 ? dl_mig_result : 0]);
+        if (dl_mig_result == DL_MIG_FAILED)
+            at = cat(at, end, dl_mig_fail);
+        if (dl_mig_result) {
+            at = cat(at, end, " (");
+            at = num(at, end, dl_mig_files);
+            at = cat(at, end, " files, ");
+            at = num(at, end, dl_mig_skipped);
+            at = cat(at, end, " not the loader's left)");
+        }
     }
     at = cat(at, end, "\ncheck: ");     /* the MODS page's background check (page.c, decided 2026-11-09) */
     if (&dl_check_n && dl_check_n >= 0) {
@@ -580,11 +723,24 @@ static int status_text(void)
         }
         at = cat(at, end, ")\n");
     }
-    at = cat(at, end, "stage: ");      /* the live stage: the most a read or an upload takes */
-    at = num(at, end, dl_stage_len);
-    at = cat(at, end, " bytes at ");
-    at = hex8(at, end, (unsigned)dl_stage_at);
-    at = cat(at, end, dl_stage_at == drive_staging ? ", floor\n" : ", free tail\n");
+    {                                  /* the store: the largest upload that fits, and the rest */
+        unsigned largest, total;
+        ds_room(&largest, &total);
+        at = cat(at, end, "room: ");
+        at = num(at, end, largest);
+        at = cat(at, end, " bytes in one run, ");
+        at = num(at, end, total);
+        at = cat(at, end, " free; directory generation ");
+        at = num(at, end, ds_gen);
+        at = cat(at, end, "\n");
+    }
+    {                                    /* the boot's library housekeeping (lib.h dl_lib_boot) */
+        static const char *const what[] = {"library: moved ", ", merged ", ", renamed ", ", dropped ",
+                                           ", failed "};
+        for (i = 0; i < 5; i++)
+            at = num(cat(at, end, what[i]), end, dl_lib_stats[i]);
+        at = cat(at, end, "\n");
+    }
     if (&dl_store_io && dl_store_io) {   /* +Drive storage (boot.c, dstore.h) */
         static const char *const io[] = {"-", "kept", "written", "write failed"};
         at = cat(at, end, "store: id ");
@@ -596,6 +752,13 @@ static int status_text(void)
         at = cat(at, end, " parked, ");
         at = cat(at, end, dl_store_io < 4 ? io[dl_store_io] : "-");
         at = cat(at, end, "\n");
+    }
+    if (&pj_mode && pj_mode) {           /* per-project mods (proj.h, PROJECTS.md) */
+        at = num(cat(at, end, "projects: known "), end, pj_stats[0]);
+        at = num(cat(at, end, ", entries "), end, pj_stats[1]);
+        at = cat(at, end, pj_stats[2] ? ", migrated" : "");
+        at = num(cat(at, end, ", write failures "), end, pj_stats[3]);
+        at = cat(at, end, pj_not_loaded ? ", PROJECT MODS NOT LOADED\n" : "\n");
     }
     if (&dl_payload_status)              /* the Drive payload table (skip.h) */
         at = dl_payload_status(at, end);
@@ -690,11 +853,7 @@ static int make_folder(const char *rel)
 {
     char sub[DL_NAME_MAX + 1], path[DL_PATH_MAX];
     unsigned i, k = len(rel);
-    if (dl_list_dir("", 0, 0) <= 2)      /* DL_DIR empty (the count has "." and ".."), or not there yet
-                                          * on a fresh card (the DLX2 emulator run, 2026-11-09: a mkdir
-                                          * before any upload failed); stock's mkdir refuses a folder
-                                          * already there */
-        dl_fs_mkdir(DL_DIR);
+    dl_fs_mkdir(DL_DIR);                 /* the store's DL_DIR is always there (store.c) */
     for (i = 1; i <= k; i++) {
         if (i < k && rel[i] != '/')
             continue;
@@ -708,6 +867,21 @@ static int make_folder(const char *rel)
         dl_fs_mkdir(path);
     }
     return is_folder(rel) ? 0 : -1;
+}
+
+/* Make the folders a file's path below DL_DIR names, as the stock file system made them when it
+ * wrote the file (DL_DIR itself is always there). Under dl_lock. -> 0, or -1 */
+static int make_parent(const char *rel)
+{
+    char sub[DL_NAME_MAX + 1];
+    unsigned k = len(rel);
+    while (k && rel[k - 1] != '/')
+        k--;
+    if (!k)
+        return 0;
+    copy(sub, rel, k - 1);
+    sub[k - 1] = 0;
+    return make_folder(sub);
 }
 
 /* What is under DL_DIR "/" rel: how many folder levels (0: no folder in it), to DL_DEPTH + 1 at
@@ -874,7 +1048,7 @@ static int move_tree(const char *from, const char *to, int dir)
 static const char *move(unsigned n)
 {
     char *from = (char *)drive_staging, *to = 0, a[DL_PATH_MAX], b[DL_PATH_MAX];
-    char parent[DL_NAME_MAX + 1];
+    char parent[DL_NAME_MAX + 1], entry[DL_NAME_MAX + 1];
     const char *why;
     unsigned i, k, longest = 0;
     int dir, levels = 0;
@@ -918,8 +1092,14 @@ static const char *move(unsigned n)
         return "No such folder";
     if (dl_list_dir(parent, 0, 0) >= MAX_ENTRIES)
         return "Folder full";
+    entry[0] = 0;
+    if (!dir && dl_lib_entry(from, -1, entry) == 0)
+        entry[0] = 0;                    /* a file not yet in the library moves as it is */
     if (move_tree(from, to, dir))
         return "move failed (see the listings)";
+    if (entry[0] && dl_lib_put(to, entry))   /* a renamed pointer keeps its entry (lib.h: the tag alone
+                                              * names the entry of the pointer's own name) */
+        return "moved, but its link not rewritten";
     copy(dl_move_from, from, len(from) + 1);
     copy(dl_move_to, to, len(to) + 1);
     dl_move_seen = 0;
@@ -927,25 +1107,27 @@ static const char *move(unsigned n)
     return keep_active(from, to) ? "moved, but active not rewritten" : 0;
 }
 
-/* A file larger than the stage resolves too, so that a Clear and a listing work
- * whatever its size, but without P_READ: the router serves a read from the stage
- * (dl_fill), which can't hold it. An upload over it stays allowed, since dl_pre and dl_hdr
- * check the new payload against the stage. */
+/* reads stream from the sectors: a file of any size reads */
 static int big_perm(int size, int perm)
 {
-    return (unsigned)size > dl_stage_len ? perm & ~P_READ : perm;
+    (void)size;
+    return perm;
 }
 
-/* The size a file's entry gives stock: 0 for a file over the stage. Stock's Clear (worker
- * 0x4002d0b4, traced 2026-11-11) zeroes [addr, addr + size) of a RAM entry before the +0x4c
- * call, with no bound, so a file's real size there wrote past the +Drive area's end and froze
- * the unit. 0 zeroes nothing and the +0x4c call still deletes. A read of it is refused by
- * dl_pre from the closure's size; an upload over it gets its payload's size from stock. The
- * listing keeps the real size. */
-static int entry_size(struct clo *c, int size)
+/* The size a file below DL_DIR reads as, its data size `size` (< 0: not there): a pointer's is its
+ * library entry's (0 for an entry gone), and `entry` names that entry; else `entry` is "". A
+ * pointer's Clear takes the link alone (dl_change). Under dl_lock. */
+static int file_size(const char *name, int size, char *entry)
 {
-    c->big = (unsigned)size > dl_stage_len;
-    return c->big ? 0 : size;
+    char path[DL_PATH_MAX];
+    entry[0] = 0;
+    if (size < 0 || !dl_lib_entry(name, size, entry)) {
+        entry[0] = 0;
+        return size;
+    }
+    path_of(path, entry, "");
+    size = dl_fs_file_size(path);
+    return size < 0 ? 0 : size;
 }
 
 /* a file's entry, at any size: -> the refusal, or 0 with *size (0 for a new file) and *perm
@@ -971,7 +1153,7 @@ unsigned dl_entry(unsigned char *res, void **f, void **caps)
     char name[DL_NAME_MAX + 1];
     const char *why = 0;
     struct clo c;
-    int size = 0, perm = 0, folders;
+    int size = 0, perm = 0, folders, kind = KIND_RAM;
     (void)f;
     zero(res, 8 + ENTRY_SIZE);
     folders = join_caps(name, caps);
@@ -997,19 +1179,21 @@ unsigned dl_entry(unsigned char *res, void **f, void **caps)
         c.what = C_STATUS;
     } else if (dl_staging_owner) {
         why = "Busy: the loader is using /mods";
-    } else if (same(name, DL_STORE)) {    /* .store: read only, so a build can keep its codes and CCs */
+    } else if (same(name, DL_STORE) || same(name, DL_UNITS)) {   /* .store, .units: read only, so a build
+                                          * can keep their codes and CCs */
         char path[DL_PATH_MAX];
         path_of(path, name, "");
         dl_lock();
         size = dl_fs_file_size(path);
         dl_unlock();
         if (size < 0)
-            why = "No .store yet";
-        else {                            /* resolves at any size: a read only when it fits (big_perm) */
+            why = same(name, DL_STORE) ? "No .store yet" : "No .units yet";
+        else {
             put32(e + E_TYPE, EMOD);
-            put32(e + E_ADDR, (unsigned)dl_stage_at);
-            perm = big_perm(size, P_READ);
+            perm = P_READ;
+            kind = KIND_DRIVE;
             c.what = C_FILE;
+            c.exists = 1;
             copy(c.name, name, len(name) + 1);
         }
     } else if (same(name, DL_MOVE) && !dl_move_seen) {
@@ -1060,13 +1244,17 @@ unsigned dl_entry(unsigned char *res, void **f, void **caps)
             copy(c.name, name, len(name) + 1);
             goto made;
         }
+        size = file_size(name, size, c.entry);
         dl_unlock();
+        c.exists = size >= 0;
         why = file_perm(name, &size, &perm);
         if (!why) {
             put32(e + E_TYPE, EMOD);
-            put32(e + E_ADDR, (unsigned)dl_stage_at);
+            kind = KIND_DRIVE;
             c.what = C_FILE;
             copy(c.name, name, len(name) + 1);
+            if (!c.exists)
+                perm &= ~P_CLEAR;         /* nothing to clear: a Clear's writer never runs */
         }
     }
     if (why) {
@@ -1077,9 +1265,29 @@ refused:
     }
 made:
     c.size = (unsigned)size;
-    put32(e + E_KIND, 1);
+    dl_lock();                            /* this resolution's serial, for +0x1c and +0x3c (up) */
+    if (!++dl_serial)
+        dl_serial = 1;
+    c.serial = dl_serial;
+    dl_unlock();
+    if (kind == KIND_DRIVE) {             /* the file's own run, or the scratch sector; a pointer's
+                                          * own run with its entry's size (+0x1c points a read at
+                                          * the entry's run) */
+        char path[DL_PATH_MAX];
+        unsigned sector = 0, bytes = 0;
+        path_of(path, c.name, "");
+        if (c.exists && ds_file(path, &sector, &bytes) == 0 && bytes && sector) {
+            put32(e + E_ADDR, sector * 512u);
+            size = c.entry[0] ? size : (int)bytes;
+        } else {
+            put32(e + E_ADDR, SCRATCH_AT);
+            size = 0;
+        }
+        c.size = (unsigned)size;
+    }
+    put32(e + E_KIND, kind);
     *(unsigned short *)(e + E_PERM) = perm;
-    put32(e + E_SIZE, c.what == C_FILE ? entry_size(&c, size) : size);
+    put32(e + E_SIZE, size);
     put32(e + E_VERSION, 2);
     if (c.what == C_DIR)
         set_fn(e + E_CHANGE, &c, dl_change);
@@ -1091,6 +1299,7 @@ made:
     if (c.what == C_FILE) {
         set_fn(e + E_PRE, &c, dl_pre_inv);
         set_fn(e + E_FILL, &c, dl_fill);
+        set_fn(e + E_RESERVE, &c, dl_reserve);
         set_fn(e + E_CHANGE, &c, dl_change);
         set_fn(e + E_HEADER, &c, dl_hdr_inv);
     }
@@ -1122,42 +1331,6 @@ static void folder_item(unsigned char *it, int index, const char *name)
     it[0x10] = 1;
 }
 
-/* The entries of DL_DIR "/" rel (route.c's one Directory object, under dl_lock). */
-#ifndef DL_HOST_FS
-int dl_list_dir(const char *rel, struct dl_ent *out, int max)
-{
-    int i, n, k = 0;
-    char path[DL_PATH_MAX];
-    path_of(path, rel, "");
-    if (!rel[0])
-        path[len(path) - 1] = 0;          /* DL_DIR itself, without the "/" */
-    DIR_NEW(dl_dir_obj, path, 0);
-    n = DIR_COUNT(dl_dir_obj);
-    if (!out) {
-        DIR_DEL(dl_dir_obj);
-        return n;
-    }
-    for (i = 0; i < n && k < max; i++) {
-        unsigned sp[2] = {0, 0};
-        const unsigned char *node;
-        dl_call_a0(DIR_CHILD, sp, dl_dir_obj, i);
-        node = (const unsigned char *)sp[0];
-        if (node) {
-            const char *nm = (const char *)node + NODE_NAME;
-            unsigned q = len(nm);
-            if (q && q <= DL_SEG_MAX && !same(nm, ".") && !same(nm, "..")) {
-                copy(out[k].name, nm, q + 1);
-                out[k].dir = *(const unsigned short *)(node + NODE_KIND) == 1;
-                k++;
-            }
-        }
-        if (sp[1])
-            SP_RELEASE(&sp[1]);
-    }
-    DIR_DEL(dl_dir_obj);
-    return k;
-}
-#endif
 
 /* DL_DIR "/" rel's folders (above DL_DEPTH only) and files as items from `at` (0: count only),
  * under dl_lock; `folders` is rel's depth. -> how many */
@@ -1180,11 +1353,13 @@ static int walk(unsigned char *at, const char *rel, int folders, struct dl_ent *
             if (ents[i].dir)
                 folder_item(at + 0x14 * k, k + 1, nm);
             else {
-                int size;
-                path_of(path, p, "");
+                char entry[DL_NAME_MAX + 1];
+                int size = ents[i].size, ptr;
+                ptr = dl_lib_entry(p, size, entry);   /* a pointer lists its entry's size */
+                path_of(path, ptr ? entry : p, "");
                 size = dl_fs_file_size(path);
                 item(at + 0x14 * k, k + 1, nm, size,
-                     big_perm(size, P_READ | (held(p, 0) ? 0 : P_CLEAR) | (writable(p) ? P_WRITE : 0)));
+                     big_perm(size, P_READ | (!ptr && held(p, 0) ? 0 : P_CLEAR) | (writable(p) ? P_WRITE : 0)));
             }
         }
         k++;
@@ -1195,13 +1370,16 @@ static int walk(unsigned char *at, const char *rel, int folders, struct dl_ent *
 /* /mods, /mods/<folder>...: optional<vector<item>>, 0x14 bytes: {u8 has_value, string error +4,
  * begin +8, end +0xc, cap +0x10}. The router frees the items and their names. The vector is sized
  * to the folder (no cap: 254 left files of a full /mods unlisted). DL_DIR itself also lists .build
- * and .status, and .store when there is one. */
+ * and .status, and .store and .units when there are. */
 unsigned dl_list(unsigned char *res, void **f, void **caps)
 {
     unsigned char *v;
     char rel[DL_NAME_MAX + 1];
     struct dl_ent *ents;
-    int n, k, top, folders = 0, store_size = -1;
+    int n, k, top, folders = 0, store_size = -1, units_size = -1;
+#ifdef DL_TEST_ARMED
+    int armed_size = -1;
+#endif
     (void)f;
     zero(res, 0x14);
     if (caps && caps[0] != caps[1]) {
@@ -1218,12 +1396,22 @@ unsigned dl_list(unsigned char *res, void **f, void **caps)
         char path[DL_PATH_MAX];
         path_of(path, DL_STORE, "");
         store_size = dl_fs_file_size(path);
+        path_of(path, DL_UNITS, "");
+        units_size = dl_fs_file_size(path);
+#ifdef DL_TEST_ARMED
+        path_of(path, ".armed", "");      /* test builds: the crash flag shows when it's there */
+        armed_size = dl_fs_file_size(path);
+#endif
     }
     n = dl_list_dir(rel, 0, 0);
     ents = heap_ents(n);
     n = dl_list_dir(rel, ents, n);
     k = walk(0, rel, folders, ents, n);
-    v = NEW(0x14 * (unsigned)(k + 3));
+#ifdef DL_TEST_ARMED
+    v = NEW(0x14 * (unsigned)(k + 5));
+#else
+    v = NEW(0x14 * (unsigned)(k + 4));
+#endif
     k = walk(v, rel, folders, ents, n);
     dl_unlock();
     DELETE(ents);
@@ -1236,6 +1424,16 @@ unsigned dl_list(unsigned char *res, void **f, void **caps)
             item(v + 0x14 * k, k + 1, DL_STORE, store_size, big_perm(store_size, P_READ));
             k++;
         }
+        if (units_size >= 0) {
+            item(v + 0x14 * k, k + 1, DL_UNITS, units_size, big_perm(units_size, P_READ));
+            k++;
+        }
+#ifdef DL_TEST_ARMED
+        if (armed_size >= 0) {
+            item(v + 0x14 * k, k + 1, ".armed", armed_size, big_perm(armed_size, P_READ | P_WRITE | P_CLEAR));
+            k++;
+        }
+#endif
     }
     res[0] = 1;
     put32(res + 4, STR_EMPTY);
@@ -1299,4 +1497,10 @@ void dl_register_route(void *self, unsigned char *resolver)
         add(resolver + LIST_TABLE, lists[i], dl_list_inv);
         add(resolver + ENTRY_TABLE, entries[i], dl_entry_inv);
     }
+}
+
+/* TELOS READ (telos.c, 0.21): .status's text as of now, under dl_lock; 0 when the heap has no room */
+const char *dl_status_now(void)
+{
+    return status_text() ? dl_status_text : 0;
 }

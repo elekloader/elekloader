@@ -35,6 +35,7 @@ mod.json:
      "sharc_raw": "raw.json",                         optional: the Digitakt II's raw SHARC payload
                                                      (docs/FORMAT.md), a file in the mod folder
      "subscribe_dsp": [{"event", "fn", "addend", "order"}],   jsr >fn in a DSP table
+     "exports": ["my_fn"],                            optional: export only these globals
      "weak": ["name"], "copied": [...],
      "resources": {"regions": [...], "names": [...]},
      "requires": ["core"], "conflicts": [...],
@@ -115,7 +116,7 @@ import shutil
 import subprocess
 import sys
 
-from .. import devices, elemod, formats, link
+from .. import desc, devices, elemod, formats, link
 from ..mkmod import stock_parts
 from . import elf
 
@@ -177,6 +178,36 @@ def run(cmd):
     if r.returncode:
         raise BuildError('%s\n%s%s' % (' '.join(cmd), r.stdout, r.stderr))
     return r.stdout
+
+
+# Flags a compiler gets only when it takes them, asked once per compiler (#448). GCC 14 added the
+# fold-mem-offsets pass, on at -O2; on m68k it can fold the add that sets an address register and miss
+# the destination of a memory-to-memory move through it, so that store lands too low (core-a4mk2's
+# dests.c core_dst_push_routes() with GCC 14 and later). GCC 15 added the late-combine pass, also
+# on at -O2, which on m68k can fold an address computed from a register into a move that also
+# post-increments or pre-decrements that register (GCC PR 123853): with GCC 15.2, drive-loader-ar2's
+# route.c add() copied each route entry as `move.b (%fp)+,(0,%fp,%d0.l)`, whose destination the CPU
+# takes after the increment, one byte past the slot, and stock's Data router then spun on the next
+# listing. Each flag is asked alone: GCC 13 rejects both and GCC 14 the second, so their command
+# lines and output stay the same.
+PROBED_CFLAGS = ('-fno-fold-mem-offsets', '-fno-late-combine-instructions')
+_probed = {}                                # compiler command -> the PROBED_CFLAGS it takes
+
+
+def probed_cflags(gcc):
+    """The PROBED_CFLAGS that gcc accepts, asked once per compiler command."""
+    if gcc not in _probed:
+        took = []
+        for f in PROBED_CFLAGS:
+            try:
+                r = subprocess.run([gcc, f, '-Werror', '-S', '-x', 'c', '-o', os.devnull, '-'],
+                                   input='int x;\n', capture_output=True, text=True, timeout=30)
+            except (OSError, subprocess.TimeoutExpired):
+                continue                    # no gcc: run() reports it on the real compile
+            if r.returncode == 0:
+                took.append(f)
+        _probed[gcc] = took
+    return list(_probed[gcc])
 
 
 DSP_JSR = b'\x80\xf0\x0b'                    # jsr >xxxx (0x0bf080, little-endian); its address follows
@@ -263,6 +294,29 @@ def for_release(mod, dev, rel):
                      % (mod.get('device'), mod.get('os'),
                         ' (ports: %s)' % ', '.join(sorted(ports)) if ports else '',
                         dev.key, rel.version))
+
+
+# names the linker reads off a mod's exports (desc.py's loader flags, the SDK machines' step):
+# kept when "exports" leaves them out
+KEPT = desc.AREA_SYMS + desc.STAGING + (desc.STAGE_TOP, desc.PAYLOAD_SKIP, desc.ABS16, desc.STD_MAP,
+                                        desc.COLLECTIONS, desc.CLAIMS, desc.STOCK_SHADOW, desc.KNOBS,
+                                        desc.OFFSETS)
+KEPT_PREFIX = 'sdk_alpha_registration_'
+
+
+def chosen_exports(mod, names):
+    """The global names a mod exports: every global it defines (hidden ones aside), or with
+    "exports" in mod.json only those, plus the KEPT names it defines."""
+    want = mod.get('exports')
+    if want is None:
+        return names
+    if not isinstance(want, list) or not all(isinstance(x, str) for x in want):
+        raise BuildError('mod.json: "exports" is a list of symbol names')
+    missing = sorted(set(want) - set(names))
+    if missing:
+        raise BuildError('mod.json: "exports" names %s, which the mod does not define as a global'
+                         % ', '.join(missing))
+    return [x for x in names if x in want or x in KEPT or x.startswith(KEPT_PREFIX)]
 
 
 def build(mdir, stock_path, out_dir=None, extra=None):
@@ -401,7 +455,8 @@ def build(mdir, stock_path, out_dir=None, extra=None):
     for s in srcs:
         o = os.path.join(work, os.path.basename(s) + '.o')
         if s.endswith('.c'):
-            run([prefix + 'gcc'] + tc['cflags'] + mod.get('cflags', []) + extra.get('cflags', [])
+            run([prefix + 'gcc'] + tc['cflags'] + probed_cflags(prefix + 'gcc')
+                + mod.get('cflags', []) + extra.get('cflags', [])
                 + ['-I', mdir, '-I', INCLUDE, '-c', s, '-o', o])
         else:
             run([prefix + 'as'] + tc['asflags'] + ['-I', mdir, '-I', INCLUDE] + defs + ['-o', o, s])
@@ -473,8 +528,9 @@ def build(mdir, stock_path, out_dir=None, extra=None):
         if y.bind == elf.STB_LOCAL and y.name in symbols:
             continue
         symbols[y.name] = where
-        if y.bind in (elf.STB_GLOBAL, elf.STB_WEAK):
+        if y.bind in (elf.STB_GLOBAL, elf.STB_WEAK) and y.vis not in (elf.STV_HIDDEN, elf.STV_INTERNAL):
             exports.append(y.name)
+    exports = chosen_exports(mod, exports)
     def target(y, add):
         v = 0 if y.type == elf.STT_SECTION else y.value
         if y.shndx == elf.SHN_UNDEF:

@@ -14,7 +14,8 @@ Users install mods from their `.elemod` files.
 Every set of format-2 mods needs the **core** mod for its device, and
 exactly one. The Windows and macOS apps have them built in, the web page
 lists them, and each release carries them. Files from before version 0.2
-used the `.dtmod` extension; they still load.
+used the `.dtmod` extension; they still load. So do Modwerk's `.modwerk`
+files: the same format 2 file (`"elemod": 2`) under another name.
 
 ## Which file
 
@@ -24,24 +25,22 @@ older ones people still have:
 
 | device | OS | core | where |
 |---|---|---|---|
-| Digitakt mk1 | 1.53, 1.54 | `core-4.4.elemod`, `core-4.4-os1.54.elemod` | the [v0.11.0](https://github.com/elekloader/elekloader/releases/tag/v0.11.0) release, built into its apps, and the web page |
+| Digitakt mk1 | 1.53, 1.54 | `core-4.5.elemod`, `core-4.5-os1.54.elemod` | the [v0.12.1](https://github.com/elekloader/elekloader/releases/tag/v0.12.1) release, built into its apps, and the web page |
 | Digitakt mk1 | 1.53, 1.54 | `core-5.1.elemod`, `core-5.1-os1.54.elemod` | on branch dt1-core-5.1-std, not released: build it ([below](#building-a-core)) |
 | Digitakt mk1 | 1.53, 1.54 | `core-2.1.elemod`, `core-2.1-os1.54.elemod` | the v0.4.0 release, built into its apps |
-| Digitone mk1, Digitone Keys | 1.43, 1.44 | `core-dn1-5.4.elemod`, `core-dn1-5.4-os1.44.elemod` | the [v0.11.0](https://github.com/elekloader/elekloader/releases/tag/v0.11.0) release, built into its apps, and the web page |
+| Digitone mk1, Digitone Keys | 1.43, 1.44 | `core-dn1-5.5.elemod`, `core-dn1-5.5-os1.44.elemod` | the [v0.12.1](https://github.com/elekloader/elekloader/releases/tag/v0.12.1) release, built into its apps, and the web page. Project data shared with mods that patch save and new project themselves (KitBank) |
 | Digitone mk1, Digitone Keys | 1.43, 1.44 | `core-dn1-2.0a.elemod`, `core-dn1-2.0a-os1.44.elemod` | the v0.4.0 release, built into its apps |
-| Digitakt II | 1.17 | `core-dt2-1.0.elemod` | the [v0.11.0](https://github.com/elekloader/elekloader/releases/tag/v0.11.0) release, built into its apps, and the web page |
-| Digitakt II | 1.17 | `core-dt2-1.2.elemod` | on main, not released: build it ([below](#building-a-core)) |
-| Digitone II | 1.12 | `core-dn2-0.4.elemod` | the [v0.11.0](https://github.com/elekloader/elekloader/releases/tag/v0.11.0) release, built into its apps, and the web page (experimental) |
-| Analog Rytm MKII | 1.74 | `core-ar2-0.14.elemod` | build it ([below](#building-a-core)). Drive Loader 0.5 needs it: +Drive storage at boot (`ev_boot_drive`, `core_store_gens`) |
-| Analog Rytm MKII | 1.74 | `core-ar2-0.13.elemod` | the [v0.11.0](https://github.com/elekloader/elekloader/releases/tag/v0.11.0) release, built into its apps, and the web page. The Drive Loader needs 0.12 or newer: the +Drive mods' spare entries in its tables. Mods with pages built for 0.3 (rytm2_mods v1.2's lfo-rnd, voice-dac, euclid-accents, velocity-humanise, comp-preview) do not link with it: their sites overlap core's page sites |
+| Digitakt II | 1.17 | `core-dt2-1.2.elemod` | the [v0.12.1](https://github.com/elekloader/elekloader/releases/tag/v0.12.1) release, built into its apps, and the web page |
+| Digitone II | 1.12 | `core-dn2-0.5.elemod` | the [v0.12.1](https://github.com/elekloader/elekloader/releases/tag/v0.12.1) release, built into its apps, and the web page (experimental) |
+| Analog Rytm MKII | 1.74 | `core-ar2-0.24.elemod` | the [v0.12.1](https://github.com/elekloader/elekloader/releases/tag/v0.12.1) release, built into its apps, and the web page. Mods with pages built for 0.3 (rytm2_mods v1.2's lfo-rnd, voice-dac, euclid-accents, velocity-humanise, comp-preview) do not link with it: their sites overlap core's page sites |
 | Analog Rytm MKII | 1.74 | `core-ar2-0.3.elemod` | the [core-ar2-v0.3](https://github.com/elekloader/elekloader/releases/tag/core-ar2-v0.3) pre-release, and the shop |
 | Analog Rytm MKII | 1.73 | `core-ar2-0.2.elemod` | not released: the last core with 1.73; build it from commit 92a99c9 ([below](#building-a-core)) |
-| Analog Four MKII | 1.56 | `core-a4mk2-0.9.elemod` | the [v0.11.0](https://github.com/elekloader/elekloader/releases/tag/v0.11.0) release, built into its apps, and the web page |
+| Analog Four MKII | 1.56 | `core-a4mk2-0.12.elemod` | the [v0.12.1](https://github.com/elekloader/elekloader/releases/tag/v0.12.1) release, built into its apps, and the web page |
 | Analog Four MKII | 1.56 | `core-a4-0.5.elemod` | the [v0.10.0](https://github.com/elekloader/elekloader/releases/tag/v0.10.0) release, built into its apps (a proof of concept): [mods/core-a4mk2](../mods/core-a4mk2) 0.5 under its old name |
-| Octatrack MKI, MKII | 1.40C | `core-ot-0.42.elemod` | the [v0.11.0](https://github.com/elekloader/elekloader/releases/tag/v0.11.0) release, built into its apps, and the web page |
+| Octatrack MKI, MKII | 1.40C | `core-ot-0.42.elemod` | the [v0.12.1](https://github.com/elekloader/elekloader/releases/tag/v0.12.1) release, built into its apps, and the web page |
 | Octatrack MKI, MKII | 1.40C | `core-ot-0.1.elemod` | the v0.4.0 release: PURGE SAMPLES freezes the unit with it, so use 0.3.1 or newer |
-| Model:Cycles | 1.13 | `core-mc-0.3.elemod` | the [v0.11.0](https://github.com/elekloader/elekloader/releases/tag/v0.11.0) release, built into its apps, and the web page |
-| Model:Samples | 1.13 | `core-ms-0.1.elemod` | the [v0.11.0](https://github.com/elekloader/elekloader/releases/tag/v0.11.0) release, built into its apps, and the web page |
+| Model:Cycles | 1.13 | `core-mc-0.4.elemod` | the [v0.12.1](https://github.com/elekloader/elekloader/releases/tag/v0.12.1) release, built into its apps, and the web page |
+| Model:Samples | 1.13 | `core-ms-0.4.elemod` | the [v0.12.1](https://github.com/elekloader/elekloader/releases/tag/v0.12.1) release, built into its apps, and the web page |
 
 Each core keeps all of the one before it, on each OS both support: the same sites with the same
 bytes, the same events and tables, and every symbol where the older core
@@ -278,7 +277,40 @@ the one a mod that uses it names in `resources.core`.
   used core storage, handed to its mod once as it loads (0.20,
   `ev_store_adopt`; ADAPTING.md, "Mod storage (core-ar2 0.2, Analog Rytm
   MKII)"). The mods' area above stock's USB feedback ring (0.21;
-  DEVICES.md, "The Analog Rytm MKII (1.73, 1.74)").
+  DEVICES.md, "The Analog Rytm MKII (1.73, 1.74)"). The sample
+  layer's start and stop masks each block (`ev_sample_intake`), and a
+  per-slot sample mute a mod stores every block (0.23; ADAPTING.md, "The
+  sample intake and the sample-layer mute (core-ar2 0.23, Analog Rytm
+  MKII)"). The delay's and the reverb's send buses each block, before
+  either effect reads them, for audio a mod adds (`ev_fx_sends`, 0.27;
+  `analog-rytm-mk2/fx.h`): Modwerk's Rytm base's event, under its name.
+  Fields past the spare bytes, in each item's extension record on the eMMC
+  beside its project slot, with older projects' fields moved there at load
+  (0.28; ADAPTING.md, "Extension storage"), and fields kept per scene or
+  per performance that follow stock's scene and performance copy, paste,
+  clear and undo (0.28; ADAPTING.md, "Extension storage").
+  Byte blobs kept only on the eMMC, in an area of their own per project
+  slot, with the project and its global slots (0.29; ADAPTING.md, "Cold
+  blobs"). Fields kept per project sample slot, cleared when a slot's
+  file changes between loads (0.30; ADAPTING.md, "Sample-scope fields").
+  Tracks a mod holds out of the main mix and the effects send, beside
+  AUDIO ROUTING's own, with a bypass word, and the last audio block an
+  Overbridge host sent audio in (0.31; ADAPTING.md, "Routing holds
+  (core-ar2 0.31, Analog Rytm MKII)").
+  Keys held while one of stock's wait popups (DELETING...,
+  CLEARING..., WAIT) covers a background job, so NO can't close the popup
+  and the view under it before the job's done step calls that view (0.32).
+  A factor a mod holds on the level the host's MAIN L/R return is mixed
+  in at, which no setting reaches in Overbridge mode (0.35; ADAPTING.md,
+  "USB return level (core-ar2 0.35, Analog Rytm MKII)").
+  Its companions with Modwerk's Rytm base's names, so Modwerk's
+  Rytm mods link on it (ADAPTING.md, "Modwerk's Rytm names"):
+  - [sendbus-ar2](../mods/sendbus-ar2): the send bus and its effects
+    (`mw_fx`), A-H as lockable FX-track parameters;
+  - [voices-ar2](../mods/voices-ar2): digital voices (`mw_voices`,
+    `mw_voice_run`), `ev_sound_applied` and the machine list's sections
+    (`mw_machine_sections`);
+  - [amp-ar2](../mods/amp-ar2): the amp envelope's record (`ev_amp_record`).
 - **Analog Four MKII** ([mods/core-a4mk2](../mods/core-a4mk2), a proof of
   concept): core-ar2's events and mod storage at the A4's addresses
   (ADAPTING.md, "Mod storage (core-a4mk2 0.1)"), and parameter pages, whose
@@ -289,7 +321,16 @@ the one a mod that uses it names in `resources.core`.
   MKII)"). Core-ar2 0.10..0.13's foundations (0.6): field defaults, the
   modified mark, `ev_project_save`, payloads in a 37.7 MB mods' area, knob
   looks and the screen calls (the core's README). Its render events
-  cover the effects, not the analog voices.
+  cover the effects, not the analog voices. Fields past the spare bytes,
+  in each item's extension record on the eMMC beside its project slot,
+  core-ar2 0.28's, with fields kept per performance entry and per step
+  that follow stock's copy, paste, clear and moves, and library sounds
+  that keep their extension record (0.14; ADAPTING.md, "Extension
+  storage"). Byte blobs kept only on the eMMC, in an area of their own per
+  project slot, with the project and its global slots (0.15; ADAPTING.md,
+  "Cold blobs on the Analog Four MKII (core-a4mk2 0.15)"). The USB input's
+  gain, one of the setting's steps held by a mod (0.16;
+  ADAPTING.md, "USB input gain (core-a4mk2 0.16, Analog Four MKII)").
 - **Octatrack** ([mods/core-ot](../mods/core-ot)): a source of its own. It
   takes the mods' RAM from the sample and recorder memory, only what they
   use and at most 10 MB, and has a hook bus of the Octatrack's own: the UI,
@@ -323,6 +364,15 @@ the one a mod that uses it names in `resources.core`.
   - `ev_boot`, a mod's work once at boot, before the OS starts, after
     `.boot` has invalidated the caches the bootstrap leaves on (0.3;
     ADAPTING.md, "Boot (core-mc 0.3, Model:Cycles)").
+
+  Both cores (core-ms builds core-mc's `fw.s` and `system.s` with its own
+  addresses) also have what a mod that links more mods on the unit
+  needs (TELOS): `ev_fs_ready`, the file system's write side (`fw_fs_open`,
+  `fw_fs_write`, ...), `ev_sysex` and `fw_sysex_send`, `ev_crash`,
+  `core_restart`, `ev_project_saved`, `ev_project_loaded`,
+  `fw_project_slot` and the OS's tasks (`core_tasks`), with the screen
+  calls on core-ms too; `elekloader/sdk/include/model-cycles/core.h`
+  describes them.
 
 The companion seq-events gives the Digitone mk1
 ([mods/seq-events-dn1](../mods/seq-events-dn1)), the Digitakt mk1

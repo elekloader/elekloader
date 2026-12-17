@@ -21,7 +21,8 @@ from . import devices
 
 FORMAT = 1
 KEY, LEGACY_KEY = 'elemod', 'dtmod'        # the format marker; files from before 0.2 say dtmod
-EXTS = ('.elemod', '.dtmod')               # what the loader lists; the SDK writes .elemod
+EXTS = ('.elemod', '.modwerk', '.dtmod')   # what the loader lists; the SDK writes .elemod. Modwerk's
+                                           # .modwerk is the same format 2 file under another name
 
 
 def format_of(doc):
@@ -32,7 +33,7 @@ def format_of(doc):
 
 
 def mod_files(folder):
-    """-> the mod files in a folder, sorted: .elemod, and legacy .dtmod."""
+    """-> the mod files in a folder, sorted: .elemod, .modwerk, and legacy .dtmod."""
     import glob
     out = []
     for ext in EXTS:
@@ -445,6 +446,18 @@ def blob_bytes(mod, image):
     if sha(bytes(out)) != mod.blob['sha256']:
         raise ModError('%s: the blob does not assemble to its sha256' % mod.label())
     return bytes(out)
+
+
+def with_device(mods, dev):
+    """-> shallow copies of mods that see `dev` (Device.for_converter's profile) as their device:
+    the checks and the linker then apply the converter's needs. The mods themselves are unchanged."""
+    import copy
+    out = []
+    for m in mods:
+        c = copy.copy(m)
+        c.dev = dev
+        out.append(c)
+    return out
 
 
 def apply(mods, image):

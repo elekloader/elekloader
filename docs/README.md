@@ -61,7 +61,9 @@ the same pull requests as the code.
   dispatch as an event in [mods/trig-events-ot](../mods/trig-events-ot)),
   [mods/core-dt2](../mods/core-dt2) (Digitakt II),
   [mods/core-dn2](../mods/core-dn2) (Digitone II, experimental),
-  [mods/core-ar2](../mods/core-ar2) (Analog Rytm MKII),
+  [mods/core-ar2](../mods/core-ar2) (Analog Rytm MKII) with
+  [sendbus-ar2](../mods/sendbus-ar2), [voices-ar2](../mods/voices-ar2) and
+  [amp-ar2](../mods/amp-ar2),
   [mods/core-a4mk2](../mods/core-a4mk2) (Analog Four MKII), and
   [mods/core-ot](../mods/core-ot) with [mods/dspbus-ot](../mods/dspbus-ot),
   [mods/intercepts-ot](../mods/intercepts-ot),
@@ -84,11 +86,10 @@ the same pull requests as the code.
 - **Examples to start from** ([examples/](../examples)):
   - `hello-marker`, one C function on the draw event that puts a small square
     in the corner of every screen; `hello-marker-dt2`, `hello-marker-dn2`,
-    `hello-marker-ot` and `hello-marker-ar2` do the same on the Digitakt II,
-    the Digitone II, the Octatrack and the Analog Rytm MKII, and
-    `hello-marker-a4` on the Analog Four MKII;
-  - `hooks-check-ar2`, a test for the Analog Rytm MKII's core: it
-    subscribes to every event core-ar2 has and shows what it counts
+    `hello-marker-ot`, `hello-marker-ar2` and `hello-marker-a4` do the same
+    on the Digitakt II, Digitone II, Octatrack, Rytm MKII and Four MKII;
+  - `hooks-check-ar2`, which subscribes to every event core-ar2 has and
+    shows what it counts
     (`hooks-check-a4mk2`: the same on the Analog Four MKII;
     `store-check-a4mk2` checks its mod storage and `ddr-canary-a4mk2` the DDR
     the profile calls unused; `pages-check-a4mk2` its parameter
@@ -98,16 +99,14 @@ the same pull requests as the code.
     on each of its events but `ev_idle`);
   - `dt-thru`, the smallest exclusive-audio mod for the Digitakt mk1 (core
     5.0): it takes the audio, plays the inputs with an echo in the lent line;
-  - `drive-hello-ar2` and `drive-hello-user-ar2`, two +Drive mods
-    for the Analog Rytm MKII, one using the other;
+  - `drive-hello-ar2` and `drive-hello-user-ar2`: two Rytm +Drive mods,
+    one using the other;
   - `perform-direct`, a real Digitakt II mod: [PRESET] toggles PERFORM
     without [FUNC];
-  - `sine-machine`, an SRC machine for core 3.0 that names no firmware
-    address, so its OS 1.54 port is empty;
+  - `sine-machine`, an SRC machine for core 3.0 with an empty OS 1.54 port;
   - `linked-knobs`, a silent SRC machine whose SHAPE knob draws by its
     FORM knob, read with `cm_src_shown` (machine-pages 1.5);
-  - `dn-sine-machine`, the same for the Digitone mk1: a machine for the
-    machines mod and core-dn1 3.1, with an empty OS 1.44 port;
+  - `dn-sine-machine`, the same on the Digitone mk1's machines mod (3.1);
   - `dn-thru`, the smallest Digitone mk1 mod that takes the whole output
     (core-dn1 3.2): the audio inputs straight through, the synths silent;
   - `dn-tremolo`, the smallest one that takes it as an insert (core-dn1
@@ -118,10 +117,12 @@ the same pull requests as the code.
     tone and a phase on the inputs, with its page, the mixer, the LFOs and
     p-locks, and an empty OS 1.44 port;
   - `dn-euclid`, the smallest Digitone mk1 mod on seq-events: track 1 fires 5
-    steps of every 16, with an empty OS 1.44 port; `euclid` the same on the
-    Digitakt mk1, with an empty OS 1.54 port, and `euclid-ot` on the Octatrack;
+    steps of every 16 (an empty OS 1.44 port); `euclid` the same on the
+    Digitakt mk1 (an empty OS 1.54 port), `euclid-ot` on the Octatrack;
   - `dsp-tone-ot`, the smallest mod with code on the Octatrack's DSP: a quiet
-    sawtooth in place of input A, through the DSP bus.
+    sawtooth in place of input A, through the DSP bus;
+  - `std-hello`, one std1 mod for every device whose core maps its events
+    (`python -m elekloader.portable` says which).
 
 ## Building firmware on your own site
 
@@ -148,5 +149,4 @@ the same pull requests as the code.
   in the workflows, and the signing secrets.
 - **[Tests](TESTS.md)**: each suite and the files it needs.
 - **[Doc hygiene](../.claude/skills/doc-hygiene/SKILL.md)**: where each
-  kind of fact goes, the bloat these docs grow, and an audit of their size,
-  links and section references.
+  kind of fact goes, and the docs' audit.

@@ -2463,13 +2463,14 @@ def test_core_builds_and_links():
     o = 0x4000045e - DEV.main_load
     assert new[o:o + 4] == struct.pack('>I', DEV.ddr[0] + units * PAGE)
     assert man['link']['layout']['reserve'] == {'units': units, 'end': DEV.ddr[0] + units * PAGE}
-    # the draw site calls the gate in the image (tst.b core_up), whose flag starts clear
+    # the draw site calls the gate in the image (tst.b core_up, PC-relative: the same 22 bytes
+    # from m68k-linux-gnu-as and m68k-elf-as, as released in 0.42), whose flag starts clear
     gate = 0x400c46ea
     o = 0x40013cae - DEV.main_load
     assert new[o:o + 6] == b'\x4e\xb9' + struct.pack('>I', gate)
     o = gate - DEV.main_load
-    assert new[o:o + 6] == b'\x4a\x39' + struct.pack('>I', gate + 22)
-    assert new[o + 22] == 0
+    assert new[o:o + 4] == b'\x4a\x3a\x00\x12'          # tst.b (gate + 20, pc)
+    assert new[o + 20] == 0
 
 
 def test_the_example_subscribes_to_the_bus():
@@ -3902,7 +3903,7 @@ def test_a_loaders_own_area_on_the_octatrack():
                 for p in (os.path.join(ROOT, 'mods', 'core-ot'), os.path.join(ROOT, 'mods', 'settings-ot'), src)]
     ln = link.link(mods, img)
     d = desc.decode(ln.image, desc.find(ln.image)[0])
-    assert d['abi'] == (1, 2)
+    assert d['abi'] >= (1, 2)                  # the area is ABI 1.2's
     lo = ln.map['drive_area']
     assert d['area'][1:3] == (lo, lo + 2 * 1024 * 1024)
     sites = sorted(s['addr'] for m in mods for s in m.sites

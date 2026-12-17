@@ -229,8 +229,8 @@ Core 3.0's files are on the
 [core-v3.0](https://github.com/elekloader/elekloader/releases/tag/core-v3.0)
 pre-release and in the mod shop; 2.1's are in release v0.4.0;
 4.0's are on the [core-v4.0](https://github.com/elekloader/elekloader/releases/tag/core-v4.0)
-pre-release; 4.1's are in the latest release; 4.2, 4.3 and 4.4 are on main, 4.5
-is in review, and 5.0 and 5.1 are not released yet.
+pre-release; 4.1's are in the latest release; 4.2, 4.3, 4.4 and 4.5 are on main, not
+released yet; 5.0 and 5.1 are built from their branches.
 
 The 1.54 port is the same core: the same code, sites and sections, built
 with 1.54's addresses. Of its 39 sites, 38 are where 1.53 has them, and

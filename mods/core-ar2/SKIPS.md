@@ -1,4 +1,4 @@
-# core-ar2: the skips and submenus (0.16)
+# core-ar2: the skips, the sample-layer mute and submenus
 
 Work the Analog Rytm MKII's OS 1.74 does every block or every UI tick that
 changes nothing, skipped while a mod asks for it, and submenus from a
@@ -8,9 +8,7 @@ SETTINGS row. Every address is OS 1.74's.
 
 `idle.c` and `idle.s`, at 0x40121208 in the render's slot loop: stock calls
 each of the 8 voice slots' machine routines every block from the slot's
-first SYN trig on, whether the voice sounds or not, and that cost never
-leaves (a power cycle is the only thing that clears it: no STOP, kit load or
-project load does). With the skip on, core stops making that call once the
+first SYN trig on, whether the voice sounds or not, until a power cycle. With the skip on, core stops making that call once the
 slot is silent and the call changes nothing the voice board gets, and
 returns the call to stock on a trig of the slot's track (SYN on or off), a
 new owner, sequence state or idle bit at once, and on a knob, an LFO or a
@@ -21,15 +19,15 @@ kit's values at its next check.
 
 | symbol | what |
 |---|---|
-| `core_voice_skip_want` | `uint8_t`, 0 at boot: the user's choice, written by the one mod that offers it as a setting; any context, any time (read once per slot per block) |
+| `core_voice_skip_want` | `uint8_t`, 0 at boot: the user's choice, written by the one mod that offers it as a setting; any context, any time |
 | `core_voice_skip_hold` | `uint32_t`, 0 at boot: the count of holds; the skip runs only while it is 0 |
-| `core_voice_skip_hold_add()`, `core_voice_skip_hold_release()` | a mod that needs stock's exact render while it works (one that reads a voice's machine state, or measures stock's load) adds a hold when it starts and releases it when it ends, once each; one instruction each, any context |
+| `core_voice_skip_hold_add()`, `core_voice_skip_hold_release()` | a mod that needs stock's exact render while it works (one that reads a voice's machine state, or measures stock's load) adds a hold when it starts and releases it when it ends, once each, any context |
 | `core_voice_skips` | the calls skipped since boot |
 
 Turned off either way, a slot that was skipped gets its machine call again
 from the next block, and its digital state still goes back to the boot's at
-its next SYN trig. Off, the site costs a few instructions more than stock's
-two.
+its next SYN trig. Off, the site is stock's two instructions and one test
+(`core_skip_line`, sample.s's header; 0.33).
 
 **It changes the sound slightly.** At the next SYN trig of a slot that was
 skipped, just before stock's call for that note, the slot's digital state
@@ -58,7 +56,7 @@ SYN-off trig gives the slot back to stock without a reset, as stock does,
 from the frozen words.
 
 Each slot's cost at the site, per block, in the emulator's count: stock 2;
-off 11; on, a sounding voice 14, a skipped slot 110 to 160 (with its call
+off 5; on, a sounding voice 14, a skipped slot 110 to 160 (with its call
 made and checked every 256th block), a watched slot about 120, against 1100
 to 1400 for an idle machine call. A checked call (core making the call and
 comparing the 0x3d8-byte frame) costs about 5 % of a block, so at most one
@@ -86,7 +84,7 @@ would have written: the phase words (+0x1c, +0x20, +0x04), the gain word
 
 | symbol | what |
 |---|---|
-| `core_sample_skip_want` | `uint8_t`, 0 at boot: the user's choice, written by the one mod that offers it as a setting; any context, any time (read once per slot per block) |
+| `core_sample_skip_want` | `uint8_t`, 0 at boot: the user's choice, written by the one mod that offers it as a setting; any context, any time |
 | `core_voice_skip_hold` | the silent-voice skip's hold count (above) holds this skip off too |
 | `core_sample_skips` | the slot-blocks skipped since boot |
 
@@ -103,6 +101,44 @@ What still runs for every slot: the fetch and its DMA (shared by all
 slots in one pipeline), the per-slot rate (0x4011c1e0) and the amp envelope
 (0x40109940, not part of the sample layer). In the emulator the three steps
 the skip leaves out cost about 1 point of render load per idle slot.
+
+## The sample-layer mute (0.23)
+
+Not a skip: a mod's decision that a voice slot's sample layer is silent,
+which changes the sound. Off unless a mod asks for it, in every block,
+for each slot (`analog-rytm-mk2/voice.h`):
+
+| symbol | what |
+|---|---|
+| `core_sample_mute[8]` | `uint8_t` per slot. A mod stores 1 in every block the slot should be muted, from the audio interrupt before the sample player (`ev_sample_intake`, or a machine's engine); core clears it once used; nobody stores 0 |
+| `core_sample_mutes` | the slot-blocks muted since boot |
+
+`sample.s`'s h1 tests the slot's byte before any of the skip's tests, so
+neither `core_sample_skip_want` nor `core_voice_skip_hold` changes it, and a
+trig in a muted block is cut too. A muted slot: its byte cleared, its
+playing and fade flags (+0x28, +0x29) cleared, which is the state stock's
+stop leaves, and its filter history (+0x2c..+0x5b) zeroed, as a trig does;
+then the skip's path, whose output is 32 zeros, a hard cut with no fade.
+History is cleared in every muted block, 12 stores, no state. Once no mod
+stores 1, the slot is silent until its next trig, and a trig in the last
+muted block sounds from the first unmuted one (stock sets a slot up a block
+after its trig). Every trig source (the sequencer, pads, MIDI, the host's
+notes, a shared voice's other track) reaches the slot through the intake's
+start mask. Stock's UI shows a muted slot as not playing, with no
+playhead. Any number of mods may mute one slot; a mod that stops storing
+unmutes it within a block.
+
+## The sample intake (0.23)
+
+`intake.s` and `intake.c`, at 0x40121134, the render's `jsr 0x4011c1e0`,
+after the track trig intake and before the engines and the sample player:
+each `ev_sample_intake` handler in order gets the start and stop masks,
+and the last one's go to both of stock's routines (`intake.s` has the
+registers). With no handler the site is stock's call.
+What a handler may change, when a start takes effect and the MAC rule:
+`analog-rytm-mk2/voice.h`.
+smpl-machines silences its voices' samples there (`smpl_gate`).
+`tests/test_core_ar2_sample.py` runs the site and the mute in unicorn.
 
 ## The UI skip (0.16)
 
@@ -134,7 +170,7 @@ half an entry. **It changes nothing the unit does or shows**, only the CPU.
 |---|---|
 | `core_ui_skip_want` | `uint8_t`, 0 at boot: the user's choice, written by the one mod that offers it as a setting; any context, any time (read once per cast) |
 | `core_ui_skip_hold` | `uint32_t`, 0 at boot: the count of holds; the skip runs only while it is 0 |
-| `core_ui_skip_hold_add()`, `core_ui_skip_hold_release()` | a mod that measures stock's UI load adds a hold when it starts and releases it when it ends, once each; one instruction each, any context |
+| `core_ui_skip_hold_add()`, `core_ui_skip_hold_release()` | a mod that measures stock's UI load adds a hold when it starts and releases it when it ends, once each, any context |
 | `core_ui_skip_hits`, `core_ui_skip_misses` | the casts answered from the memo and those that ran stock's search, since boot, while the skip is on |
 
 Off, the site costs two tests more than stock's cast. The memo keeps its
@@ -162,9 +198,12 @@ from all 8 voice slots, and calls the delay (0x4010da24) and the reverb
 | part | site | rule |
 |---|---|---|
 | send trim | 0x4010e75e (jmp), in place of the send loop 0x4010e780..0x4010e7aa | a slot whose two gains and two increments are 0 adds exactly 0 and keeps its gains, so the loop runs only the slots that send, in stock's order; none: the bus is written as 32 frames of 0; more than 5: stock's loop |
-| delay skip | 0x4010e7c4 (10 bytes: its `jsr (pc)` and the `move.w 0x8000fbb6,%d3` after it) | no call while its bus is 0, its parameters (0x8000fbaa..0x8000fbbb) are those of its last call, that call changed none of its state (0x8000ca00..0x8000ca0f, 0x8000dff0..0x8000e12b) and wrote 0 to its output and its staging block, and no call has written anything but 0 into its 4 MB line for 16,400 blocks (a whole turn of the write position, about 11 s); the eDMA then moves zeros, as a call would |
+| delay skip | 0x4010e7c4 (10 bytes: its `jsr (pc)` and the `move.w 0x8000fbb6,%d3` after it) | the delay's and the reverb's buses are judged after the `ev_fx_sends` handlers (0.27), which run at this site first; no call while its bus is 0, its parameters (0x8000fbaa..0x8000fbbb) are those of its last call, that call changed none of its state (0x8000ca00..0x8000ca0f, 0x8000dff0..0x8000e12b) and wrote 0 to its output and its staging block, and no call has written anything but 0 into its 4 MB line for 16,400 blocks (a whole turn of the write position, about 11 s); the eDMA then moves zeros, as a call would |
 | delay clear | the same site | once fed, stock's delay never decays to exactly 0 either (its output keeps a few hundred of 2^31), so the skip alone ends the first time the delay is used. Input 0, and nothing at or above 1024 (4 LSB of 24 bits) written into the line or the output, for 16,400 blocks, so the whole line is that quiet: core clears 0x2000 bytes of the line (0x4b400000, 4 MB) a block, with the gate (0x8000dff0..0x8000e007), the tap's scratch and the filter (0x8000e01c..0x8000e12b), the staging block and the output, without the call (512 blocks); then the skip's rule takes over. A first call after a clear that writes anything but 0 is a failure; after 2, not until the input moves |
 | reverb clear and skip | 0x4010e81e (10 bytes: its `jsr (pc)` and the `move.l #0x1000,%d4` after it) | once excited, stock's reverb never decays to 0 (a limit cycle of about ±117 of 2^31, which leaves main L at -1). Input 0 for 1500 blocks (1 s) with the output below 256 (1 LSB of 24 bits) all along: core clears its state words and SRAM blocks every block and 0x2000 bytes of its lines (0x4b000000, 0x98000 bytes) a block, without the call (76 blocks); then calls it from the cleared state for 1024 blocks, which must leave the output exactly 0 (else stock again; after 2 failures, not until the input moves); then no call while its input is 0 |
+
+With the skip off, the delay's and the reverb's sites call stock's routine
+themselves (0.33; fx.s, at the delay's site).
 
 Input that is not 0 gives each part back to stock in that block. After a
 clear, the next delay or reverb tail starts from silence, as after a power-on. Both routines leave
