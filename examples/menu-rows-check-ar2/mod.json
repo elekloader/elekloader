@@ -4,7 +4,7 @@
  "title": "Menu rows check",
  "category": "Examples",
  "license": "GPL-2.0-or-later",
- "description": "A test for core-ar2 0.36 on the Analog Rytm MKII: through core_menu_rows it adds rows before the KIT menu's first row, after its second, and after the TRACK menu's first; each row's label counts its maker's calls and what ev_ext has told (stamp changes, splits, records given and freed); the second KIT row counts ev_kit's saves, reloads and pushes instead, the TRACK row ev_machine_set's calls, and a third KIT row ev_clip's.",
+ "description": "A test for core-ar2 0.36 on the Analog Rytm MKII: through core_menu_rows it adds rows before the KIT menu's first row, after its second, and after the TRACK menu's first; each row's label counts its maker's calls and what ev_ext has told (stamp changes, splits, records given and freed); the second KIT row counts ev_kit's saves, reloads and pushes instead, the TRACK row ev_machine_set's and ev_live_rec's calls, a third KIT row ev_clip's and ev_project_slot's, and a PATTERN menu row ev_trig_vel's, ev_param_block's and ev_analog_frame's.",
  "device": "analog-rytm-mk2",
  "os": "1.74",
  "sources": [
@@ -38,6 +38,31 @@
   {
    "event": "std_clip",
    "fn": "mr_clip",
+   "order": 60
+  },
+  {
+   "event": "ev_live_rec",
+   "fn": "mr_live_rec",
+   "order": 60
+  },
+  {
+   "event": "ev_trig_vel",
+   "fn": "mr_trig_vel",
+   "order": 60
+  },
+  {
+   "event": "ev_param_block",
+   "fn": "mr_param_block",
+   "order": 60
+  },
+  {
+   "event": "ev_analog_frame",
+   "fn": "mr_analog_frame",
+   "order": 60
+  },
+  {
+   "event": "ev_project_slot",
+   "fn": "mr_project_slot",
    "order": 60
   }
  ],
@@ -90,6 +115,19 @@
      4,
      "abs32",
      "sym:mr_k3",
+     0
+    ]
+   ]
+  },
+  {
+   "to": "core_menu_rows",
+   "order": 50,
+   "data": "0003000200000000",
+   "relocs": [
+    [
+     4,
+     "abs32",
+     "sym:mr_p2",
      0
     ]
    ]

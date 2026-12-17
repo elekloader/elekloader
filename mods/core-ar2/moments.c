@@ -405,6 +405,8 @@ extern const ev_project_slot_t ev_project_slot[];
 #define SLOT_CLEARED 1
 #define SLOT_INIT 2
 #define SLOT_PASTED 3
+#define SLOT_RENAMED 4
+#define SLOT_DELETED 5
 #define SLOT_FAILED 0x10000
 
 static volatile int selected = -1;              /* the last select's kit, -1: none */
@@ -533,6 +535,23 @@ void core_machine_set_tell(uint32_t pre, void *sound, int32_t machine, int32_t t
         (*f)(pre, sound, machine, track);
 }
 
+/* (0.36) ev_live_rec: f(track, note, vel, step), at live recording's trig
+ * write (0x400b464c; its one caller 0x400a138a, the trig a pad or key plays
+ * while RECORD + PLAY), before stock writes the trig, its note and its
+ * velocity into the current pattern's step. Nonzero takes it: stock writes
+ * nothing. */
+typedef int32_t (*ev_live_rec_t)(int32_t track, int32_t note, int32_t vel, int32_t step);
+extern const ev_live_rec_t ev_live_rec[];
+
+int32_t core_live_rec_tell(int32_t track, int32_t note, int32_t vel, int32_t step)
+{
+    const ev_live_rec_t *f;
+    for (f = ev_live_rec; *f; f++)
+        if ((*f)(track, note, vel, step))
+            return 1;
+    return 0;
+}
+
 /* 0x40034bd2(store, slot): the project manager's CLEAR and INIT NEW (and
  * Transfer's clear), a new project written to the slot; slot -1 (Transfer)
  * initializes the live project (CREATE NEW on it, after which no slot is
@@ -548,6 +567,24 @@ unsigned core_slot_clear(void *store, int slot)
         slot_event((unsigned)active < 128 ? active : 255, SLOT_INIT | ((r & 255) ? 0 : SLOT_FAILED));
     else if ((unsigned)slot < 128)
         slot_event(slot, SLOT_CLEARED | ((r & 255) ? 0 : SLOT_FAILED));
+    return r;
+}
+
+/* (0.36) the project manager's RENAME (its job's slot write, 0x400519a2)
+ * and its DELETE (0x40034a54). Job or MIDI task. */
+void core_slot_renamed(int slot, unsigned r)
+{
+    if ((unsigned)slot < 128)
+        slot_event(slot, SLOT_RENAMED | ((r & 255) ? 0 : SLOT_FAILED));
+}
+
+unsigned core_slot_delete_body(void *store, int slot);
+
+unsigned core_slot_delete(void *store, int slot)
+{
+    unsigned r = core_slot_delete_body(store, slot);
+    if ((unsigned)slot < 128)
+        slot_event(slot, SLOT_DELETED | ((r & 255) ? 0 : SLOT_FAILED));
     return r;
 }
 

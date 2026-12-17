@@ -9,9 +9,16 @@ then what `ev_ext` told: I stamp changes and, after the dot, the last
 one's reason (2 is a load), S splits, G records given, F records freed,
 L when events were lost. K2 shows `ev_kit`'s counts instead: V kits
 saved, R reloaded, P pushed. T1 shows `ev_machine_set`'s: B calls before
-the SRC machine setter, A after, N the machine last asked for. K3, after
+the SRC machine setter, A after, N the machine last asked for, R `ev_live_rec`'s calls and S the
+last one's step. K3, after
 the KIT menu's third row, shows `ev_clip`'s (as `std_clip`): C the posts,
-L the last as kind * 10 + op, P the one before.
+L the last as kind * 10 + op, S `ev_project_slot`'s events and K the
+last one's kind. P2, after the PATTERN
+menu's second row, shows `ev_trig_vel`'s calls above velocity 0 (V) and the
+largest velocity (X), all left as they were, `ev_analog_frame`'s
+calls (F) and `ev_param_block`'s blocks (B), both in 1024s.
+
+The PATTERN menu is FUNC + SCNE.
 
 The KIT menu is FUNC + PLAYMODE, the TRACK menu FUNC + CHRO.
 

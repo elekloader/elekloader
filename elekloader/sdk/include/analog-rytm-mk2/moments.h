@@ -97,6 +97,13 @@ const char *core_project_name(void);
  * sound item at its vtable +0x28; machine is the one asked for. Read the
  * sound after (pre 0): stock can return without writing. */
 
+/* (core 0.36) ev_live_rec: int32_t f(int32_t track, int32_t note,
+ * int32_t vel, int32_t step), where live recording (RECORD + PLAY) writes
+ * a played trig into the current pattern, before stock writes it: track
+ * 0..11, the note and velocity played, step the step it lands on (stock
+ * clamps it to 0..63). Nonzero takes it: stock writes nothing, and the
+ * handlers after it are not called. In the task that plays the trig. */
+
 /* ev_project_slot: void f(int32_t slot, uint32_t how), at the next ev_tick,
  * for a +Drive slot written outside a project save (ev_project_save):
  *   CORE_SLOT_CLEARED  slot now holds a new, empty project: the project
@@ -109,10 +116,14 @@ const char *core_project_name(void);
  *   CORE_SLOT_PASTED   a copied project pasted into slot; (core-ar2 0.24)
  *                      CORE_SLOT_FROM(how) is the slot it was copied
  *                      from, 255 when unknown
+ *   CORE_SLOT_RENAMED  (core 0.36) the project manager's RENAME of slot
+ *   CORE_SLOT_DELETED  (core 0.36) the project manager's DELETE of slot
  * with CORE_SLOT_FAILED set when stock reported a failure. */
 #define CORE_SLOT_CLEARED 1
 #define CORE_SLOT_INIT 2
 #define CORE_SLOT_PASTED 3
+#define CORE_SLOT_RENAMED 4
+#define CORE_SLOT_DELETED 5
 #define CORE_SLOT_FAILED 0x10000
 #define CORE_SLOT_KIND(how) ((how) & 255)
 #define CORE_SLOT_FROM(how) ((how) >> 8 & 255)

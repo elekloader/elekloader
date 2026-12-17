@@ -3082,11 +3082,15 @@ sites, with `analog-rytm-mk2/moments.h`:
   paste and clear, Overbridge. One site for every mod that follows a
   machine change (smpl-machines 0.7 uses it). Read the sound after: stock
   can return without writing.
+- `ev_live_rec` (core 0.36), `int32_t f(track, note, vel, step)`: a trig
+  live recording is about to write into the current pattern, before stock
+  writes it; nonzero takes it (stock writes nothing).
 - `my_slot(slot, how)` at `ev_tick`, for a +Drive slot written outside a
   save: `CORE_SLOT_CLEARED` (the manager's CLEAR or INIT NEW: a new, empty
   project in the slot), `CORE_SLOT_INIT` (the live project initialized in
   place through Transfer's clear; `ev_project` 0 came first; LOAD
-  PROJECT's CREATE NEW has no slot event) and `CORE_SLOT_PASTED`, with
+  PROJECT's CREATE NEW has no slot event), `CORE_SLOT_PASTED`,
+  `CORE_SLOT_RENAMED` and `CORE_SLOT_DELETED` (core 0.36), with
   `CORE_SLOT_FAILED`.
 - A storage field declared `"handle": true` holds a handle on something the
   mod keeps elsewhere, 0 for none (no `"lock"`, no `"init"`).
@@ -3140,6 +3144,19 @@ note): keep them short, never wait, and send MIDI only with
   sound, `CORE_STEP_LOCK` a trigless lock trig, 0 none; euclid-aware; pass
   `core_pattern_next()` for a step past a pattern change); the audio block count is
   `core_block` (`analog-rytm-mk2/load.h`).
+- `ev_trig_vel` (core 0.36), `int32_t f(track, vel)`: the velocity a
+  sequencer trig plays, in the clock's interrupt; each handler gets the one
+  before's and returns the velocity to play.
+- `ev_param_block` (core 0.36), `void f(pre)`: around stock's LFO pass over
+  the tracks' parameter words, once an audio block, in the audio interrupt;
+  a mod that moves stock's own parameters for a block writes them with
+  pre 0, after the LFO and before the voices read them.
+- `ev_analog_frame` (core 0.36), `void f(uint32_t *frame)`: the analog
+  voices' control frame, once an audio block, before stock sends it;
+  `ev_voice_start` and `ev_voice_end` say which track owns each voice.
+- `core_track_words(t)` (core 0.36): track t's (0..12) 42 parameter words
+  after its p-locks and before the LFO, as `ev_param_block`'s pre 1 sees
+  them (the send levels among them).
 
 ### Dial scale and held pads (core-ar2 0.11, Analog Rytm MKII)
 
