@@ -8,6 +8,8 @@
         .globl  core_sysex_site
         .globl  core_kit_select_body, core_kit_push_body, core_slot_clear_body, core_slot_paste_body
         .globl  core_slot_copy_body
+        .globl  core_kit_save_body, core_kit_reload_body, core_kit_reload_all_body
+        .globl  core_machine_set_site
         .align  2
 
 | 0x40083dd8, the SysEx router (data, len, iface), MIDI task: `lea
@@ -34,6 +36,51 @@ core_kit_push_body:                     | 0x4011f90a (kit data)
         lea     -24(%sp),%sp
         movem.l %d2-%d3/%a2-%a5,(%sp)
         jmp     0x4011f912
+core_kit_save_body:                     | (0.36) 0x400b1208 (app, kit, name)
+        lea     -60(%sp),%sp
+        movem.l %d2-%d7/%a2-%a6,(%sp)
+        jmp     0x400b1210
+core_kit_reload_body:                   | (0.36) 0x400af13e (app)
+        lea     -20(%sp),%sp
+        movem.l %d2-%d4/%a2-%a3,(%sp)
+        jmp     0x400af146
+core_kit_reload_all_body:               | (0.36) 0x400b1386 (app)
+        lea     -28(%sp),%sp
+        movem.l %d2-%d4/%a2-%a5,(%sp)
+        jmp     0x400b138e
+| (0.36) 0x400bd1ba, the SRC machine setter (sound, machine, track, flag),
+| UI task: ev_machine_set's handlers with pre 1, stock's body as a call,
+| then the handlers with pre 0. The setter's result stays in %d0.
+core_machine_set_site:
+        link.w  %a6,#0
+        move.l  %d2,-(%sp)
+        move.l  16(%a6),-(%sp)          | track
+        move.l  12(%a6),-(%sp)          | machine
+        move.l  8(%a6),-(%sp)           | sound
+        pea     1.w
+        jsr     core_machine_set_tell
+        lea     16(%sp),%sp
+        move.l  20(%a6),-(%sp)          | flag
+        move.l  16(%a6),-(%sp)
+        move.l  12(%a6),-(%sp)
+        move.l  8(%a6),-(%sp)
+        jsr     core_machine_set_body
+        lea     16(%sp),%sp
+        move.l  %d0,%d2                 | its result
+        move.l  16(%a6),-(%sp)
+        move.l  12(%a6),-(%sp)
+        move.l  8(%a6),-(%sp)
+        clr.l   -(%sp)
+        jsr     core_machine_set_tell
+        lea     16(%sp),%sp
+        move.l  %d2,%d0
+        move.l  -4(%a6),%d2
+        unlk    %a6
+        rts
+core_machine_set_body:                  | 0x400bd1ba's first two
+        link.w  %a6,#-0x28
+        movem.l %d2-%d6/%a2-%a4,(%sp)
+        jmp     0x400bd1c2
 core_slot_clear_body:                   | 0x40034bd2 (store, slot); the cmp after it sets the flags
         moveq   #-1,%d1
         move.l  8(%sp),%d0

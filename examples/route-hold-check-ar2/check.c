@@ -16,7 +16,9 @@
  *     C<checks> U<blocks>", U the audio blocks since an Overbridge host
  *     last sent audio (999 for none since boot or longer ago). Only on
  *     the main screen with nothing over it (core_stock_overlay 0), so a
- *     menu's rows (AUDIO ROUTING's) stay readable.
+ *     menu's rows (AUDIO ROUTING's) stay readable. Then (0.2, core 0.36)
+ *     "<main>/<fx>": core_route_masks, the tracks the audio code leaves
+ *     out of each, in hex (track 1 is 001).
  */
 #include <stdint.h>
 #include "analog-rytm-mk2/routing.h"
@@ -70,6 +72,14 @@ static char *put(char *o, const char *s)
     return o;
 }
 
+static char *hex3(char *o, uint32_t u)
+{
+    int k;
+    for (k = 8; k >= 0; k -= 4)
+        *o++ = "0123456789ABCDEF"[(u >> k) & 15];
+    return o;
+}
+
 static char *num(char *o, unsigned u)
 {
     char b[12];
@@ -85,6 +95,7 @@ static char *num(char *o, unsigned u)
 void rh_draw(void *bmp, void *ctrl)
 {
     char t[48], *o = t;
+    uint32_t mm, mf;
     uint8_t *p = *(uint8_t **)((uint8_t *)bmp + 16);
     uint32_t last = core_usb_stream_block, ago = core_block - last;
     int x;
@@ -101,6 +112,11 @@ void rh_draw(void *bmp, void *ctrl)
     o = num(o, (unsigned)passed);
     o = put(o, " U");
     o = num(o, !last || ago > 999 ? 999 : ago);
+    core_route_masks(&mm, &mf);
+    *o++ = ' ';
+    o = hex3(o, mm);
+    *o++ = '/';
+    o = hex3(o, mf);
     *o = 0;
     core_text_draw(bmp, CORE_FONT_MAIN, 1, 1, CORE_ALIGN_LEFT | CORE_TEXT_INVERT, t);
 }

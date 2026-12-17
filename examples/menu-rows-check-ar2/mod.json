@@ -4,7 +4,7 @@
  "title": "Menu rows check",
  "category": "Examples",
  "license": "GPL-2.0-or-later",
- "description": "A test for core-ar2 0.36 on the Analog Rytm MKII: through core_menu_rows it adds rows before the KIT menu's first row, after its second, and after the TRACK menu's first; each row's label counts its maker's calls and what ev_ext has told (stamp changes, splits, records given and freed).",
+ "description": "A test for core-ar2 0.36 on the Analog Rytm MKII: through core_menu_rows it adds rows before the KIT menu's first row, after its second, and after the TRACK menu's first; each row's label counts its maker's calls and what ev_ext has told (stamp changes, splits, records given and freed); the second KIT row counts ev_kit's saves, reloads and pushes instead, and the TRACK row ev_machine_set's calls.",
  "device": "analog-rytm-mk2",
  "os": "1.74",
  "sources": [
@@ -23,6 +23,16 @@
   {
    "event": "ev_ext",
    "fn": "mr_ext",
+   "order": 60
+  },
+  {
+   "event": "ev_kit",
+   "fn": "mr_kit_ev",
+   "order": 60
+  },
+  {
+   "event": "ev_machine_set",
+   "fn": "mr_machine_set",
    "order": 60
   }
  ],

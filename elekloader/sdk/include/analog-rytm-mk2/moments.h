@@ -76,10 +76,26 @@ const char *core_project_name(void);
  *   CORE_KIT_PUSHED    kit's whole data went to the engine (RELOAD KIT,
  *                      project load, CREATE NEW, boot, a SysEx kit in);
  *                      kit -1 for data in no kit slot.
- * Several pushes of one kit since the last tick are one event; a select comes
- * before the pushes of the same tick. */
+ *   CORE_KIT_SAVED     (core 0.36) the working kit was saved into kit's
+ *                      saved copy: SAVE KIT, or a SysEx kit to a slot. In
+ *                      the project in RAM: a project save puts it on +Drive.
+ *   CORE_KIT_RELOADED  (core 0.36) kit's working copy was set back to its
+ *                      saved copy (RELOAD KIT; a PUSHED of the kit follows);
+ *                      kit -1: every kit's (the reload of all kits).
+ * Several events of one kind and kit since the last tick are one; in a
+ * tick, the select first, then saves, reloads and pushes. */
 #define CORE_KIT_SELECTED 1
 #define CORE_KIT_PUSHED 2
+#define CORE_KIT_SAVED 3
+#define CORE_KIT_RELOADED 4
+
+/* (core 0.36) ev_machine_set: void f(uint32_t pre, void *sound,
+ * int32_t machine, int32_t track), UI task, around stock's SRC machine
+ * setter (0x400bd1ba), every route to a new SRC machine (the SRC page's
+ * stepper and list, MIDI CC 15 and NRPN, a page's paste and clear,
+ * Overbridge): pre 1 before it writes, pre 0 after. sound answers the live
+ * sound item at its vtable +0x28; machine is the one asked for. Read the
+ * sound after (pre 0): stock can return without writing. */
 
 /* ev_project_slot: void f(int32_t slot, uint32_t how), at the next ev_tick,
  * for a +Drive slot written outside a project save (ev_project_save):

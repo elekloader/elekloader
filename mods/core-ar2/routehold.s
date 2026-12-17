@@ -37,6 +37,9 @@
         .equ    VOICE_OUTS, 0x401f888c          | the address the first site's place loads
         .equ    KIT_MAIN, 0x8000ed6c            | the kit's ROUTE TO MAIN, negative for none
         .equ    SET_MAIN_LOW, 0x8000ee5a        | the low word of the global ROUTE TO MAIN
+        .equ    SET_MAIN, 0x8000ee58            | (0.36) the global ROUTE TO MAIN
+        .equ    KIT_FX, 0x8000ed70              | (0.36) the kit's SEND TO FX, negative for none
+        .equ    SET_FX, 0x8000ee5c              | (0.36) the global SEND TO FX
         .equ    OB_FETCH, 0x40005e9c            | the Overbridge fetch, four arguments
         .equ    OB_HEAD, 0x402d7394             | its place in the host's packets
         .equ    OB_AT, 0x402d7148               | and in the current one
@@ -47,6 +50,7 @@
         .section .text.core_hot, "ax", @progbits
         .globl  core_route_hold_site, core_route_hold_site2, core_usb_stream_site
         .globl  core_route_hold, core_route_release, core_route_holder
+        .globl  core_route_masks
         .balign 16
 
 | 0x401212da, in the audio interrupt, with ROUTE TO MAIN in %d2 and SEND
@@ -136,6 +140,33 @@ core_route_holder:
         move.l  route_holder, %d0
         movea.l %d0, %a0
         rts
+
+| (0.36) uint32_t core_route_masks(uint32_t *main_out, uint32_t *fx_out)
+| The two masks the audio code uses, the tracks left out: stock's choice
+| (the kit's when it has one, else the global setting; as the interrupt
+| reads them just before the first site) with the held masks ORed in
+| unless core_route_bypass is set. Either pointer may be 0; returns the
+| main mask. Any task or interrupt: each word is read whole.
+core_route_masks:
+        move.l  KIT_MAIN, %d0
+        bge.s   1f
+        move.l  SET_MAIN, %d0
+1:      move.l  KIT_FX, %d1
+        bge.s   2f
+        move.l  SET_FX, %d1
+2:      tst.l   core_route_bypass
+        bne.s   3f
+        or.l    route_out_main, %d0
+        or.l    route_out_fx, %d1
+3:      tst.l   4(%sp)                  | main_out
+        beq.s   4f
+        movea.l 4(%sp), %a0
+        move.l  %d0, (%a0)
+4:      tst.l   8(%sp)                  | fx_out
+        beq.s   5f
+        movea.l 8(%sp), %a0
+        move.l  %d1, (%a0)
+5:      rts
 
         .bss
         .align  2

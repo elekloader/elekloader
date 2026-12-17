@@ -3072,7 +3072,16 @@ sites, with `analog-rytm-mk2/moments.h`:
   current kit changes or is chosen again, `CORE_KIT_PUSHED` when a kit's
   whole data went to the engine (RELOAD KIT, a project load, CREATE NEW, a
   SysEx kit). A select doesn't reach the engine at once: each track takes
-  the new kit at its next trig.
+  the new kit at its next trig. `CORE_KIT_SAVED` (core 0.36) when the
+  working kit is saved into a kit's saved copy (SAVE KIT, a SysEx kit to a
+  slot) and `CORE_KIT_RELOADED` when a kit's working copy is set back to
+  its saved copy (RELOAD KIT; kit -1 for the reload of every kit).
+- `ev_machine_set` (core 0.36), `f(pre, sound, machine, track)` in the UI
+  task, before (pre 1) and after (pre 0) stock's SRC machine setter, every
+  route to a new SRC machine: the SRC page, MIDI CC 15 and NRPN, a page's
+  paste and clear, Overbridge. One site for every mod that follows a
+  machine change (smpl-machines 0.7 uses it). Read the sound after: stock
+  can return without writing.
 - `my_slot(slot, how)` at `ev_tick`, for a +Drive slot written outside a
   save: `CORE_SLOT_CLEARED` (the manager's CLEAR or INIT NEW: a new, empty
   project in the slot), `CORE_SLOT_INIT` (the live project initialized in
@@ -3473,6 +3482,11 @@ processor on a USB host, so that the track is not heard twice.
   written, so nothing of a hold is saved, and when you let go the user's
   routing applies alone. A hold only takes tracks out: it cannot put back
   one the user's routing leaves out.
+- **`core_route_masks(&main_out, &fx_out)`** (0.36), any task or interrupt:
+  the two masks the audio code uses, the user's routing with the held
+  tracks added (unless the bypass below is set), for a mod that mixes a
+  track itself and must leave out what the main mix or the send leaves out.
+  Either pointer may be 0; it returns the main mask.
 - **`core_route_bypass`**: while this word is not 0 the held masks are left
   out, whoever holds them. Any task or interrupt stores to it. Set it the
   moment the sound stops coming back, so a held track is never silent, and

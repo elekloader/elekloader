@@ -17,7 +17,9 @@
  *   - the UI's current kit, track and pattern, with their items for
  *     core_store_get and core_store_set, and the live project's name;
  *   - ev_kit: a kit select (0x400a65f6) and a whole kit pushed to the
- *     engine (0x4011f90a), at the next ev_tick;
+ *     engine (0x4011f90a), at the next ev_tick; (0.36) a kit saved from the
+ *     working kit (SAVE KIT, 0x400b1208) and a working kit reloaded from its
+ *     saved copy (RELOAD KIT 0x400af13e, all kits 0x400b1386);
  *   - ev_project_slot: a +Drive slot cleared, initialized or pasted outside
  *     a save (0x40034bd2, 0x400351d2), at the next ev_tick.
  */
@@ -398,6 +400,8 @@ extern const ev_project_slot_t ev_project_slot[];
 
 #define KIT_SELECTED 1
 #define KIT_PUSHED 2
+#define KIT_SAVED 3
+#define KIT_RELOADED 4
 #define SLOT_CLEARED 1
 #define SLOT_INIT 2
 #define SLOT_PASTED 3
@@ -406,6 +410,8 @@ extern const ev_project_slot_t ev_project_slot[];
 static volatile int selected = -1;              /* the last select's kit, -1: none */
 static volatile unsigned pushed[4];             /* the kits pushed since the last tick */
 static volatile unsigned pushed_other;          /* a push of data in no kit slot */
+static volatile unsigned saved[4], reloaded[4];  /* (0.36) */
+static volatile unsigned reloaded_all;
 #define SLOTS 16
 static volatile short slot_ev[SLOTS];
 static volatile unsigned slot_how[SLOTS];
@@ -457,6 +463,74 @@ void core_kit_push(const unsigned char *kit)
     else
         pushed_other = 1;
     irq_restore(sr);
+}
+
+/* (0.36) The KIT menu's kit routines, each (app, ...): stock's own test
+ * (the app's virtual +0x28, a project to work on) decides whether they do
+ * anything, so core asks it too, before the body. UI task.
+ *   0x400b1208(app, kit, name): SAVE KIT, the working kit into kit's saved
+ *     copy (kit clamped to 0..127), then the kit selected; a SysEx kit to a
+ *     slot comes this way too.
+ *   0x400af13e(app): RELOAD KIT, the current kit's saved copy back into
+ *     the working kit, then pushed.
+ *   0x400b1386(app): every kit's saved copy back, then the current pushed. */
+void core_kit_save_body(void *app, int kit, const char *name);
+void core_kit_reload_body(void *app);
+void core_kit_reload_all_body(void *app);
+
+static int app_ready(void *app)
+{
+    return app && (*(int (**)(void *))(*(unsigned *)app + 0x28))(app) != 0;
+}
+
+void core_kit_save(void *app, int kit, const char *name)
+{
+    int ok = app_ready(app), k = kit < 0 ? 0 : kit > 127 ? 127 : kit;
+    unsigned short sr;
+    core_kit_save_body(app, kit, name);
+    if (ok) {
+        sr = irq_mask();
+        saved[k / 32] |= 1u << (k % 32);
+        irq_restore(sr);
+    }
+}
+
+void core_kit_reload(void *app)
+{
+    int ok = app_ready(app), k;
+    unsigned short sr;
+    core_kit_reload_body(app);
+    k = core_current_kit();
+    if (ok) {
+        sr = irq_mask();
+        if (k >= 0 && k < 128)
+            reloaded[k / 32] |= 1u << (k % 32);
+        else
+            reloaded_all = 1;
+        irq_restore(sr);
+    }
+}
+
+void core_kit_reload_all(void *app)
+{
+    int ok = app_ready(app);
+    core_kit_reload_all_body(app);
+    if (ok)
+        reloaded_all = 1;
+}
+
+/* (0.36) ev_machine_set: f(pre, sound, machine, track), before (pre 1)
+ * and after (pre 0) stock's SRC machine setter (0x400bd1ba: the SRC page's
+ * MACHINE, a sound's machine set in the sound browser, the machine list),
+ * one site for every mod that follows a machine change. UI task. */
+typedef void (*ev_machine_set_t)(uint32_t pre, void *sound, int32_t machine, int32_t track);
+extern const ev_machine_set_t ev_machine_set[];
+
+void core_machine_set_tell(uint32_t pre, void *sound, int32_t machine, int32_t track)
+{
+    const ev_machine_set_t *f;
+    for (f = ev_machine_set; *f; f++)
+        (*f)(pre, sound, machine, track);
 }
 
 /* 0x40034bd2(store, slot): the project manager's CLEAR and INIT NEW (and
@@ -515,7 +589,7 @@ void core_moments_tick(void *ctrl)
 {
     const ev_kit_t *f;
     const ev_project_slot_t *g;
-    unsigned p[4], other, i, how;
+    unsigned p[4], other, i, how, sv[4], rl[4], all;
     unsigned short sr;
     int k, s;
     (void)ctrl;
@@ -530,10 +604,29 @@ void core_moments_tick(void *ctrl)
     }
     other = pushed_other;
     pushed_other = 0;
+    for (i = 0; i < 4; i++) {
+        sv[i] = saved[i];
+        saved[i] = 0;
+        rl[i] = reloaded[i];
+        reloaded[i] = 0;
+    }
+    all = reloaded_all;
+    reloaded_all = 0;
     irq_restore(sr);
     if (k >= 0)
         for (f = ev_kit; *f; f++)
             (*f)(k, KIT_SELECTED);
+    for (i = 0; i < 128; i++)
+        if (sv[i / 32] >> (i % 32) & 1)
+            for (f = ev_kit; *f; f++)
+                (*f)((int32_t)i, KIT_SAVED);
+    if (all)
+        for (f = ev_kit; *f; f++)
+            (*f)(-1, KIT_RELOADED);
+    for (i = 0; i < 128; i++)
+        if (rl[i / 32] >> (i % 32) & 1)
+            for (f = ev_kit; *f; f++)
+                (*f)((int32_t)i, KIT_RELOADED);
     for (i = 0; i < 128; i++)
         if (p[i / 32] >> (i % 32) & 1)
             for (f = ev_kit; *f; f++)

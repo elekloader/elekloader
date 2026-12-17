@@ -7,7 +7,9 @@ A check of core-ar2 0.36's menu rows and record events (docs/ADAPTING.md,
 label reads, for example, `K0 M1 I1.2 S0 G0 F0`: M its maker's calls,
 then what `ev_ext` told: I stamp changes and, after the dot, the last
 one's reason (2 is a load), S splits, G records given, F records freed,
-L when events were lost.
+L when events were lost. K2 shows `ev_kit`'s counts instead: V kits
+saved, R reloaded, P pushed. T1 shows `ev_machine_set`'s: B calls before
+the SRC machine setter, A after, N the machine last asked for.
 
 The KIT menu is FUNC + PLAYMODE, the TRACK menu FUNC + CHRO.
 

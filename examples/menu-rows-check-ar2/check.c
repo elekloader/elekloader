@@ -10,8 +10,11 @@
  * the row (K0, K2, T1), M its maker's calls so far, and what ev_ext told
  * so far: I stamp changes (then the last one's reason, 1..4, after a dot),
  * S splits, G records given, F records freed, and an L when events were
- * lost. Counts wrap at 100. Selecting a row (YES) counts as one more
- * maker call on nothing: it only redraws.
+ * lost. Counts wrap at 100. Selecting a row (YES) does nothing but
+ * redraw. K2 shows ev_kit's counts instead (core-ar2 0.36): V kits
+ * saved, R reloaded, P pushed: K2 M1 V0 R0 P1. T1 shows
+ * ev_machine_set's (0.36): B calls before the setter, A after, N the
+ * machine last asked for.
  *
  * ev_ext needs the extension in the build: this mod keeps one 8-bit sound
  * field there (mr_x, never read).
@@ -21,7 +24,7 @@
 extern void core_additem(void *menu, const void *row);
 extern void mr_label_k0(void), mr_label_k2(void), mr_label_t1(void);
 
-static volatile unsigned mr_n[6], mr_why, mr_made[3];
+static volatile unsigned mr_n[6], mr_why, mr_made[3], mr_kit[5], mr_mset[2], mr_mlast;
 char mr_buf[32];
 
 static void mr_select(void) {}
@@ -53,6 +56,20 @@ void mr_ext(uint32_t what, uint32_t a, uint32_t b, uint32_t c)
         mr_why = what >> 8 & 255;
 }
 
+void mr_kit_ev(int32_t kit, int32_t how)
+{
+    (void)kit;
+    if (how > 0 && how < 5)
+        mr_kit[how]++;
+}
+
+void mr_machine_set(uint32_t pre, void *sound, int32_t machine, int32_t track)
+{
+    (void)sound; (void)track;
+    mr_mset[pre != 0]++;
+    mr_mlast = (unsigned)machine;
+}
+
 static char *put(char *p, char tag, unsigned n)
 {
     n %= 100;
@@ -73,6 +90,20 @@ void mr_fill(unsigned which)
     *p++ = names[which][0];
     *p++ = names[which][1];
     p = put(p, 'M', mr_made[which]);
+    if (which == 1) {                   /* K2: ev_kit's saves, reloads, pushes */
+        p = put(p, 'V', mr_kit[3]);
+        p = put(p, 'R', mr_kit[4]);
+        p = put(p, 'P', mr_kit[2]);
+        *p = 0;
+        return;
+    }
+    if (which == 2) {                   /* T1: ev_machine_set's befores, afters, last machine */
+        p = put(p, 'B', mr_mset[1]);
+        p = put(p, 'A', mr_mset[0]);
+        p = put(p, 'N', mr_mlast);
+        *p = 0;
+        return;
+    }
     p = put(p, 'I', mr_n[1]);
     *p++ = '.';
     *p++ = (char)('0' + (mr_why % 10));

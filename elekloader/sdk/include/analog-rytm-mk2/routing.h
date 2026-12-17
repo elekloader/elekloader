@@ -38,6 +38,14 @@ int32_t core_route_release(const void *who);
 /* Who holds them, 0 while nobody does. */
 const void *core_route_holder(void);
 
+/* core-ar2 0.36: the two masks the audio code uses this block, the tracks
+ * left out: stock's choice (the kit's routing when the kit has its own,
+ * else the global setting) with the held masks added unless
+ * core_route_bypass is set. For a mod that mixes a track itself and must
+ * leave out what the main mix or the send leaves out (DAC SUM, for one).
+ * Either pointer may be 0; returns the main mask. Any task or interrupt. */
+uint32_t core_route_masks(uint32_t *main_out, uint32_t *fx_out);
+
 /* While this is not 0 the held masks are left out and stock's routing
  * applies alone, whoever holds them. Any task or interrupt stores to it;
  * the audio interrupt reads it once a block, so a store from an
