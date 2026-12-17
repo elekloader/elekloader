@@ -18,6 +18,7 @@ static const u8 MAGIC[4] = {'D', 'L', 'S', 'T'};
 static const u8 ID_HASH[8] = {'E', 'L', 'K', 'D', 'R', 'I', 'V', 'E'};
 const struct ds_knobset *ds_knobs_in;
 const struct ds_poolset *ds_pools_in;
+const struct ds_machset *ds_machines_in;
 
 /* the device's CC pool in the order fields get them, and those a kit field gets none of
  * (store.DEVICES['analog-rytm-mk2']) */
@@ -869,7 +870,7 @@ u8 *ds_encode(const struct ds_state *st, u32 *n)
     const struct ds_tag *tl[4] = {st->cd, st->fcd, st->cc, st->fcc};
     u32 tn[4] = {st->ncd, st->nfcd, st->ncc, st->nfcc};
     u32 nsc = st->cold ? DS_ALL : st->ext ? 2 * DS_SCOPES : DS_SCOPES, frec = st->ext ? 20 : 12;
-    u32 size = HEAD + SCOPE_REC * nsc + 4 * st->nids, i, k, at, knobbed, pooled;
+    u32 size = HEAD + SCOPE_REC * nsc + 4 * st->nids, i, k, at, knobbed, pooled, machined;
     u8 *p;
     for (k = 0; k < 2; k++)
         for (i = 0; i < (k ? st->npk : st->nf); i++) {
@@ -887,7 +888,8 @@ u8 *ds_encode(const struct ds_state *st, u32 *n)
             size += 4 + pad4(lm + ls);
         }
     pooled = st->npid || st->nfpid;   /* flags bit 0: the pool ids after the knob runs */
-    knobbed = st->nkn || st->nfkn || st->next_knob || st->ext || pooled;   /* format 5 always has the section */
+    machined = st->nmach || st->nfmach;   /* flags bit 1: the machine slots after those */
+    knobbed = st->nkn || st->nfkn || st->next_knob || st->ext || pooled || machined;   /* format 5 always has the section */
     if (knobbed) {                       /* format 4: u16 runs, u16 freed, u32 next, then the runs */
         size += 8;
         for (k = 0; k < 2; k++)
@@ -909,12 +911,22 @@ u8 *ds_encode(const struct ds_state *st, u32 *n)
                 size += 8 + pad4(lp + lm);
             }
     }
+    if (machined) {                      /* u16 slots, u16 freed, then each slot */
+        size += 4;
+        for (k = 0; k < 2; k++)
+            for (i = 0; i < (k ? st->nfmach : st->nmach); i++) {
+                u32 lm = dl_strlen((k ? st->fmach : st->mach)[i].mod);
+                if (!lm || lm > DS_NAME_MAX)
+                    return 0;
+                size += 4 + pad4(lm);
+            }
+    }
     p = dl_alloc(size);
     if (!p)
         return 0;
     dl_memcpy(p, MAGIC, 4);
     dl_wr16(p + 4, st->cold ? DS_FORMAT_COLD : st->ext ? DS_FORMAT_EXT : knobbed ? DS_FORMAT_KNOBS : DS_FORMAT);
-    dl_wr16(p + 6, pooled ? DS_FLAG_POOLS : 0);
+    dl_wr16(p + 6, (pooled ? DS_FLAG_POOLS : 0) | (machined ? DS_FLAG_MACHINES : 0));
     dl_wr32(p + 8, size);
     dl_wr32(p + 0x10, st->flashed_id);
     dl_wr32(p + 0x14, st->id);
@@ -1002,6 +1014,22 @@ u8 *ds_encode(const struct ds_state *st, u32 *n)
                 at += 8 + pad4(lp + lm);
             }
     }
+    if (machined) {
+        dl_wr16(p + at, st->nmach);
+        dl_wr16(p + at + 2, st->nfmach);
+        at += 4;
+        for (k = 0; k < 2; k++)
+            for (i = 0; i < (k ? st->nfmach : st->nmach); i++) {
+                const struct ds_mach *r = &(k ? st->fmach : st->mach)[i];
+                u32 lm = dl_strlen(r->mod);
+                p[at] = r->slot;
+                p[at + 1] = r->index;
+                p[at + 2] = r->knobs;
+                p[at + 3] = (u8)lm;
+                dl_memcpy(p + at + 4, r->mod, lm);
+                at += 4 + pad4(lm);
+            }
+    }
     dl_wr32(p + 0x0c, crc_of(p, size));
     *n = size;
     return p;
@@ -1040,8 +1068,8 @@ struct ds_state *ds_decode(const u8 *p, u32 n)
     frec = fmt == DS_FORMAT_EXT || fmt == DS_FORMAT_COLD ? 20 : 12;
     if (n < HEAD + SCOPE_REC * nsc)
         return 0;
-    flags = dl_rd16(p + 6);              /* bit 0 only, and only with the knob runs' part */
-    if ((flags & ~DS_FLAG_POOLS) || ((flags & DS_FLAG_POOLS) && fmt == DS_FORMAT))
+    flags = dl_rd16(p + 6);              /* bits 0 and 1 only, and only with the knob runs' part */
+    if ((flags & ~(DS_FLAG_POOLS | DS_FLAG_MACHINES)) || (flags && fmt == DS_FORMAT))
         return 0;
     if (crc_of(p, n) != dl_rd32(p + 0x0c))
         return 0;
@@ -1193,6 +1221,33 @@ struct ds_state *ds_decode(const u8 *p, u32 n)
                 if (!names(p, n, at + 8, lp, lm, &arena, &r->pool, &r->mod))
                     goto bad;
                 at += 8 + pad4(lp + lm);
+            }
+    }
+    if (flags & DS_FLAG_MACHINES) {      /* the machine slots (drive_store.decode) */
+        if (at + 4 > n)
+            goto bad;
+        st->nmach = dl_rd16(p + at);
+        st->nfmach = dl_rd16(p + at + 2);
+        at += 4;
+        if (st->nmach > DS_MAX_MACHINES || st->nfmach > DS_MAX_MACHINES)
+            goto bad;
+        for (k = 0; k < 2; k++)
+            for (i = 0; i < (k ? st->nfmach : st->nmach); i++) {
+                struct ds_mach *r = &(k ? st->fmach : st->mach)[i];
+                u32 lm;
+                if (at + 4 > n)
+                    goto bad;
+                r->slot = p[at];
+                r->index = p[at + 1];
+                r->knobs = p[at + 2];
+                lm = p[at + 3];
+                if (!lm || at + 4 + lm > n || !utf8_ok(p + at + 4, lm))
+                    goto bad;
+                dl_memcpy(arena, p + at + 4, lm);
+                arena[lm] = 0;
+                r->mod = arena;
+                arena += lm + 1;
+                at += 4 + pad4(lm);
             }
     }
     if (at != size)
@@ -2503,6 +2558,12 @@ static int allocate(const struct ds_base *b, const u8 *prev, u32 nprev, const st
         /* dl_memcpy, not struct copies: GCC turns those loops into memcpy, which the build has not */
         dl_memcpy(st->pid, ds_pools_in->pid, st->npid * sizeof st->pid[0]);
         dl_memcpy(st->fpid, ds_pools_in->fpid, st->nfpid * sizeof st->fpid[0]);
+    }
+    if (ds_machines_in) {                /* the link's machine slots, likewise */
+        st->nmach = ds_machines_in->n;
+        st->nfmach = ds_machines_in->nf;
+        dl_memcpy(st->mach, ds_machines_in->mach, st->nmach * sizeof st->mach[0]);
+        dl_memcpy(st->fmach, ds_machines_in->fmach, st->nfmach * sizeof st->fmach[0]);
     }
     out->bytes = ds_encode(st, &out->nbytes);
     rc = out->bytes ? 0 : -1;

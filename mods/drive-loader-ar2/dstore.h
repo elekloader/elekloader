@@ -35,6 +35,9 @@
 #define DS_FLAG_POOLS 1                 /* the header's flags (+6) bit 0: the +Drive mods' pool ids follow the
                                           * knob runs (format 4 or later; written only when it has any) */
 #define DS_MAX_POOL_IDS 512              /* pool ids, and again freed ones, a .store keeps */
+#define DS_FLAG_MACHINES 2               /* the header's flags (+6) bit 1: the +Drive mods' machine slots follow the
+                                          * pool ids (format 4 or later; written only when it has any) */
+#define DS_MAX_MACHINES 64               /* machine slots, and again freed ones, a .store keeps */
 
 /* core_lock_codes' flags */
 #define DS_LFO_FLAG 0x100
@@ -159,6 +162,10 @@ struct ds_pid {                          /* an id a mod holds in an id pool (sto
     const char *pool, *mod;
     u16 id, index;
 };
+struct ds_mach {                         /* a hidden machine slot a mod's machine holds (store.machines) */
+    const char *mod;
+    u8 slot, index, knobs, pad;
+};
 struct ds_state {
     u32 flashed_id, id;
     u8 next_code;
@@ -175,6 +182,8 @@ struct ds_state {
     struct ds_knob kn[DS_MAX_KNOBS], fkn[DS_MAX_KNOBS];
     u32 npid, nfpid;                     /* flags bit 0: the pool ids, the freed ones */
     struct ds_pid pid[DS_MAX_POOL_IDS], fpid[DS_MAX_POOL_IDS];
+    u32 nmach, nfmach;                   /* flags bit 1: the machine slots, the freed ones */
+    struct ds_mach mach[DS_MAX_MACHINES], fmach[DS_MAX_MACHINES];
     char *names;                         /* the decoded names (dl_alloc), 0 for none */
 };
 
@@ -192,6 +201,12 @@ struct ds_poolset {
     const struct ds_pid *pid, *fpid;
 };
 extern const struct ds_poolset *ds_pools_in;
+/* The machine slots the boot link gives (dlink.c mach_alloc), likewise. */
+struct ds_machset {
+    u32 n, nf;
+    const struct ds_mach *mach, *fmach;
+};
+extern const struct ds_machset *ds_machines_in;
 
 /* .store bytes -> a state from the heap, 0 for a file the allocator does not take (missing, cut
  * short, another format, a wrong CRC, a bad record, past the loader's room) or no memory. */

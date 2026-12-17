@@ -11,7 +11,7 @@
 import * as container from './container.ts'
 import * as desc from './desc.ts'
 import { ModError, cmpVersions, formatOf, isDict, pyEq } from './elemod.ts'
-import { FORMAT2, KNOBS, MAX_POOL_IDS as LINK_POOL_IDS, Mod2, POOL, STD_SETS, ddrFor, poolRefs } from './link.ts'
+import { FORMAT2, KNOBS, MACHINES, MAX_POOL_IDS as LINK_POOL_IDS, Mod2, POOL, STD_SETS, ddrFor, poolRefs } from './link.ts'
 import * as store from './store.ts'
 import * as syx from './syx.ts'
 import { devices } from './devices.ts'
@@ -28,6 +28,7 @@ export const RECORD = 32
 // 1), the symbols past the flashed build's own names, each capped at POOL_CAP; past one a mod is refused with LIMIT
 export const POOL_PER_MB = { arena: 12288, lists: 1024, syms: 1024, contribs: 256, sites: 256, sdata: 4096, colls: 64, idpools: 64 }
 export const MAX_POOL_IDS = 512   // the ids every file pass 1 reads asks pools for, in all (dstore.h DS_MAX_POOL_IDS)
+export const MAX_MACHINES = 64    // the machines every file pass 1 reads asks for, in all (dstore.h DS_MAX_MACHINES)
 export const NAME_N_MAX = 60               // a table's name is shorter, so NAME_n is a global name too
 export const POOL_CAP = 0xfff0
 export const INIT = 'drive_init'
@@ -75,6 +76,7 @@ export const CODES: Record<number, [string, string]> = {
   33: ['payloads', 'the payload table is full ({arg} mods with a payload at most)'],
   // +Drive id pools (F_POOLS): a pool declared twice, one nothing declares, or no id left
   34: ['pool', 'id pool {detail}'],
+  35: ['machines', 'machine slots: {detail}'],   // +Drive machine slots (F_MACHINES): no slot left with the knobs a machine needs
 }
 export const CODE: Record<string, number> = Object.fromEntries(Object.entries(CODES).map(([i, [n]]) => [n, Number(i)]))
 // DL_R_CLASH's kind (its argument's high byte; the low byte is the other mod's line for SITE_MOD)
@@ -290,6 +292,8 @@ export class Build {
   idPools: boolean                          // +Drive mods' id pools (F_POOLS)
   flashedPools: Map<string, [number, number, string]>   // the flashed pools: [first, last, the declaring module] (claims of kind 5)
   poolHeld: Map<string, [number, number, string][]>      // the ids flashed modules hold: [first, last, module] (claims of kind 6)
+  machines: boolean                         // +Drive mods' machine slots (F_MACHINES)
+  machineSlots: Map<number, number>         // the slots the flashed build leaves them: slot -> knobs (claims of kind 7)
   globals: Map<string, Global>
   nsyms: number
   pools: Record<keyof typeof POOL_PER_MB, number>
@@ -358,6 +362,14 @@ export class Build {
         this.poolHeld.get(w[0])!.push([parseInt(w[1], 16), parseInt(w[2], 16), d.modules[mi].name])
       }
     }
+    // +Drive machine slots (F_MACHINES, docs/DRIVE-MACHINES.md): the slots the flashed build leaves +Drive mods
+    this.machines = !!((d.flags ?? 0) & desc.F_MACHINES)
+    this.machineSlots = new Map()
+    for (const [kind, , nm] of this.machines ? d.claims : []) {
+      const w = nm.split(' ')
+      if (kind === desc.CLAIM_MACHINE && w.length === 2 && !this.machineSlots.has(parseInt(w[0], 16)))
+        this.machineSlots.set(parseInt(w[0], 16), parseInt(w[1], 16))
+    }
     this.globals = new Map()
     const put = (k: string, v: Global) => { if (!this.globals.has(k)) this.globals.set(k, v) }
     for (const m of d.modules) for (const [nm, a] of m.exports) put(nm, ['abs', a])
@@ -424,6 +436,7 @@ export class Choice {
   payload = false                            // it has a skipped .payload: an entry in the payload table
   pools: [string, number, number][] = []       // the id pools it declares (F_POOLS): [name, first, last]
   asks: [string, number][] = []                // the ids it asks pools for: [name, n]
+  machines: number[] = []                      // its "machine_knobs" (F_MACHINES): the knobs each machine needs
   alive = false
 
   constructor(line: number, name: string, raw: Uint8Array | null) {
@@ -486,7 +499,7 @@ function fromhexLen(v: unknown): number | null {
 }
 
 type State = { syms: number; contribs: number; arena: number; lists: number; sites: number; sdata: number; colls: number
-  idpools: number; poolids: number }
+  idpools: number; poolids: number; machines: number }
 
 /** A number as the boot linker's js_int reads it: a JSON integer or a string int(v, 0) reads, within 32 bits signed.
  * drive._num. */
@@ -844,9 +857,16 @@ export function pass1(build: Build, c: Choice, state: State): boolean {
       for (const [, t, a] of m.knobRefs(POOL + p))
         if (!(t === 'abs32' || t === 'abs16') || !(a >= 0 && a < (m.poolIds.get(p) ?? 0))) return c.refuse('format', '', 0, `a reference to ${POOL}${p}`)
   }
+  if (build.machines) {                     // link.check's rule for __machines
+    for (const [, t, a] of m.knobRefs(MACHINES))
+      if (!(t === 'abs32' || t === 'abs16') || !(a >= 0 && a < m.machines.length)) return c.refuse('format', '', 0, `a reference to ${MACHINES}`)
+    if (state.machines + m.machines.length > MAX_MACHINES) return c.refuse('limit', '', 0, 'machine_knobs')
+  }
   for (const x of m.contribute) if (x.event !== undefined && build.stdMap) x.to = build.std.get(x.event)!   // the table a standard event maps to
   c.mod = m; c.exports = exports; c.driveSites = sites; c.driveClaims = claims; c.tables = tables
   c.pools = pools; c.asks = asks
+  c.machines = build.machines ? [...m.machines] : []
+  state.machines += c.machines.length
   state.idpools += pools.length + asks.length
   state.poolids += asks.reduce((t, [, n]) => t + n, 0)
   state.syms += exports.length + 2 * tables.length
@@ -941,6 +961,24 @@ function poolIdsRound(build: Build, order: Choice[]): number {
   return 0
 }
 
+/** Each living mod's machine slots (store.machines, of the slots the flashed build leaves, past the slots living mods
+ * claim by number); a mod whose machine gets none is refused. -> 1 when it refused one. drive._machines (with no
+ * .store). */
+function machinesRound(build: Build, order: Choice[]): number {
+  if (!build.machines) return 0
+  const alive = order.filter(c => c.alive)
+  const direct = new Set(alive.flatMap(c => c.mod!.names.filter(nm => /^machine:[0-9]{1,3}$/.test(nm)).map(nm => parseInt(nm.slice(8), 10))))
+  const want = new Map(alive.filter(c => c.machines.length).map(c => [c.id!, c.machines]))
+  try {
+    store.machines({ machines: [], freed_machines: [] }, want, build.machineSlots, direct)
+  } catch (e) {
+    if (!(e instanceof store.MachineError)) throw e
+    alive.find(c => c.id === e.mod)!.refuse('machines', `${e.knobs} knobs: none free`)
+    return 1
+  }
+  return 0
+}
+
 function round(build: Build, order: Choice[]): number {
   let refused = 0
   const core = build.modules[0].version
@@ -988,7 +1026,8 @@ function round(build: Build, order: Choice[]): number {
     if (!why) {
       const x = m.imports.find(x => !(build.globals.has(x) || alive.some(o => names(o).includes(x))) && !m.weak.has(x)
         && !(x === KNOBS && build.knobs && m.knobs)
-        && !(build.idPools && x.startsWith(POOL) && c.asks.some(([p]) => p === x.slice(POOL.length))))
+        && !(build.idPools && x.startsWith(POOL) && c.asks.some(([p]) => p === x.slice(POOL.length)))
+        && !(x === MACHINES && build.machines && c.machines.length))
       if (x !== undefined) why = ['import', x]
     }
     if (!why && build.collections) {          // +Drive tables: a living mod declares each, of that entry
@@ -1102,7 +1141,7 @@ export function check(build: Build, files: [string, Uint8Array | null][]): Resul
     for (const c of choices) c.refuse('count', '', 0, '', NONE)
     return r
   }
-  const state: State = { syms: build.nsyms, contribs: 0, arena: 1, lists: 0, sites: 0, sdata: 0, colls: 0, idpools: 0, poolids: 0 }
+  const state: State = { syms: build.nsyms, contribs: 0, arena: 1, lists: 0, sites: 0, sdata: 0, colls: 0, idpools: 0, poolids: 0, machines: 0 }
   for (const c of choices) {
     if (c.raw === null) c.refuse('missing', '', 0, '', DROPPED)
     else if (build.stageTop && c.raw.length > build.hi - build.lo) c.refuse('too-big')
@@ -1115,7 +1154,7 @@ export function check(build: Build, files: [string, Uint8Array | null][]): Resul
   for (let k = 0; k < 4 * MAX_MODS; k++) {
     for (;;) {
       while (round(build, order));
-      if (!knobRuns(build, order) && !poolIdsRound(build, order)) break
+      if (!knobRuns(build, order) && !poolIdsRound(build, order) && !machinesRound(build, order)) break
     }
     lay = layout(build, order)
     if (lay !== null) break

@@ -47,8 +47,8 @@ struct walk {
  * scopes, and field records of 20 bytes: u8 scope, u8 bits, u8 kind, u8 0, u32 offset, u32 init, u32
  * count or bytes, u8 lm, u8 ls, u16 0. Format 6 (core-ar2 0.29) is format 5 with the 2 cold scopes after
  * those, and cold blob records (scope 14 cproject or 15 cglobal, kind 3, 8 bits, offset on a byte).
- * The +Drive mods' pool ids (the header's flags bit 0) follow the knob runs and are kept whole the
- * same way: a saved sound names its machine by id. */
+ * The +Drive mods' pool ids (the header's flags bit 0) and machine slots (bit 1) follow the knob runs
+ * and are kept whole the same way: a saved sound names its machine by id and slot. */
 
 static int walk_start(struct walk *w, const u8 *raw, u32 len)
 {
@@ -263,7 +263,7 @@ s32 dl_park_forget(const u8 *raw, u32 len, const char *const *ids, int n, u8 *ou
         dl_memcpy(out + at, raw + r.at, r.size);
         at += r.size;
     }
-    dl_memcpy(out + at, raw + w.at, len - w.at);   /* the knob runs and pool ids, as they are */
+    dl_memcpy(out + at, raw + w.at, len - w.at);   /* the knob runs, pool ids and slots, as they are */
     at += len - w.at;
     for (i = 0; i < NCOUNTS; i++)
         dl_wr16(out + 0x1a + 2 * i, count[i]);

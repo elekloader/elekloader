@@ -386,6 +386,7 @@ nothing loads.
 | 32 | `ids` | knob ids taken, none free |
 | 33 | `payloads` | payload table full (argument: 64) |
 | 34 | `pool` | id pool taken, undeclared or full |
+| 35 | `machines` | no machine slot with enough knobs |
 
 When nothing is linked, the loader keeps why:
 

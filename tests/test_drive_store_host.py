@@ -391,6 +391,34 @@ def main(a4=False):
             prev = bytes.fromhex(want['store']) if 'store' in want else prev
     if not seen & set(far) and cap['ext']:
         fails.append('pool ids: no extension or cold step in the vectors')
+    # machine slots (flags bit 1, the Rytm's): kept the same way, after the pool ids
+    machined = {'machines': [{'mod': 'xrtest', 'index': 0, 'slot': 45, 'knobs': 1}],
+                'freed_machines': [{'mod': 'a-gone-mod', 'index': 1, 'slot': 48, 'knobs': 4}]}
+    seen = set()
+    for run in data['runs'] if not a4 else ():
+        prev = None
+        if not cap['ext'] and any(bj.get('ext') for bj, _s in run['steps']):
+            continue
+        for (bj, (op, arg)), want in zip(run['steps'], run['results']):
+            fmt = int.from_bytes(prev[4:6], 'big') if prev else None
+            if op == 'place' and 'store' in want and fmt in far + (ds.FORMAT_ONE_KNOBS,) and fmt not in seen:
+                seen.add(fmt)
+                for extra in (machined, dict(pooled, **machined)):
+                    p_in = ds.encode(dict(ds.decode(prev), **extra))
+                    r = subprocess.run([exe], input=step_input(bj, [M[k] for k in arg], p_in, op, arg, cap),
+                                       capture_output=True, text=True)
+                    exp = ds.encode(dict(ds.decode(bytes.fromhex(want['store'])), **extra))
+                    ok = not r.returncode and bytes.fromhex(json.loads(r.stdout)['store']) == exp
+                    what = 'machine slots%s kept over format %d' % (' and pool ids' if 'pool_ids' in extra else '', fmt)
+                    print('%s %s' % ('ok  ' if ok else 'FAIL', what))
+                    n += 1
+                    if not ok:
+                        fails.append(what)
+            if op == 'fit':
+                continue
+            prev = bytes.fromhex(want['store']) if 'store' in want else prev
+    if not a4 and not seen:
+        fails.append('machine slots: no step in the vectors')
     if fails:
         print('%d of %d failed' % (len(fails), n + 1))
         return 1

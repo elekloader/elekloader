@@ -241,7 +241,7 @@ the A4's are given here, the Rytm's are the core's 469..554, own ids from
   `/mods/.store` (format 3 on the A4, format 4 on the Rytm). A link that never settles keeps the old ones;
   FORGET DATA keeps them too.
 
-Id pools for +Drive mods (drive-loader-ar2 0.20, -a4mk2 0.8): [DRIVE-POOLS.md](DRIVE-POOLS.md).
+Id pools: [DRIVE-POOLS.md](DRIVE-POOLS.md); machine slots: [DRIVE-MACHINES.md](DRIVE-MACHINES.md).
 
 ## Sites
 
@@ -579,8 +579,8 @@ image>` prints it.
   table's `"spare"` in the declaring mod's `collections`. A `"max"` there
   caps the table's entries in all: the spare ones are only what the
   build's own entries leave of it (none when they reach it), so
-  core-ar2's `core_machines` (`"max": 10`) leaves the +Drive mods the
-  hidden slots the flashed mods' machines don't take. Where the
+  core-ar2's `core_machines` (`"max": 19`) leaves the +Drive mods the
+  entries the flashed mods' machines don't take. Where the
   collection gives no `"spare"`, `core_lock_params` gets 32. The storage
   tables the linker fills, `core_store_ids` (16: a layout ID and 15
   ancestors), `core_lock_codes`, `core_lock_ccs` (32 each) and
