@@ -34,6 +34,10 @@ monolithic build; section 4 says how to go from A to B.
   your tools have another prefix. The profiles' C flags pin `-std=gnu17`,
   so a gcc that defaults to C23 (15 and later) compiles the same code; a
   mod's own `cflags` may name another standard after it.
+  The SDK also adds `-fno-fold-mem-offsets` (GCC 14 and later) and
+  `-fno-late-combine-instructions` (GCC 15 and later), each when the
+  compiler takes it: both passes can miscompile m68k code (#448; GCC
+  PR 123853). GCC 13 has neither pass and builds as before.
 - For linkable mods: the **core** mod for your device (`core-*.elemod`).
   It owns the shared hook sites, copies every mod's code into RAM at boot,
   and turns the shared sites into events your mod subscribes to. Every
@@ -89,8 +93,11 @@ what you see when it is broken (section 5 has the fixes).
    32/16-bit PC-relative references. Use the device's compiler flags (the
    SDK does) and 32-bit addressing for your own symbols. Firmware addresses
    are plain numbers and need no relocation. *"relocation type N"*.
-8. **One namespace.** Every global symbol is visible to every mod: prefix
-   yours with your mod's id (`hello_draw`), and make internals `static`.
+8. **One namespace.** Every global symbol a mod defines is an export, seen
+   by every mod: prefix yours with your mod's id (`hello_draw`), and make
+   internals `static`. `"exports": ["hello_draw"]` in mod.json exports only
+   the names listed; a hidden global (`-fvisibility=hidden`,
+   `__attribute__((visibility("hidden")))`, `.hidden`) is never exported.
    *"both export ..."*.
 9. **Claim what you use.** List named resources in `resources.names`: SysEx
    device ids (`sysex:0x7d`), SETTINGS rows (`settings:MY ROW`), +Drive
@@ -169,6 +176,20 @@ map lacks is refused at link time, and by the Drive Loader at boot for a
 +Drive mod (`std`); each core's README lists what it maps.
 The core's own events never change, so a mod without the flag builds as
 before.
+
+To see which devices a std1 mod links on, give the checker the stock files you
+have (or a folder of them):
+
+```
+python -m elekloader.portable mods/my-mod --stock-dir ~/stock
+```
+
+For each device and OS it copies the mod, points the copy there, builds it and
+links it with that device's core (the tree's, or a `--core` file): `ok`,
+`missing` (the core's map lacks events the mod subscribes to, named),
+`refused` (the linker's reasons, such as a table that core has not), `build`
+or `no core`. It proves the events, tables and resources line up; what the mod
+does on each device is for that device's emulator or a unit.
 
 ### Remote panel input and SysEx (core-dn2 0.1, Digitone II)
 
@@ -1399,10 +1420,9 @@ A name marked 3.1, 3.2, 3.3, 4.0, 4.1, 4.2, 5.0.1, 5.1 or 5.2 needs that core-dn
 mods/core-dn1/README.md.
 
 gcc calls libgcc's `__ashldi3`, `__lshrdi3` and `__ashrdi3` for a 64-bit value shifted by a
-variable count, and a mod links no libgcc. From core-dn1 3.3, core exports the firmware's
-copies under those names, so such calls link with nothing more in the mod. A mod that needs that
-core-dn1 must not define these names itself: every global a mod defines is an export, and the linker refuses two
-exports of one name (*"... both export __ashldi3"*). With an older core, a mod still brings its
+variable count, and a mod links no libgcc. core-dn1 3.3 and newer export the firmware's
+copies under those names, so such calls link with nothing more in the mod, which must not export
+these names itself (rule 8; *"... both export __ashldi3"*). With an older core, a mod brings its
 own.
 
 Each 1.44 value was found by the code that uses it, which is the same in
@@ -1715,9 +1735,10 @@ A Digitone mk1 project is saved as one block, `projectStorage_v14_t` (2782212
 bytes): the OS serializes the project in RAM into a storage buffer and
 writes that buffer to the project's slot on the card, to the temp area, or
 keeps it as its working copy; a load reads a slot into a buffer and
-deserializes it. The block starts with a 32-byte header (0xBEEFBACE, version
-14, the name, ...) and its first record is at +0x200: the 480 bytes between
-are written and read with the rest, and the OS neither fills nor reads them.
+deserializes it. The block starts with a header (0xBEEFBACE, version 14, the
+name, ...) whose fields end at +0x1c, and its first record is at +0x200: the
+bytes between are written and read with the rest, and the OS neither fills
+nor reads them.
 From core-dn1 2.1 mods keep data there. A mod contributes to the table
 `core_projdata` a pointer to a descriptor:
 
@@ -1734,6 +1755,16 @@ takes them out when one is deserialized or a new one is made: the gap holds
 project saved this way loads on the stock OS, which ignores the gap, and the
 stock OS keeps a gap it loaded when it saves. The macro mod keeps its 16
 tables there (`TBL1`, 320 bytes).
+
+The list starts at +0x1c and is shared:
+a mod that keeps its own record there, written from a patch of the
+serializer as KitBank does, keeps it, since each save replaces only the
+records of `core_projdata`'s tags and leaves every other tag where it is.
+A tool that writes there itself should do the same: rewrite only its own
+tag, and start a list (`ELKP`, a zero tag) only where the gap holds none.
+A load also finds a list at +0x20, where older cores put it, and the next
+save moves it down. Core takes save and new project at each call of their
+routines, so a mod may patch those routines' entries.
 
 Blocks go into the gap in the table's order, and one that does not fit in
 what is left is left out of that save. A block whose size changes with what
@@ -2024,8 +2055,355 @@ bits, as core keeps the value XOR the init. The linker refuses:
 
 A pin on bits another field holds, or a freed field kept for its mod,
 repacks the scope (its generation goes up). A field whose `offset` changes
-moves there, and its data is dropped. +Drive mods can't pin fields: the
-Drive Loader places them itself, and refuses `offset` as a format error.
+moves there, and its data is dropped. A +Drive mod's `offset` is placed
+the same way where the loader takes it ([DRIVE-OFFSETS.md](DRIVE-OFFSETS.md));
+an older loader refuses the key as a format error.
+
+**Extension storage (core-ar2 0.28, core-a4mk2 0.14).** With core-ar2 0.28
+or core-a4mk2 0.14 a field goes in its item's spare bits while they have room, else in its item's record in the
+project's extension, raw eMMC beside the project's slot that the stock OS
+never touches. The scopes share its 2 MiB: each
+scope's record is as long as its fields, a scope with no extension fields takes
+nothing, and the build refuses a layout past 2 MiB. A scope keeps as many
+records as a project's items can name at once, so a field costs its bytes
+times the scope's records:
+
+| scope | records |
+|---|---|
+| `sound` | 3224: 12 in each kit of the two kit sets (edited and saved), the 128 pool sounds, and a kit's 12 in each of the copy and undo (Analog Four MKII: 1160, 4 a kit) |
+| `kit` | 258: the two kit sets', the copy's and undo's |
+| `global` | the 4 slots |
+| `track` | 13 (Analog Four MKII: 6) under each pattern's handle |
+| `pattern` | 131: the working pattern, the 128, the copy's and undo's |
+| `project` | 1 |
+
+No field crosses a sector's 504-byte payload.
+
+A field's `"inline"` says where it goes:
+
+| `"inline"` | where |
+|---|---|
+| absent, or `"prefer"` | the item's spare bits while they have room after the handle and the `true` fields, else the extension |
+| `true` | the item's spare bits, which the stock bytes carry (into the +Drive library, a SysEx dump or another project); the build is refused when they have no room |
+| `false` | the extension |
+
+A field stays where the lockfile has it. A `"prefer"` field that is
+inline moves to the extension when a `true` field needs its bits, and the
+build's notes say so; the core converts older items at load. The mod reads
+and writes a field through `core_store_get` and `core_store_set` either
+way. Each sound, kit and pattern holds a handle to its record (a field of
+core's own, inline, in every build whose core keeps extension storage), and
+the project holds a random ID and a save counter that its extension repeats:
+an extension whose stamp differs from the project's (the project was saved
+by stock or by another unit, or the extension by another project) loads at
+defaults. A save into another slot than the records were last saved to
+(SAVE PROJECT AS, a pasted project's first save) gives the project a new
+ID, so two slots share a stamp only while they hold the same pasted copy;
+on the Analog Four MKII a pasted project and its extension take a new ID at
+the paste, so no two slots share one.
+A field the build moves (into its extension, or to other bits when its
+scope is repacked, as the handle's pin at bit 0 does) keeps its value:
+the lockfile's `moves` list where it was, under which generation and
+split, the linker gives core that list as `core_ext_moves` (12 bytes an
+entry), and core reads each old item's old bits into the field when it
+loads (sounds and kits before `ev_store_adopt`; global slots, patterns,
+their tracks and the project too). It reads only items saved under a
+layout ID the build knows, at the generation the move names. A write
+into the extension during a project load waits until the project's records
+are in: a conversion waits as one entry for its item (room for every item
+of a project, whatever its fields), an `ev_store_adopt` handler's write as
+one entry for the field (4096 a load), and the handlers' writes go in last.
+A read meanwhile gives the handler's value, else the conversion's, else the
+default. A record that no item names is given to another item after the
+next save; before it only when its scope has no other free record, and
+never while the stored project (which a recall restores) names it. After
+a power cut that stock's power-fail write missed, the working state it
+boots may still name one given again. A write with no room is dropped and counted in
+`core_ext_dropped`. Records follow their items through copy and paste of tracks and
+projects. An item whose handle stock copies with its memcpy (a pattern to
+the copy or undo) shares its record until the next write to either copy,
+which gives that one a record of its own. The extension's sectors (as many as the build's fields need, at
+most 4,061: a slot's 2 MiB less its header copies and map) are held in RAM
+after the mods' `.bss`. A slot keeps two header copies, a map saying which
+of its sectors holds each extension sector, and the sectors; a sector
+holding only defaults is left out of the map and loads as defaults. A save
+to the slot the project was loaded from or last saved to writes only the
+sectors that changed since, each into a sector the slot's last save does
+not use, then the map sectors naming them and a header copy under the new
+save count; the project's stamp, which stock writes with the project, says
+which header copy a load uses. So a power cut at any point leaves the
+slot's extension wholly at the old save or wholly at the new one, the one
+that matches the project stock has. A save to another slot, or a change
+larger than the slot's free sectors, writes every sector holding data.
+Consecutive sectors go out 128 to a call (64 KiB, the block write's one transfer, staged after the
+clipboard's stash), since each call is a blocking eMMC write. A load and a
+PASTE PROJECT read the same way: a slot's sectors in the order they sit on
+the card, whatever order its saves left them in, up to 128 to a call (a
+few unneeded ones between two needed are read along), and a paste writes
+them to the target slot in runs too. The working copy
+beside stock's state slot holds only the sectors changed since the last
+load or save, and reads the rest from that slot; so
+a load writes its header alone, and the boot reads the slot under its
+changes. Those writes run in a task of core's own at priority 1, below
+every stock task but the idle loop, which the UI tick wakes while a sector
+waits, so the UI never waits on the card (`core_ext_drained` counts them).
+No field crosses a sector, so a power cut leaves each field of the
+working copy with its new value or its old one.
+
+The lockfile keeps these scopes as `xsound`, `xkit`, `xglobal`, `xtrack`,
+`xpattern` and `xproject` (format 3, all six from the first such field; the
+layout ID counts them only then). Core's own inline fields come with them:
+`core_xh_sound`, `core_xh_kit` and `core_xh_pattern` (12, 9 and 8 bits, the
+Analog Four MKII's sound handle 11, at bit 0 of their scope) and `core_x_id` and `core_x_count` (the project's
+bits 0..63), in every build whose core keeps extension storage. A
+repack of an item scope zeroes its handles with its fields, so its items'
+records load at defaults too. `moves` is not part of the layout: each
+entry gives `mod`, `sym`, the old `scope`, `offset` and `bits`, the
+scope's `generation` then and the `split` then; an entry goes when its
+field's width changes or its scope's generation comes round again, and
+the newest 256 are kept. A move from a layout older than the lockfile's
+last one is kept only if that build's lockfile recorded it. A field from
+bit 65536 of its record, past a descriptor's 16-bit offset, is wide: its
+descriptor's scope is 13 and its low 16 bits index the core's table
+`core_ext_fields`, whose 12-byte entries give the field's scope and kind
+(bits 28..31, 24..27), its first bit and 0; a core without the table
+refuses it.
+
+An array is a field with `"count": n`: n elements of its `bits` each, in
+its item's extension record (never inline, not lockable, not a handle).
+Its entry in `core_ext_fields` has kind 1 and n. Element e sits at
+`first + e / per * 4032 + e % per * bits`, `per` being `4032 / bits`, so
+no element crosses a sector's payload; an array longer than one payload
+starts at a payload's first bit. A mod reads and writes an element with
+`core_store_get_at(field, item, index, element)` and
+`core_store_set_at(field, item, index, element, value)`; an element past n
+reads the field's default and takes no write.
+
+A byte blob is a field with `"bytes": n` and no `bits`: n bytes in its
+item's extension record, from a byte boundary, across sector payloads
+(never inline, no init, not lockable, not a handle). Its entry has kind 2
+and n. `core_store_read(field, item, index, buf, at, len)` and
+`core_store_write(field, item, index, buf, at, len)` copy len bytes from
+byte `at`, 64 bytes at a time with interrupts kept out, and return the
+bytes copied: 0 past the blob's end or while a project loads. A read of an
+item that keeps no record gives zeros. The linker defines `__xsz1` (a
+sound's and a kit's record bytes, 16 bits each, high to low), `__xszg` and
+`__xszp` (a global slot's and the project's, 32 bits), `__xsz3` (a pattern track's part, the
+pattern's own), `__xgen1` (the xsound, xkit, xglobal and xtrack
+generations), `__xgen2` (xpattern, xproject, then the sectors in the low 16
+bits) and `__ext_ram`; each is 0 without an extension field.
+
+**Scene and perf scopes (core-ar2 0.28).** A field with `"scope": "scene"`
+keeps one value per scene of a kit, and `"scope": "perf"` one per
+performance. The linker lays it out as the kit field it stands for, an
+array of 12 (`"count": 12`) in the kit's extension record: scene or
+performance n's element is n (0..11), read and written with
+`core_store_get_at` and `core_store_set_at` on the kit. This is the layout
+of such a field declared by hand, so a lockfile that has one keeps its
+place, and its data, when it is declared as a scene or perf field. It takes
+`bits` (1 to 32) and `init`, but no `count`, `bytes`, `offset`, lock, handle
+or inline. Its entry in `core_ext_fields` carries bit 22 (scene) or bit 21
+(perf), and its element width in bits 0..5. A build keeps at most 32 of
+each.
+
+Whole-kit moves (kit copy and paste, RELOAD KIT, LOAD KIT, SAVE KIT, project
+loads, SysEx) carry the kit's record, so these fields go with them as every
+kit field does. Core follows stock's own moves of one scene or performance
+(scenekeep.c): COPY copies the element into a shadow of core's own, PASTE
+writes it into the target (from another kit too, as stock's locks go), CLEAR
+and a clear inside a paste or an undo set it to its default, CLEAR ALL sets
+all 12, and UNDO CLEAR and UNDO PASTE give back what was there. A paste or an
+undo writes the element only while the clipboard still holds the record core
+saw: when another copy replaced it outside core's view, the element stays at
+its default. A host that writes a kit's whole scene or performance list
+(Overbridge's items 0x11 and 0x10) sends no mod data: core compares the
+received locks of each scene or performance (track, parameter and the
+value's high byte, which is all the list's transfer keeps; mod parameters'
+locks too) with the kit's, in any order, and sets only those that changed
+to their default. A performance field moves with a performance where stock's
+quick-performance bit does not, and a paste whose 48-lock pool is full
+drops some of stock's locks but moves the whole element. A mod with scene or
+perf fields is refused with a core that does not export `core_scene_moved`
+(the moves made, for stats). A loaded mod's scene and perf fields go where
+they would go flashed (DRIVE.md, "Scene, perf, step and sample fields on
+the +Drive").
+
+**Step scope.** A field with `"scope": "step"` keeps one value per step of
+a pattern track: the linker lays it out as a track array of 64 (step n's
+element is n), read and written with `core_store_get_at` and
+`core_store_set_at` on the track. `"steps": true` on a track field is the
+same field, laid out the same. It takes `bits` (1 to 63) and `init`, as a
+scene field does. Its entry in `core_ext_fields` carries bit 20 and its
+element width in bits 0..5. Core-ar2 moves the element with its step
+through stock's step moves (trig shift, trig copy and paste, page copy and
+paste, clears and their undo), keeps it through the trig page's lock
+clear, and keeps the steps of patterns outside the live set in a side store
+(mods/core-ar2/README.md, "Per-step fields"). A mod with step fields is
+refused with a core that does not export `core_step_moved`.
+
+**Cold blobs (core-ar2 0.29).** A byte blob with `"cold": true`, in
+project or global scope, is kept only on the eMMC, outside the 2 MiB
+extension and outside RAM: in an area of its own per project slot, from
+0a23e000 up to the working states (0f400000), above the Drive Loader's mods
+store. There are 130 areas of 1,288 sectors: the 128 slots', then one
+beside each working-state slot. Each area has two header copies, a map of
+6 sectors (each with two homes) and a pool of 1,274 sectors of 500 bytes
+for 1,256 data sectors; the project's blobs share the first 1,000 data
+sectors (500,000 bytes), and each of the 4 global slots has 64 of the rest
+(32,000 bytes). The build refuses a layout past either.
+`core_store_read` and `core_store_write` copy a cold blob as they do any
+blob, `index` naming the global slot, and return 0 past its end, while a
+project loads, and when the core keeps no cold blobs; a cold blob is never
+inline, and its entry in `core_ext_fields` has kind 3, its x scope's
+number, its first bit in the area's part of that scope, and its bytes.
+The copy goes to the eMMC and waits for it, under the extension's mutex:
+call them only from a task (`ev_tick`, a mod's own), never from an
+interrupt, the audio path or a handler that must stay short.
+
+The live project's blobs are an overlay. A load copies nothing: reads come
+from the loaded slot's area, and each written sector goes to the working
+area, a bit in the working header's map recording it. A save into the slot
+the project was loaded from writes only the mapped sectors, into sectors
+the slot's last save does not use, then the map sectors that changed into
+their other homes, then a header copy under the new stamp beside the old
+one; a load takes the copy carrying the project's stamp, which stock writes
+with the project. (A change bigger than the slot's free sectors, only
+possible near a full layout, rewrites the whole slot as SAVE PROJECT AS
+does.) SAVE PROJECT AS
+and the first save of a new project write every sector, and PASTE PROJECT
+copies the source's sectors to the target. At boot the working area of the
+last power-on is copied into this one's (each power-on alternates, with
+the stock working state), so blobs written and not saved come back as the
+rest of the working project does. Each area carries the project's stamp;
+an area whose stamp differs from the project's, or written under another
+layout of that scope (its cold generation), reads as zeros, and so does a
+sector whose footer fails (counted in `core_ext_cold_bad`;
+`core_ext_cold_last` is 1 + the last load's result, as `core_ext_last`;
+`core_ext_cold_copied` and `core_ext_cold_ms` the last save's sectors and
+time; `core_ext_cold_clear(area)` zeroes an area, for a test's cleanup).
+A power cut during a write loses at most the sector being written. A cut
+during a save into the same slot leaves the slot whole at the save before,
+the save stock's project has, unless the save rewrites the whole slot;
+during SAVE PROJECT AS or such a rewrite it reads as zeros until a save
+completes, and a failed one leaves that slot with no cold blobs. The linker defines
+`__xcold1` (the project part's bytes) and `__xcold2` (the cproject and
+cglobal generations in bits 24..31 and 16..23, a global slot's bytes
+below). A mod with cold blobs is refused with a core older than 0.29. On
+the +Drive a cold blob goes to the same parts as flashed, the Drive Loader
+writing the cold layout at boot (DRIVE.md, "Cold blobs on the +Drive"); a
+flashed build without cold blobs refuses it there (`store`).
+
+**Cold blobs on the Analog Four MKII (core-a4mk2 0.15).** The A4 keeps
+them the same way, with its own copy of cold.c, in 130 areas of the same
+layout from 30000000 to 351c2000, above the slots' extensions: the same
+room (500,000 bytes for the project, 32,000 for each global slot) and the
+same calls. PASTE PROJECT copies the area under the stamp the A4 gives the
+copy (a new ID), and FORMAT +DRIVE first moves the live project's sectors
+into the working area, then empties the slots' areas. A mod with cold
+blobs is refused with a core older than core-a4mk2 0.15. A loaded mod's
+cold blobs go to the same parts (drive-loader-a4mk2 0.6; DRIVE.md, "Cold
+blobs on the +Drive (A4)").
+
+**Sample-scope fields (core-ar2 0.30).** A field with `"scope": "sample"`
+keeps one value per project sample slot (1 to 127). The linker lays it out
+as the project field it stands for: with `bits`, an array of 127
+(`"count": 127`); with `"bytes": n`, a blob of 127 parts of n bytes (n at
+most 16,513), cold with `"cold": true`. Slot s's element or part is at
+s - 1, read and written with `core_store_get_at`, `core_store_set_at`,
+`core_store_read` and `core_store_write` (at `(s - 1) * n`). This is the
+layout of such a field declared by hand, so a lockfile that has one keeps
+its place, and its data, when it is declared as a sample-scope field. A
+sample-scope field takes no `count`, `offset`, lock, handle or inline. Its
+entry in `core_ext_fields` carries bit 23, and an array's its element width
+in bits 0..5. The core keeps `core_sample_ids`, a project blob of 2,048
+bytes that the linker places when any mod has a sample-scope field: a
+header, then the identity each slot's fields belong to, the slot's 16-byte
+reference in the project's pool table (its data + 0x58). Right after each
+of stock's slot functions returns (the slot load 0x400b719a, the slot
+clear 0x400b730c, the reload of every slot 0x400b739c), and after every
+project load and CREATE NEW (the boot's load: at the first slot function
+after it), a slot whose reference differs from its identity has every
+sample-scope field's element and part back at its default, and the
+reference becomes its identity. The clear runs in the task that called
+stock's function, before it returns to its caller. A project whose blob has no header yet
+(saved before 0.30, or before its first sample-scope field) takes the
+slots' references as they are and clears nothing. A mod with sample-scope
+fields is refused with a core that does not import `core_sample_ids`. A
+loaded mod's sample-scope fields go where they would go flashed (DRIVE.md,
+"Scene, perf, step and sample fields on the +Drive").
+
+**The sound library (core-ar2 0.30).** A sound's inline fields go into the
++Drive sound library with it, and so does its extension record: the core
+keeps a copy for each of the library's 4,096 slots in a device store in raw
+eMMC 0fc00000..10000000, outside every project (libkeep.c): one 512-byte
+sector a slot in each of two copies, the newer valid one used, each with a
+magic, its slot, the layout ID, a key and a CRC. The key is the slot plus a
+checksum of the stored sound without its name, tags, project sample slot
+and core's spare bytes, so a rename or a tag edit keeps the record, and a
+sound written into the slot any other way (Transfer, SysEx, a delete and
+another sound) does not match, so its record is not used. Every library
+get gives the new sound a project record holding its slot's record, and the
+record then goes where the sound goes (a track, the pool, the clipboard);
+every library put keeps the sound's record for the slot it is written to,
+so a host's swap of two slots and a COPY and PASTE carry records with their
+sounds. A record from a layout the build does not read is not used, a
+record of more than 488 bytes is not kept, and the extension's moves table
+does not convert library records. Fields of +Drive mods are in the same
+records, under the layout the Drive Loader set.
+
+**Perf scope on the Analog Four MKII (core-a4mk2 0.14).** The A4 has no
+scenes, so core-a4mk2 refuses `"scope": "scene"` and keeps `"perf"` fields:
+element n is performance entry n of the kit, macros A..J (0..9) then
+CONTROL IN 1 and 2 MOD (10, 11). The A4 keeps them as a fixed array of the
+kit, and stock never moves an entry to another index. Core follows PERF
+SETUP's copy, paste and clear of all 12, and the PERF menu's copy, paste
+and clear of one entry, from another kit too (perfkeep.c); stock's two perf
+undo routines have no caller in OS 1.56, so there is no undo to follow. A
+host's write of one entry (Overbridge's item 0x10) sets the entry's
+elements to their defaults only when its targets or bipolar flag change: a
+new name or macro value keeps them. Such a core exports `core_perf_moved`,
+not `core_scene_moved`.
+
+**Step scope (core-a4mk2 0.14).** A field with `"scope": "step"` keeps one
+value per step of a pattern track. The linker lays it out as the track
+field it stands for, an array of 64 (`"count": 64`) in the track's
+extension record: step n's element is n, read and written with
+`core_store_get_at` and `core_store_set_at` on the pattern and track
+index. As with scene and perf fields, this is the hand-declared layout, it
+takes `bits` and `init` but no `count`, `bytes`, `offset`, lock, handle or
+inline, its `core_ext_fields` entry carries bit 20 and the element width,
+and a build keeps at most 32. Whole-pattern moves and the grid record's
+track copy and paste carry the track's record. Core follows stock's moves
+of steps inside and between tracks (stepkeep.c): track copy, paste, clear
+and undo; page copy, paste, clear and undo, and page to page (which the
+length change's page fill uses too); trig copy and paste, with stock's wrap
+at the target's length; SHIFT's rotation; and FREEZE TRACK, which takes
+each step from the euclid map. A paste or an undo writes the elements only
+while the clipboard still holds the record core saw. Live record, the
+arpeggiator and MIDI in write steps in place and move none. A core that
+keeps them exports `core_step_moved`.
+
+**The sound library (core-a4mk2 0.14).** A sound's inline fields go into
+the +Drive sound library with it, and so does its extension record: core
+keeps a copy for each of the library's 4,096 slots in a device store
+in raw eMMC 0fc00000..10000000, outside every project (libkeep.c): one
+512-byte sector a slot in each of two copies, the newer valid one used,
+each with a magic, its slot, the layout ID, a key and a CRC. The key is the
+slot plus a checksum of the stored sound without its name, tags and core's
+spare bytes: stock never moves a library sound, and a sound written into
+the slot any other way (Transfer, SysEx, a delete and another sound) no
+longer matches, so its record is not used. A library put keeps the record,
+a library get or copy gives the new sound a record holding it. A record
+from a layout the build does not read is not used, and the extension's
+moves table does not convert library records.
+
+**The A4's track home.** core-a4mk2 keeps a pattern track's inline fields
+at live track +0x371..+0x3b0, the one run of a track no stock code reads or
+writes by offset; before 0.14 they were at +0x2ea, which is stock's LOOP
+PAGES step list (+0x2e9 its count), whose bytes the sequencer plays as step
+numbers while a loop is on. The tagged store is unchanged, so saved track
+fields keep their values. The sites of perfkeep.c, stepkeep.c and libkeep.c
+are listed in each file's comments.
 
 **What is checked.** Sounds and kits carry the layout ID and their
 generation in their own spare bytes and are checked on every load. Pattern
@@ -2103,6 +2481,11 @@ differs:
 | `track` | the live pattern | the track, 0-5 (four synth tracks, FX, CV) | 8 x T bits | the project's tagged store (129 x 6 pattern tracks) |
 | `pattern` | the live pattern | unused | 8 x P bits | the project's tagged store |
 | `project` | unused | unused | what is left | the project's tagged store |
+
+With core-a4mk2 0.14 core's own fields come out of that room first: an
+11-bit record handle at bit 0 of every sound, a 9-bit one in every kit, an
+8-bit one in every pattern and the project's 64-bit ID and save counter,
+so a sound leaves 21 bits and a kit 119 for mods' inline fields.
 
 - The A4 writes each parameter edit of the current kit straight into the
   stored project's copy of that kit, so `core_store_set` writes a field of
@@ -2545,6 +2928,10 @@ Two mods declaring one pool, a mod asking for ids from a pool no given mod
 declares, a reference to a pool the mod asks nothing from, more ids asked
 for than a pool has, and a mod that defines a `__pool_` symbol itself are
 refused.
+On a build with the Drive Loader (drive-loader-ar2 0.20, drive-loader-a4mk2 0.8), +Drive mods declare and ask pools
+too: the loader gives them the ids the flashed build left free, from the
+pool's top down, and keeps them in `/mods/.store` ([DRIVE-POOLS.md](DRIVE-POOLS.md)). Given that `.store` (`--drive-store`), a build's new ids skip
+the +Drive's.
 
 ### Knob faces (core-ar2 0.15, Analog Rytm MKII)
 
@@ -2824,7 +3211,13 @@ const struct core_param_scale my_scale = {449, 450, 0, 0, 0}; /* core's linear m
 
 - `show(id, field value)` answers the dial's 8.8 and `unshow(id, dial)`
   the field's value; with both 0 core maps round((v - min) * 127 / (max -
-  min)) and back. A turn with a trig held still moves a whole field step.
+  min)) and back. Give both or neither: `show` must not decrease, and core
+  clamps the dial to `[show(min), show(max)]` before your `unshow` (0.23).
+- A turn with a trig or a scene's pad held moves a whole field step on
+  core's map. With your own `show` and `unshow` (0.23) it moves whole dial
+  steps through them, keeping the result only if it moves the way the turn
+  goes (else one field step): a knob whose `show` is a zone index and
+  `unshow` the zone's lowest value moves a zone a detent.
 - With a performance's pad held the page gets the depth in dial steps, and
   core writes its text as a signed number unless `flags` has
   `CORE_SCALE_DEPTHS`. `core_held_kind(view)` (`pages.h`) tells a knob you
@@ -2886,8 +3279,9 @@ All are for the UI task: `ev_tick`, `ev_draw`, `ev_key`, `ev_enc` and what
 they call. `examples/screen-check-ar2` uses each of them.
 
 - **Text.** `core_text_draw(bmp, font, x, y, align, str)` draws `str` in
-  one of stock's 17 fonts (16 is the main screen's) with stock's own
-  routine, into `ev_draw`'s frame or a bitmap you make over your own
+  one of stock's 17 fonts (16 is the main screen's), or font 17
+  (`CORE_FONT_LIST`, the menus' small font: SAMPLING, the +Drive
+  browser), with stock's own routine, into `ev_draw`'s frame or a bitmap you make over your own
   buffers with `core_bitmap_init` (`CORE_BITMAP_SIZE` bytes; 1 KB of bits
   for 128 x 64). `y` counts from the bottom: for a glass top row `t`, pass
   `64 - core_font_height(font) - t`. `align` is `CORE_ALIGN_LEFT`,
@@ -2897,13 +3291,20 @@ they call. `examples/screen-check-ar2` uses each of them.
   alone, skipping the other mods' handlers. To act on a key and let stock
   have it later, return 1 from `ev_key`, keep a copy of the event
   (`CORE_KEY_EVENT_SIZE` bytes) and hand the copy over from `ev_tick`.
+  A key pressed while one of stock's wait popups (DELETING...,
+  CLEARING..., WAIT) covers a background job never reaches `ev_key`
+  handlers or stock, press, repeats and release, and `core_stock_key`
+  answers 1 for its events; encoder turns still arrive (the rule and its
+  two tests: the keys section of `mods/core-ar2/screen.c`).
 - **Overlays.** `core_stock_overlay()` answers `CORE_OVERLAY_VIEW` while a
   stock menu or overlay view is stacked over the main screen (TEMPO, SCALE,
   the FUNC + key menus, a browser, TRK held), `CORE_OVERLAY_WINDOW` while
   a stock window is up (a popup, a confirm box, a progress box) and
   `CORE_OVERLAY_SCREEN` while the main screen isn't up at all (GLOBAL).
   The pad modes' views don't count. A mod that draws over the screen steps
-  aside while it is not 0.
+  aside while it is not 0. A mod that holds the whole screen keeps
+  `core_top_view()` from when it opened, and steps aside (no drawing, keys
+  to stock) while another view is on top, such as OS upgrade's screen.
 - **The TRK LEVEL readout.** After a LEVEL turn that reached stock,
   `core_level_readout()` counts down 47 ticks (2.35 s, inside stock's own
   readout). Save the header's field with `core_level_field_save` before you
@@ -2912,7 +3313,9 @@ they call. `examples/screen-check-ar2` uses each of them.
 - **The progress box.** `h = core_progress_open("TITLE")` shows stock's
   progress box (up to four at once), `core_progress_set(h, done, total)`
   fills its bar and `core_progress_close(h)` takes it away. The box takes
-  no keys: catch NO in your `ev_key` and close it.
+  no keys: catch NO in your `ev_key` and close it. Stock draws it before
+  `ev_draw`, so a mod drawing a full screen there covers it;
+  `core_progress_draw(h, bmp)` (core-ar2 0.34) draws it again on top.
 
 ### Mod folders in the +Drive browser (core-ar2 0.15, Analog Rytm MKII)
 
@@ -2962,6 +3365,40 @@ internals in `mods/core-ar2/pads.c`'s header). Both run in the UI task. `example
   back. `led` is stock's LED number: `CORE_LED_TRIG(k)` the trig keys,
   `CORE_LED_PAD(p)` the pads.
 
+### The sample intake and the sample-layer mute (core-ar2 0.23, Analog Rytm MKII)
+
+Both run in the audio interrupt (`analog-rytm-mk2/voice.h`; ask for
+`"core": "0.23"` in `resources`).
+
+- **`ev_sample_intake`**, `void f(uint32_t *masks)`, once a block before
+  the voices' engines and the sample player: `masks[CORE_INTAKE_START]`
+  holds bit v for each voice slot whose sample starts this block,
+  `masks[CORE_INTAKE_STOP]` for each that stops. Clear a start bit and the
+  sample doesn't start; set a stop bit and stock stops it as it stops any
+  sample. Handlers run in `order`, each seeing the last one's masks.
+- **`core_sample_mute[8]`**: store 1 into slot v's byte in every block its
+  sample layer should be silent, from an `ev_sample_intake` handler or a
+  machine's engine. Core clears the byte once used, so never store 0; the
+  slot is unmuted in the first block nobody stores 1. A hard cut, whatever
+  the skip settings (mods/core-ar2/SKIPS.md, "The sample-layer mute (0.23)").
+
+### The FX send buses (core-ar2 0.27, Analog Rytm MKII)
+
+**`ev_fx_sends`**, `void f(int32_t *delay_bus, int32_t *reverb_bus)`
+(`core_fx_sends_fn`, `analog-rytm-mk2/fx.h`; ask for `"core": "0.27"`),
+once a block in the audio interrupt, after the send mixer has built the
+delay's and the reverb's send buses from the eight voices and before
+either effect reads them. Add your own audio to either bus, and it comes
+out through the DELAY and the REVERB as a track's send does. Each bus is
+`CORE_FX_BUS_FRAMES` (32) stereo frames, L then R, signed 32-bit words.
+Handlers run in `order`, each seeing what the earlier ones added. Keep a
+handler short, with little stack. It may use the MAC unit: it starts with
+the block's MACSR and MASK and the accumulators clear, and core puts all
+of it back. The FX skip judges the buses after the handlers
+(mods/core-ar2/SKIPS.md, "The FX skip (0.16)"). Modwerk's Rytm base has
+the same event under the same name (`modwerk/fx-sends.h`), so its mods
+need no companion for it.
+
 ### USB input gain (core-ar2 0.15, Analog Rytm MKII)
 
 Stock cuts the USB input before it mixes it in, by the step AUDIO
@@ -2983,6 +3420,235 @@ The Rytm takes one stereo USB pair there, so a held step applies to
 whatever arrives on it, a DAW's audio as well as yours: hold it only while
 you need it. Only stock's own steps can be held, so the input is never
 mixed in louder than stock mixes it with the setting at its top.
+
+### USB return level (core-ar2 0.35, Analog Rytm MKII)
+
+The Rytm mixes the first two channels of its USB input (the host's MAIN
+L/R in Overbridge mode) into its digital main with one fixed coefficient,
+on every USB mode's path. In Overbridge mode no setting reaches it: USB TO
+MAIN [dB] acts only in USB AUDIO/MIDI mode, before this mix. A mod may hold
+a factor on that coefficient (`analog-rytm-mk2/usbmix.h`; the site in
+`mods/core-ar2/usbmix.s`'s header). `examples/usb-mix-check-ar2` uses each
+call.
+
+- **`core_usb_mix_gain(who, factor)`**, UI task: hold `factor` (16.16,
+  `CORE_USB_MIX_MIN` x1/16 .. `CORE_USB_MIX_MAX` x2, `CORE_USB_MIX_UNITY`
+  is stock's level) for `who`, any address of your mod's own, the same each
+  call; `CORE_USB_MIX_RELEASE` lets your hold go. 0 done, -1 refused:
+  another mod holds it, `who` is 0, the factor is out of range or the stock
+  instruction core reads the coefficient from is not there. Nothing is
+  written: when you let go, stock's level applies again. A changed factor
+  goes from the old coefficient to the new one in one block.
+- **`core_usb_mix_factor()`** is the factor in force (`CORE_USB_MIX_UNITY`
+  while nobody holds it), **`core_usb_mix_holder()`** who holds it.
+
+It applies to whatever arrives on those two channels, a DAW's audio as
+well as yours: hold it only while you need it. Above unity the return is
+louder than stock can mix it, and the mix saturates, so a host's
+full-scale return has less headroom than with stock.
+
+### USB input gain (core-a4mk2 0.16, Analog Four MKII)
+
+The Analog Four MKII multiplies the USB input by the coefficient AUDIO
+ROUTING's USB TO MAIN [dB] picks (0, +6, +12, +18) and adds it to its
+outputs, after the point its Overbridge MAIN stream is taken, with a
+24-bit clamp after the sum. A mod may hold one of those steps in its place
+(`analog-four-mk2/usbin.h`; the site in `mods/core-a4mk2/usbin.s`'s
+header) with core-ar2's calls above: `core_usb_in_gain`,
+`core_usb_in_step` and `core_usb_in_holder`, the same steps (named from
+the top: `CORE_USB_IN_NONE` is +18) and the same rules. A hold that
+changes goes from one step to the next without passing through the
+setting's. `examples/usb-gain-check-a4mk2` uses each call.
+
+### Routing holds (core-ar2 0.31, Analog Rytm MKII)
+
+AUDIO ROUTING's ROUTE TO MAIN and SEND TO FX each leave tracks out: of the
+main mix, and of the send to the effects. A mod may hold more tracks out
+(`analog-rytm-mk2/routing.h`; the internals in `mods/core-ar2/routehold.s`'s
+header). `examples/route-hold-check-ar2` uses each call. It is for a mod
+that takes a track's sound somewhere else and brings it back, such as a
+processor on a USB host, so that the track is not heard twice.
+
+- **`core_route_hold(who, main_out, fx_out)`**, UI task: hold the tracks of
+  `main_out` out of the main mix and those of `fx_out` out of the send to
+  the effects (`CORE_ROUTE_TRACK(t)`, t 0..11), for `who`, any address of
+  your mod's own, the same each call. Call it again to change the masks.
+  0 done, -1 refused: another mod holds them or `who` is 0.
+  **`core_route_release(who)`** lets your hold go, and
+  **`core_route_holder()`** is who holds them (0 for nobody).
+- The held tracks are added to stock's choice where the audio code reads
+  it, once a block. Neither the kit's routing nor the global setting is
+  written, so nothing of a hold is saved, and when you let go the user's
+  routing applies alone. A hold only takes tracks out: it cannot put back
+  one the user's routing leaves out.
+- **`core_route_bypass`**: while this word is not 0 the held masks are left
+  out, whoever holds them. Any task or interrupt stores to it. Set it the
+  moment the sound stops coming back, so a held track is never silent, and
+  clear it when it comes back.
+- **`core_usb_stream_block`**: the last audio block (`core_block`'s count)
+  in which the unit took audio from an Overbridge host, 0 before the first.
+  The unit plays silence for what a host does not send and reports
+  nothing, so this is how a mod sees that a host has stopped: in an
+  `ev_render_in` handler, `core_block - core_usb_stream_block` of 3 or
+  more (a block or two without audio is ordinary while a stream runs).
+  It changes only with USB CONFIG at OVERBRIDGE.
+
+With nobody holding, the audio code gets stock's two masks unchanged.
+
+### Sample services (core-ar2 0.34, Analog Rytm MKII)
+
+Services for mods that work with the sample layer and project sample
+slots (`analog-rytm-mk2/samples.h`; the internals in
+`mods/core-ar2/samples.c`'s header).
+
+- **The span**, `core_sample_span_set(track, start, end)`,
+  `core_sample_span_clear(track)` and `core_sample_span_get`: a track's
+  (0..11) sample start and end frame, used in place of what stock works
+  out from STA and END (length × word / 30,720, so not frame-exact past
+  30,720 frames). Playback starts at `start` on the trig and runs towards
+  `end`; `end` below `start` plays backwards, as END below STA does. Stock
+  still clamps both to the sample, keeps them 141 frames apart and loops
+  inside them with LOP. Any task or the audio interrupt (a span per trig
+  from `ev_voice_start`); one writer per track. A span stays until it is
+  cleared.
+- **Live span changes** while the voice loops: `core_sample_span_set`
+  mid-note moves the span at once, and a position already past the new
+  end (or above the new top, backwards) goes to the loop point, so the
+  voice loops at once. `core_sample_span_next(track, start, end)` arms a
+  span for the next loop point, where the voice goes on from the new
+  start plus the overshoot (frame-exact when the new start is at least
+  141 frames before the old end, forward; else up to one block of the old
+  start's audio first); `core_sample_span_pending(track)` is 1 while one
+  is armed, and a set or clear drops it. Audio interrupt, one writer per
+  track. Read from the trace, not yet proven on a unit.
+- **`ev_sample_slot`**, `void f(int32_t slot, int32_t how)`: project slot
+  1..127 holds another file (`CORE_SAMPLE_ASSIGNED`) or none
+  (`CORE_SAMPLE_CLEARED`), from any path (SAMPLES menu, sound or kit load,
+  the recorder, Transfer, UNLOAD, the purge, `core_sample_write`). Loading
+  the same file again is no change; a project load sends none. UI task, at
+  `ev_tick`. `core_sample_slot_ref(slot, out)` reads a slot's 16-byte file
+  reference.
+- **`core_sample_slot_audio(slot, &audio)`**, any context: project slot
+  1..127's audio as the sample layer plays it, `data` (16-bit mono in
+  sample RAM), `frames` and `rate`. 1 filled, 0 empty, -1 a bad slot. A
+  compaction or a load moves it, so read it again each time.
+- **`core_sample_write(prefix, data, frames, rate, done, ctx)`**, UI task:
+  writes 16-bit mono audio (a slot's own RAM will do) as
+  `/recorded/<prefix>NNNN` and loads it into the first free project slot,
+  as the recorder's SAVE and assign do, in a job on stock's background
+  worker. 0 queued, -1 refused (one write at a time). `done(ctx, result)`
+  comes in the UI task with the slot, or `CORE_SAMPLE_NO_SLOT`,
+  `CORE_SAMPLE_FULL`, `CORE_SAMPLE_COMPACT` (fits only after compaction),
+  `CORE_SAMPLE_LOAD`, `CORE_SAMPLE_NO_FILE` or `CORE_SAMPLE_NO_NAME`; on
+  any of those the file is deleted again. Keep `data` as it is until then.
+- **`core_sample_write_as(name, data, frames, rate, done, ctx)`**: the
+  same, as `/recorded/<name>` exactly (1..60 printable characters, no
+  `/`), the name SAMPLING's SAVE takes from its FILE NAME screen. A file
+  of that name is replaced without asking, as SAVE replaces it; the new
+  audio goes beside it first and takes its place only once it fits, so a
+  refusal leaves the old file. Slots holding the old file keep its audio
+  until the project loads again.
+- **`core_sample_slot_name(slot, out, max)`**, UI task: the name of the
+  file project slot 1..127 holds, in full (the slot lists cut it to 16):
+  its length, or -1 for an empty slot.
+- **`core_sample_voice_pos(track, &frame)`**, any task: 1 and the frame
+  of the slot a track's sample voice is playing (absolute, as
+  `core_sample_span_set` takes), 0 while it isn't playing or isn't the
+  track's own, as stock's SMPL page playhead reads it.
+- **`core_sound_rows`**: rows for the sound setup menu. An entry is
+  `void *f(void *view)`, called as the menu is built at boot, after its
+  MACHINE row, in order: return a row (stock's 0x54-byte menu item, as
+  smpl-machines builds its SMPL MACH row) or 0. One entry a row.
+- **`core_sample_marks`**: a mod's own STA and END lines on the SMPL
+  page's waveform (page 2). An entry is
+  `int32_t f(void *view, int32_t *start, int32_t *end, int32_t *frames)`,
+  called as page 2 is drawn: answer 1 with frames of the slot and its
+  length, and stock's dotted STA and END lines are drawn there for that
+  draw (`end == start`: no END line; `start < 0`: neither), or 0 to pass.
+  The first entry that answers 1 wins; stock's playhead still follows the
+  voice.
+- **`core_sample_overdraw`**: `void f(void *view, void *gfx)`, called
+  right after page 2 of the SMPL page is drawn, inside the view's draw,
+  with its bitmap: what a mod draws there stays under popups and overlays
+  (TEMPO, menus), where `ev_draw` would cover them.
+- **`core_sample_ranges`**: a part of the slot across page 2's waveform.
+  An entry is `int32_t f(void *view, int32_t slot, uint32_t *start,
+  uint32_t *end)`, called as page 2 is drawn: answer 1 with frames of the
+  slot, and only `start..end` is drawn across the waveform's width, or 0
+  to pass; the first that answers 1 wins. Core fills its own copy of
+  stock's 124 columns in RAM (at most 64 reads a column) when the slot, the
+  part or the slot's audio change, never saved and never writing stock's
+  cache; stock's playhead runs across the part (off the screen outside it)
+  and `core_sample_marks` frames are drawn where they fall in it.
+  `core_sample_wave_range(view, &start, &end)` answers 1 with the part the
+  view's last draw showed, for an overdraw that places its own lines.
+
+### Lock room (core-ar2 0.34, Analog Rytm MKII)
+
+`core_lock_room(track, id, cleared)` (`analog-rytm-mk2/lock.h`) answers,
+before anything is written, whether a stock p-lock of parameter record `id`
+fits on `track` of the current pattern once that track's steps
+1..`cleared` are emptied: the rows the pool (71) would have left, `< 0`
+when it would not fit. Stock itself writes first and finds out later (LOCK
+MEM FULL!, or a lock dropped when the pattern is saved). A (code, track)
+pair with a lock takes one row, two with its fine flag; core's mod rows
+are left out, since stock's locks win. Counted from the live lock store,
+so it is right while stock's mirror jobs are still queued.
+
+### Track edits (core-ar2 0.34, Analog Rytm MKII)
+
+`core_track_edit(track, &e)` (`analog-rytm-mk2/track.h`) copies one track
+of the current pattern, its data and its lock block, into core's scratch
+copy. A mod edits it there, with plain writes or with
+`core_track_edit_clear_step`, `core_track_edit_trig` (a note trig as
+stock's trig key sets it) and `core_track_edit_lock` (a stock p-lock, with
+the code and fine flag stock's lock set passes). Then
+`core_track_edit_done(&e, 1)` writes it back. Core makes each step's lock
+count right and sends the two notices stock's CLEAR TRACK sends, one to the
+track and one to the lock store. It also adds the kit link a trig makes,
+and remakes the step map if the length changed. Stock's per-step setters
+send about seven notices for each step, and each queues a job and
+re-prepares the playing trigs, so a long write made that way stalls a
+playing pattern. An edit sends two notices however many steps change.
+Use it from the UI task only, one edit at a time. The lock room is the
+caller's to check (`core_lock_room`).
+
+### Euclidean freeze (core-ar2 0.34, Analog Rytm MKII)
+
+`ev_euclid_bake` (`analog-rytm-mk2/seq.h`; `mods/core-ar2/eucbake.c`)
+calls a handler `f(track, 0)` just before stock's FREEZE TRACK (FUNC + EUC
+off) bakes a track's euclidean sequence into trigs, and `f(track, 1)` just
+after. Before, `core_euclid_data_step(track, step)` still gives the step
+whose data each hit plays; after, a mod can rewrite the frozen steps with
+`core_track_edit`, for instance where its own parameters meant something
+different in euclidean mode.
+
+### Knob pushes (core-ar2 0.34, Analog Rytm MKII)
+
+`ev_knob_key` (`analog-rytm-mk2/pages.h`) offers a mod each push, repeat
+and release of a knob on a parameter page, with the knob's parameter id
+and whether a trig or pad is held, before stock's knob set sees it. A
+handler that answers 1 takes the key. Stock has no FUNC + push of its own,
+so a mod can give one a meaning without taking anything from stock; a
+push with a trig held is stock's lock clear and is best left alone.
+
+### Text prompt (core-ar2 0.34, Analog Rytm MKII)
+
+`core_text_prompt(title, initial, max_len, done, ctx)`
+(`analog-rytm-mk2/prompt.h`; `mods/core-ar2/prompt.c`) opens stock's name
+screen, the FILE NAME that SAMPLING's SAVE shows, over whatever is on the
+screen, with stock's charset and keys.
+
+- YES calls `done(ctx, text)` with the text, trailing spaces cut and `/`
+  made `-`, in the screen's key handler; NO calls `done(ctx, 0)` at the
+  next `ev_tick`. Exactly once, UI task. Don't block in it: write files in
+  a job (`core_sample_write_as`).
+- The screen is a stock view: a mod that draws over the screen or takes
+  keys itself stops from the call until `done`.
+- 0 shown; -1 not (another prompt still open, a bad argument, no UI yet).
+  `max_len` 1..128 (SAMPLING uses 60, kit and sound names 16).
+- `examples/prompt-check-ar2` uses it from a full-screen overlay, as
+  TempoSlice's editor does.
 
 ### Mod scene and performance locks (core-ar2 0.8, Analog Rytm MKII)
 
@@ -3373,32 +4039,109 @@ const struct smpl_machine my_smpl = {
 - `voices`: bit v lets voice v run it (`CORE_VOICE_*`). A track whose voice
   is left out is not offered it.
 - `bind`, `src`: `SMPL_FREE` is chosen in the sound setup menu's SMPL
-  MACHINE row or the list TRK + SMPL opens only; `SMPL_DEFAULT` runs on AUTO for sounds of SRC machine
-  `src`; `SMPL_REQUIRED` always runs for them, is never offered, and the row doesn't turn.
+  MACH row or the list TRK + SMPL opens (DEFAULT there is stock's sample
+  layer, choice 0); `SMPL_REQUIRED` always runs for sounds of SRC machine
+  `src`, is never offered, and the row doesn't turn.
   `src` is a slot, `CORE_MACHINE(i)` for a mod's own SRC machine.
 - `engine`: called in the audio interrupt once a block for each voice that
   runs the machine, with the track's engine words for indices 17..24
   (value << 8, after p-locks, slides and the LFO) and `trig` 1 when the
-  voice would have started its sample. Stock's sample stays silent there.
-  0 for none: the page changes and the sample layer is silent.
+  voice would have started its sample. Stock's sample stays silent there,
+  unless the machine sets `SMPL_STOCK_PLAY`. 0 for none: the page changes
+  and the sample layer is silent (or, with `SMPL_STOCK_PLAY`, plays as
+  stock's).
 - `flags`: `SMPL_OWN_C` gives knob C a value of its own instead of SMP's
   word (index 19), the sample slot; the mod then lists `smpl-knob-c` in
   `requires`, whose one field every such machine shares
   (mods/smpl-machines/README.md, "Knob C"). `SMPL_WAVEFORM` (0.3, core
   0.15) keeps the SAMPLE view's second page, stock's waveform of the
   sample SMP names under the machine's knobs; without it the machine has
-  one page. 0 otherwise.
+  one page. `SMPL_STOCK_PLAY` (smpl-machines 0.5) leaves stock's sample layer
+  playing on the machine's voices: the engine runs first in each block and
+  steers it, with core's span ("Sample services" above,
+  `core_sample_span_set`) for the start and end frame; a span set while
+  `trig` is 1 is the one that trig starts from. Stock still reads records
+  39..46 as TUN..LEV (STA and END only while no span is set), and the
+  machine clears its tracks' spans when they stop running it. To play
+  nothing for one trig, the engine calls `smpl_trig_drop(voice)`; to
+  start the voice's sample again mid-note (from the span, in its
+  direction, no new trig for the envelope), `smpl_sample_restart(voice)`;
+  to let the sample play on through a trig, with no fade and no restart
+  (the span moved on so that it continues the audio),
+  `smpl_trig_join(voice)`. Between trigs, an engine with nothing
+  pending calls `smpl_quiet(voice, blocks)` (smpl-machines 0.5) and is not called
+  for that voice again for `blocks` blocks (0: until its next trig), or
+  sooner at its next trig, a change of the track's machine or sound, or
+  `smpl_wake()` from the UI side; `smpl_blocks()` counts the blocks it
+  missed. `smpl_block_trigs()` (smpl-machines 0.5) gives the voices that trig
+  in the block being handled, for work that can wait a block.
+  `smpl_slot_tempo(slot)` (smpl-machines 0.5) gives a project sample slot's tempo
+  in 1/120 BPM, 0 unknown, from the lookups mods add to the table
+  `smpl_tempo_srcs` (the first non-zero answer; `analog-rytm-mk2/smpl.h`).
+  `SMPL_STOCK_ORDER` (smpl-machines 0.5) swaps where the page draws knobs C and
+  D, as stock's page does: BR on C, SMP on D; `knobs` stays in record
+  order. 0 otherwise.
 - `knobs`: per knob, as a knob face (above), plus `text(buf, value)` for
   the value's text, 0 for a number. A knob with look 0 whose range differs
   from the record's under it draws as a plain dial (BR's, 42), not as that
   record (TUN's dial stops at its +24). A change to the machine, chosen or by
   the SRC machine, writes each ranged knob's `def`, except into SMP's word,
   which keeps the sample; a change to stock writes stock's SMPL defaults.
+- `group` (smpl-machines 0.5; last, so a record may leave it out): the name of
+  the group the list shows it in, 0 for none. The list goes DEFAULT, then
+  each group's machines (groups by their lowest machine id, machines by
+  id), then the machines in no group, a dotted divider between the runs,
+  as stock's machine menu has. A group's art is declared once, in
+  the table `smpl_groups` (`struct smpl_group`, name and art; the
+  contribution's shape is as `smpl_machines`'); of two declarations of one
+  name the lower `order` wins, then the lower mod id. An undeclared name
+  still groups, with no art (mods/smpl-machines/README.md, "Groups").
+- `range` (smpl-machines 0.5; after `group`): `range(knob, sound, &min, &max)`,
+  asked whenever the page draws or turns a knob, answers 1 with min < max
+  (8.8) for that sound's range in place of the knob's own, 0 to keep it. A
+  stored value above it stays (the engine still gets it); a turn snaps it
+  into the range.
+- `turn` (smpl-machines 0.5; after `range`): `const uint16_t turn[8]`, knob k
+  turns as stock id `turn[k]` (its counts a step and speed-up; MUL, 65,
+  takes 3 counts a step); 0 or no table: the knob's own record's, also
+  when it has another `look`. A knob with no text, look or range of its
+  own shows stock's text (TUN +-24, FIN -64..+63); TUN is drawn on FIN's
+  bipolar dial so it spans the arc.
+- `unsmoothed` (smpl-machines 0.5; after `turn`): bit k gives the engine knob
+  k's word without stock's parameter smoothing (a jump settles over about
+  170 ms): its target plus what stock adds after the smoother (slide,
+  routes, performance, LFO), or stock's word under a scene holding it.
+  For knobs that pick a slot or a slice.
+- `reads` (smpl-machines 0.5; after `unsmoothed`): bit k, the engine reads knob
+  k's word on a trig; the others come as 0, so a trig block fetches only
+  what the engine uses. 0: all eight.
 
 The ids come from the build's lockfile ("Id pools" above), so a
 saved sound finds its machine in the next build. Choosing a machine
 writes each `def` of a knob with `min < max` into the sound
 (`core_param_set`).
+
+### Modwerk's Rytm names (sendbus-ar2, voices-ar2, amp-ar2, Analog Rytm MKII)
+
+Modwerk's Rytm mods are built for its Analog Rytm MKII base, core-ar2 0.7
+with more of its own, and some take names only that base has. Three
+companions give those names on core-ar2, with the base's records and calls
+(the headers in `elekloader/sdk/include/analog-rytm-mk2/modwerk/`, Modwerk's
+`modwerk/*.h` as they are), so the mods link and run unchanged:
+
+| a mod that | adds to or imports | needs |
+|---|---|---|
+| is a send effect (chorus, flanger, phaser, wavefolder) | `mw_fx`, `mw_fx_rate`, `mw_fx_onepole`, `mw_fx_tempo`, `mw_fx_clock` | [sendbus-ar2](../mods/sendbus-ar2) |
+| is a digital voice machine (analog-bd, rave-stab, mono-synth) | `mw_voices`, `mw_voice_run`, `ev_sound_applied`, `mw_machine_sections` | [voices-ar2](../mods/voices-ar2) |
+| rewrites or follows the amp record (improved-amp, mono-synth) | `ev_amp_record` | [amp-ar2](../mods/amp-ar2) |
+
+Modwerk's mods list only `core` in `requires`, so add the companion to the
+build yourself: without it the link names the table or the name it lacks.
+A new mod in this shape lists the companion in `requires`. Projects saved
+by a Modwerk build don't carry their send effect's settings or A-H's locks
+over: sendbus-ar2 keeps them in core-ar2's lockable kit fields and lock
+rows, in this build's layout (its README, "What differs from Modwerk's
+builds").
 
 ### Machines (core-ar2 0.5, Analog Rytm MKII)
 

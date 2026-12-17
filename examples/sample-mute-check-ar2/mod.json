@@ -1,0 +1,16 @@
+{
+ "id": "sample-mute-check",
+ "version": "0.1",
+ "title": "Sample mute check",
+ "category": "Examples",
+ "license": "GPL-2.0-or-later",
+ "description": "A test for core-ar2 0.23's ev_sample_intake and core_sample_mute on the Analog Rytm MKII: on every voice slot's sample start it opens a mute window, alternately one that starts in the trig's block and one that ends in the next trig's block, and records in smc (mute.c) whether each muted block was silent and stopped and whether the trig in a window's last block sounds from the next. It mutes sample layers while the unit plays.",
+ "device": "analog-rytm-mk2",
+ "os": "1.74",
+ "sources": ["mute.c"],
+ "subscribe": [
+  {"event": "ev_sample_intake", "fn": "smc_intake", "order": 60}
+ ],
+ "resources": {"core": "0.23"},
+ "requires": ["core"]
+}

@@ -1,5 +1,5 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
-| Copyright (C) 2026 irpina and the elekloader contributors.
+| Copyright (C) 2026 Simon Johansson, irpina and the elekloader contributors.
 | Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core 4.2 (Digitakt mk1) and core-dn1 5.3 (Digitone mk1): the played notes.
 | A note played on a track, before its voice, as an event a handler may take

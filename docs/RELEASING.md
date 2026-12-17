@@ -41,6 +41,11 @@ where the stock files are, and only the cores are uploaded.
    seq-events-ot, trig-events-ot, dspbus-ot, intercepts-ot and usb-audio-in-ot are not in the shop yet.
 3. **The release.** Create it on that commit with the core files attached:
    `gh release create vX.Y.Z core-*.elemod --target <commit>`.
+   Its notes name the toolchain the cores were built with, so anyone can
+   build the same bytes from source: the gcc package and version (and any
+   flags a wrapper adds), the binutils that assemble gcc's output, and the
+   binutils behind the SDK's `as`, `ld` and `objcopy` (`<prefix>as --version`
+   and so on; the package, or the tarball and its configure line).
 4. **The apps.** Run **windows-build** and **macos-build** by hand (Actions >
    Run workflow) with the tag. Each takes the release's `core-*.elemod`,
    builds and self-tests its app, and attaches it with its line in

@@ -79,8 +79,87 @@
 #define CORE_SAVE_SLOT(how) ((how) >> 8 & 255)
 #define CORE_SAVE_FAILED 0x10000u
 
+/* core-a4mk2 0.12: ev_store_adopt handlers: void f(unsigned scope, void
+ * *live, const unsigned char *src, unsigned id), subscribed in mod.json
+ * ({"event": "ev_store_adopt", "fn": ...}), core-ar2 0.20's. Called for each
+ * sound or kit that loads with a layout ID or generation this build does not
+ * read, after core zeroed its fields and before anything reads them. scope
+ * is STORE_SOUND or STORE_KIT; live is the live sound or kit, the item
+ * core_store_get and core_store_set take; src the stored sound or kit it was
+ * loaded from, read only (its mod bytes at mods/core-a4mk2/store.c's places);
+ * id the layout ID src carries, 0 for none. A handler that recognises src's
+ * layout sets its fields in live with core_store_set; every handler is
+ * called. From the task doing the load, on every path: keep it short and
+ * start no load or save. The fields reach storage with the item's next save,
+ * which writes this build's ID. */
+typedef void (*ev_store_adopt_fn)(unsigned scope, void *live, const unsigned char *src, unsigned id);
+
+/* core-a4mk2 0.12: per-project layouts (core-ar2 0.24's; mods/core-a4mk2/
+ * store.c, its "per-project state" comment), for a Drive Loader that gives
+ * each project slot its own +Drive layout.
+ * core_project_slot: the live project's slot, 0..127, or -1 (none); in
+ *   ev_project already the slot just loaded.
+ * core_project_layout_id: the layout ID the last loaded project image
+ *   carried; 0 for none.
+ * core_store_guard(1) / (0): the live project's saved mod data stays as
+ *   saved while on; off writes the live layout's header into the stored
+ *   project. core_store_guarded: on or not.
+ * core_store_guard_auto(1), from ev_boot_drive: a load of a project whose
+ *   layout this build can't read turns the guard on before ev_project;
+ *   its sounds and kits reach their mods through ev_store_adopt. */
+extern int core_project_slot(void);
+extern unsigned core_project_layout_id(void);
+extern void core_store_guard(int on);
+extern int core_store_guarded(void);
+extern void core_store_guard_auto(int on);
+
 unsigned core_store_get(unsigned field, void *item, int index);
 void core_store_set(unsigned field, void *item, int index, unsigned value);
+
+/* core-a4mk2 0.14 (core-ar2 0.28's): an array field ("count": n in the
+ * mod's "storage"; n elements of "bits" each, kept in the item's extension
+ * record) is read and written an element at a time, index as for
+ * core_store_get. An element past n reads the field's default and takes no
+ * write. */
+unsigned core_store_get_at(unsigned field, void *item, int index, unsigned element);
+void core_store_set_at(unsigned field, void *item, int index, unsigned element, unsigned value);
+
+/* core-a4mk2 0.14: a byte blob ("bytes": n in the mod's "storage", no
+ * "bits") is copied out of its item's extension record or into it, n bytes
+ * from byte at. Returns the bytes copied: 0 past the blob's end or while a
+ * project loads; a read of an item that keeps no record gives zeros. Not
+ * for an interrupt or the audio path. */
+int core_store_read(unsigned field, void *item, int index, void *buf, unsigned at, unsigned n);
+int core_store_write(unsigned field, void *item, int index, const void *buf, unsigned at, unsigned n);
+
+/* core-a4mk2 0.14 stats, as core-ar2 0.28's (analog-rytm-mk2/store.h; weak
+ * imports read 0 on an older core): core_ext_junk, core_ext_bad,
+ * core_ext_last, core_ext_hf[3] and core_ext_hn[3].
+ * core_ext_busy, set each UI tick, is 1 while changed sectors still wait
+ * for the working copy and 0 once it is up to date. */
+extern volatile unsigned core_ext_junk, core_ext_bad, core_ext_last, core_ext_hf[3], core_ext_hn[3];
+extern volatile unsigned core_ext_busy;
+/* core-a4mk2 0.14 save timers (stats): the last slot save's extension part
+ * in ms and the data sectors it wrote, and the last whole-image serialize
+ * (stock's project save into an image) in ms. */
+extern volatile unsigned core_ext_save_ms, core_ext_wrote, core_ser_ms;
+
+/* core-a4mk2 0.15 (cold blobs): a cold blob ("cold": true on
+ * a project or global byte blob) goes through core_store_read and
+ * core_store_write too, index naming the global slot; the copy goes to the
+ * eMMC and waits for it: call them for a cold blob only from a task (ev_tick,
+ * a mod's own). Stats (weak imports read 0 on an older core):
+ * core_ext_cold_bad, the cold sectors whose footer failed;
+ * core_ext_cold_last, 1 + the last load's cold result, as core_ext_last;
+ * core_ext_cold_copied and core_ext_cold_ms, the data sectors the last save
+ * wrote and how long that took (ms, to 32 s). */
+extern volatile unsigned core_ext_cold_bad, core_ext_cold_last, core_ext_cold_copied, core_ext_cold_ms;
+
+/* core-a4mk2 0.15, for a test's cleanup: cold area a (0..127 the slots',
+ * 128 and 129 beside the working states) zeroed; 0 done, -1 not (a load
+ * running, or a past 129). From a task; the live project's area cleared
+ * keeps no cold data until the next load. */
+int core_ext_cold_clear(unsigned a);
 
 /* core-a4mk2 0.6: after a mod's own keys, encoders or settings change a field
  * of the live project, so that a project load asks first, as after a stock

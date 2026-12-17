@@ -123,6 +123,57 @@ def test_build_refuses_wrong_stock_bytes():
             raise AssertionError('built with the wrong stock bytes')
 
 
+def test_kept_names_cover_every_loader_export():
+    """Every export name desc.py reads off a loader (drive_*) stays exported under "exports":
+    a loader that lists none must still give the linker its staging, area and flags."""
+    from elekloader import desc
+    from elekloader.sdk import build as sdkbuild
+    names = set()
+    for v in vars(desc).values():
+        for x in (v if isinstance(v, tuple) else (v,)):
+            if isinstance(x, str) and x.startswith('drive_') and x.isidentifier():
+                names.add(x)
+    assert names, 'no drive_ names found in desc.py'
+    missing = sorted(names - set(sdkbuild.KEPT))
+    assert not missing, missing
+
+
+def test_exports_list_and_hidden_globals():
+    """mod.json "exports" keeps only the names listed (and the loader flags the linker reads); a
+    hidden global is never exported. Either way the mod keeps every symbol for its own relocations."""
+    tc = devices.devices()[0].toolchain
+    if not shutil.which(os.environ.get('ELEKLOADER_CROSS', tc['prefix']) + 'gcc'):
+        raise Skip('no m68k cross compiler')
+    with tempfile.TemporaryDirectory() as tmp:
+        d = os.path.join(tmp, 'vis')
+        os.makedirs(d)
+        with open(os.path.join(d, 'vis.c'), 'w') as fh:
+            fh.write('typedef unsigned long size_t;\n'
+                     'void *memcpy(void *d, const void *s, size_t n)\n'
+                     '{ char *o = d; const char *i = s; while (n--) *o++ = *i++; return d; }\n'
+                     '__attribute__((visibility("hidden"))) int vis_inner(int x) { return x + 1; }\n'
+                     'int drive_std_map;\n'
+                     'int vis_draw(int x) { return vis_inner(x); }\n')
+
+        def made(**more):
+            with open(os.path.join(d, 'mod.json'), 'w') as fh:
+                json.dump(dict({'id': 'vis', 'version': '0.1', 'device': 'digitakt-mk1', 'os': '1.53',
+                                'sources': ['vis.c']}, **more), fh)
+            return build.build(d, stock(), os.path.join(tmp, 'out'))[1]
+        m = made()
+        assert m.exports == ['drive_std_map', 'memcpy', 'vis_draw'] and 'vis_inner' in m.symbols
+        m = made(exports=['vis_draw'])
+        assert m.exports == ['drive_std_map', 'vis_draw'] and 'memcpy' in m.symbols
+        assert not m.imports                 # memcpy and vis_inner resolve inside the mod
+        for bad in (['vis_inner'], ['nothing'], 'vis_draw'):
+            try:
+                made(exports=bad)
+            except build.BuildError as e:
+                assert 'exports' in str(e)
+            else:
+                raise AssertionError('built with "exports": %r' % (bad,))
+
+
 def test_build_site_by_length_and_hash():
     # "len" and "stock_sha256" in place of "stock": the same site, the stock bytes left out of
     # the manifest; a hash that isn't the stock bytes' is refused
@@ -199,6 +250,11 @@ CORE_42_TABLES = ['ev_live_note']
 CORE_42_EXPORTS = ['fw_note_on', 'fw_note_off']
 # What core 4.3 adds, in midi.s after 4.2: the MIDI CCs the unit receives (ev_midi_cc at the CC router).
 CORE_43_SITES = ['core_midi_cc']
+# core 4.5 (TELOS): the stock copy's site, the card, the file system, the slot writer, project save and load, the crash handler and SysEx.
+CORE_45_SITES = ['core_stock_site', 'core_card_ready', 'core_fs_ready', 'core_slot_write', 'core_project_saved', 'core_project_loaded',
+                 'core_crash_install', 'core_sysex']
+CORE_45_TABLES = ['ev_card_ready', 'ev_crash', 'ev_fs_ready', 'ev_project_loaded', 'ev_project_saved',
+                  'ev_project_slot_write', 'ev_sysex']
 CORE_43_TABLES = ['ev_midi_cc']
 # What core 4.4 adds: two firmware locations, absolute exports in fw.s (no site, no code): the filter envelope by
 # its right name (fw_amp_env is it too) and the AMP envelope.
@@ -220,9 +276,10 @@ def test_core_builds_and_lints():
     with open(path) as fh:
         doc = json.load(fh)
     assert doc['id'] == 'core' and doc['version'] == DT_VERSION
-    assert '.boot' in doc['sections'] and len(doc['sites']) == 39 + len(CORE_41_SITES + CORE_42_SITES + CORE_43_SITES)
-    assert site_targets(doc['sites'][39:]) == [[x] for x in CORE_41_SITES + CORE_42_SITES + CORE_43_SITES]
-    assert sorted(doc['collections']) == sorted(HOOK_BUS + ['core_machines'] + CORE_41_TABLES + CORE_42_TABLES + CORE_43_TABLES)
+    assert '.boot' in doc['sections'] and len(doc['sites']) == 39 + len(CORE_41_SITES + CORE_42_SITES + CORE_43_SITES + CORE_45_SITES)
+    assert site_targets(doc['sites'][39:]) == [[x] for x in CORE_41_SITES + CORE_42_SITES + CORE_43_SITES + CORE_45_SITES]
+    assert sorted(doc['collections']) == sorted(HOOK_BUS + ['core_machines'] + CORE_41_TABLES + CORE_42_TABLES + CORE_43_TABLES
+                                                + CORE_45_TABLES)
     assert set(FW + CORE_41_EXPORTS + CORE_42_EXPORTS + CORE_44_EXPORTS + ['core_machine', 'core_machine_ui']) <= set(doc['exports'])
     assert all(doc['symbols'][x][0] == 'abs' for x in FW + CORE_44_EXPORTS)
     assert doc['symbols']['fw_filter_env'] == doc['symbols']['fw_amp_env']
@@ -699,8 +756,10 @@ def test_digitone_core_builds_and_links():
         # engine's two appends (ev_seq_midi); and 5.1's 6 besides its 4 table moves: the
         # pattern's lock rows saved and loaded, and the note builders' four calls; and
         # 5.2's 4: the LFO destination list's name, compact name, group and DEST box; and 5.3's 2:
-        # the live note-on and note-off routines' entries (ev_live_note).
-        assert dn['target']['device'] == 'digitone-mk1' and len(dn['sites']) == 166
+        # the live note-on and note-off routines' entries (ev_live_note); and 5.5's 6: project save and
+        # new project hooked at their 5 + 3 calls in place of their 2 entries (PROJ_ENTRIES_54).
+        assert dn['target']['device'] == 'digitone-mk1' and len(dn['sites']) == 172
+        assert not {int(str(s['addr']), 0) for s in dn['sites']} & PROJ_ENTRIES_54
         assert sorted(dn['collections']) == sorted(
             HOOK_BUS + ['core_menu', 'core_pages', 'core_params', 'core_projdata',
                         'ev_hold', 'ev_voice_on', 'core_param_override', 'ev_render_voices',
@@ -712,7 +771,7 @@ def test_digitone_core_builds_and_links():
         assert sorted(dn['build']['sources']) == ['audio.s', 'block.s', 'core.s', 'edit.s', 'events.s', 'fw.s',
                                                   'lanes.c', 'lanes.s',
                                                   'leds.s', 'lists.c', 'menu.s', 'midi.s', 'names.s', 'notes.s', 'pages.s', 'params.s',
-                                                  'projdata.s', 'queue.s', 'render.s', 'rows.s',
+                                                  'projdata.s', 'projlist.c', 'queue.s', 'render.s', 'rows.s',
                                                   'seqmidi.s', 'settings.s', 'system.s', 'track.s',
                                                   'voice.s', 'voices.s']
         assert dn['build']['sources']['core.s'] == dt['build']['sources']['core.s']
@@ -778,6 +837,16 @@ CORE_DN3 = ['core_note_queue', 'core_audio_caps', 'core_key_leds', 'core_menu_op
             'core_voices_gate']
 
 
+# core-dn1 2.1 to 5.4 hooked project save and new project at their routines' entries; 5.5 hooks their
+# calls instead (projdata.s), so a mod may patch the entries (KitBank).
+PROJ_ENTRIES_54 = {0x4000eb10, 0x4001570e}
+
+
+def kept_sites(old):
+    """An older core-dn1's sites that 5.5 keeps: all but the two project entries."""
+    return [s for s in old['sites'] if int(str(s['addr']), 0) not in PROJ_ENTRIES_54]
+
+
 def check_dn_superset(old_path, new_path):
     """core-dn1 keeps all of 2.3: its sites, tables, contributions,
     resources and exports, and every symbol in the same section; it adds
@@ -796,8 +865,8 @@ def check_dn_superset(old_path, new_path):
     assert old['version'] == '2.3' and new['version'] == DN_VERSION
     for k in ('target', 'contribute', 'resources'):
         assert new[k] == old[k], k
-    assert all(s in new['sites'] for s in old['sites'])
-    assert len(new['sites']) == len(old['sites']) + 9 + 5 + 4
+    assert all(s in new['sites'] for s in kept_sites(old))
+    assert len(new['sites']) == len(old['sites']) + 9 + 5 + 4 + 6
     assert sorted(set(new['collections']) - set(old['collections'])) == sorted([
         'core_audio', 'core_param_override', 'ev_key_leds', 'ev_midi_cc', 'ev_midi_pc', 'ev_note_queue',
         'ev_render_params', 'ev_render_voices'] + COLL_DN42)
@@ -982,7 +1051,7 @@ def check_dn_41(old_path, new_path):
     assert old['version'] == '4.1' and new['version'] == DN_VERSION
     for k in ('target', 'contribute', 'resources'):
         assert new[k] == old[k], k
-    assert all(s in new['sites'] for s in old['sites']) and len(new['sites']) == len(old['sites']) + 5 + 4
+    assert all(s in new['sites'] for s in kept_sites(old)) and len(new['sites']) == len(old['sites']) + 5 + 4 + 6
     assert sorted(set(new['collections']) - set(old['collections'])) == sorted(COLL_DN42)
     assert all(new['collections'][k] == v for k, v in old['collections'].items())
     assert sorted(set(new['exports']) - set(old['exports'])) == sorted(CORE_DN411 + CORE_DN42 + CORE_DN52)
@@ -1652,7 +1721,7 @@ def test_digitone_core_port_to_144_is_the_same_core():
 
         def what(d):                # each site's new bytes and targets, not where it is
             return [(s['len'], s['kind'], s['new'], s.get('relocs')) for s in d['sites']]
-        assert len(new['sites']) == 166 and what(new) == what(old)
+        assert len(new['sites']) == 172 and what(new) == what(old)
         rc, r = lint_json(path, '--stock', DN_STOCK_144)
         assert rc == 0, r['problems']
         rc, r = lint_json(old_path, '--stock', DN_STOCK_144)

@@ -267,11 +267,10 @@ each program on its own.
    address) and `NAME_n` (its count). Each `.fast` section is added to the
    device's copy table (`fa_copies` on the Digitakt mk1, `core_fast` on the
    Digitakt II) automatically.
-   When a mod declares `storage`, the linker places the fields from the
-   build's lockfile ("Mod storage" below) and defines each field's `sym`
-   as an absolute symbol, its descriptor. When a mod declares `knobs`, the
-   linker gives it its run of ids, and likewise for `machine_knobs`, `pages`
-   and `pool_ids` (ADAPTING.md, "Knob ids" and after).
+   With `storage`, the linker places the fields from the build's lockfile
+   ("Mod storage" below), each field's `sym` an absolute symbol: its
+   descriptor. With `knobs`, `machine_knobs`, `pages` or `pool_ids` it
+   gives the mod its ids (ADAPTING.md, "Knob ids" and after).
    When a mod imports `core_desc`, the linker also writes the build
    descriptor and gives tables spare entries (DRIVE.md, "The build descriptor").
 4. **Relocates** the sections, the table entries and the sites.
@@ -288,8 +287,8 @@ Nothing is built unless all of these pass:
 - **Bytes.** No two mods touch the same bytes. That covers sites and the
   bytes that table entries `claim`: for example, the image bytes a run-time
   fix-up rewrites in a copy.
-- **Memory.** No two regions overlap, and every region lies inside the
-  device's free areas. The RAM and fast-SRAM budgets hold.
+- **Memory.** Regions do not overlap and lie in free areas; with +Drive,
+  not in core's linker area. RAM and fast-SRAM budgets hold.
 - **Names.** No named resource is claimed twice, and no symbol is exported
   twice.
 - **Links.** Every import resolves, and every contribution goes to a
@@ -324,7 +323,7 @@ Nothing is built unless all of these pass:
 ### +Drive mods
 
 A build with the Drive Loader (`mods/drive-loader-ar2/`, which imports
-`core_desc`) links more mods at boot from `/mods` on the unit's +Drive
+`core_desc`) links more mods at boot from its `/mods` store
 into the +Drive area. This section is what such a mod and `/mods/active`
 may hold; the link and tools are in [DRIVE.md](DRIVE.md).
 
@@ -356,7 +355,7 @@ nothing loads.
 | 0 | `ok` | |
 | 1 | `missing` | the file is not in `/mods` |
 | 2 | `changed` | its CRC-32 is not the one `/mods/active` has |
-| 3 | `too-big` | too large for the boot to read in |
+| 3 | `too-big` | too large for the boot |
 | 4 | `json` | not a JSON object |
 | 5 | `format` | not a format-2 mod the loader reads |
 | 6 | `target` | made for another device or OS |
@@ -368,7 +367,7 @@ nothing loads.
 | 12 | `export` | detail: the name |
 | 13 | `claim` | detail: the name |
 | 14 | `import` | detail: the name |
-| 15 | `table` | a table +Drive mods cannot add to, or not whole entries (detail: the table) |
+| 15 | `table` | a table +Drive mods can't add to, or part entries (detail: the table) |
 | 16 | `full` | argument: the table's spare entries; detail: the table |
 | 17 | `room` | argument: KB over the area, rounded up |
 | 18 | `range` | a `pc16` or `abs16` out of range |
@@ -382,9 +381,11 @@ nothing loads.
 | 27 | `region` | regions overlap |
 | 28 | `outside` | no free area |
 | 29 | `store` | storage room short (detail: what, need, have) |
-| 30 | `clash` | a site, copied block or claim clashes (DRIVE.md; detail: address) |
+| 30 | `clash` | a site, copied block or claim clashes (detail: address) |
 | 31 | `std` | an event not in the core's `std` map |
 | 32 | `ids` | knob ids taken, none free |
+| 33 | `payloads` | payload table full (argument: 64) |
+| 34 | `pool` | id pool taken, undeclared or full |
 
 When nothing is linked, the loader keeps why:
 
@@ -394,10 +395,10 @@ When nothing is linked, the loader keeps why:
 | 1 | `key` ([NO] held at power-on) |
 | 2 | `armed` (the last start failed: `/mods/.armed`) |
 | 3 | `drive` (no eMMC or no ekFS) |
-| 4 | `abi` (another descriptor ABI major) |
-| 5 | `unstable` (the check never settled, or a merge passed the loader's room) |
+| 4 | `abi` (another ABI major) |
+| 5 | `unstable` (the check never settled, or a merge passed the room) |
 | 6 | `count` |
-| 7 | `memory` (the heap had no room for the records or the link) |
+| 7 | `memory` (no heap room for the records or the link) |
 
 #### The data container
 
@@ -434,12 +435,11 @@ lockable one or one with an `init` can take `"handle": true` (core-ar2
 the mark is not in the lockfile or the layout ID, and it is refused with
 a core that has no table `core_handles`. Any field can take `"offset": N`,
 its first bit in the scope: the allocator places it there and nowhere else
-(below). Only a core
-that imports `__store_gen` takes them (core-ar2 from 0.2, core-a4mk2); with another
-core a mod that declares storage is refused. A scope's room can depend on
-the core's version (a sound's: 24 bits with core-ar2 0.2, 56 from 0.3,
-which is for OS 1.74 only: a 1.73 build has 0.2's 24; 32 with core-a4mk2 0.1). The
-linker:
+(below). `"inline"`, `"count"`, `"bytes"`, `"cold"` and the sample, scene,
+perf and step scopes: ADAPTING.md's sections. Only a core that imports
+`__store_gen` takes fields (core-ar2 from 0.2, core-a4mk2); another core
+refuses a mod that declares storage. A scope's room depends on the core
+(ADAPTING.md has each core's). The linker:
 
 - reads the build's lockfile, or starts one, and places every field
   (`elekloader/store.py`, `js/src/store.ts`: the same bytes from both)
@@ -472,9 +472,9 @@ linker:
   unit; `elekloader.patch --lockfile-from` takes it back out of a build;
 - returns the new lockfile, which the build's manifest carries as `store`.
 
-The lockfile is JSON: `elekloader_store` (1, or 2 once a field has an
-`init`, which an older elekloader refuses), `device`, `id`, `ancestors`,
-`split` (`track`, `pattern`: bytes per item in the tagged store),
+The lockfile is JSON: `elekloader_store` (1; 2 with an `init`, 3 with an
+extension scope, 4 with a cold one; an older elekloader refuses a newer
+one), `device`, `id`, `ancestors`, `split` (`track`, `pattern`: bytes per item in the tagged store),
 `generation` and `next` (per scope: its generation and the bit after the
 last any field used; below it, only gaps a pinned field left were never
 used, and a new field may take them), `fields` (`mod`, `sym`, `scope`, `offset`, `bits`, and
@@ -496,9 +496,8 @@ with a sound `"lfo"` field, a core that imports `core_lfo_dst` gets it as a soun
 field of its own (`mod` its id, the device's bits: 7 on the Analog Rytm
 MKII), placed like a mod's, and in a build with a kit `"lfo"` field one that
 imports `core_fx_lfo_dst` gets that as a kit field (7 bits); in a build
-without one the symbol is 0 and the field is not placed. docs/ADAPTING.md ("Mod storage
-(core-ar2 0.2, Analog Rytm MKII)" and "Mod storage (core-a4mk2 0.1, Analog
-Four MKII)") has the rest.
+without one the symbol is 0 and the field is not placed. docs/ADAPTING.md's
+two "Mod storage" sections have the rest.
 
 ### DSP code
 

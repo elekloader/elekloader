@@ -56,6 +56,8 @@ static volatile int made;
 static int kind_of_entry(unsigned field, unsigned code)
 {
     unsigned scope = field >> 28;
+    if (scope >= 7)                       /* (0.14) xsound, xkit: the extension's, the same kinds */
+        scope -= 6;
     return scope == SC_SOUND ? 0 : scope == SC_KIT ? (code & CV_FLAG ? 2 : 1) : -1;
 }
 

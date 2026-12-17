@@ -15,6 +15,9 @@
 
 #ifdef DEPTH_PAGE
 #include "../mods/drive-loader-ar2/page.c"
+/* telos.c's (drive-loader-ar2 0.13): its writes of /mods/active and its SET's check */
+volatile unsigned dl_active_gen;
+volatile u8 dl_telos_busy;
 #else
 #include "../mods/drive-loader-ar2/route.c"
 #endif

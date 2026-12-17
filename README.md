@@ -62,7 +62,8 @@ card ([docs/BUILDING.md](docs/BUILDING.md)).
 **If a custom OS will not start,** send the stock OS file from the startup
 menu: hold **FUNC** while powering on, press **TRIG 4** for OS UPGRADE
 (**TRIG 3**, MIDI UPGRADE, on the Octatrack) and send the stock `.syx`.
-Most devices need 5-pin DIN MIDI for this, not USB:
+Every device needs DIN MIDI for this, not USB (on the Models, through
+the TRS-to-DIN cable they come with):
 [Recovery](docs/BUILDING.md#recovery) has each device's steps.
 
 ## Mods
@@ -111,7 +112,7 @@ The [docs](docs/README.md) are elekloader's wiki:
 
 | for | pages |
 |---|---|
-| **Using it** | [Install](docs/INSTALL.md) · [Build, flash and recover](docs/BUILDING.md) · [Cores](docs/CORES.md) · [The web page](docs/WEB.md) · [Splash screens](docs/SPLASH.md) |
+| **Using it** | [Install](docs/INSTALL.md) · [TELOS, mods kept on the unit](docs/TELOS.md) · [Build, flash and recover](docs/BUILDING.md) · [Cores](docs/CORES.md) · [The web page](docs/WEB.md) · [Splash screens](docs/SPLASH.md) |
 | **Writing mods** | [Adapting your mod](docs/ADAPTING.md) · [Machine SDK](docs/SDK.md) · [Your mod in the shop](docs/SHOP.md) · [Growing the core](docs/CORE-CONTRIBUTING.md) · [Contribute](docs/CONTRIBUTE.md) · [The file format](docs/FORMAT.md) · [Adding a device](docs/DEVICES.md) · coding agents: [AGENTS.md](AGENTS.md) |
 | **On your own site** | [The kit](docs/INTEGRATING.md) · [The engine in TypeScript](js/README.md) |
 | **Maintaining it** | [Releasing](docs/RELEASING.md) · [The apps](docs/APPS.md) · [Tests](docs/TESTS.md) |

@@ -287,6 +287,98 @@ def test_a_real_build():
     assert ds.fit(alone, w) == ds.fit(b, w)
 
 
+def test_a4_extension_fields_are_format_7_with_codes_per_track_kind():
+    """core-a4mk2 0.16: a device with lock codes per track kind keeps the extension scopes in format 7 (format 3's
+    kinds and knob runs, format 5's field records); a state without extension fields stays format 2
+    (js/test/drivestore-a4-vectors.json)."""
+    a4 = 'analog-four-mk2'
+    room = {'sound': 32, 'kit': 128, 'global': 64, 'track': 16, 'pattern': 32, 'project': 18224}
+    b = ds.Base(a4, {s: (room[s], 0, 1) for s in store.SCOPES}, FID, [0x1234], (), (), 0,
+                {t: 32 for t in ds.TABLES})
+    b.ext = {'used': {xs: 0 for xs in store.XSCOPES}, 'gen': {xs: 1 for xs in store.XSCOPES}, 'ram': 0x47b00000,
+             'bytes': 0, 'sectors': store.EXT_SECTORS}
+    b.room[store.FIELDS_TABLE] = 64
+    m = mod('xa', f('s', 'sound', 4, lock=True, inline=False), f('c', 'kit', 8, lock=True, track='cv', inline=False),
+            f('arr', 'track', 7, count=64))
+    p = place(b, None, m)
+    assert p.bytes[4:6] == b'\x00\x07', p.bytes[:8]
+    st = ds.decode(p.bytes)
+    assert st == p.state and ds.encode(st) == p.bytes
+    assert {c['sym']: c['kind'] for c in st['codes']} == {'s': 'synth', 'c': 'cv'}
+    assert {x['sym']: x['scope'] for x in st['fields']} == {'s': 'xsound', 'c': 'xkit', 'arr': 'xtrack'}
+    plain = ds.Base(a4, {s: (room[s], 0, 1) for s in store.SCOPES}, FID, [0x1234], (), (), 0,
+                    {t: 32 for t in ds.TABLES})
+    q = place(plain, st, mod('k', f('k', 'kit', 8, lock=True)))
+    assert q.bytes[4:6] == b'\x00\x02'
+
+
+def a4base(keeps=('perf', 'step'), flashed_keys=None):
+    """An A4 build with extension storage whose core keeps perf- and step-scope fields (core-a4mk2 0.14)."""
+    room = {'sound': 32, 'kit': 128, 'global': 64, 'track': 16, 'pattern': 32, 'project': 18224}
+    ext = {'used': {xs: 0 for xs in store.XSCOPES}, 'gen': {xs: 1 for xs in store.XSCOPES}, 'ram': 0x47b00000,
+           'bytes': 0, 'sectors': store.EXT_SECTORS}
+    b = ds.Base('analog-four-mk2', {s: (room[s], 0, 1) for s in store.SCOPES}, FID, [0x1234], (), (), 0,
+                {t: 32 for t in ds.TABLES}, ext=ext, keeps=keeps, flashed_keys=flashed_keys)
+    b.room[store.FIELDS_TABLE] = 64
+    return b
+
+
+def test_perf_and_step_fields_are_keyed_arrays_flagged_for_the_core():
+    """A loaded mod's "scope": "perf" or "step" field is placed as the flashed linker lays it out (a kit array of
+    12, a track array of 64), its key in the .store record's fourth byte, and its core_ext_fields entry carries the
+    key's flag and the element width, so the core moves it with stock's perf and step operations."""
+    m = mod('ks', f('pm', 'perf', 6), f('st', 'step', 3))
+    p = place(a4base(), None, m)
+    fs = {x['sym']: x for x in p.state['fields']}
+    assert (fs['pm']['scope'], fs['pm']['count'], fs['pm']['key']) == ('xkit', store.SCENE_ELEMS, 'perf')
+    assert (fs['st']['scope'], fs['st']['count'], fs['st']['key']) == ('xtrack', store.STEP_ELEMS, 'step')
+    words = sorted(int.from_bytes(e[:4], 'big') for e in p.field_entries)
+    assert words == sorted([store.SCOPE_NUM['xkit'] << 28 | store.KIND_ARRAY << 24 | store.PERF_FLAG | 6,
+                            store.SCOPE_NUM['xtrack'] << 28 | store.KIND_ARRAY << 24 | store.STEP_FLAG | 3])
+    st = ds.decode(p.bytes)
+    assert st == p.state and ds.encode(st) == p.bytes
+    again = place(a4base(), st, m)
+    assert again.bytes == p.bytes
+
+
+def test_a_parked_keyed_field_loses_its_flag_and_gets_it_back():
+    m = mod('ks', f('st', 'step', 3))
+    p = place(a4base(), None, m)
+    q = place(a4base(), ds.decode(p.bytes))
+    assert [x['sym'] for x in q.state['parked']] == ['st'] and q.state['parked'][0]['key'] == 'step'
+    assert [int.from_bytes(e[:4], 'big') & store.STEP_FLAG for e in q.field_entries] == [0]
+    r = place(a4base(), ds.decode(q.bytes), m)
+    assert r.state['fields'][0]['offset'] == p.state['fields'][0]['offset']
+    assert int.from_bytes(r.field_entries[0][:4], 'big') & store.STEP_FLAG
+
+
+def test_a_key_the_core_does_not_keep_is_refused():
+    for key, keeps in (('scene', ('perf', 'step')), ('step', ('perf',)), ('perf', ())):
+        try:
+            place(a4base(keeps=keeps), None, mod('k', f('x', key, 4)))
+        except ModError as e:
+            assert ('a %s-scope field' % key) in str(e), e
+        else:
+            raise AssertionError(key)
+
+
+def test_keyed_fields_count_against_the_core_s_room_after_the_flashed_ones():
+    b = a4base(flashed_keys={'scene': 0, 'perf': 31, 'sample': 0, 'step': 0})
+    need = {r[0]: r[1:3] for r in ds._needs(b, ds.Want([mod('k', f('a', 'perf', 1), f('b', 'perf', 1))]))}
+    assert need['perf-fields'] == (2, 1) and need['step-fields'] == (0, store.MAX_SCENE_FIELDS)
+
+
+def test_keyed_fields_take_no_count_lock_or_inline():
+    for extra in ({'count': 12}, {'lock': True}, {'inline': True}):
+        w = mod('k', dict(f('x', 'perf', 4), **extra))
+        try:
+            place(a4base(), None, w)
+        except ModError:
+            pass
+        else:
+            raise AssertionError(extra)
+
+
 if __name__ == '__main__':
     n = 0
     for name, fn in sorted(globals().items()):
@@ -294,3 +386,264 @@ if __name__ == '__main__':
             fn()
             n += 1
     print('%d tests passed' % n)
+
+
+# ---- extension storage (core-ar2 0.28) ----------------------------------------------------------
+
+def xbase(used=None, xused=None, xgen=None, fields_spare=64, nfields=0, **kw):
+    """A Base whose build keeps extension storage: xused {xscope: bits the flashed build uses}."""
+    b = base(used=used, **kw)
+    xused, xgen = xused or {}, xgen or {}
+    b.ext = {'used': {xs: xused.get(xs, 0) for xs in store.XSCOPES},
+             'gen': {xs: xgen.get(xs, 1) for xs in store.XSCOPES}, 'ram': 0x47b00000, 'bytes': 0,
+             'sectors': store.EXT_SECTORS}
+    b.room[store.FIELDS_TABLE] = fields_spare
+    b.nfields = nfields
+    return b
+
+
+def test_prefer_fields_stay_inline_while_the_build_leaves_bits_then_go_to_the_extension():
+    """A mod loaded from the +Drive places its fields as the flashed linker would: "prefer" inline while the
+    item's spare bits take it, the rest in its extension record; "inline": false always there."""
+    b = xbase(used={'sound': 40})               # 16 sound bits left
+    m = mod('xm', f('a', 'sound', 12), f('b', 'sound', 12), f('c', 'sound', 4, inline=False),
+            f('arr', 'sound', 4, count=10), {'sym': 'blob', 'scope': 'project', 'bytes': 100})
+    p = place(b, None, m)
+    sc = {k[1]: (store.SCOPES + store.XSCOPES)[(d >> 28) - 1] if d >> 28 != store.SC_TABLE else 'table'
+          for k, d in p.descriptors.items()}
+    assert sc == {'a': 'sound', 'b': 'xsound', 'c': 'xsound', 'arr': 'table', 'blob': 'table'}
+    assert len(p.field_entries) == 2 and p.ext_layout is not None and p.ext_ram > 0
+    assert p.state['scopes']['xsound']['low'] == 12 + 4 + 40   # b, c, then the array's 10 elements
+    assert ds.decode(p.bytes) == p.state and p.bytes[4:6] == b'\x00\x05'
+    # the same set again keeps every place, and its layout ID
+    q = place(b, ds.decode(p.bytes), m)
+    assert q.descriptors == p.descriptors and q.id == p.id and q.ext_layout == p.ext_layout
+
+
+def test_extension_fields_go_above_the_flashed_builds_and_a_build_that_grows_into_them_repacks():
+    b = xbase(xused={'xkit': 20})
+    m = mod('xm', f('k', 'kit', 8, inline=False))
+    p = place(b, None, m)
+    assert where(p)['xm/k'] == (store.SCOPE_NUM['xkit'], 8, 20)
+    grown = xbase(xused={'xkit': 24})
+    q = place(grown, p.state, m)
+    assert where(q)['xm/k'] == (store.SCOPE_NUM['xkit'], 8, 24) and q.generations['xkit'] == 2
+    assert any('xkit storage repacked' in n for n in q.notes)
+
+
+def test_a_field_that_leaves_is_parked_in_the_extension_and_comes_back_with_its_values():
+    b = xbase()
+    m = mod('xm', f('k', 'kit', 8, inline=False))
+    p = place(b, None, m)
+    out = place(b, p.state)
+    assert [x['sym'] for x in out.state['parked']] == ['k'] and ds.decode(out.bytes) == out.state
+    back = place(b, out.state, m)
+    assert back.descriptors == p.descriptors and any('back at bit' in n for n in back.notes)
+
+
+def test_a_set_past_a_projects_extension_is_refused_last_mod_first():
+    b = xbase()
+    big = {'sym': 'big', 'scope': 'project', 'bytes': store.MAX_BLOB}
+    assert ds.fit(b, ds.Want([mod('a1', f('k', 'kit', 8, inline=False)), mod('z9', big)]))[0][:2] == ('z9', 'extension')
+
+
+def test_without_extension_storage_prefer_and_false_are_inline_and_arrays_are_refused():
+    b = base()
+    p = place(b, None, mod('xm', f('a', 'sound', 4, inline=False)))
+    assert where(p)['xm/a'][0] == store.SCOPE_NUM['sound'] and p.ext_layout is None and p.bytes[4:6] == b'\x00\x01'
+    try:
+        place(b, None, mod('xm', f('arr', 'sound', 4, count=3)))
+    except ModError as e:
+        assert 'extension storage' in str(e)
+    else:
+        raise AssertionError('an array without extension storage')
+
+
+def test_a_set_without_extension_fields_keeps_the_flashed_layout_words_and_its_old_store_format():
+    b = xbase(xused={'xsound': 16})
+    p = place(b, None, DUCK)
+    assert p.id != FID and p.ext_layout[0] == 2 << 16 and p.field_entries == []
+    # a format 1 file from before reads, and the extension scopes start empty
+    old = place(base(), None, DUCK)
+    q = place(b, ds.decode(old.bytes), DUCK)
+    assert q.descriptors == old.descriptors and q.id == old.id
+
+
+# ---- cold blobs (core-ar2 0.29) ----------------------------------------------------------------
+
+def cbase(cused=None, cgen=None, **kw):
+    """A Base whose build keeps cold storage too: cused {cscope: bits the flashed cold blobs use}."""
+    b = xbase(**kw)
+    cused, cgen = cused or {}, cgen or {}
+    b.cold = {'used': {cs: cused.get(cs, 0) for cs in store.CSCOPES}, 'gen': {cs: cgen.get(cs, 1) for cs in store.CSCOPES}}
+    return b
+
+
+COLD = mod('cm', {'sym': 'cd', 'scope': 'project', 'bytes': 53000, 'cold': True},
+           {'sym': 'cg', 'scope': 'global', 'bytes': 100, 'cold': True})
+
+
+def test_a_cold_blob_needs_a_build_that_keeps_cold_storage():
+    """core-ar2 0.29: a +Drive mod's cold blob goes where a flashed one would; a build without cold storage (an
+    older core, the A4) refuses it."""
+    for b in (xbase(), base()):
+        try:
+            ds.fit(b, ds.Want([COLD]))
+        except ModError as e:
+            assert str(e) in ("cm: storage field 'cd': a cold blob (\"cold\": true) needs cold storage, which the "
+                              "flashed build keeps none of (core-ar2 0.29)",
+                              "cm: storage field 'cd': an array or a byte blob needs extension storage, which the "
+                              "flashed build keeps none of (core-ar2 0.28)"), e
+        else:
+            raise AssertionError('a cold blob without cold storage')
+
+
+def test_cold_blobs_go_to_their_cold_scope_above_the_flashed_ones_with_kind_3_entries():
+    b = cbase(cused={'cproject': 800}, nfields=3)
+    p = place(b, None, COLD)
+    assert p.field_entries == [bytes.fromhex('c3000000' '00000320' '0000cf08'),
+                               bytes.fromhex('93000000' '00000000' '00000064')], p.field_entries
+    assert {k[1]: d >> 28 for k, d in p.descriptors.items()} == {'cd': store.SC_TABLE, 'cg': store.SC_TABLE}
+    assert {k[1]: d & 0xFFFF for k, d in p.descriptors.items()} == {'cd': 3, 'cg': 4}
+    assert p.cold_layout == [100 + 53000, 1 << 24 | 1 << 16 | 100] and p.ext_ram == 0
+    assert p.bytes[4:6] == b'\x00\x06' and ds.decode(p.bytes) == p.state
+    q = place(b, ds.decode(p.bytes), COLD)      # the same set keeps every place and the ID
+    assert q.descriptors == p.descriptors and q.id == p.id and q.cold_layout == p.cold_layout
+    # gone: parked, its bytes kept (and still in the layout), back with them
+    out = place(b, q.state, mod('other', f('o', 'kit', 4)))
+    assert out.cold_layout == p.cold_layout and len(out.field_entries) == 2
+    back = place(b, out.state, COLD)
+    assert back.descriptors == p.descriptors and sum('back at bit' in n for n in back.notes) == 2
+
+
+def test_a_blob_that_turns_cold_moves_and_the_ids_of_sets_without_cold_stay():
+    b = cbase()
+    warm = mod('cm', {'sym': 'cd', 'scope': 'project', 'bytes': 64})
+    p = place(b, None, warm)
+    assert p.state['fields'][-1]['scope'] == 'xproject' and p.bytes[4:6] == b'\x00\x06'
+    q = place(b, ds.decode(p.bytes), mod('cm', {'sym': 'cd', 'scope': 'project', 'bytes': 64, 'cold': True}))
+    assert q.state['fields'][-1]['scope'] == 'cproject'
+    # a set with no cold blob has the ID it has on a build without cold storage
+    assert place(b, None, warm).id == place(xbase(), None, warm).id
+
+
+def test_a_cold_set_past_its_part_is_refused_last_mod_first():
+    b = cbase(cused={'cglobal': 8 * 30000})
+    w = ds.Want([mod('a1', {'sym': 'g1', 'scope': 'global', 'bytes': 2000, 'cold': True}),
+                 mod('z9', {'sym': 'g2', 'scope': 'global', 'bytes': 1000, 'cold': True})])
+    assert ds.fit(b, w) == [('z9', 'cglobal', 8 * 1000)]
+    p = place(b, None, mod('a1', {'sym': 'g1', 'scope': 'global', 'bytes': 2000, 'cold': True}))
+    assert p.cold_layout == [0, 1 << 24 | 1 << 16 | 32000]
+    # a cold record off a byte, or in a format 5 file, reads as none
+    raw = bytearray(p.bytes)
+    at = raw.index(b'a1g1') - 20
+    assert raw[at] == store.SCOPE_NUM['cglobal'] and raw[at + 2] == store.KIND_COLD
+    for edit in ((at + 7, raw[at + 7] | 1), (5, 5)):
+        bad = bytearray(raw)
+        bad[edit[0]] = edit[1]
+        import struct, zlib
+        struct.pack_into('>I', bad, 0x0c, 0)
+        struct.pack_into('>I', bad, 0x0c, zlib.crc32(bytes(bad)) & 0xFFFFFFFF)
+        assert ds.decode(bytes(bad)) is None, edit
+
+
+# ---- keyed fields: scene, perf, sample and step scopes on the +Drive --------------------------------
+
+def kbase(keeps=('scene', 'perf', 'sample', 'step'), flashed_keys=None, **kw):
+    """A cbase whose core keeps keyed fields for loaded mods (its exports, ds.KEEP_SYMS)."""
+    b = cbase(**kw)
+    b.keeps = frozenset(keeps)
+    b.flashed_keys = flashed_keys
+    return b
+
+
+KEYED = mod('keyed', f('k_sc', 'scene', 7), f('k_pf', 'perf', 16), f('k_st', 'step', 9), f('k_sm', 'sample', 5),
+            {'sym': 'k_sb', 'scope': 'sample', 'bytes': 3},
+            {'sym': 'k_sc2', 'scope': 'sample', 'bytes': 2, 'cold': True})
+
+
+def test_keyed_fields_are_placed_as_the_flashed_linker_lays_them_out_flagged_in_core_ext_fields():
+    """A loaded mod's scene, perf, step and sample fields are the arrays and blobs a flashed build makes of them
+    (store.expand_scenes, store.expand_samples), each entry with its key's flag and an array's width."""
+    p = place(kbase(), None, KEYED)
+    fs = {g['sym']: g for g in p.state['fields'] if g['mod'] == 'keyed'}
+    assert {k: (g['scope'], g.get('count'), g.get('bytes'), g.get('key')) for k, g in fs.items()} == {
+        'k_sc': ('xkit', 12, None, 'scene'), 'k_pf': ('xkit', 12, None, 'perf'), 'k_st': ('xtrack', 64, None, 'step'),
+        'k_sm': ('xproject', 127, None, 'sample'), 'k_sb': ('xproject', None, 3 * 127, 'sample'),
+        'k_sc2': ('cproject', None, 2 * 127, 'sample')}
+    wide = [g for g in p.state['fields'] + p.state['parked'] if ds._wide(g)]
+    ent = {g['sym']: int.from_bytes(e[:4], 'big') for g, e in zip(wide, p.field_entries)}
+    assert ent['k_sc'] & 0xffffff == store.SCENE_FLAG | 7 and ent['k_pf'] & 0xffffff == store.PERF_FLAG | 16
+    assert ent['k_st'] & 0xffffff == store.STEP_FLAG | 9 and ent['k_sm'] & 0xffffff == store.SAMPLE_FLAG | 5
+    assert ent['k_sb'] & 0xffffff == store.SAMPLE_FLAG and ent['k_sc2'] & 0xffffff == store.SAMPLE_FLAG
+    # the flashed linker's own entry for each (store.field_entries) is the same word
+    smp = [('keyed', 'k_sm'), ('keyed', 'k_sb'), ('keyed', 'k_sc2')]
+    per = {('keyed', 'k_sc'): 'scene', ('keyed', 'k_pf'): 'perf', ('keyed', 'k_st'): 'step'}
+    for g, e in zip(wide, p.field_entries):
+        assert store.field_entries({'fields': [g]}, smp, per) == [e], g['sym']
+    # the core's sample identities, placed by the +Drive as the flashed linker would, for core_sample_field
+    ids = next(g for g in p.state['fields'] if g['sym'] == store.SAMPLE_IDS)
+    assert ids['mod'] == 'core' and ids['scope'] == 'xproject' and ids['bytes'] == store.SAMPLE_IDS_BYTES
+    assert p.sample_ids == p.descriptors[('core', store.SAMPLE_IDS)] and p.sample_ids >> 28 == store.SC_TABLE
+    assert 'sample_ids' in p.summary() and 'core/core_sample_ids' not in p.summary()['fields']
+    # the keys round-trip in .store's records, and the same set places the same bytes again
+    assert ds.decode(p.bytes) == p.state
+    again = place(kbase(), ds.decode(p.bytes), KEYED)
+    assert again.bytes == p.bytes and again.field_entries == p.field_entries
+
+
+def test_a_flashed_build_with_sample_fields_keeps_its_own_identities():
+    p = place(kbase(flashed_keys={'sample': 1}), None, KEYED)
+    assert p.sample_ids is None and all(g['sym'] != store.SAMPLE_IDS for g in p.state['fields'])
+
+
+def test_a_keyed_field_needs_a_core_that_keeps_them_for_loaded_mods():
+    for key in ('scene', 'perf', 'step', 'sample'):
+        try:
+            place(kbase(keeps=[k for k in ds.KEYS if k != key]), None, mod('m', f('s', key, 4)))
+        except ModError as e:
+            assert str(e).startswith("m: storage field 's': a %s-scope field (\"scope\": \"%s\") needs a flashed core "
+                                     'that keeps them for loaded mods (' % (key, key)), e
+        else:
+            raise AssertionError(key)
+
+
+def test_a_hand_declared_array_keeps_its_place_and_data_as_a_keyed_field():
+    """As in a flashed lockfile: a kit array of 12 declared again as "scope": "scene" is the same field."""
+    hand = place(kbase(), None, mod('m', f('s', 'kit', 7, count=12)))
+    keyed = place(kbase(), ds.decode(hand.bytes), mod('m', f('s', 'scene', 7)))
+    a, b = (next(g for g in p.state['fields'] if g['sym'] == 's') for p in (hand, keyed))
+    assert (a['scope'], a['offset']) == (b['scope'], b['offset']) and 'key' not in a and b['key'] == 'scene'
+    assert keyed.id == hand.id and not [n for n in keyed.notes if 'dropped' in n]
+    assert int.from_bytes(keyed.field_entries[0][:4], 'big') & store.SCENE_FLAG
+
+
+def test_a_parked_keyed_field_keeps_its_key_but_its_entry_no_flag():
+    p = place(kbase(), None, mod('m', f('s', 'scene', 7)), mod('n', f('t', 'kit', 3)))
+    q = place(kbase(), ds.decode(p.bytes), mod('n', f('t', 'kit', 3)))
+    assert q.state['parked'][0]['key'] == 'scene'
+    assert not any(int.from_bytes(e[:4], 'big') & 0xf00000 for e in q.field_entries)
+    r = place(kbase(), ds.decode(q.bytes), mod('m', f('s', 'scene', 7)), mod('n', f('t', 'kit', 3)))
+    assert r.field_entries == p.field_entries                     # back with its place and its flag
+
+
+def test_keyed_fields_past_the_core_s_32_of_a_kind_refuse_the_last_mod():
+    many = mod('z', *[f('s%d' % i, 'scene', 1) for i in range(3)])
+    b = kbase(flashed_keys={'scene': 30})
+    assert ds.fit(b, ds.Want([mod('a', f('a', 'scene', 1)), many])) == [('z', 'scene-fields', 2)]
+
+
+def test_a_bad_key_in_a_store_record_reads_as_none():
+    """A key needs its scope's array (a sample's blob too); 5 and up are no key: the file reads as none."""
+    import struct
+    import zlib
+    p = place(kbase(), None, mod('m', f('s', 'scene', 7)))
+    raw = bytearray(p.bytes)
+    at = raw.index(b'ms', ds.HEAD) - 20
+    assert raw[at] == store.SCOPE_NUM['xkit'] and raw[at + 3] == ds.KEY_NUM['scene']
+    for kn in (ds.KEY_NUM['step'], ds.KEY_NUM['sample'], 5):
+        bad = bytearray(raw)
+        bad[at + 3] = kn
+        struct.pack_into('>I', bad, 0x0c, 0)
+        struct.pack_into('>I', bad, 0x0c, zlib.crc32(bytes(bad)) & 0xFFFFFFFF)
+        assert ds.decode(bytes(bad)) is None, kn

@@ -1,13 +1,16 @@
 # drive-loader-a4mk2: the +Drive mods loader for the Analog Four MKII
 
-The flashed part of +Drive mods on the A4 MKII, OS 1.56, on core-a4mk2 0.10 and newer: mods kept as
+The flashed part of +Drive mods on the A4 MKII, OS 1.56, on core-a4mk2 0.12 and newer: mods kept as
 files in `/mods` on the A4's +Drive are linked into the +Drive mods' area at boot, so they can be
 added and removed without reflashing. It is drive-loader-ar2 (the Analog Rytm MKII's, docs/DRIVE.md)
 carried over as a mod of its own; what differs is the A4's +Drive, which has no file system.
 
-State: built, linted and patched in the cloud against stock 1.56 with core-a4mk2 0.9; the store runs
-on the computer (tests/test_drive_a4_store.py). Not yet run in the emulator or on a unit. The MODS
-page, drawn with core's std1 helpers, is in [PAGE.md](PAGE.md).
+State: for stock 1.56 and core-a4mk2 0.12; the store runs on the computer (tests/test_drive_a4_store.py). The MODS
+page, drawn with core's std1 helpers, is in [PAGE.md](PAGE.md); TELOS's SysEx transfer in
+[TELOS.md](TELOS.md); the hidden mod library (every mod stored once in `/mods/.lib`, the
+folders holding pointers to it) in [LIBRARY.md](LIBRARY.md); per-project mods (each project
+slot keeps its mod list and +Drive layout, `/mods/.units` the unit-wide CCs and knob runs) in
+[PROJECTS.md](PROJECTS.md).
 
 ## The store
 
@@ -38,8 +41,7 @@ The loader keeps its own store there (`store.c`, layout in `fs.h`):
   and a rename that moves a file or a folder with everything below it anywhere (paths to 127 bytes).
 - **A card with no store** (new, or never used by the loader) reads as an empty store; the first
   change writes it.
-- **FORMAT +DRIVE** empties the store, both copies, through core's `ev_drive_format` (`dl_format`): `/mods/active` and every mod go with the projects and sounds. It also covers
-  stock's format of a card with no header at UI start, which comes after the boot link.
+- **FORMAT +DRIVE** leaves the store alone; TELOS's FORMAT empties it.
 
 The store's calls are the Rytm loader's ekFS calls by name and meaning (`dl_fs_open`, `read`,
 `write`, `close`, `delete`, `rename`, `mkdir`, `rmdir`, `file_size`, `dl_list_dir`), so the route,
@@ -47,54 +49,31 @@ the linker and the page keep drive-loader-ar2's logic. Sector I/O is stock's raw
 write 0x40072376 (each takes the card mutex and works through stock's DMA buffer); the store writes
 whole sectors only, since a write of part of one writes the DMA buffer's leftovers after it.
 
-## The /mods route
+## No /mods route
 
-As the Rytm's: a RouteTypeHandler added in the resolver's getter (site 0x40095ec8, the guard set
-after stock's two handlers are added; the handler add 0x40019596 moves a single owning pointer where
-the Rytm's copies a shared_ptr), patterns `/mods` to three folders deep, `.build` (the build
-descriptor), `.status`, `.store`, `FOLDER/.dir` (mkdir) and `.mv` (move). What differs is that files
-are **+Drive entries (kind 2)** over their own sectors, with no RAM stage:
+Stock's Data router has no `/mods`: Transfer and the Data listing neither see nor hold the
+loader's files, and TELOS's SysEx ([TELOS.md](TELOS.md)) is the only way in from a computer (READ
+gives `.build`, `.status`, `.store`, `.units`, `active` and any listed mod). Folders and moves are
+the MODS page's. `route.c` and `route.s` keep the commit TELOS's END uses, `.status`'s text
+(`dl_status_now`) and the descriptor's exports (`drive_payload_abi`, `drive_abs16`, ...); the Data
+router handler's code there has no caller and is not registered (no site at 0x40095ec8).
 
-- **Reads** stream from the file's run through stock's +Drive reader, at any size.
-- **Uploads** go straight to sectors. `+0x1c` sees the upload's payload size (stock puts the
-  header's size in the entry's copy first) and refuses one larger than the largest free run;
-  `+0x3c`, which stock calls on the same copy just before it makes the +Drive writer, reserves the
-  run and writes its byte offset into the copy's `+0x0c`; `+0x6c` checks the header; `+0x4c`, after
-  the writer reported every byte and the content hash passed, makes the run the file. A failed
-  upload never reaches `+0x4c`, and its reservation is only in memory, so it costs nothing.
-  Every std::function slot of an entry holds its own copy of the closure, so the upload in flight
-  is the route's own record (one upload at a time per Data handler), not the closure's: `+0x1c`
-  keeps the copy there tagged with its resolution's serial, and `+0x3c` reserves only for the same
-  resolution (tests/test_drive_a4_route.py).
-- **Uploads in more than one chunk.** Stock's +Drive block writer (the write at 0x4001d9fc) takes
-  at most the larger of the bytes it still has to write and the bytes it still has to accept.
-  Between chunks it keeps up to a sector's worth in its ring, so the first count is the larger
-  one, and the chunk that ends the payload also takes the container's 12-byte footer: the footer
-  is never processed and WriteClose refuses the upload ("Footer was not processed"). A one-chunk
-  upload has nothing left over, so it closes. The site at 0x4001da16 (2 bytes, stock SHA-256
-  16119cec...233dc2) makes that bound always the bytes still to accept. It changes nothing for a
-  write that fits what is left, so stock's other +Drive writers behave as before. [Traced in the
-  emulator, 2026-11-15: an 18,466-byte upload in three chunks had 481 bytes in the ring at its
-  last chunk, which took 2,125 bytes with 2,113 left to accept.]
-- **Folders an upload names.** The store keeps no file whose folder isn't in its directory, where
-  the Rytm's stock file system makes the folders as it writes. So `+0x4c` makes the file's missing
-  folders first (`make_parent`, as `FOLDER/.dir` does) and then commits; a folder it can't make (a
-  file of that name) leaves the run unused and notes `commit failed: no folder for NAME`. `+0x4c`
-  can't refuse, so the clients read `.status`'s `last:` line after each upload (`/mods/active` too) and report anything
-  but `saved NAME` (`Mods.upload`; tests/drive_a4_route_host.c, tests/test_drive.py).
-- **A new name** resolves to the scratch sector with size 0 and no Clear permission; a Clear of a
-  file erases or zeroes at most its own first sector, then deletes it.
-- **Permissions** are read, write and clear only: Copy and Swap would make writers without a
-  reservation.
-- `.status` gives the room (the largest free run and the total) and the directory's generation in
-  place of the Rytm's stage line.
+**Stock's +Drive block writer** (the write at 0x4001d9fc) takes
+at most the larger of the bytes it still has to write and the bytes it still has to accept.
+Between chunks it keeps up to a sector's worth in its ring, so the first count is the larger
+one, and the chunk that ends the payload also takes the container's 12-byte footer: the footer
+is never processed and WriteClose refuses the upload ("Footer was not processed"). A one-chunk
+upload has nothing left over, so it closes. The site at 0x4001da16 (2 bytes, stock SHA-256
+16119cec...233dc2) makes that bound always the bytes still to accept. It changes nothing for a
+write that fits what is left, so stock's other +Drive writers behave as before.
 
 ## The boot
 
 `dl_boot` in core's `ev_boot_drive` (0x401061e8, before the boot project load 0x400f1b18, the audio
 interrupt and the UI): the store is read first (skipped when SD init's result 0x41865e98 isn't 0,
-there's no card, or the card is too small), then the Rytm's sequence: [NO] held skips; `.armed` left
-from a start that didn't get 10 s in skips once; `/mods/active` is read, `.armed` written, the set
+there's no card, or the card is too small), then the Rytm's sequence: [NO] held skips (deleting
+`.armed`); `.armed` left from a start that didn't get 10 s in skips once; a skip with `.store` or
+`.units` there keeps the mod data (`core_store_guard_auto`); `/mods/active` is read, `.armed` written, the set
 linked with each file read into the area's top, the caches pushed, each mod's `drive_init` run.
 
 - **[NO] at power-on.** Main's key bitmap doesn't hold a key held since power-on, so the loader asks
@@ -170,9 +149,16 @@ drive-loader-ar2 exports none (tests/test_drive_stock_shadow.py).
 ## Knob ids
 
 A +Drive mod's `"knobs"` gets a run of ids in 0x4000..0x7fff, kept in `/mods/.store` (format 3), and
-the ids its entries name are checked as the build's linker checks them (docs/DRIVE.md, "Knob ids on
+the ids its entries name are checked as the linker checks them (docs/DRIVE.md, "Knob ids on
 the +Drive"): `dlink.c` with `DL_KNOBS` (`dl.h`), the flashed ids from the descriptor's claims of
 kind 4. `F_KNOBS` (`drive_knobs` in `route.s`) tells host tools (tests/test_drive_knobs.py).
+Id pools (0.8): [DRIVE-POOLS.md](../../docs/DRIVE-POOLS.md).
+
+## Extension storage
+
+A field goes where it would go flashed, perf and step fields and cold blobs included (docs/DRIVE.md,
+"Extension storage on the +Drive", "Cold blobs on the +Drive (A4)"); `ext_geo` sizes the RAM as core's
+packed layout. `DS_COLD` is 128 here (64 is `DS_CV`).
 
 ## Files
 
@@ -180,22 +166,27 @@ kind 4. `F_KNOBS` (`drive_knobs` in `route.s`) tells host tools (tests/test_driv
 |---|---|---|
 | `store.c`, `fs.h` | new (replaces `fs.c`) | the store, the loader's mutex and the staging floor |
 | `route.c`, `route.s` | logic kept, glue retraced | the /mods route (tests/test_drive_a4_route.py) |
-| `boot.c` | logic kept, glue retraced | the boot, the crash guard, `dl_format` |
-| `json.c`, `json.h`, `sha256.c`, `names.inc` | unchanged (tests/test_drive_a4_store.py checks) | JSON, hashes, the route's names |
-| `park.c`, `park.h` | `.store` formats 2 and 3 (tests/test_drive_a4_park.py) | parked mods, the build list's saved data `*` |
-| `dlink.c` | storage fields as the A4 takes them: `"track": "cv"`, `"mod"` on a kit field, no `"lfo"`; `abs16`; std1; +Drive collections with `DL_COLLECTIONS`; knob ids with `DL_KNOBS`; the payload skip is built only with `DL_PAYLOAD_SKIP` | the linker |
-| `dstore.c`, `dstore.h` | lock codes per track kind (0x70..0x7f each), the A4's CC pool, `.store` formats 2 and 3 (tests/test_drive_a4_dstore_host.py) | +Drive storage |
-| `dl.h`, `flush.s` | comments, `DL_PAYLOAD_SKIP` and `DL_COLLECTIONS` | the linker's interface; the site writes and cache push (the A4 sets the Rytm's CACR and ACR0) |
+| `boot.c` | logic kept, glue retraced | the boot, the crash guard |
+| `json.c`, `json.h`, `sha256.c` | unchanged (tests/test_drive_a4_store.py checks) | JSON, hashes |
+| `names.inc` | `.units` (drive-loader-ar2 0.15's) | the route's names |
+| `park.c`, `park.h` | `.store` formats 2, 3, 7 and 8 (tests/test_drive_a4_park.py) | parked mods, the build list's saved data `*` |
+| `dlink.c` | storage fields as the A4 takes them: `"track": "cv"`, `"mod"` on a kit field, no `"lfo"`; `abs16`; std1; +Drive collections with `DL_COLLECTIONS`; knob ids, id pools; the payload skip is built only with `DL_PAYLOAD_SKIP` | the linker |
+| `dstore.c`, `dstore.h` | lock codes per track kind (0x70..0x7f each), the A4's CC pool, `.store` formats 2, 3, 7 and 8 (tests/test_drive_a4_dstore_host.py) | +Drive storage |
+| `dl.h`, `flush.s` | comments, `DL_PAYLOAD_SKIP` and `DL_COLLECTIONS` | the linker's interface; the site writes and cache push, by line address (the A4 sets the Rytm's CACR and ACR0) |
 | `skip.c`, `skip.h`, `payload.c` | `payload.c` checks the file's sector too | payload skip while staging (tests/test_drive_payload_skip.py), the Drive payload table, its API and reader (tests/test_drive_a4_payload.py) |
 | `page.c`, `page.s`, `clip.inc` | model kept, view new (std1; stock addresses only for the row's label and icon, `page.s`) | the MODS page ([PAGE.md](PAGE.md); tests/test_drive_a4_page.py) |
+| `telos.c` | uploads straight to a reserved run of the store, USB only, FORMAT in one directory write | TELOS's SysEx transfer ([TELOS.md](TELOS.md); tests/drive_a4_telos_host.c, tests/test_drive_a4_telos.py) |
+| `proj.c`, `proj.h`, `projunit.c`, `win.c`, `win.h` | the A4's item bytes (4 sound, 16 kit), its store's whole-file writes, stock's windows at the A4's addresses; the MODS page keeps its own boxes | per-project mods ([PROJECTS.md](PROJECTS.md); tests/test_drive_a4_proj.py, tests/test_drive_a4_projunit.py) |
+| `lib.c`, `lib.h` | a pointer is the whole file (no header); a merge writes the pointer over the file; a move with no room for its pointer goes back | the hidden mod library ([LIBRARY.md](LIBRARY.md); tests/drive_a4_lib_host.c, tests/test_drive_a4_lib.py) |
 
 ## Still to prove
 
-In the emulator (elkbench on the PC), before any unit run: the route's list item layout (0x14 bytes
+In the emulator, before any unit run: the route's list item layout (0x14 bytes
 on the Rytm) and a whole upload, read, Clear, mkdir and move through kind-2 entries; the boot link
-of a test set; the crash guard; FORMAT +DRIVE emptying the store; a set with a payload mod (the
-table filled, `dl_payload_read` against the file's bytes; an upload over a file in use kept as
-`.new` and swapped in at the next boot). On a unit: the `60 00` mode
+of a test set; the crash guard; FORMAT +DRIVE keeping the store; a set with a payload mod (the
+table filled, `dl_payload_read` against the file; an upload over a file in use kept as
+`.new` and swapped in at boot); the library's migration at boot, a read of a pointer
+streaming its entry (LIBRARY.md, "A pointer on the route"), and the page's MOVE. On a unit: the `60 00` mode
 switch, the card's own sector count, boot time with a full area.
 
 ## Build
@@ -203,8 +194,8 @@ switch, the card's own sector count, boot time with a full area.
 ```bash
 python -m elekloader.sdk.build mods/core-a4mk2 --stock Analog-Four_MKII_OS1.56.syx
 python -m elekloader.sdk.build mods/drive-loader-a4mk2 --stock Analog-Four_MKII_OS1.56.syx
-python -m elekloader.patch --stock Analog-Four_MKII_OS1.56.syx --mod core-0.8.elemod --mod drive-loader-0.2.elemod --out test.syx --version XXXX
+python -m elekloader.patch --stock Analog-Four_MKII_OS1.56.syx --mod core-0.12.elemod --mod drive-loader-0.7.elemod --out test.syx --version XXXX
 ```
 
 `-DDL_TEST_DIR` keeps the mods in `/~T MODS` for a unit run under the test rules; `-DDL_TEST_ARMED`
-lets the route plant `.armed`, as on the Rytm.
+lets the route plant and list `.armed`.

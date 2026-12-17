@@ -98,6 +98,9 @@ DEVICE = Device(
         'bulk': (0x42800000, 0x47E00000),          # large buffers, claimed as regions (above)
     },
     ddr=(0x47E00000, 0x47E40000),
+    drive_align=0x1000,                       # +Drive mods' area (TELOS): what the flashed build leaves of ddr,
+                                              # from a 4 KB boundary
+    drive_shadow=True,                        # TELOS copies stock parts from RAM (desc.py, "shadow")
     recovery=('hold FUNC while powering on for the STARTUP MENU, press TRIG 4 (OS UPGRADE), '
               'then send the stock .syx over 5-pin MIDI (not USB)'),
     toolchain={

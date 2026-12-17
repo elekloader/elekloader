@@ -35,9 +35,41 @@ def base_json(used=None, gen=None, codes=(), ccs=(), inits=0, spare=32, fid=T.FI
     return out
 
 
+def xbase_json(xused=None, xgen=None, nfields=0, fspare=64, keeps=None, **kw):
+    """A build that keeps extension storage (core-ar2 0.28): its descriptor's extension record."""
+    out = base_json(**kw)
+    xused, xgen = xused or {}, xgen or {}
+    out['ext'] = {'used': {xs: xused.get(xs, 0) for xs in store.XSCOPES},
+                  'gen': {xs: xgen.get(xs, 1) for xs in store.XSCOPES}, 'ram': 0x47b00000, 'bytes': 0,
+                  'sectors': store.EXT_SECTORS}
+    out['nfields'] = nfields
+    out['room'][store.FIELDS_TABLE] = fspare
+    if keeps is not None:                       # the keyed scopes the core keeps for loaded mods (its exports)
+        out['keeps'] = list(keeps)
+    return out
+
+
+def cbase_json(cused=None, cgen=None, **kw):
+    """A build that keeps cold storage too (core-ar2 0.29): its extension record's cold rows."""
+    out = xbase_json(**kw)
+    cused, cgen = cused or {}, cgen or {}
+    out['cold'] = {'used': {cs: cused.get(cs, 0) for cs in store.CSCOPES},
+                   'gen': {cs: cgen.get(cs, 1) for cs in store.CSCOPES}}
+    return out
+
+
+def kbase_json(keeps=('scene', 'perf', 'sample', 'step'), fkeys=None, **kw):
+    """A build whose core keeps keyed fields for loaded mods: the keys, and its flashed entries' keys."""
+    out = cbase_json(**kw)
+    out['keeps'] = list(keeps)
+    out['flashed_keys'] = {k: (fkeys or {}).get(k, 0) for k in ds.KEYS}
+    return out
+
+
 def make_base(j):
     return ds.Base(j['device'], j['scopes'], j['flashed_id'], j['ancestors'], j['codes'], j['ccs'], j['inits'],
-                   j['room'], live_dst=j.get('live_dst', False))
+                   j['room'], live_dst=j.get('live_dst', False), ext=j.get('ext'), nfields=j.get('nfields', 0),
+                   cold=j.get('cold'), keeps=j.get('keeps', ()), flashed_keys=j.get('flashed_keys'))
 
 
 M = {'duck': T.DUCK, 'lfo': T.LFO, 'fx': T.FX, 'vdac': T.VDAC, 'a': T.A4, 'b': T.B4,
@@ -51,7 +83,38 @@ M = {'duck': T.DUCK, 'lfo': T.LFO, 'fx': T.FX, 'vdac': T.VDAC, 'a': T.A4, 'b': T
      'duck2': T.mod('duck', T.f('duck_src', 'kit', 5, lock=True, cc=True), T.f('duck_amt', 'kit', 28, lock=True, init=5)),
      'utf': T.mod('écho', T.f('ec', 'global', 3)),
      'klfo': T.KLFO,
-     'zed': T.mod('zed', T.f('zz', 'global', 2))}
+     'zed': T.mod('zed', T.f('zz', 'global', 2)),
+     # core-ar2 0.28: "prefer" (the default), "inline": false, an array and a byte blob
+     'xpref': T.mod('xpref', T.f('xa', 'sound', 12), T.f('xb', 'sound', 12), T.f('xk', 'kit', 30, lock=True)),
+     'xoff': T.mod('xoff', T.f('xc', 'sound', 4, inline=False, init=3), T.f('xarr', 'sound', 4, count=200),
+                   {'sym': 'xblob', 'scope': 'project', 'bytes': 700}),
+     'xon': T.mod('xon', T.f('xi', 'sound', 16, inline=True)),
+     'xbig': T.mod('xbig', {'sym': 'huge', 'scope': 'project', 'bytes': store.MAX_BLOB}),
+     'xone': T.mod('xone', T.f('xq', 'kit', 2, count=40)),
+     'xoff2': T.mod('xoff', T.f('xblob', 'project', 4, inline=True), T.f('xarr', 'sound', 4, count=200)),
+     # core-ar2 0.29: cold blobs, and the same blob not cold
+     'cpj': T.mod('cm', {'sym': 'cd', 'scope': 'project', 'bytes': 53000, 'cold': True},
+                  {'sym': 'cg', 'scope': 'global', 'bytes': 100, 'cold': True}),
+     'cwarm': T.mod('cm', {'sym': 'cd', 'scope': 'project', 'bytes': 53000}),
+     'cg2': T.mod('cz', {'sym': 'cz', 'scope': 'global', 'bytes': 2000, 'cold': True}),
+     # keyed fields: scene, perf, step and sample scopes
+     'keyed': T.KEYED,
+     'khand': T.mod('kh', T.f('kh_s', 'kit', 7, count=12), T.f('kh_t', 'track', 3, count=64)),
+     'kkeyed': T.mod('kh', T.f('kh_s', 'scene', 7), T.f('kh_t', 'step', 3)),
+     'kscn': T.mod('ks', *[T.f('ks%d' % i, 'scene', 1) for i in range(3)]),
+     'ksmp': T.mod('kt', T.f('kt_a', 'sample', 12)),
+     # a field's "offset": in its record, in the item's bits ("inline": true, and "prefer" where they are free), a
+     # cold blob's; one moved, two on the same bits, one across a sector
+     'pwide': T.mod('pw', T.f('pw_a', 'project', 7), T.f('pw_w', 'project', 32, inline=False, offset=70000)),
+     'pin': T.mod('pn', T.f('pn_i', 'kit', 8, inline=True, offset=16), T.f('pn_p', 'sound', 4, offset=8),
+                  T.f('pn_q', 'kit', 6), T.f('pn_far', 'sound', 4, offset=600)),
+     'pin2': T.mod('pn', T.f('pn_i', 'kit', 8, inline=True, offset=32), T.f('pn_p', 'sound', 4, offset=8),
+                   T.f('pn_q', 'kit', 6), T.f('pn_far', 'sound', 4, offset=600)),
+     'pclash': T.mod('pz', T.f('pz_i', 'kit', 4, inline=True, offset=20)),
+     'ptop': T.mod('pt', T.f('pt_i', 'kit', 8, inline=True, offset=T.ROOM['kit'] - 8)),
+     'ppage': T.mod('pp', T.f('pp_x', 'sound', 8, inline=False, offset=8 * store.EXT_PAYLOAD - 2)),
+     'pcold': T.mod('pc', {'sym': 'pc_b', 'scope': 'project', 'bytes': 100, 'cold': True, 'offset': 8 * 4000},
+                    {'sym': 'pc_x', 'scope': 'project', 'bytes': 12, 'offset': 8 * 2000})}
 LFO_CODES = [(1 << 28 | 3 << 22, 42 | store.LFO_FLAG)]
 MANY = [(1 << 28, c) for c in range(42, 126)]
 TAKEN = [(0, cc) for cc in store.DEVICES[T.DEV]['ccs'] if cc not in (84, 85)]
@@ -90,11 +153,78 @@ RUNS = [
                               (base_json(), ['fit', ['lfo', 'vdac']])]),
     ('names and handles', [(base_json(), ['place', ['utf', 'zed', 'sidecar', 'vdac']]),
                            (base_json(), ['place', ['zed', 'sidecar']])]),
+    # core-ar2 0.28: the extension
+    ('ext prefer and false', [(xbase_json(used={'sound': 40}, xused={'xsound': 16}), ['place', ['xpref', 'xoff']]),
+                              (xbase_json(used={'sound': 40}, xused={'xsound': 16}), ['place', ['xpref', 'xoff']]),
+                              (xbase_json(used={'sound': 40}, xused={'xsound': 16}), ['place', ['xpref']]),
+                              (xbase_json(used={'sound': 40}, xused={'xsound': 16}), ['place', ['xpref', 'xoff']])]),
+    ('ext inline true pushes prefer out', [(xbase_json(used={'sound': 30}), ['place', ['xpref']]),
+                                           (xbase_json(used={'sound': 30}), ['place', ['xpref', 'xon']])]),
+    ('ext flashed growth', [(xbase_json(), ['place', ['xoff']]),
+                            (xbase_json(xused={'xsound': 8}), ['place', ['xoff']]),
+                            (xbase_json(xused={'xsound': 8}, xgen={'xproject': 4}), ['place', ['xoff']])]),
+    ('ext budget and table', [(xbase_json(), ['fit', ['xoff', 'xbig']]), (xbase_json(fspare=1), ['fit', ['xoff']]),
+                              (xbase_json(nfields=3), ['place', ['xoff', 'xpref']])]),
+    ('ext parked wide past the table', [(xbase_json(fspare=2), ['place', ['xoff']]),
+                                        (xbase_json(fspare=2), ['place', ['xone']]),
+                                        (xbase_json(fspare=2), ['place', ['xoff']])]),
+    ('ext a name live and parked', [(xbase_json(), ['place', ['xoff']]), (xbase_json(), ['place', ['xoff2']]),
+                                    (xbase_json(), ['place', ['xoff']])]),
+    ('ext then none', [(xbase_json(), ['place', ['xoff', 'duck']]), (base_json(), ['place', ['duck']])]),
+    ('none then ext', [(base_json(), ['place', ['duck', 'xpref']]), (xbase_json(), ['place', ['duck', 'xpref', 'xoff']])]),
+    # core-ar2 0.29: cold blobs
+    ('cold park and return', [(cbase_json(cused={'cproject': 800}, nfields=2), ['place', ['cpj', 'duck', 'xoff']]),
+                              (cbase_json(cused={'cproject': 800}, nfields=2), ['place', ['duck']]),
+                              (cbase_json(cused={'cproject': 800}, nfields=2), ['place', ['cpj', 'duck']])]),
+    ('cold turns', [(cbase_json(), ['place', ['cwarm']]), (cbase_json(), ['place', ['cpj']]),
+                    (cbase_json(), ['place', ['cwarm']])]),
+    ('cold room', [(cbase_json(cused={'cglobal': 8 * 30000}), ['fit', ['cpj', 'cg2']]),
+                   (cbase_json(cused={'cglobal': 8 * 30000}), ['place', ['cpj']]),
+                   (cbase_json(fspare=1), ['fit', ['cpj']])]),
+    ('cold flashed growth', [(cbase_json(), ['place', ['cpj']]), (cbase_json(cused={'cproject': 8000}), ['place', ['cpj']]),
+                             (cbase_json(cused={'cproject': 8000}, cgen={'cglobal': 3}), ['place', ['cpj']])]),
+    ('cold then none', [(cbase_json(), ['place', ['cpj', 'duck']]), (xbase_json(), ['place', ['duck']])]),
+    ('none then cold', [(xbase_json(), ['place', ['duck', 'xoff']]), (cbase_json(), ['place', ['duck', 'xoff', 'cpj']])]),
+    # keyed fields: placed and flagged, the core's sample identities, parked and back, hand-declared and keyed
+    ('keyed park and return', [(kbase_json(nfields=2), ['place', ['keyed', 'duck']]),
+                               (kbase_json(nfields=2), ['place', ['duck']]),
+                               (kbase_json(nfields=2), ['place', ['keyed', 'duck']])]),
+    ('keyed from hand arrays', [(kbase_json(), ['place', ['khand']]), (kbase_json(), ['place', ['kkeyed']]),
+                                (kbase_json(), ['place', ['khand']])]),
+    ('keyed flashed identities', [(kbase_json(fkeys={'sample': 1}), ['place', ['ksmp', 'keyed']])]),
+    ('keyed room and cores', [(kbase_json(fkeys={'scene': 30}), ['fit', ['keyed', 'kscn']]),
+                              (kbase_json(keeps=('scene', 'perf', 'sample')), ['place', ['keyed']]),
+                              (cbase_json(), ['place', ['ksmp']]),
+                              (kbase_json(fspare=6), ['fit', ['ksmp', 'keyed']])]),
+    # a field's "offset": placed there, parked and back, moved; refused only for bits that are not there
+    ('offset park, return and move', [(xbase_json(), ['place', ['pwide', 'pin', 'duck']]),
+                                      (xbase_json(), ['place', ['pwide', 'duck']]),
+                                      (xbase_json(), ['place', ['pwide', 'pin', 'duck']]),
+                                      (xbase_json(), ['place', ['pwide', 'pin2', 'duck']])]),
+    ('offset refusals', [(xbase_json(used={'kit': 20}), ['fit', ['pin', 'duck']]),
+                         (xbase_json(), ['fit', ['pin', 'pclash']]), (xbase_json(), ['fit', ['ppage', 'pwide']]),
+                         (xbase_json(xused={'xproject': 70008}), ['fit', ['pwide']]),
+                         (xbase_json(used={'sound': 10}), ['place', ['pin']])]),
+    ('offset on held bits repacks', [(xbase_json(), ['place', ['duck']]), (xbase_json(), ['place', ['duck', 'ptop']]),
+                                     (xbase_json(), ['place', ['pwide']]),
+                                     (xbase_json(xused={'xproject': 70008}), ['place', ['duck']])]),
+    ('offset without the extension', [(base_json(), ['place', ['ptop', 'duck']]), (base_json(), ['fit', ['pwide']])]),
+    ('offset of a cold blob', [(cbase_json(), ['place', ['pcold', 'cpj']]),
+                               (cbase_json(cused={'cproject': 8 * 4050}), ['fit', ['pcold', 'cpj']])]),
 ]
 
 
 def a4(**kw):
     return base_json(dev=A4, **kw)
+
+
+def xa4(**kw):
+    return xbase_json(dev=A4, **kw)
+
+
+def ca4(**kw):
+    """core-a4mk2 0.15: the extension with perf and step fields kept, and cold storage too (format 8)"""
+    return cbase_json(dev=A4, keeps=KA4, **kw)
 
 
 SYN, FXT, CVT = 1 << 28, 2 << 28, 2 << 28                    # a flashed entry's scope: synth, FX and CV
@@ -109,7 +239,36 @@ A4M = {'dist': T.mod('dist', T.f('dist_dig', 'sound', 1, lock=True), T.f('dist_c
        'kcv2': T.mod('kcv', T.f('kc_a', 'kit', 8, lock=True, cc=True, init=3)),     # the same field, now the FX track's
        'syn1': T.mod('syn1', T.f('y1', 'sound', 1, lock=True)),
        'syn2': T.mod('syn2', T.f('y2', 'sound', 1, lock=True), T.f('y3', 'sound', 1, lock=True)),
-       'hand': T.mod('hand', T.f('hd', 'project', 16, handle=True), T.f('hg', 'global', 3, init=5))}
+       'hand': T.mod('hand', T.f('hd', 'project', 16, handle=True), T.f('hg', 'global', 3, init=5)),
+       # core-a4mk2 0.16: extension fields beside lock codes per track kind (format 7)
+       'xa4': T.mod('xa4', T.f('xa_p', 'sound', 12), T.f('xa_o', 'sound', 6, inline=False),
+                    T.f('xa_k', 'kit', 8, lock=True, inline=False), T.f('xa_arr', 'track', 7, count=64),
+                    {'sym': 'xa_blob', 'scope': 'project', 'bytes': 40}),
+       # core-a4mk2 0.15: cold blobs beside a lockable extension field and a step field (format 8)
+       'ca4': T.mod('ca4', {'sym': 'cd', 'scope': 'project', 'bytes': 53000, 'cold': True},
+                    {'sym': 'cg', 'scope': 'global', 'bytes': 100, 'cold': True}, T.f('ca_t', 'step', 3),
+                    T.f('ca_l', 'sound', 4, lock=True, inline=False)),
+       'ca4z': T.mod('ca4z', {'sym': 'cz', 'scope': 'global', 'bytes': 31950, 'cold': True}),
+       'xa4b': T.mod('xa4b', T.f('xb_s', 'sound', 4, lock=True, inline=False), T.f('xb_c', 'kit', 8, lock=True,
+                                                                                    track='cv', inline=False)),
+       # core-a4mk2 0.14: perf- and step-scope fields, the kit and track arrays the core moves with stock's
+       'kperf': T.mod('kperf', T.f('kp_m', 'perf', 6), T.f('kp_n', 'perf', 1)),
+       'kstep': T.mod('kstep', T.f('ks_s', 'step', 3)),
+       'kscene': T.mod('kscene', T.f('kz', 'scene', 4)),
+       # a field's "offset": in its record, in the item's bits ("inline": true, and "prefer" where they are free), a
+       # cold blob's; one moved, two on the same bits, one across a sector; a lockable one of the CV tracks
+       'pwide': T.mod('pw', T.f('pw_a', 'project', 7), T.f('pw_w', 'project', 32, inline=False, offset=70000)),
+       'pin': T.mod('pn', T.f('pn_i', 'kit', 8, inline=True, offset=16), T.f('pn_p', 'sound', 4, offset=8),
+                    T.f('pn_q', 'kit', 6), T.f('pn_far', 'sound', 4, offset=600)),
+       'pin2': T.mod('pn', T.f('pn_i', 'kit', 8, inline=True, offset=32), T.f('pn_p', 'sound', 4, offset=8),
+                     T.f('pn_q', 'kit', 6), T.f('pn_far', 'sound', 4, offset=600)),
+       'pclash': T.mod('pz', T.f('pz_i', 'kit', 4, inline=True, offset=20)),
+       'ppage': T.mod('pp', T.f('pp_x', 'sound', 8, inline=False, offset=8 * store.EXT_PAYLOAD - 2)),
+       'pcold': T.mod('pc', {'sym': 'pc_b', 'scope': 'project', 'bytes': 100, 'cold': True, 'offset': 8 * 4000},
+                      {'sym': 'pc_x', 'scope': 'project', 'bytes': 12, 'offset': 8 * 2000}),
+       'pcv': T.mod('pv', T.f('pv_c', 'kit', 8, lock=True, cc=True, track='cv', inline=True, offset=48),
+                    T.f('pv_x', 'kit', 8, lock=True, inline=False, offset=64))}
+KA4 = ('perf', 'step')                                     # core-a4mk2 0.14 exports core_perf_moved, core_step_moved
 A4_FLASHED = [(SYN, 0x70), (SYN | 1, 0x71), (FXT, 0x70), (CVT | 2, 0x70 | store.CV_FLAG)]
 A4_SYN_FULL = [(SYN | i, c) for i, c in enumerate(range(0x70, 0x7f))]         # 15 synth codes: one left
 
@@ -133,6 +292,38 @@ A4_RUNS = [
     ('a4 ccs', [(a4(ccs=[(0, 101)]), ['place', ['wave', 'kfx', 'kcv']]),
                 (a4(spare=0), ['fit', ['hand', 'wave']])]),
     ('a4 handles and inits', [(a4(inits=2), ['place', ['hand', 'kcv']])]),
+    # core-a4mk2 0.16: the extension, format 7
+    ('a4 ext prefer, false, arrays, blobs', [(xa4(used={'sound': 24}), ['place', ['xa4']]),
+                                            (xa4(used={'sound': 24}), ['place', ['xa4', 'xa4b', 'wave']]),
+                                            (xa4(used={'sound': 24}), ['place', ['xa4b']]),
+                                            (xa4(used={'sound': 24}), ['place', ['xa4', 'xa4b']])]),
+    ('a4 ext kinds and flashed growth', [(xa4(codes=A4_FLASHED), ['place', ['xa4b', 'kcv']]),
+                                         (xa4(codes=A4_FLASHED, xused={'xkit': 16}), ['place', ['xa4b', 'kcv']])]),
+    ('a4 ext then none', [(xa4(), ['place', ['xa4', 'wave']]), (a4(), ['place', ['wave']])]),
+    ('a4 none then ext', [(a4(), ['place', ['wave', 'kcv']]), (xa4(), ['place', ['wave', 'kcv', 'xa4']])]),
+    ('a4 ext budget and table', [(xa4(fspare=1), ['fit', ['xa4', 'xa4b']]), (xa4(nfields=2), ['place', ['xa4']])]),
+    ('a4 perf and step fields', [(xa4(keeps=KA4), ['place', ['kperf', 'kstep', 'xa4']]),
+                                 (xa4(keeps=KA4), ['place', ['kperf', 'xa4']]),
+                                 (xa4(keeps=KA4), ['place', ['kperf', 'kstep', 'xa4']]),
+                                 (xa4(keeps=KA4), ['place', ['kperf', 'kscene']]),
+                                 (xa4(keeps=('perf',)), ['place', ['kperf', 'kstep']]),
+                                 (xa4(keeps=KA4, nfields=1), ['place', ['kstep']])]),
+    # core-a4mk2 0.15: cold blobs, format 8; a build without cold storage drops the cold scopes
+    ('a4 cold park and return', [(ca4(cused={'cproject': 800}), ['place', ['ca4', 'kcv']]), (ca4(), ['place', ['kcv']]),
+                                 (ca4(), ['place', ['kcv', 'ca4']]), (ca4(), ['fit', ['ca4', 'ca4z']])]),
+    ('a4 cold then none', [(ca4(), ['place', ['ca4', 'wave']]), (xa4(keeps=KA4), ['place', ['wave']])]),
+    # a field's "offset": placed there, parked and back, moved; refused only for bits that are not there
+    ('a4 offset park, return and move', [(xa4(codes=A4_FLASHED), ['place', ['pwide', 'pin', 'pcv', 'kcv']]),
+                                         (xa4(codes=A4_FLASHED), ['place', ['pwide', 'kcv']]),
+                                         (xa4(codes=A4_FLASHED), ['place', ['pwide', 'pin', 'pcv', 'kcv']]),
+                                         (xa4(codes=A4_FLASHED), ['place', ['pwide', 'pin2', 'pcv', 'kcv']])]),
+    ('a4 offset refusals', [(xa4(used={'kit': 20}), ['fit', ['pin', 'wave']]), (xa4(), ['fit', ['pin', 'pclash']]),
+                            (xa4(), ['fit', ['ppage', 'pwide']]), (xa4(xused={'xproject': 70008}), ['fit', ['pwide']]),
+                            (a4(), ['fit', ['pwide']])]),
+    ('a4 offset on held bits repacks', [(xa4(), ['place', ['reslim', 'kfx']]), (xa4(), ['place', ['reslim', 'kfx', 'pin']]),
+                                        (xa4(xused={'xproject': 70008}), ['place', ['kfx']])]),
+    ('a4 offset of a cold blob', [(ca4(), ['place', ['pcold', 'ca4']]),
+                                  (ca4(cused={'cproject': 8 * 4050}), ['fit', ['pcold', 'ca4']])]),
 ]
 
 

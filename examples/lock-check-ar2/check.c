@@ -38,6 +38,7 @@ STORE_FIELD(lc_c);
 STORE_FIELD(lc_d);
 STORE_FIELD(lc_k);
 STORE_FIELD(lc_n);
+STORE_FIELD(lc_z);
 
 /* 1.5: A takes core's category (MOD), C its own (LCHK) */
 const struct core_lock_param lc_param_a = {STORE(lc_a), 1, 0, 127, "LCA", "Lock Check A", 0};
@@ -68,6 +69,39 @@ const struct core_lock_param lc_param_k = {STORE(lc_k), 3, 0, 127, "LCK", "Lock 
  * CC, on knob C of the LOCK CHECK page (id 4, an Error record as ids 1..3) */
 const struct core_lock_param lc_param_n = {STORE(lc_n), 4, 0, 127, "LCN", "Lock Check N",
                                            CORE_LOCK_CATEGORY("LCHK")};
+
+/* 1.14 (core 0.23): Z, 0..127 in 7 zones, a stepped knob as issue 449's:
+ * knob E of the LOCK CHECK page (id 6, an Error record as ids 1..5): its
+ * dial is the zone's index, 0..6, its number text (core's, the field's
+ * value) the zone's lowest value, and its own show and unshow make a held trig's or
+ * scene's turn move a zone a detent (show = the zone of a value, unshow =
+ * the zone's lowest value). A table read, as a mod's would be: core clamps
+ * the dial before unshow, so CC 127 doesn't read past its end. */
+const struct core_lock_param lc_param_z = {STORE(lc_z), 6, 0, 127, "LCZ", "Lock Check Z",
+                                           CORE_LOCK_CATEGORY("LCHK")};
+static const unsigned char lc_zone_lo[7] = {0, 18, 36, 54, 73, 91, 109};
+
+static int lc_zone_of(int v)
+{
+    int z = 6;
+    while (z > 0 && v < lc_zone_lo[z])
+        z--;
+    return z;
+}
+
+static int32_t lc_z_show(int32_t id, int32_t v)
+{
+    (void)id;
+    return lc_zone_of(v) << 8;
+}
+
+static int32_t lc_z_unshow(int32_t id, int32_t dial)
+{
+    (void)id;
+    return lc_zone_lo[dial >> 8];
+}
+
+const struct core_param_scale lc_scale_z = {6, 6, lc_z_show, lc_z_unshow, 0};
 
 /* track 1's sound of the current kit: the live kits as edited, the stored
  * project's working kit index */
@@ -144,17 +178,19 @@ void lc_draw(void *bmp, void *ctrl)
     }
 }
 
-const struct core_page lc_page = {14, "LOCK CHECK", {1, 2, 4, 5, 0, 0, 0, 0}};
+const struct core_page lc_page = {14, "LOCK CHECK", {1, 2, 4, 5, 6, 0, 0, 0}};
 const struct core_view_page lc_view_page = {CORE_VIEW_LFO, 14, 0};
 const struct core_page lc_fx_page = {15, "LOCK CHECK FX", {3, 0, 0, 0, 0, 0, 0, 0}};
 const struct core_view_page lc_fx_view_page = {CORE_VIEW_FX_LFO, 15, 0};
 
 /* knob A is A (id 1, 0..127), knob B is C (id 2, 0..1000), knob C is N (id
- * 4, 0..127), knob D is B (id 5, 0..15 on the dial's 0..127); on the FX
+ * 4, 0..127), knob D is B (id 5, 0..15 on the dial's 0..127), knob E is Z
+ * (id 6, 0..127 as zones 0..6); on the FX
  * page knob A is K (id 3, 0..127), in the kit */
 static unsigned lc_field(int32_t id)
 {
-    return id == 1 ? STORE(lc_a) : id == 3 ? STORE(lc_k) : id == 4 ? STORE(lc_n) : id == 5 ? STORE(lc_b) : STORE(lc_c);
+    return id == 1 ? STORE(lc_a) : id == 3 ? STORE(lc_k) : id == 4 ? STORE(lc_n) : id == 5 ? STORE(lc_b)
+         : id == 6 ? STORE(lc_z) : STORE(lc_c);
 }
 
 static void *lc_item(int32_t id)
@@ -165,10 +201,10 @@ static void *lc_item(int32_t id)
 static int lc_get(int32_t id, int32_t *value)
 {
     void *s = lc_item(id);
-    if (id < 1 || id > 5 || !s)
+    if (id < 1 || id > 6 || !s)
         return 0;
     *value = core_store_get(lc_field(id), s, 0);
-    *value = id == 5 ? (*value * 127 + 7) / 15 << 8 : *value << 8;
+    *value = id == 5 ? (*value * 127 + 7) / 15 << 8 : id == 6 ? lc_z_show(id, *value) : *value << 8;
     return 1;
 }
 
@@ -178,8 +214,14 @@ static int lc_delta(void *view, int32_t id, int32_t delta, int32_t func)
     int v, top = id == 2 ? 1000 : id == 5 ? 15 : 127;
     (void)view;
     (void)func;
-    if (id < 1 || id > 5 || !s)
+    if (id < 1 || id > 6 || !s)
         return 0;
+    if (id == 6) {                      /* a zone a detent, to its lowest value */
+        v = lc_zone_of((int)core_store_get(lc_field(id), s, 0)) +
+            (delta > 0 ? (delta + 255) / 256 : -((255 - delta) / 256));
+        core_store_set(lc_field(id), s, 0, lc_zone_lo[v < 0 ? 0 : v > 6 ? 6 : v]);
+        return 1;
+    }
     v = (int)core_store_get(lc_field(id), s, 0) + (delta > 0 ? (delta + 255) / 256 : -((255 - delta) / 256));
     core_store_set(lc_field(id), s, 0, v < 0 ? 0 : v > top ? top : v);
     return 1;
@@ -200,7 +242,7 @@ static int lc_text(struct core_text *t)
     return CORE_TEXT_DONE;
 }
 
-const struct core_param lc_params = {1, 5, lc_get, lc_delta, lc_text};
+const struct core_param lc_params = {1, 6, lc_get, lc_delta, lc_text};
 
 /* 1.7 (core 0.9): every audio block (1.13: every 8th), core_param_value of A, B ("smooth":
  * false) and C on track 1, with A's and C's values in the sound, the
@@ -271,6 +313,15 @@ static void lc_batch_check(const struct lc_rec *r, unsigned single)
     lc_batch.blocks++;
 }
 
+/* 1.14 (core 0.23): Z on track 1, after the magic ZONE: the block, Z in
+ * the sound, the lock of the trig track 1 plays and the active scene's lock
+ * (field values, -1 for none), for the checks of a turn through the dial */
+struct {
+    char magic[4];
+    unsigned block;
+    short sound, lock, scene;
+} lc_zone = {{'Z', 'O', 'N', 'E'}};
+
 /* 1.13 (core 0.11): every LC_STRIDE-th audio block only. Every block cost
  * 59 us of the Rytm's 667 us block (8.8 % of the CPU on the unit), enough with core
  * 0.11 to starve the UI task; each record keeps its block number, so the
@@ -310,6 +361,10 @@ void lc_render(void)
     lc_init.lock = core_lock_value(0, STORE(lc_n));
     lc_init.scene = core_scene_value(0, STORE(lc_n));
     lc_init.block = core_block;
+    lc_zone.sound = s ? (short)core_store_get(STORE(lc_z), s, 0) : -1;
+    lc_zone.lock = core_lock_value(0, STORE(lc_z));
+    lc_zone.scene = core_scene_value(0, STORE(lc_z));
+    lc_zone.block = core_block;
     lc_batch_check(r, t);
     if (t > lc_ring.cost_max)
         lc_ring.cost_max = t;

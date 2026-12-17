@@ -36,7 +36,8 @@ RECORD = 32                    # a status record's bytes
 # +Drive area (at least 1), the symbols past the flashed build's own names, each capped at
 # POOL_CAP; past one a mod, or the whole set, is refused with LIMIT
 POOL_PER_MB = {'arena': 12288, 'lists': 1024, 'syms': 1024, 'locals': 1024, 'contribs': 256,
-               'edata': 2048, 'erelocs': 256, 'sites': 256, 'sdata': 4096, 'colls': 64}
+               'edata': 2048, 'erelocs': 256, 'sites': 256, 'sdata': 4096, 'colls': 64, 'idpools': 64}
+MAX_POOL_IDS = 512             # the ids every file pass 1 reads asks pools for, in all (dstore.h DS_MAX_POOL_IDS)
 NAME_N_MAX = 60                # a table's name is shorter, so NAME_n is a global name too
 POOL_CAP = 0xFFF0
 INIT = 'drive_init'            # each mod's own init: void drive_init(void); never a global name
@@ -44,6 +45,7 @@ SITE_MAIN_LO = 0x40000400      # dl.h DL_MAIN_LO: the Rytm MKII's main_load, whe
 
 # states and refusal codes (docs/FORMAT.md, "+Drive refusal codes"): the boot linker's numbers
 NONE, LOADED, REFUSED, DROPPED = 0, 1, 2, 3
+PAYLOADS = 64                  # dl.h DL_PAYLOADS: the Drive payload table's entries
 STATES = {NONE: 'none', LOADED: 'loaded', REFUSED: 'refused', DROPPED: 'dropped'}
 CODES = {
     0: ('ok', 'loaded'),
@@ -81,6 +83,10 @@ CODES = {
     31: ('std', 'subscribes to {detail}, which the core does not map'),
     # +Drive knob ids (F_KNOBS, the A4's dlink.c): a fixed id the rules refuse, or no run left
     32: ('ids', 'knob ids {detail}'),
+    # the payload table (F_PAYLOAD_SKIP): more mods with a skipped .payload than it holds
+    33: ('payloads', 'the payload table is full ({arg} mods with a payload at most)'),
+    # +Drive id pools (F_POOLS): a pool declared twice, one nothing declares, or no id left
+    34: ('pool', 'id pool {detail}'),
 }
 # DL_R_CLASH's kind (its argument's high byte; the low byte is the other mod's line for SITE_MOD)
 SITE_CORE, SITE_MOD, SITE_PRELINK, SITE_STOCK = 1, 2, 3, 4
@@ -93,6 +99,8 @@ NO_FIELDS = ('sites', 'collections', 'copied', 'storage', 'sharc')   # pass 1 re
 # generations (dlink.c store_base); a mod's fields go in the boot's room for them (drive_store.py)
 STORE_TABLES = (mstore.IDS_TABLE, mstore.CODES_TABLE, mstore.CCS_TABLE, mstore.INITS_TABLE, mstore.HANDLES_TABLE)
 STORE_GENS = 'core_store_gens'
+EXT_LAYOUT = 'core_ext_layout'  # core-ar2 0.28: the extension's six layout words
+EXT_COLD = 'core_ext_cold'      # core-ar2 0.29: the cold layout's two words
 MAX_FIELDS = 512                # dstore.h DS_MAX_FIELDS: the fields of every file pass 1 reads
 FIELD_KEYS = ('sym', 'scope', 'bits', 'init', 'lock', 'cc', 'lfo', 'smooth', 'mod', 'handle')
 FIELD_FLAGS = (('lock', 1), ('cc', 2), ('lfo', 4), ('mod', 16), ('handle', 32))
@@ -104,6 +112,9 @@ def message(code, detail='', arg=0):
     """A status's line, for a person. A storage refusal's detail is "WHAT NEED HAVE"."""
     if CODES[code][0] == 'store':
         w = (str(detail).split() + ['?', '?', '?'])[:3]
+        if w[0] == 'offset':                    # a field's "offset" on bits that are not there for it
+            return 'storage: a field\'s "offset" is on %s bits it can\'t have (the flashed build\'s, another ' \
+                   'field\'s "offset", past the room, or across a sector)' % w[1]
         return CODES[code][1].format(what=w[0], need=w[1], have=w[2])
     if code == CODE['clash']:
         addr, _sp, owner = str(detail).partition(' ')
@@ -310,20 +321,50 @@ class Build:
                       and self.tables[self.table[mstore.IDS_TABLE]]['count'] >= 1)
         self.gens_at = exports.get(STORE_GENS)
         self.dsts_at = exports.get(ds.LFO_DSTS)          # core-ar2 0.14's core_lfo_dsts, None without
+        # core-ar2 0.28: the extension record (ABI 1.4), core_ext_layout and core_ext_fields (dlink.c store_ext);
+        # without all three no +Drive field is outside its item
+        x = d.get('ext')
+        self.ext_at = exports.get(EXT_LAYOUT)
+        self.ext = x if x and self.ext_at is not None and mstore.FIELDS_TABLE in self.table else None
+        # core-ar2 0.29: the record's cold rows and core_ext_cold (dlink.c store_ext); without core_ext_cold the
+        # rows are dropped: no +Drive cold blob
+        self.cold_at = exports.get(EXT_COLD) if self.ext is not None else None
+        if self.ext is not None and self.cold_at is None and any(n in mstore.CSCOPES for n, _u, _g in x['scopes']):
+            self.ext = dict(x, scopes=[r for r in x['scopes'] if r[0] not in mstore.CSCOPES])
         dev = next((x for x in devices.devices() if x.key == self.device_key), None)
         # +Drive knob ids (F_KNOBS, docs/DRIVE.md "Knob ids on the +Drive"): the device's +Drive range and
         # rules (the profile's drive_knobs and param_ids, which the A4's dlink.c has as constants), and the
         # ids the flashed modules take (claims of kind 4)
         self.knobs = bool(d.get('flags', 0) & desc.F_KNOBS) and bool(dev and dev.drive_knobs and dev.param_ids)
         self.knob_range = dev.drive_knobs if self.knobs else None
+        # the boot allocator places a storage field's "offset" (F_OFFSETS); a loader without it refuses the key
+        self.offsets = bool(d.get('flags', 0) & desc.F_OFFSETS)
         self.param_ids = dev.param_ids if self.knobs else None
         self.knob_ids = []
         for kind, mi, nm in d['claims']:
             if kind == desc.CLAIM_KNOBS:
                 a, b = nm.split(' ')[:2]
                 self.knob_ids.append((int(a, 16), int(b, 16), d['modules'][mi]['name']))
+        # +Drive id pools (F_POOLS, docs/DRIVE-POOLS.md): the flashed pools ({name: (first,
+        # last, the declaring module)}, claims of kind 5) and the ids flashed modules hold ({name: [(first,
+        # last, module)]}, claims of kind 6)
+        self.id_pools = bool(d.get('flags', 0) & desc.F_POOLS)
+        self.flashed_pools, self.pool_held = {}, {}
+        for kind, mi, nm in d['claims'] if self.id_pools else ():
+            w = nm.split(' ')
+            if kind == desc.CLAIM_POOL and len(w) == 3:
+                self.flashed_pools.setdefault(w[0], (int(w[1], 16), int(w[2], 16), d['modules'][mi]['name']))
+            elif kind == desc.CLAIM_POOL_IDS and len(w) == 3:
+                self.pool_held.setdefault(w[0], []).append((int(w[1], 16), int(w[2], 16), d['modules'][mi]['name']))
         self.main_load = dev.main_load if dev else None
-        self.areas = list(dev.areas.values()) if dev else []   # a region must be inside one (TELOS)
+        # a region must be inside one (TELOS), and outside the core's linker area (the flashed mods'
+        # RAM and this +Drive area) and the .fast area, as a flashed mod's (link.check). TELOS's
+        # dl_region_ok takes DDR alone, so on a TELOS build the SRAM areas ('sram-...') hold none
+        core_v = next((m['version'] for m in self.modules if m.get('kind') == desc.KIND_CORE), None)
+        taken = [dev.ddr_for(core_v) if core_v else dev.ddr, dev.sram_code] if dev else []
+        self.areas = [(a, z) for k, (a, z) in dev.areas.items()
+                      if not any(a < y and x < z for x, y in taken)
+                      and not (self.telos and k.startswith('sram'))] if dev else []
         self.early = [(lo, hi) for lo, hi, _w in dev.drive_early] if dev else []   # sites refused (23)
         # the main OS a +Drive site may change: from the device's main_load to the boot copier
         # (the site map's kind 4); 0 on a descriptor without a site map (ABI 1.0 and 1.1), and on a
@@ -440,6 +481,9 @@ class Choice:
         self.drive_sites = []                   # [(lo, hi, is_site)]: its sites, then its copied blocks
         self.drive_claims = []                  # [(lo, hi)]: its contributions' claims (F_CLAIMS)
         self.knob_fixed = []                    # the knob ids its entries name (+Drive knob ids): [(table, a, b)]
+        self.payload = False                    # it has a skipped .payload: an entry in the payload table
+        self.pools = []                         # the id pools it declares (F_POOLS): [(name, first, last)]
+        self.asks = []                          # the ids it asks pools for: [(name, n)]
         self.alive = False
 
     def refuse(self, code, detail='', arg=0, note='', state=REFUSED):
@@ -527,6 +571,12 @@ def _is_c_name(s):
         all(ch.isascii() and (ch.isalnum() or ch == '_') for ch in s)
 
 
+# the keyed scopes (dlink.c KEY_SCOPE, KEY_ELEMS): the scope each is laid out in, its elements
+KEY_SCOPE = {'scene': 'kit', 'perf': 'kit', 'sample': 'project', 'step': 'track'}
+KEY_ELEMS = {'scene': mstore.SCENE_ELEMS, 'perf': mstore.SCENE_ELEMS, 'sample': mstore.SAMPLE_SLOTS,
+             'step': mstore.STEP_ELEMS}
+
+
 def _storage(v, fields, exports, state, build, keep):
     """A mod's "storage", as the boot linker reads it (dlink.c storage()): each field into fields,
     its symbol a global name (in exports). -> None, or (code, note)."""
@@ -540,6 +590,11 @@ def _storage(v, fields, exports, state, build, keep):
             return 'format', 'storage'
         sym = scope = bits = None
         init, has_init, has_smooth, flags, cv = 0, False, False, 0, False
+        where, count, nbytes = mstore.PREFER, 0, 0      # core-ar2 0.28
+        cold = False                            # core-ar2 0.29
+        key = None                              # core-ar2 0.30: a keyed scope (drive_store.KEYS)
+        steps = False
+        pin = None                              # "offset": the field's first bit (drive_store places it there)
         on = {}
         for k, x in f.items():                  # in the file's order, as the boot linker reads it
             if k == 'sym':
@@ -548,10 +603,11 @@ def _storage(v, fields, exports, state, build, keep):
                 if not keep(x):
                     return 'limit', 'storage'
                 sym = x
-            elif k == 'scope':
-                if x not in mstore.SCOPES:
+            elif k == 'scope':              # the core's exports decide which keyed scopes it keeps (b.keeps)
+                key = x if x in ds.KEYS else None
+                if x not in mstore.SCOPES and key is None:
                     return 'format', 'storage'
-                scope = mstore.SCOPES.index(x) + 1
+                scope = mstore.SCOPES.index(KEY_SCOPE[key] if key else x) + 1
             elif k == 'bits':
                 if type(x) is not int or not -0x80000000 <= x <= 0x7FFFFFFF:
                     return 'format', 'storage'
@@ -560,6 +616,29 @@ def _storage(v, fields, exports, state, build, keep):
                 if type(x) is not int or not 0 <= x <= 0xFFFFFFFF:
                     return 'format', 'storage'
                 init, has_init = x, True
+            elif k in ('count', 'bytes'):       # core-ar2 0.28: an array's elements, a blob's bytes
+                if type(x) is not int or not 1 <= x <= (mstore.MAX_COUNT if k == 'count' else mstore.MAX_BLOB):
+                    return 'format', 'storage'
+                if k == 'count':
+                    count = x
+                else:
+                    nbytes = x
+            elif k == 'inline':                 # true, false or "prefer"
+                if type(x) is not bool and x != mstore.PREFER:
+                    return 'format', 'storage'
+                where = x
+            elif k == 'steps':                  # "steps": true, an alias of "scope": "step" (store._steps_alias)
+                if x is not True:
+                    return 'format', 'storage'
+                steps = True
+            elif k == 'cold':                   # core-ar2 0.29: a byte blob in the cold area
+                if type(x) is not bool:
+                    return 'format', 'storage'
+                cold = x
+            elif k == 'offset' and build.offsets:   # a whole number 0..0xFFFFFFFF (dlink.c js_u32)
+                if type(x) is not int or not 0 <= x <= 0xFFFFFFFF:
+                    return 'format', 'storage'
+                pin = x
             elif k in FIELD_KEYS:
                 if type(x) is not bool:
                     return 'format', 'storage'
@@ -572,6 +651,27 @@ def _storage(v, fields, exports, state, build, keep):
                 cv = True
             else:
                 return 'format', 'storage'      # "track" too where the device has no CV track
+        if steps:                               # a track field, or one with no scope
+            if (scope is not None and mstore.SCOPES[scope - 1] != 'track') or key not in (None, 'step'):
+                return 'format', 'storage'
+            key, scope = 'step', mstore.SCOPES.index('track') + 1
+        if key:                                 # one element a scene, perf, sample slot or step (store.expand_scenes,
+            # expand_samples): no "count", not lockable, a handle or inline; a "bytes" only of a sample's
+            if count or on.get('lock') or on.get('handle') or where is True or (nbytes and key != 'sample') \
+                    or pin is not None \
+                    or nbytes > mstore.MAX_BLOB // mstore.SAMPLE_SLOTS:
+                return 'format', 'storage'
+            kbytes, nbytes, count = nbytes, nbytes * KEY_ELEMS[key], 0 if nbytes else KEY_ELEMS[key]
+        if nbytes:                              # a byte blob: bytes, no bits, nothing else (dlink.c storage)
+            if bits is not None or count or on.get('lock') or on.get('handle') or has_init or where is True:
+                return 'format', 'storage'
+            bits = 8
+        if count and (on.get('lock') or on.get('handle') or where is True):
+            return 'format', 'storage'
+        if nbytes and pin is not None and pin % 8:
+            return 'format', 'storage'          # a byte blob's offset is on a byte (store.parse_decls)
+        if cold and (not nbytes or scope is None or mstore.SCOPES[scope - 1] not in mstore.COLD_OF):
+            return 'format', 'storage'          # a cold blob is a byte blob of project or global scope
         if sym is None or scope is None or bits is None or not 1 <= bits <= mstore.MAX_BITS \
                 or not _is_c_name(sym) or len(sym.encode('utf-8')) > ds.NAME_MAX:
             return 'format', 'storage'
@@ -587,7 +687,17 @@ def _storage(v, fields, exports, state, build, keep):
             return 'format', 'storage'
         if state['fields'] + len(fields) >= MAX_FIELDS or state['syms'] + len(exports) >= build.pools['syms']:
             return 'limit', 'storage'
-        doc = {'sym': sym, 'scope': mstore.SCOPES[scope - 1], 'bits': bits}
+        doc = {'sym': sym, 'scope': key or mstore.SCOPES[scope - 1]}
+        if nbytes:
+            doc['bytes'] = kbytes if key else nbytes
+        else:
+            doc['bits'] = bits
+        if count and not key:                   # a keyed field's elements: drive_store.Want expands it
+            doc['count'] = count
+        if cold:
+            doc['cold'] = True
+        if where is not mstore.PREFER:
+            doc['inline'] = where
         for k, _bit in FIELD_FLAGS:
             if on.get(k):
                 doc[k] = True
@@ -597,6 +707,8 @@ def _storage(v, fields, exports, state, build, keep):
             doc['track'] = 'cv'
         if init:
             doc['init'] = init
+        if pin is not None:
+            doc['offset'] = pin
         fields.append(doc)
         exports.append(sym)
     return None
@@ -628,6 +740,35 @@ def _collections(v, tables, exports, state, build, keep):
                 or not keep(name) or not keep(name + '_n'):
             return 'limit', '', 0, 'collections'
         tables.append((name, entry))
+    return None
+
+
+def _pool_name(x):
+    return isinstance(x, str) and 0 < len(x) <= 32 and all(ch.isascii() and (ch.isalnum() or ch == '_') for ch in x)
+
+
+def _id_pools(doc, pools, asks, state, build, keep):
+    """A mod's "id_pools" and "pool_ids", as the boot linker reads them (dlink.c id_pools()): each pool
+    it declares into pools, [(name, first, last)], each it asks into asks, [(name, n)], in the file's
+    order. -> None, or (code, note)."""
+    for key in ('id_pools', 'pool_ids'):
+        v = doc.get(key)
+        if v is not None and not isinstance(v, dict):
+            return 'format', key
+    for name, v in (doc.get('id_pools') or {}).items():
+        if not _pool_name(name) or not isinstance(v, list) or len(v) != 2 or any(type(x) is not int for x in v) \
+                or not 0 <= v[0] <= v[1] <= 0xFFFF or v[1] - v[0] >= linker.MAX_POOL_IDS:
+            return 'format', 'id_pools'
+        if state['idpools'] + len(pools) + len(asks) >= build.pools['idpools'] or not keep(name):
+            return 'limit', 'id_pools'
+        pools.append((name, v[0], v[1]))
+    for name, n in (doc.get('pool_ids') or {}).items():
+        if not _pool_name(name) or type(n) is not int or not 1 <= n <= linker.MAX_POOL_IDS:
+            return 'format', 'pool_ids'
+        if state['idpools'] + len(pools) + len(asks) >= build.pools['idpools'] \
+                or state['poolids'] + sum(x for _p, x in asks) + n > MAX_POOL_IDS or not keep(name):
+            return 'limit', 'pool_ids'
+        asks.append((name, n))
     return None
 
 
@@ -695,6 +836,7 @@ def pass1(build, c, state):
         if s == '.payload' and build.payload_skip:
             if not _skipped_payload(secs[s]):       # bytes the stage didn't skip
                 return c.refuse('feature', s)
+            c.payload = True
         elif s not in ('.run', '.bss'):
             return c.refuse('feature', s)
     res = doc.get('resources')
@@ -828,6 +970,11 @@ def pass1(build, c, state):
         if why:
             return c.refuse(*why)
         doc = dict(doc, collections={})         # read here; the host's Mod2 below does not size them
+    pools, asks = [], []
+    if build.id_pools:
+        why = _id_pools(doc, pools, asks, state, build, keep)
+        if why:
+            return c.refuse(why[0], note=why[1])
     sites = _scan_sites(build, c, doc, state)
     if sites is None:
         return False
@@ -846,11 +993,19 @@ def pass1(build, c, state):
             if t not in ('abs32', 'abs16') or not 0 <= a < m.knobs:
                 return c.refuse('format', note='a reference to __knobs')
     c.knob_fixed = _fixed_ids(build, m) if build.knobs else []
+    if build.id_pools:                          # link.check's rule for __pool_<name>
+        for p in sorted(linker.pool_refs(m)):
+            for _where, t, a in m.knob_refs(linker.POOL + p):
+                if t not in ('abs32', 'abs16') or not 0 <= a < m.pool_ids.get(p, 0):
+                    return c.refuse('format', note='a reference to %s%s' % (linker.POOL, p))
     for x in m.contribute:                      # a standard event's subscription: the table it maps to
         if 'event' in x and build.std_map:
             x['to'] = build.std[x['event']]
     c.mod, c.exports, c.fields, c.drive_sites, c.drive_claims = m, exports, fields, sites, claims
     c.tables = tables
+    c.pools, c.asks = pools, asks
+    state['idpools'] += len(pools) + len(asks)
+    state['poolids'] += sum(n for _p, n in asks)
     state['syms'] += len(exports) + 2 * len(tables)
     state['colls'] += len(tables)
     state['fields'] += len(fields)
@@ -1078,6 +1233,57 @@ def _knob_runs(build, order, kn):
     return 0
 
 
+def _pool_declarer(order, name):
+    """The living mod that declares the +Drive id pool name: the first in id order, or None."""
+    return next((o for o in order if o.alive and any(p[0] == name for p in o.pools)), None)
+
+
+def _pool_problem(build, order, c, earlier):
+    """A +Drive mod's id pools against the flashed build's and the earlier living mods': a pool it
+    declares that one of those declares, then a pool it asks that nothing declares. -> a refusal's
+    detail, or None."""
+    for name, _a, _b in c.pools:
+        if name in build.flashed_pools or any(p[0] == name for o in earlier for p in o.pools):
+            return '%s taken' % name
+    for name, _n in c.asks:
+        if name not in build.flashed_pools and _pool_declarer(order, name) is None:
+            return '%s undeclared' % name
+    return None
+
+
+def _pool_ids(build, order, pl):
+    """Each living mod's ids from the pools it asks (store.pool_ids from the .store's ids, new ones
+    from the pool's top down, past the ids flashed modules hold). A pool no longer there frees its
+    ids. pl['ids'] ({pool: {mod id: [id, ...]}}) and pl['state']; a mod with no id left is refused.
+    -> 1 when it refused one."""
+    pl['ids'], pl['state'] = {}, None
+    if not build.id_pools:
+        return 0
+    alive = [c for c in order if c.alive]
+    held = {k: [dict(r) for r in pl['prev'].get(k, [])] for k in ('pool_ids', 'freed_pool_ids')}
+    live = {}
+    for name, (f, l, _m) in build.flashed_pools.items():
+        live[name] = ((f, l), [v for a, b, _o in build.pool_held.get(name, []) for v in range(a, b + 1)])
+    for c in alive:
+        for name, f, l in c.pools:
+            if name not in live:
+                live[name] = ((f, l), [])
+    gone = [r for r in held['pool_ids'] if r['pool'] not in live]   # its pool is not there: its ids freed
+    held['pool_ids'] = [r for r in held['pool_ids'] if r['pool'] in live]
+    held['freed_pool_ids'] += gone
+    for name in sorted(live, key=lambda x: x.encode('utf-8')):
+        span, taken = live[name]
+        want = {c.id: n for c in alive for p, n in c.asks if p == name}
+        try:
+            pl['ids'][name], _notes = mstore.pool_ids(held, name, want, span, taken, down=True)
+        except ModError as e:
+            next(c for c in alive if c.id == e.mod).refuse('pool', '%s full' % name)
+            return 1
+    held['freed_pool_ids'] = held['freed_pool_ids'][-ds.MAX_POOL_IDS:]   # the .store keeps the latest freed
+    pl['state'] = held
+    return 0
+
+
 def _resolvable(build, alive, x):
     """Is an import a global name: the build's, or a living +Drive mod's export (its own too)."""
     return x in build.globals or any(x in _names(o) for o in alive)
@@ -1127,6 +1333,10 @@ def _round(build, order):
             x = _knob_problem(build, c, earlier)
             if x is not None:
                 why = ('ids', x)
+        if why is None and build.id_pools:          # id pools: each declared once, each asked declared
+            x = _pool_problem(build, order, c, earlier)
+            if x is not None:
+                why = ('pool', x)
         if why is None and c.regions:               # regions: the flashed build's, then earlier mods'
             w = next((nm for a, b in c.regions for x, y, nm in build.regions if a < y and x < b), None)
             if w is None:
@@ -1135,7 +1345,9 @@ def _round(build, order):
                 why = ('region', w)
         if why is None:
             x = next((x for x in m.imports if not _resolvable(build, alive, x) and x not in m.weak
-                      and not (x == linker.KNOBS and build.knobs and m.knobs)), None)
+                      and not (x == linker.KNOBS and build.knobs and m.knobs)
+                      and not (build.id_pools and x.startswith(linker.POOL) and x[len(linker.POOL):] in dict(c.asks))),
+                     None)
             if x is not None:
                 why = ('import', x)
         if why is None and build.collections:   # +Drive tables: a living mod declares each, of that entry
@@ -1168,6 +1380,13 @@ def _round(build, order):
                 break
             last.refuse('full', t['name'], t['capacity'] - t['count'])
             refused += 1
+    if build.payload_skip:                      # the payload table: the last living mod with one goes
+        while True:
+            have = [c for c in order if c.alive and c.payload]
+            if len(have) <= PAYLOADS:
+                break
+            have[-1].refuse('payloads', '', PAYLOADS)
+            refused += 1
     return refused
 
 
@@ -1184,10 +1403,26 @@ def _fit(build, order):
     w = _want(order)
     if not w.decls:
         return 0
+    b = build.base                              # dstore.c ds_fit_one, first: an array or a blob without extension
+    for keys, ok, cold in ((set(w.counts) | set(w.blobs), b.ext is not None, False),   # storage, then a cold
+                           (set(w.cold), b.cold is not None, True)):                     # blob without cold storage
+        mine = [d for d in w.decls if (d[0], d[1]) in keys]
+        if mine and not ok:
+            d = mine[-1]
+            [c for c in order if c.alive and c.id == d[0]][-1].refuse('store', '%s 1 0' % ('c' + d[2] if cold else 'extension'))
+            return 1
+    mine = [k for k, key in w.keys.items() if key not in b.keeps]     # a keyed field the core keeps none of
+    if mine:
+        d = [k for k in w.decls if k[:2] in mine][-1]
+        [c for c in order if c.alive and c.id == d[0]][-1].refuse('store', '%s-fields 1 0' % w.keys[d[:2]])
+        return 1
+    w = ds._with_core(b, w)
     for what, n, have, uses in ds._needs(build.base, w):
         if n <= have:
             continue
         users = {d[0] for d in w.decls if uses((d[0], d[1]))}
+        if not users & {c.id for c in order if c.alive}:   # only the core's sample identities: its mods
+            users = {k[0] for k, v in w.keys.items() if v == 'sample'}
         last = [c for c in order if c.alive and c.id in users]
         if not last:
             continue
@@ -1196,19 +1431,60 @@ def _fit(build, order):
     return 0
 
 
-def _settle(build, order, kn):
-    """Check rounds, the room and the knob runs, until none refuses a mod."""
+def _settle(build, order, kn, pl):
+    """Check rounds, the room, the knob runs and the pools' ids, until none refuses a mod."""
     while True:
         while _round(build, order):
             pass
-        if not _fit(build, order) and not _knob_runs(build, order, kn):
+        if not _fit(build, order) and not _knob_runs(build, order, kn) and not _pool_ids(build, order, pl):
             return
 
 
-def _place(build, order, prev):
-    """The living mods' fields placed from the .store bytes prev (dlink.c place_store). -> Placed."""
+def _place(build, order, prev, sizing=False):
+    """The living mods' fields placed from the .store bytes prev (dlink.c place_store). -> Placed. With sizing (a
+    plain check, which needs the placement only for where the code starts), a build known from its descriptor alone
+    is placed without its tables (drive_store.Base.sizing): the fields' places and the extension's RAM, not the
+    codes, CCs or .store bytes."""
     st = ds.decode(prev) if prev is not None else None
-    return ds.allocate(build.base, st, _want(order))
+    return ds.allocate(build.base.sizing() if sizing else build.base, st, _want(order))
+
+
+def _floor(build, p):
+    """Where the mods' code starts (dlink.c area_floor): the area's start, or past the extension RAM where
+    the placement p grows it from __ext_ram up into the area (core-ar2 0.28; decided 2026-12-09), on a 4 KB
+    step."""
+    if p is None or build.ext is None or p.ext_layout is None or p.ext_ram <= build.ext['bytes']:
+        return build.lo
+    return max(build.lo, (build.ext['ram'] + p.ext_ram + 0xFFF) & ~0xFFF)
+
+
+def _ext_writes(build, p):
+    """What the boot writes for the extension (dlink.c write_store): core_ext_fields' bytes (flashed, the
+    +Drive entries, zeros to its end), core_ext_layout's 24 bytes and the grown RAM's start and length (zeroed).
+    -> ({name: table}, layout bytes, (address, length)), or ({}, None, None) without extension storage."""
+    if build.ext is None or p is None or p.ext_layout is None:
+        return {}, None, None
+    t = build.tables[build.table[mstore.FIELDS_TABLE]]
+    e, cnt, cap = t['entry'], t['count'], t['capacity']
+    new = p.field_entries[:cap - cnt]
+    flashed = build.ram(t['address'], cnt * e)
+    raw = (flashed if flashed is not None else bytes(cnt * e)) + b''.join(new)
+    raw += bytes(e * (cap + 1) - len(raw))
+    tab = {mstore.FIELDS_TABLE: {'address': t['address'], 'entry': e, 'capacity': cap,
+                                 'bytes': raw if build.image is not None else None,
+                                 'entries': [(build.flashed[mi], o) for o, mi in t['entries']]
+                                 + [('drive-loader', desc.LINKER_ORDER)] * len(new)}}
+    grown = (build.ext['ram'] + build.ext['bytes'], p.ext_ram - build.ext['bytes']) \
+        if p.ext_ram > build.ext['bytes'] else None
+    return tab, b''.join(w.to_bytes(4, 'big') for w in p.ext_layout), grown
+
+
+def _cold_writes(build, p):
+    """core_ext_cold's 8 bytes as the boot writes them (dlink.c write_store; core-ar2 0.29), or None without cold
+    storage."""
+    if build.ext is None or build.cold_at is None or p is None or p.cold_layout is None:
+        return None
+    return b''.join(w.to_bytes(4, 'big') for w in p.cold_layout)
 
 
 def _store_tables(build, p):
@@ -1265,13 +1541,13 @@ def _drive_tables(build, order, at):
     return out, at
 
 
-def _layout(build, order):
+def _layout(build, order, lo=None):
     """In placement order from the area's start: every .run at its alignment, then every .bss, then
     the +Drive tables; with the stage at the top, each file above its own .run's end. -> (base, end,
     the +Drive tables), or None after refusing the last living mod in id order for room (the KB the
     worst point is over)."""
     placed = placement(build, order)
-    base, at, over = {}, build.lo, 0
+    base, at, over = {}, build.lo if lo is None else lo, 0
     for c in placed:
         at = lay_out([c.mod], '.run', at, base)
         if build.stage_top:
@@ -1319,7 +1595,7 @@ def _globals(build, order, base, dtab):
     return glob
 
 
-def _pass2(build, c, base, glob, edata, knob=None):
+def _pass2(build, c, base, glob, edata, knob=None, pools=None):
     """One living mod's .run, relocated, and its entries' bytes and relocations. -> ((run bytes,
     [(contribution, bytes, [(off, type, S + A)])]), None), or (None, (code, detail))."""
     m = c.mod
@@ -1342,11 +1618,19 @@ def _pass2(build, c, base, glob, edata, knob=None):
             return own[nm]
         if nm == linker.KNOBS and knob is not None:
             return knob
+        if nm.startswith(linker.POOL) and nm[len(linker.POOL):] in (pools or {}):
+            return 0                            # target() writes the addend-th id, not a sum
         if nm in glob:
             return glob[nm]()
         if nm in m.weak and 'core_zero' in glob:
             return glob['core_zero']()
         return None
+    def target(tgt, add):
+        """S + A of a relocation; for __pool_<name>, the mod's add-th id of that pool."""
+        v = value(tgt)
+        if v is not None and tgt.startswith('sym:' + linker.POOL) and tgt[4 + len(linker.POOL):] in (pools or {}):
+            return pools[tgt[4 + len(linker.POOL):]][add]
+        return None if v is None else v + add
     run = bytearray()
     if m.size('.run'):
         for p in m.sections['.run']['parts']:
@@ -1359,11 +1643,11 @@ def _pass2(build, c, base, glob, edata, knob=None):
                                    'not a .build file' % (m.label(), p[1]))
                 run += b
         for sec, off, typ, tgt, add in m.relocs:
-            v = value(tgt)
+            v = target(tgt, add)
             if v is None:
                 return None, ('import', tgt.split(':', 1)[-1])
             try:
-                put_reloc(run, off, typ, v + add, base[(c.id, '.run')] + off, '%s+0x%x' % (sec, off))
+                put_reloc(run, off, typ, v, base[(c.id, '.run')] + off, '%s+0x%x' % (sec, off))
             except ModError:
                 return None, ('range', '')
     ents = []
@@ -1377,21 +1661,21 @@ def _pass2(build, c, base, glob, edata, knob=None):
                 return None, ('limit', '')
             if typ not in build.rsize:          # dlink.c refuses it here, in pass 2
                 return None, ('format', '')
-            v = value(tgt)
+            v = target(tgt, add)
             if v is None:
                 return None, ('import', tgt.split(':', 1)[-1])
             edata[1] += 1
-            rel.append((off, typ, v + add))
+            rel.append((off, typ, v))
         ents.append((x, bytes(x['data']), rel))
     sites = []                                  # each site's new bytes, relocated at its own address
     for s in m.sites:
         new = bytearray(s['new'])
         for off, typ, tgt, add in s['relocs']:
-            v = value(tgt)
+            v = target(tgt, add)
             if v is None:
                 return None, ('import', tgt.split(':', 1)[-1])
             try:
-                put_reloc(new, off, typ, v + add, s['addr'] + off, 'site 0x%08x' % s['addr'])
+                put_reloc(new, off, typ, v, s['addr'] + off, 'site 0x%08x' % s['addr'])
             except ModError:
                 return None, ('range', '')
         sites.append((s['addr'], bytes(new)))
@@ -1477,6 +1761,12 @@ def _knob_prev(build, raw):
     return {k: st[k] for k in ('knobs', 'freed_knobs', 'next_knob') if k in st} if st else {}
 
 
+def _pool_prev(build, raw):
+    """The ids /mods/.store keeps (the header's flags bit 0): {'pool_ids', 'freed_pool_ids'}, or {}."""
+    st = ds.decode(raw) if build.id_pools and raw is not None else None
+    return {k: st[k] for k in ('pool_ids', 'freed_pool_ids') if k in st} if st else {}
+
+
 def check(build, files, deep=False, store=None):
     """Pass 1, the check rounds and the layout; with `deep`, pass 2 and the merge too (link()).
     `files`: [(file name, bytes, or None for a missing file)] in /mods/active's order. -> Result:
@@ -1489,7 +1779,9 @@ def check(build, files, deep=False, store=None):
     r.choices, r.live, r.base, r.end, r.area, r.tables, r.inits, r.glob = \
         choices, [], {}, build.lo, b'', {}, [], {}
     r.placed, r.gens = None, None
+    r.ext_layout, r.ext_grown, r.ext_cold = None, None, None
     r.knobs = {}
+    r.pool_ids = {}
     r.drive_tables = {}
     r.sites = []
     if len(choices) > MAX_MODS:                 # the loader reads none of them
@@ -1499,7 +1791,7 @@ def check(build, files, deep=False, store=None):
             c.refuse('count', state=NONE)
         return r
     state = {'syms': build.nsyms, 'contribs': 0, 'arena': 1, 'lists': 0, 'fields': 0, 'colls': 0,   # the arena's 0 is ""
-             'sites': 0, 'sdata': 0}
+             'sites': 0, 'sdata': 0, 'idpools': 0, 'poolids': 0}
     for c in choices:
         if c.raw is None:
             c.refuse('missing', state=DROPPED)
@@ -1512,15 +1804,17 @@ def check(build, files, deep=False, store=None):
     order = by_id(c for c in choices if c.alive)          # stable: of one id, the earlier line first
     lay = placed = glob = None
     kn = {'prev': _knob_prev(build, store), 'base': {}, 'state': None}
+    pl = {'prev': _pool_prev(build, store), 'ids': {}, 'state': None}
     for _ in range(4 * MAX_MODS):
-        _settle(build, order, kn)
-        lay = _layout(build, order)
+        _settle(build, order, kn, pl)
+        # the storage first: its extension RAM (core-ar2 0.28) moves where the code starts
+        p = _place(build, order, store, sizing=not deep) if build.store and (deep or build.ext is not None) else None
+        lay = _layout(build, order, _floor(build, p))
         if lay is None:
             continue
         if not deep:
             break
-        if build.store:
-            r.placed = _place(build, order, store)
+        r.placed = p
         glob = _globals(build, order, lay[0], lay[2])
         if r.placed is not None:
             for c in order:
@@ -1529,7 +1823,8 @@ def check(build, files, deep=False, store=None):
                         glob[f['sym']] = (lambda v=r.placed.descriptors[(c.id, f['sym'])]: v)
         placed, edata, again = {}, [0, 0], False   # entry bytes, entry relocations
         for c in placement(build, order):          # in address order, as the boot reads them
-            got, why = _pass2(build, c, lay[0], glob, edata, kn['base'].get(c.id))
+            got, why = _pass2(build, c, lay[0], glob, edata, kn['base'].get(c.id),
+                              {p: ids[c.id] for p, ids in pl['ids'].items() if c.id in ids})
             if why:
                 c.refuse(why[0], why[1])
                 again = True
@@ -1548,12 +1843,19 @@ def check(build, files, deep=False, store=None):
             r.placed = _place(build, order, store)
             st_tables, r.gens = _store_tables(build, r.placed)
             r.tables = st_tables
+            xt, r.ext_layout, r.ext_grown = _ext_writes(build, r.placed)
+            r.ext_cold = _cold_writes(build, r.placed)
+            r.tables.update(xt)
         return r
     base, end, dtab = lay
     r.live, r.base, r.end = live, base, end if live else build.lo
     r.knobs = {c.id: [kn['base'][c.id], c.mod.knobs] for c in live if c.id in kn['base']}
-    if r.placed is not None and kn['state'] is not None:    # the runs go into /mods/.store (format 3)
-        r.placed.state.update(kn['state'])
+    r.pool_ids = {p: {i: v for i, v in ids.items() if any(c.id == i for c in live)}
+                  for p, ids in sorted(pl['ids'].items())}
+    r.pool_ids = {p: ids for p, ids in r.pool_ids.items() if ids}
+    if r.placed is not None and (kn['state'] is not None or pl['state'] is not None):
+        r.placed.state.update(kn['state'] or {})        # the runs and ids go into /mods/.store (formats 3 to 6)
+        r.placed.state.update(pl['state'] or {})
         r.placed.bytes = ds.encode(r.placed.state)
     r.drive_tables = {n: {k: v for k, v in t.items() if k != 'owner'} for n, t in dtab.items()}
     if deep:
@@ -1570,6 +1872,9 @@ def check(build, files, deep=False, store=None):
         if r.placed is not None:
             st_tables, r.gens = _store_tables(build, r.placed)
             r.tables.update(st_tables)
+            xt, r.ext_layout, r.ext_grown = _ext_writes(build, r.placed)
+            r.ext_cold = _cold_writes(build, r.placed)
+            r.tables.update(xt)
         r.glob = {x: glob[x]() for c in live for x in c.exports}
         r.sites = [(c.id, c.line, a, new) for c in live for a, new in placed[c.id][2]]
     for c in live:
@@ -1657,8 +1962,17 @@ def summary(r, linked=False):
                             'parked': len(p.state['parked']), 'sha256': _sha(p.bytes),
                             'gens_at': '0x%08x' % b.gens_at, 'notes': p.notes,
                             'lfo_dsts': {s: '0x%08x' % d for s, d in sorted(p.lfo_dsts.items())}}
+            if r.ext_layout is not None:        # core-ar2 0.28
+                out['store']['ext_layout'] = r.ext_layout.hex()
+                out['store']['ext_ram'] = p.ext_ram
+                out['store']['ext_grown'] = None if r.ext_grown is None else \
+                    ['0x%08x' % r.ext_grown[0], r.ext_grown[1]]
+            if r.ext_cold is not None:          # core-ar2 0.29
+                out['store']['ext_cold'] = r.ext_cold.hex()
         out['sites'] = [{'mod': i, 'line': ln, 'addr': '0x%08x' % a, 'len': len(new), 'sha256': _sha(new)}
                         for i, ln, a, new in r.sites]
+        if r.pool_ids:
+            out['pool_ids'] = r.pool_ids
     return out
 
 
@@ -1689,6 +2003,10 @@ def write_layout(r, out_dir):
     if r.placed is not None:
         put('store.bin', r.placed.bytes)        # /mods/.store as the boot writes it
         put('store_gens.bin', r.gens)           # core_store_gens
+        if r.ext_layout is not None:
+            put('ext_layout.bin', r.ext_layout)  # core_ext_layout (core-ar2 0.28)
+        if r.ext_cold is not None:
+            put('ext_cold.bin', r.ext_cold)     # core_ext_cold (core-ar2 0.29)
     put('status.bin', st)
     put('detail.bin', dt)
     put('status.txt', status_text(r))
@@ -1710,9 +2028,9 @@ def active_text(entries, build=None):
 
 def stage_of(status):
     """`/mods/.status`'s text -> the most bytes one upload or read takes on that boot, or None for
-    a loader without the line: the Rytm loader's `stage:` line (its live stage), or the A4 MKII
-    loader's `room:` line (`room: N bytes in one run, M free; ...`: the largest free run of its
-    sector store, which an upload goes straight into)."""
+    a loader without the line: the `room:` line (`room: N bytes in one run, M free; ...`: the
+    largest free run of the loader's sector store, which an upload goes straight into; the A4
+    MKII's loader, the Rytm's from 0.21), or an older Rytm loader's `stage:` line (its live stage)."""
     for ln in status.split('\n'):
         w = ln.split()
         if len(w) >= 3 and w[0] in ('stage:', 'room:') and w[1].isdigit() and w[2] == 'bytes':
@@ -1721,8 +2039,8 @@ def stage_of(status):
 
 
 def upload_room(build, status):
-    """The most bytes one upload or read takes on the unit now: the `stage:` line of its .status,
-    else what the build says (the staging buffer, which with the stage at the area's top is only
+    """The most bytes one upload or read takes on the unit now: the `room:` or `stage:` line of its
+    .status (stage_of), else what the build says (the staging buffer, which with the stage at the area's top is only
     the floor, so it never allows more than the unit takes)."""
     n = stage_of(status) if status is not None else None
     return n if n is not None else build.staging_size or None

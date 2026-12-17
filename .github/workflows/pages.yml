@@ -1,7 +1,7 @@
-# The web patcher (web/) on GitHub Pages: elekloader in the browser, in Pyodide.
+# The web patcher on GitHub Pages: elekloader in the browser, in Pyodide.
 #
 # This site is the builder (build_web.py --page builder): your stock OS file and your own .elemod files. The shop
-# is its own site, https://elekloader.github.io/shop/, built by elekloader/shop from the same web/; the builder's
+# is its own site, https://elekloader.github.io/shop/, built by elekloader/shop from the same page, its site/ (cloned below with its list); the builder's
 # shop links and old shop addresses (#library, #s/..., #splash, #submit) go there. This site still carries the
 # shop's files and shop/index.json, for older SDKs (publish) and other sites that read them here.
 #

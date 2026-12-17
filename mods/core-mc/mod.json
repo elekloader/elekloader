@@ -1,10 +1,20 @@
 {
- "id": "core", "version": "0.3",
+ "id": "core",
+ "version": "0.4",
  "license": "GPL-2.0-or-later",
- "title": "core", "category": "Framework", "author": "drumkilla",
- "description": "The boot copier and the hook bus for Model:Cycles: every other mod needs it. From 0.2 it also exports the firmware locations mods use (fw_*), and from 0.3 it calls ev_boot once at boot, before the OS starts. On its own it changes nothing the unit does.",
- "device": "model-cycles", "os": "1.13",
- "sources": ["../core/core.s", "fw.s", "boot.s"],
+ "title": "core",
+ "category": "Framework",
+ "author": "drumkilla",
+ "description": "The boot copier and the hook bus for Model:Cycles: every other mod needs it. From 0.2 it also exports the firmware locations mods use (fw_*), and from 0.3 it calls ev_boot once at boot, before the OS starts. From 0.4 also what a mod that links more mods on the unit needs (TELOS): ev_fs_ready (the +Drive's file system mounted), the file system's writes (fw_fs_open, fw_fs_write, ...), ev_sysex and fw_sysex_send, ev_crash, core_restart, the OS's tasks (core_tasks), and project saves and loads (ev_project_saved, ev_project_loaded, fw_project_slot). On its own it changes nothing the unit does.",
+ "device": "model-cycles",
+ "os": "1.13",
+ "sources": [
+  "../core/core.s",
+  "fw.s",
+  "boot.s",
+  "system.s",
+  "tasks.s"
+ ],
  "defsym": {
   "DRAWALL": "0x40076c1a",
   "KEYDISP": "0x400060fe",
@@ -14,22 +24,126 @@
   "VBR_FN2": "0x400004b2",
   "BOOT_INIT": "1",
   "BOOT_CACR": "0x000cc100",
-  "FW_PROJECT": "0x400cf866", "FW_PROJECT_TRACKS": "0x4000eb90", "FW_SELECTION_ACTIVE": "0x40012412",
-  "FW_UI_STATES": "0x400cf9a8", "FW_VALUE_SHOWN": "0x4006b704", "FW_TRIG_HELD": "0x4006b736",
+  "FW_PROJECT": "0x400cf866",
+  "FW_PROJECT_TRACKS": "0x4000eb90",
+  "FW_SELECTION_ACTIVE": "0x40012412",
+  "FW_UI_STATES": "0x400cf9a8",
+  "FW_VALUE_SHOWN": "0x4006b704",
+  "FW_TRIG_HELD": "0x4006b736",
   "FW_KEY_HELD": "0x4007faf4",
-  "FW_KITS": "0x409c9c80", "FW_PLAY_KIT": "0x800017e4",
-  "FW_FILL": "0x400710c6", "FW_TEXT": "0x40071a04", "FW_FONT_MAKE": "0x40072260", "FW_FONT_DROP": "0x40072080",
-  "FW_FONT_SMALL": "0x40140ab0", "FW_FONT_MEDIUM": "0x4014120c", "FW_VIEW_REDRAW": "0x40076bee",
-  "FW_FS_MOUNTED": "0x40f07cf4", "FW_FS_LOCK_WORD": "0x40fe6df0", "FW_RUNNING_TASK": "0x422fef30",
-  "FW_FS_LOCK": "0x40001cc4", "FW_FS_UNLOCK": "0x40001df6", "FW_FS_ENTRY": "0x4007de78",
-  "FW_FS_READ": "0x4007baaa", "FW_FS_FIND_ID": "0x4007dc30", "FW_FS_IDS": "0x401fb8a4"
+  "FW_KITS": "0x409c9c80",
+  "FW_PLAY_KIT": "0x800017e4",
+  "FW_FILL": "0x400710c6",
+  "FW_TEXT": "0x40071a04",
+  "FW_FONT_MAKE": "0x40072260",
+  "FW_FONT_DROP": "0x40072080",
+  "FW_FONT_SMALL": "0x40140ab0",
+  "FW_FONT_MEDIUM": "0x4014120c",
+  "FW_VIEW_REDRAW": "0x40076bee",
+  "FW_FS_MOUNTED": "0x40f07cf4",
+  "FW_FS_LOCK_WORD": "0x40fe6df0",
+  "FW_RUNNING_TASK": "0x422fef30",
+  "FW_FS_LOCK": "0x40001cc4",
+  "FW_FS_UNLOCK": "0x40001df6",
+  "FW_FS_ENTRY": "0x4007de78",
+  "FW_FS_READ": "0x4007baaa",
+  "FW_FS_FIND_ID": "0x4007dc30",
+  "FW_FS_IDS": "0x401fb8a4",
+  "FS_MOUNTED": "0x40f07cf4",
+  "BOOTFLAGS": "0x4013e4d0",
+  "CRASH_SET": "0x400020aa",
+  "SOFT_RESET": "0x40004d10",
+  "SYSEX_IN": "0x400812f6",
+  "FW_SYSEX_SEND": "0x400828fe",
+  "PROJ_SAVE": "0x4000fa62",
+  "PROJ_LOAD": "0x4000fcc2",
+  "FW_PROJECT_SLOT": "0x40044d74",
+  "FW_FS_OPEN": "0x4007bc5e",
+  "FW_FS_WRITE": "0x4007bb0a",
+  "FW_FS_CLOSE": "0x4007bc1c",
+  "FW_FS_UNLINK": "0x4007a96a",
+  "FW_FS_MKDIR": "0x4007ac46",
+  "FW_FS_RENAME": "0x4007a744",
+  "FW_FS_STAT": "0x4007aa78"
  },
  "sites": [
-  {"addr": "0x4000052c", "stock": "4ebaff2e4ebaff80", "op": "jsr", "target": "boot"},
-  {"addr": "0x400075f0", "stock": "4eb940076be4", "op": "jsr", "target": "core_tick"},
-  {"addr": "0x4000765c", "stock": "4eb940076c1a", "op": "jsr", "target": "core_draw"},
-  {"addr": "0x4000817a", "stock": "4eb9400060fe", "op": "jsr", "target": "core_key"},
-  {"addr": "0x400081ce", "stock": "4eb940006158", "op": "jsr", "target": "core_enc"}
+  {
+   "addr": "0x4000052c",
+   "stock": "4ebaff2e4ebaff80",
+   "op": "jsr",
+   "target": "boot"
+  },
+  {
+   "addr": "0x400075f0",
+   "stock": "4eb940076be4",
+   "op": "jsr",
+   "target": "core_tick"
+  },
+  {
+   "addr": "0x4000765c",
+   "stock": "4eb940076c1a",
+   "op": "jsr",
+   "target": "core_draw"
+  },
+  {
+   "addr": "0x4000817a",
+   "stock": "4eb9400060fe",
+   "op": "jsr",
+   "target": "core_key"
+  },
+  {
+   "addr": "0x400081ce",
+   "stock": "4eb940006158",
+   "op": "jsr",
+   "target": "core_enc"
+  },
+  {
+   "addr": "0x400056da",
+   "stock": "20394013e4d0",
+   "op": "jsr",
+   "target": "core_fs_ready"
+  },
+  {
+   "addr": "0x40038782",
+   "stock": "4eb94000fa62",
+   "op": "jsr",
+   "target": "core_project_save"
+  },
+  {
+   "addr": "0x400388c8",
+   "stock": "4eb94000fa62",
+   "op": "jsr",
+   "target": "core_project_save"
+  },
+  {
+   "addr": "0x40038846",
+   "stock": "4eb94000fcc2",
+   "op": "jsr",
+   "target": "core_project_load"
+  },
+  {
+   "addr": "0x40078e84",
+   "stock": "4ef9400020aa",
+   "op": "jmp",
+   "target": "core_crash_install"
+  },
+  {
+   "addr": "0x400812f6",
+   "stock": "4feffff048d70c0c",
+   "op": "jmp",
+   "target": "core_sysex"
+  }
  ],
- "collections": {"ev_tick": 4, "ev_draw": 4, "ev_key": 4, "ev_enc": 4, "ev_boot": 4}
+ "collections": {
+  "ev_tick": 4,
+  "ev_draw": 4,
+  "ev_key": 4,
+  "ev_enc": 4,
+  "ev_boot": 4,
+  "ev_fs_ready": 4,
+  "ev_sysex": 4,
+  "ev_crash": 4,
+  "ev_project_saved": 4,
+  "ev_project_loaded": 4
+ }
 }

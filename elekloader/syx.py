@@ -66,6 +66,7 @@ def _messages(raw):
     return out
 
 
+# The 8-in-7 loop follows digikit's dt2/container.py, by Em D (GPL-2.0-or-later; see NOTICE).
 def _decode(msgs):
     """Data messages -> the decoded stream (8-in-7)."""
     out = bytearray()

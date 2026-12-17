@@ -31,7 +31,7 @@ AR2 = os.path.join(ROOT, 'mods', 'drive-loader-ar2')
 
 def build_host(work, src, name):
     exe = os.path.join(work, name)
-    subprocess.run(['cc', '-O1', '-Wall', '-DDL_HOST', '-o', exe, os.path.join(HERE, 'drive_link_host.c'),
+    subprocess.run(['cc', '-O1', '-Wall', '-DDL_HOST', '-I' + src, '-o', exe, os.path.join(HERE, 'drive_link_host.c'),
                     os.path.join(src, 'dlink.c'), os.path.join(src, 'json.c'), os.path.join(src, 'dstore.c'),
                     os.path.join(src, 'sha256.c'), os.path.join(A4, 'skip.c')], check=True)
     return exe

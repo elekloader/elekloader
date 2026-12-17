@@ -13,11 +13,11 @@
  *                        or 2: dl_payload_note)
  *   keep NAME=ID=S ...   the boot's set, in order, S "L" loaded or "R" refused (dl_payload_keep)
  *   reset                a new boot (dl_payload_reset)
- *   count                -> "COUNT n LOST m"
+ *   round                a round's pass 2 starts (dl_payload_round)
+ *   count                -> "COUNT n"
  *   at I                 -> "AT id len path" or "AT none" (drive_payload_at, drive_payload_info)
  *   find ID              -> "FIND path" or "FIND none" (drive_payload_find, the FNV-1a of ID)
  *   held REL DIR         -> "HELD 0|1" (dl_payload_held, REL below DL_DIR)
- *   lostof NAME          -> "LOSTOF 0|1"
  *   status               -> "STATUS line~line~..." (dl_payload_status)
  *   read I AT N [BUF]    dl_payload_read of entry I into a buffer of BUF bytes (N if absent) with
  *                        guard bytes around it -> "READ r ok|bad GUARD ok|bad READS k": ok when the
@@ -240,7 +240,9 @@ int main(void)
         } else if (!strcmp(line, "reset")) {
             dl_payload_reset();
         } else if (!strcmp(line, "count")) {
-            printf("COUNT %u LOST %u\n", drive_payload_count(), drive_payloads_lost);
+            printf("COUNT %u\n", drive_payload_count());
+        } else if (!strcmp(line, "round")) {
+            dl_payload_round();
         } else if (!strncmp(line, "at ", 3)) {
             const struct drive_payload *h = drive_payload_at((u32)strtoul(line + 3, 0, 0));
             u32 id, len;
@@ -257,9 +259,6 @@ int main(void)
             *d++ = 0;
             full(path, rel);
             printf("HELD %d\n", dl_payload_held(path, atoi(d)));
-        } else if (!strncmp(line, "lostof ", 7)) {
-            full(path, line + 7);
-            printf("LOSTOF %d\n", dl_payload_lost_of(path));
         } else if (!strcmp(line, "status")) {
             u32 cap = dl_payload_status_size();
             char *t = malloc(cap + 16), *end;

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Parked +Drive storage in /mods/.store, as the MODS page reads it (PAGE.md, "Saved data"):
  * which mods have parked fields, how many bits in each scope, and FORGET DATA's rewrite.
- * The file's layout is docs/DRIVE.md's, "+Drive storage" (format 1); elekloader/drive_store.py
+ * The file's layout is docs/DRIVE.md's, "+Drive storage" (formats 1, 4 and 5); elekloader/drive_store.py
  * is its twin (decode, forget, encode), and tests/test_drive_park.py checks these against it.
  * Pure: bytes in, bytes out, no file calls. */
 #ifndef DL_PARK_H
@@ -15,7 +15,8 @@
 
 struct dl_park {                         /* a mod with parked data */
     char id[DL_STORE_NAME_MAX + 1];      /* its id, whole */
-    u16 bits[DL_STORE_SCOPES];           /* its parked fields' bits, per scope */
+    u32 bits[DL_STORE_SCOPES];           /* its parked fields' bits, per scope (an extension field's in its
+                                          * item's scope: format 5, core-ar2 0.28) */
     u16 fields;                          /* its parked fields */
     u16 codes, ccs;                      /* the lock codes and CCs kept for them */
 };
