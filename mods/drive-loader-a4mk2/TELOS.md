@@ -26,7 +26,7 @@ pointer there), and one already there is replaced with its pointers kept, adding
 | DELETE | `S_IN_USE` (13) while the entry is in `/mods/active` or in use; else every pointer naming it, the entry and its `.new` go; its saved data stays parked |
 | FORMAT | `S_RUNNING` (14) while any +Drive mod runs; else everything under `/mods` goes, the library too, in one directory write (`ds_clear`) |
 | RESTART | the reply, then APPLY & RESTART's restart (the working project kept) |
-| READ (protocol 2) | as the Rytm's ([drive-loader-ar2's TELOS.md](../drive-loader-ar2/TELOS.md)): the bytes of `.build`, `.status`, `.store`, `.units`, `active` or a listed entry, 512 a reply |
+| READ (protocol 2) | as the Rytm's ([drive-loader-ar2's TELOS.md](../drive-loader-ar2/TELOS.md)): the bytes of `.build`, `.status`, `.store`, `.units`, `active` or a listed entry, up to 384 a reply |
 
 As on the Rytm, DATA, END and ABORT run in the MIDI task under `dl_lock`, and the rest a step a tick
 in the UI task (`dl_telos_tick`, from `dl_tick`), so a listing takes a tick an entry. One request

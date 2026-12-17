@@ -35,7 +35,7 @@
  *   09 ABORT    drops an upload in progress
  *   0A FORMAT   refused (S_RUNNING) while any +Drive mod runs; else everything under DL_DIR goes:
  *               folders, files, active, .store (decision 7)
- *   0B READ     u32 offset, name -> u32 total, u32 offset, then up to 512 bytes from offset (0.21,
+ *   0B READ     u32 offset, name -> u32 total, u32 offset, then up to 384 bytes from offset (0.21,
  *               protocol 2): .build (the build descriptor), .status (the loader's status text),
  *               .store, .units, active, or a listed entry's name. With no /mods route (0.21), the
  *               computer's only way to read them; S_NOT_FOUND for a name that isn't there
@@ -77,7 +77,8 @@ int core_midi_din_try_send(int len, const unsigned char *msg);
 
 #define PROTO 2                          /* 0.21: READ */
 #define CHUNK 512
-#define READ_MAX 512                     /* READ's bytes a reply */
+#define READ_MAX 384                     /* READ's bytes a reply: packed to 7 bits, a reply of 8 +
+                                            * 384 stays under core_midi_try_send's 512 bytes (464) */
 #define BODY_MAX (8 + READ_MAX)          /* a reply's body at most: READ's */
 #define TL_MAX DL_MAX_MODS               /* entries listed: ENTRY's index is one byte */
 #define TL_NAME 32

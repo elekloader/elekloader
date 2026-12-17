@@ -267,7 +267,7 @@ export class Unit {
 
   async format(): Promise<void> { await this.call(C_FORMAT) }
 
-  /** READ (protocol 2, the Drive Loaders): the whole of `name`, 512 bytes a reply: .build, .status, .store, .units,
+  /** READ (protocol 2, the Drive Loaders): the whole of `name`, up to 384 bytes a reply, taken by its own length: .build, .status, .store, .units,
    * active or a listed mod (telos_unit.Unit.read_file). */
   async readFile(name: string): Promise<Uint8Array> {
     const parts: Uint8Array[] = []

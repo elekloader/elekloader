@@ -86,7 +86,7 @@ class TelosTest(unittest.TestCase):
 
     def run_(self, *lines):
         r = subprocess.run([self.exe], capture_output=True, text=True, check=True, input='\n'.join(lines) + '\n')
-        for bad in ('NOSTAGE', 'PUT FAILED'):
+        for bad in ('TOO LONG', 'NOSTAGE', 'PUT FAILED'):
             self.assertNotIn(bad, r.stdout)
         return r.stdout.splitlines()
 
@@ -157,10 +157,14 @@ class TelosTest(unittest.TestCase):
         self.assertEqual(self.read('notes.txt')[0], NOT_FOUND)                # not a listed entry
         self.assertEqual(self.read('.lib')[0], NOT_FOUND)
 
-    def test_read_takes_512_bytes_a_reply_from_any_offset(self):
+    def test_read_takes_384_bytes_a_reply_from_any_offset(self):
+        """384 a reply: packed, a full one stays under core_midi_try_send's 512 bytes"""
         big = 'file .lib/big.elemod ' + ''.join(chr(65 + i % 26) for i in range(1300))
+        raw = [o for o in self.run_(*self.TREE, big, req(READ, 9, struct.pack('>I', 0) + name('big.elemod')),
+                                    'tick 30') if o.startswith('OUT ')][-1]
+        self.assertLessEqual(len(bytes.fromhex(raw.split()[1])), 512)
         st, total, data = self.read('big.elemod', 0, big)
-        self.assertEqual((st, total, data), (OK, 1300, big[21:21 + 512].encode()))
+        self.assertEqual((st, total, data), (OK, 1300, big[21:21 + 384].encode()))
         st, total, data = self.read('big.elemod', 1000, big)              # not on a sector
         self.assertEqual((st, total, data), (OK, 1300, big[21 + 1000:].encode()))
 

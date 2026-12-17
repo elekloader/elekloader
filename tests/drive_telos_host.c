@@ -414,6 +414,10 @@ static int sent(const char *what, int len, const unsigned char *msg)
         sendfail--;
         return 0;
     }
+    if (len > 512) {                     /* core's senders refuse a message over 512 bytes */
+        printf("TOO LONG %d\n", len);
+        return 0;
+    }
     printf("%s ", what);
     for (i = 0; i < len; i++)
         printf("%02x", msg[i]);

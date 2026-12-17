@@ -82,7 +82,7 @@ class TelosTest(unittest.TestCase):
 
     def run_(self, *lines):
         r = subprocess.run([self.exe], capture_output=True, text=True, check=True, input='\n'.join(lines) + '\n')
-        for bad in ('LOCK LEFT', 'LOCK TWICE', 'LIST UNLOCKED', 'NOSTAGE'):
+        for bad in ('TOO LONG', 'LOCK LEFT', 'LOCK TWICE', 'LIST UNLOCKED', 'NOSTAGE'):
             self.assertNotIn(bad, r.stdout)
         return r.stdout.splitlines()
 
@@ -150,12 +150,21 @@ class TelosTest(unittest.TestCase):
         self.assertEqual(self.read('notes.txt')[0], NOT_FOUND)                # not a listed entry
         self.assertEqual(self.read('.lib')[0], NOT_FOUND)
 
-    def test_read_takes_512_bytes_a_reply(self):
+    def test_read_takes_384_bytes_a_reply(self):
         big = 'file .lib/big.elemod ' + 'x' * 1300
         st, total, data = self.read('big.elemod', 0, big)
-        self.assertEqual((st, total, len(data)), (OK, 1300, 512))
-        st, total, data = self.read('big.elemod', 1024, big)
-        self.assertEqual((st, total, len(data)), (OK, 1300, 276))
+        self.assertEqual((st, total, len(data)), (OK, 1300, 384))
+        st, total, data = self.read('big.elemod', 1152, big)
+        self.assertEqual((st, total, len(data)), (OK, 1300, 148))
+
+    def test_a_full_read_reply_fits_cores_512_byte_send(self):
+        """core_midi_try_send refuses a message over 512 bytes: a full READ reply, packed, stays under"""
+        big = 'file .lib/big.elemod ' + 'x' * 1300
+        out = [o for o in self.run_(*self.TREE, big, req(READ, 9, struct.pack('>I', 0) + name('big.elemod')),
+                                    'tick 30') if o.startswith('OUT ')]
+        raw = bytes.fromhex(out[-1].split()[1])
+        self.assertLessEqual(len(raw), 512)
+        self.assertEqual(parse(out[-1])[2], OK)
 
     def test_entry_past_the_end_and_a_bad_command(self):
         out = self.replies(*self.TREE, req(ENTRY, 5, b'\x09'), 'tick 30', req(0x22, 6))

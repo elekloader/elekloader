@@ -54,7 +54,7 @@ class FakeUnit:
             data = self.extra.get(n, self.files.get(n) if not n.startswith('.') else None)
             if data is None:
                 return T.S_NOT_FOUND, b''
-            return 0, struct.pack('>II', len(data), off) + data[off:off + 512]
+            return 0, struct.pack('>II', len(data), off) + data[off:off + 384]
         if cmd == T.C_BEGIN:
             size, crc, on = struct.unpack_from('>IIB', b)
             self.up = [T.cstr(b[9:41]), size, crc, bytearray()]
@@ -98,7 +98,7 @@ class TelosModsTest(unittest.TestCase):
         m = T.telos_mods(u)
         self.assertEqual(m.ls(), [('a.elemod', 2, 4), ('big.elemod', 2, 1280)])
         self.assertEqual(m.get('big.elemod'), (None, big))
-        self.assertEqual(u.reads, 3)                       # 512 bytes a reply
+        self.assertEqual(u.reads, 4)                       # 384 bytes a reply, as the loaders give
         self.assertEqual(m.status(), 'drive-loader route\n')
         self.assertEqual(m.room(None), 80 * 512)
         with self.assertRaises(ModError):

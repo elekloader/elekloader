@@ -6,7 +6,7 @@ The requests are telos's tools/telos.py's (elekloader/telos, GPL-2.0-or-later), 
 F0 7D 54 4C, the command, a 7-bit sequence number, the body in Elektron's 7-bit groups, F7; the reply
 has the command | 0x40, the same sequence number, then a status byte and the reply's body. The
 commands are in the loaders' TELOS.md; READ (protocol 2) reads .build, .status, .store, .units,
-active and any listed mod, 512 bytes a reply.
+active and any listed mod, up to 384 bytes a reply (the loop goes by each reply's own length).
 
 The unit shows the computer a flat list of mods (the hidden library's entries, by file name): folders
 and moves are the MODS page's, so `elekloader mods mkdir` and `mv` are refused here.
@@ -21,7 +21,7 @@ from .elemod import ModError
 
 HDR = bytes((0xF0, 0x7D, 0x54, 0x4C))
 C_INFO, C_ENTRY, C_BEGIN, C_DATA, C_END, C_SET, C_DELETE, C_RESTART, C_ABORT, C_FORMAT, C_READ = range(1, 12)
-CHUNK = 512                                   # a DATA's bytes, and READ's at most
+CHUNK = 512                                   # a DATA's bytes
 READ_PROTOCOL = 2                             # INFO's protocol from which READ is there
 S_BUSY, S_NOT_FOUND, S_NO_FIT, S_IN_USE = 1, 10, 12, 13
 STATUS = {1: 'busy', 2: 'a message it could not read', 3: 'no store yet', 4: 'a file of that name is there',

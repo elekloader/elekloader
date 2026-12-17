@@ -159,7 +159,7 @@ test('S_NO_FIT: the refusal named, as telos.refusal', () => {
   assert.equal(telos.refusal(new Uint8Array(2)), '')
 })
 
-test('READ (protocol 2): readFile asks 512 bytes at a time and joins them (telos_unit.Unit.read_file)', async () => {
+test('READ (protocol 2): readFile goes by the length of each reply (384 from the loaders) and joins them (telos_unit.Unit.read_file)', async () => {
   const data = Uint8Array.from({ length: 1300 }, (_x, i) => i & 0xff)
   const asked: number[] = []
   let reply: Uint8Array | null = null
@@ -171,11 +171,11 @@ test('READ (protocol 2): readFile asks 512 bytes at a time and joins them (telos
       asked.push(off)
       const head = new Uint8Array(9), dv = new DataView(head.buffer)    // status 0, u32 total, u32 offset
       dv.setUint32(1, data.length); dv.setUint32(5, off)
-      reply = telos.request(raw[4] | 0x40, raw[5], Uint8Array.of(...head, ...data.subarray(off, off + 512)))
+      reply = telos.request(raw[4] | 0x40, raw[5], Uint8Array.of(...head, ...data.subarray(off, off + 384)))
     },
     async receive(_ms: number) { const r = reply; reply = null; return r },
   }
   const u = new telos.Unit(port, 'analog-rytm-mk2')
   assert.deepEqual(await u.readFile('big.elemod'), data)
-  assert.deepEqual(asked, [0, 512, 1024])
+  assert.deepEqual(asked, [0, 384, 768, 1152])
 })

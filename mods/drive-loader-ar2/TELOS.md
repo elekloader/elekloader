@@ -25,7 +25,7 @@ name is another entry's there); a re-upload keeps its pointers and adds none (de
 | DELETE | `S_IN_USE` (13) while the entry is in `/mods/active` or in use; else every pointer to it, the entry and its `.new` go; its saved data stays parked |
 | FORMAT | `S_RUNNING` (14) while any +Drive mod runs; else everything under `/mods` goes, the library too |
 | RESTART | the reply, then APPLY & RESTART's restart (the working project kept) |
-| READ (0.21, protocol 2) | `u32 offset, name[32]` -> `u32 total, u32 offset`, then up to 512 bytes from the offset: `.build` (the build descriptor), `.status` (the loader's status text), `.store`, `.units`, `active`, or a listed entry's name (its library file). `S_NOT_FOUND` (10) for any other name or one that isn't there, `S_NO_ROOM` (6) when `.status` has no memory |
+| READ (0.21, protocol 2) | `u32 offset, name[32]` -> `u32 total, u32 offset`, then up to 384 bytes from the offset (so a reply, packed, stays under the core's 512-byte SysEx send): `.build` (the build descriptor), `.status` (the loader's status text), `.store`, `.units`, `active`, or a listed entry's name (its library file). `S_NOT_FOUND` (10) for any other name or one that isn't there, `S_NO_ROOM` (6) when `.status` has no memory |
 
 DATA, END and ABORT run in the MIDI task under `dl_lock`; the rest runs a step a tick in the UI
 task (`dl_telos_tick`, from `dl_tick`), which answers when done, so a listing takes a tick an
