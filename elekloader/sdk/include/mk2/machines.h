@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Copyright (C) 2026 the elekloader contributors. */
+/* Copyright (C) 2026 Simon Johansson, irpina and the elekloader contributors. */
 /* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 #ifndef MK2_MACHINES_H
 #define MK2_MACHINES_H
