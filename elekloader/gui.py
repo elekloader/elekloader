@@ -72,7 +72,8 @@ def with_requirements(descs, enabled, path):
 
     def spans(p):
         x = descs.get(p, {})
-        return [] if x.get('format') == 1 else [(s[0], s[0] + s[1]) for s in x.get('sites', ())]
+        return [] if x.get('format') == 1 else [(s[0], s[0] + s[1], x.get('literals', {}).get(str(s[0])))
+                                                 for s in x.get('sites', ())]
 
     def versions(rid):
         """The listed files with the id, made for the stock firmware, oldest first."""
@@ -83,9 +84,9 @@ def with_requirements(descs, enabled, path):
     def takes(p, rid):
         """`p` patches no byte a mod of the selection patches (its other versions and the core apart)."""
         mine = spans(p)
-        return not any(lo < h and l < hi for q in out
+        return not any(lo < h and l < hi and not (lo == l and hi == h and key and key == other) for q in out
                        if q != p and descs.get(q, {}).get('id') not in (rid, 'core')
-                       for l, h in spans(q) for lo, hi in mine)
+                       for l, h, other in spans(q) for lo, hi, key in mine)
 
     while todo:
         d = descs.get(todo.pop(), {})
@@ -270,6 +271,10 @@ class LoaderModel:
                 tgt = r[2][4:] if r[2].startswith('sym:') else r[2]
             sites.append((s['addr'], s['len'], s['kind'], tgt))
         d['sites'] = sites
+        literals = {str(s['addr']): elemod.sha(s['new']) for s in m.sites
+                    if s['kind'] == 'data' and not s['relocs']}
+        if literals:
+            d['literals'] = literals
         if isinstance(m, link.Mod2):
             d['format'] = 2
             d['ram'] = m.size('.run') + m.size('.bss')

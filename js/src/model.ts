@@ -79,7 +79,9 @@ export function withRequirements(descs: Map<string, Desc>, enabled: Iterable<str
   const takes = (p: string, rid: string) => {
     const mine = spans(p)
     return ![...out].some(q => q !== p && descs.get(q)?.id !== rid && descs.get(q)?.id !== 'core'
-      && spans(q).some(([l, h]) => mine.some(([lo, hi]) => lo < h && l < hi)))
+      && spans(q).some(([l, h]) => mine.some(([lo, hi]) => lo < h && l < hi
+        && !(lo === l && hi === h && descs.get(p)?.literals?.[lo]
+          && descs.get(p)?.literals?.[lo] === descs.get(q)?.literals?.[l]))))
   }
   while (todo.length) {
     const d = descs.get(todo.pop()!) ?? {}
@@ -256,6 +258,9 @@ export class LoaderModel {
       category: truthy(cat) ? cat : (m.format !== 2 ? 'Whole build' : ''),
       author: get(m.doc, 'author', ''), license: get(m.doc, 'license', ''), sha256: m.sha256,
       requires: [...m.requires], conflicts: [...m.conflicts], names: [...m.names], needs_core: m.needsCore ?? null,
+    }
+    for (const s of m.sites) {
+      if (s.kind === 'data' && !s.relocs.length) (d.literals ??= {})[s.addr] = sha(s.new)
     }
     d.sites = m.sites.map(s => {
       let tgt = ''

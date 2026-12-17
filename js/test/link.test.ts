@@ -597,3 +597,16 @@ test('Taktone converter enforcement, 2 MiB budget, badge, cpu2 conflict, and ext
     dt.releases.splice(dt.releases.indexOf(rel), 1)
   }
 })
+
+test('only exact, unrelocated literal data sites can share firmware bytes', () => {
+  const d = DIGITAKT_MK1, r = d.releases[0], image = new Uint8Array(r.mainLen)
+  const site = { addr: '0x40001400', len: 4, kind: 'data', new: 'ffffffff', stock_sha256: sha(image.slice(0, 4)) }
+  const make = (id: string, extra = {}) => new Mod2({
+    elemod: 2, id, version: '1', target: targetOf(d, r), sites: [{ ...site, ...extra }],
+    sections: { '.run': { align: 4, parts: [['hex', '4e75']] } }, symbols: { fn: ['.run', 0] },
+  }, id)
+  const overlaps = (extra: object) => check([make('a'), make('b', extra)], image).some(x => x.includes(' overlap ('))
+  assert.equal(overlaps({}), false)
+  for (const change of [{ new: '00000000' }, { addr: '0x40001402' }, { relocs: [[0, 'abs32', 'sym:fn', 0]] }])
+    assert.equal(overlaps(change), true)
+})

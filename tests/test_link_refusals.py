@@ -631,6 +631,18 @@ def _(B):
                   lambda d: d[1].update(conflicts=['nobody']))
 
 
+def test_shared_literal_data():
+    with Bench('digitakt-mk1') as b:
+        at = b.at(0x1000)
+        site = b.site(at)
+        def combine(second):
+            return b.run([b.core(), b.mod(sites=[site]), b.other(sites=[second])])
+        assert combine(site) is None
+        for second in (b.site(at, new='00000000'), b.site(at+2),
+                       b.site(at, relocs=[[0, 'abs32', 'sym:fn_n', 0]])):
+            assert 'overlap' in combine(second)
+
+
 @row('common_checks', '<> <> and <> <> overlap (0x<>-0x<>)')
 def _(B):
     def other(at):

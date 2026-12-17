@@ -1190,6 +1190,18 @@ def test_the_shop_lists_what_each_file_may_not_share():
     assert json.loads(json.dumps(f)) == f                  # it goes in shop/index.json as it is
 
 
+    m.exports.clear()
+    m.collections.clear()
+    m.contribute.clear()
+    m.names.clear()
+    m.sites = [dict(addr=10, len=4, kind='data', new=bytes(4), relocs=[])]
+    a = build_web.footprint(m)
+    assert not build_web.clash(a, json.loads(json.dumps(a)))
+    for change in (dict(new=b'abcd'), dict(addr=11), dict(kind='code'), dict(relocs=[1])):
+        m.sites = [dict(addr=10, len=4, kind='data', new=bytes(4), relocs=[]) | change]
+        assert build_web.clash(a, build_web.footprint(m))
+
+
 def test_merged_pull_requests_claim_entries_for_the_leaderboard():
     pack = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'packaging')
     if not os.path.exists(os.path.join(pack, 'build_web.py')):

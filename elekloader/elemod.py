@@ -365,13 +365,14 @@ def common_checks(mods, image, spans):
         s2 = next((s for s in m2.sites if s['addr'] == lo and s['addr'] + s['len'] == hi), None)
         return (s1 is not None and s2 is not None
                 and s1.get('kind') == 'data' and s2.get('kind') == 'data'
-                and s1.get('op', 'bytes') == 'bytes' and s2.get('op', 'bytes') == 'bytes'
+                and not s1['relocs'] and not s2['relocs']
                 and s1.get('new') is not None and s1.get('new') == s2.get('new'))
 
     for a, b in overlaps(spans):
         if a[2] is b[2] and a[3] == b[3]:
             continue
-        if a[0] == b[0] and a[1] == b[1] and _same_data_site(a[2], b[2], a[0], a[1]):
+        if (a[:2] == b[:2] and a[3] == b[3] == 'site 0x%08x' % a[0]
+                and _same_data_site(a[2], b[2], a[0], a[1])):
             continue
         bad.append('%s %s and %s %s overlap (0x%08x-0x%08x)'
                    % (a[2].label(), a[3], b[2].label(), b[3], b[0], min(a[1], b[1])))
