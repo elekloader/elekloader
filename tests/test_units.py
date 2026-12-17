@@ -2964,6 +2964,37 @@ def test_the_rytm_pre_link_ranges_are_ordered_and_inside_the_main_os():
     assert not any(lo <= 0x401009e0 < hi for lo, hi, _k, _w in pre)
     assert sum(k == 1 and w.startswith('constructor') for lo, hi, k, w in pre) == 146   # the table's count
 
+def test_the_typescript_profiles_carry_the_same_pre_link_ranges():
+    """js/src/devices.ts carries every release's pre-link ranges as the Python profile does: they go into the
+    build descriptor (core_desc), so a release missing them builds a shorter descriptor in the web page's engine
+    (the Analog Four MKII 1.56's were missing, 2026-12-09: 1968 bytes, 164 ranges of 12)."""
+    import re
+    from elekloader import devices
+    ts = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'js', 'src', 'devices.ts')).read()
+    seen = 0
+    for dev in devices.devices():
+        for rel in dev.releases.values():
+            at = ts.find("'%s'" % rel.syx_sha256)
+            assert at >= 0, (dev.key, rel.version)
+            nxt = ts.find('rel(', at)
+            head = ts[at:nxt if nxt >= 0 else len(ts)]
+            got = []
+            if 'prelink: [' in head:
+                body = head[head.index('prelink: ['):]
+                body = body[:body.index('\n      ]')]
+                got = [(int(lo, 16), int(hi, 16), int(k)) for lo, hi, k in
+                       re.findall(r'\[(0x[0-9a-f]+), (0x[0-9a-f]+), (\d)', body)]
+                for name, k in re.findall(r'\.\.\.(\w+)\.map\(.*?\[lo, hi, (\d)', body):   # a shared list of pairs
+                    table = ts[ts.index('const %s' % name):]
+                    table = table[:table.index('\n]')]
+                    got += [(int(lo, 16), int(hi, 16), int(k)) for lo, hi in
+                            re.findall(r'\[(0x[0-9a-f]+), (0x[0-9a-f]+)\]', table)]
+                got.sort()
+            assert got == sorted((lo, hi, k) for lo, hi, k, _w in rel.prelink), (dev.key, rel.version)
+            seen += bool(rel.prelink)
+    assert seen >= 2
+
+
 def test_core_ar2_0_21_starts_the_mods_area_above_the_usb_feedback_ring():
     """Stock 1.74 rewrites 0x47B47440-0x47B47480 (its USB audio feedback ring) while a host has the
     audio alternate setting selected: from core-ar2 0.21 the linker's area starts at the 4 KB boundary

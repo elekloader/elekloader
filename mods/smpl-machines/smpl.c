@@ -385,11 +385,28 @@ void smpl_wake(void)
 /* ev_tick: the pages and faces once, and the
  * track cache the render reads */
 static void enow_bump(void);
+static const uint8_t *ui_ctrl;          /* the view controller, from ev_tick (smpl_key) */
+#define LIST_AFTER_TICKS 15             /* about 0.5 s for stock's page change */
+static int list_after;                  /* TRK + SMPL off the SMPL page: ticks left to open the list */
+static int trk_down;
+#define LIST_SETTLE_TICKS 4             /* ticks the page is shown before the list opens */
+static int list_settle;
+static int smpl_page_shown(void);
+static void list_open(void);
 
-void smpl_tick(void)
+void smpl_tick(void *ctrl)
 {
     const unsigned char *kit;
     int t;
+    ui_ctrl = (const uint8_t *)ctrl;
+    if (list_after && n_machines > 0) {
+        if (smpl_page_shown() && ++list_settle >= LIST_SETTLE_TICKS) {
+            list_after = 0;             /* opened at once, stock's page change closes it again */
+            list_open();
+        } else if (!trk_down) {
+            list_after--;               /* stock may change the page on TRK's release */
+        }
+    }
     if (n_machines < 0) {
         build();
     }
@@ -1167,11 +1184,42 @@ void *smpl_menu_row(void *view)
 #define ROW_ID(row) (((const int32_t *)(row))[1])
 #define UI_ROOT ((uint32_t (*)(void))0x401822f6)
 #define UI_PUSH ((uint32_t (*)(uint32_t, uint32_t *, int32_t))0x400a1ef8)
+#define CTRL_PUSH ((uint32_t (*)(uint32_t, uint32_t *, int32_t))0x40079462)
+#define VIEW_CTRL 0x2c                  /* a view's controller, set as it is pushed */
+#define LIST_CLOSE ((void (*)(void *, int32_t))0x400deaee)  /* 0: as NO, 1: as YES */
 #define SP_RELEASE ((void (*)(uint32_t *))0x40170bd8)
 #define WP_ALIVE ((uint32_t (*)(uint32_t *))0x40181af4)
 #define WP_RELEASE ((void (*)(uint32_t))0x401819cc)
 #define EMPTY_FN_MANAGER ((void *)0x400ee514)  /* stock's, for a functor that holds nothing */
+#define VT_SAMPLE_VIEW 0x401e3420u        /* the SMPL page (pages 1 and 2) */
+/* the view controller's list (from ev_tick's argument): nodes from +28 up
+ * to +20, each {next, -, view}; it holds the one parameter page shown,
+ * with stock's other views and windows (TRK held adds one on top) */
+#define CTRL_FIRST 28
+#define CTRL_END 20
+
+/* the SMPL page's view, while it is the parameter page shown; else 0 */
+static const uint8_t *smpl_page_view(void)
+{
+    const uint32_t *n;
+    int k;
+    if (!ui_ctrl)
+        return 0;
+    n = *(const uint32_t *const *)(ui_ctrl + CTRL_FIRST);
+    for (k = 0; k < 32 && n && (const uint8_t *)n != ui_ctrl + CTRL_END; k++) {
+        if (n[2] && *(const uint32_t *)n[2] == VT_SAMPLE_VIEW)
+            return (const uint8_t *)n[2];
+        n = (const uint32_t *)n[0];
+    }
+    return 0;
+}
+
+static int smpl_page_shown(void)
+{
+    return smpl_page_view() != 0;
+}
 #define KEY_TRK 0x86
+#define KEY_SRC 0x31
 #define KEY_SMPL 0x32
 #define KEY_PRESS 0x01
 #define KEY_REPEAT 0x08
@@ -1182,7 +1230,7 @@ static void *list_view;
 static int16_t list_words[8];           /* knobs A..H as the list opened */
 static unsigned list_c;                  /* knob C's own value as the list opened */
 static uint32_t list_ctrl;              /* a weak hold on the open list */
-static int trk_down, smpl_taken;
+static int smpl_taken, src_taken;
 static char list_text[16];
 
 /* ---- the list's rows: ids, art -----------------------------------------
@@ -1418,12 +1466,25 @@ static void list_open(void)
     LIST_ON_REVERT((void *)view, &revert);
     sp[0] = view;
     sp[1] = ctrl;
-    UI_PUSH(UI_ROOT(), sp, 0);
+    /* into the SMPL page's own controller, as the SRC page pushes its list
+     * (0x400d3f1c), so page keys reach the list as they reach stock's */
+    {
+        const uint8_t *page = smpl_page_view();
+        uint32_t pc = page ? *(const uint32_t *)(page + VIEW_CTRL) : 0;
+        if (pc)
+            CTRL_PUSH(pc, sp, 0);
+        else
+            UI_PUSH(UI_ROOT(), sp, 0);
+    }
     SP_RELEASE(&sp[1]);
 }
 
-/* ev_key: SMPL while TRK is held opens the list; the SMPL key's events are
- * taken until it is let go, so stock's SMPL page doesn't open under it */
+/* ev_key: SMPL while TRK is held opens the list (0.6). On the SMPL page it
+ * opens at once; on any other page the press is stock's, which shows the
+ * SMPL page, and the list opens over it once a few UI ticks have found the
+ * page shown (as FUNC + SRC shows the SRC page and then its machine list).
+ * On the SMPL page the SMPL key's events are taken until it is let go, so
+ * stock's SMPL page doesn't open under it */
 int smpl_key(void *brain, void *ev)
 {
     const uint8_t *e = (const uint8_t *)ev;
@@ -1433,6 +1494,25 @@ int smpl_key(void *brain, void *ev)
      * key (TRK + a pad): anything without the press bit lets go */
     if (code == KEY_TRK) {
         trk_down = (flags & KEY_PRESS) && !(flags & KEY_RELEASE);
+        return 0;
+    }
+    if (code == KEY_SRC) {
+        /* the list's own key handler closes it on TRIG, SMPL, FLTR, AMP
+         * and LFO and keeps the page (0x400df49e); SRC is the one page
+         * key it passes on, because the SRC page closes its own list on
+         * it (0x400d4158). Over the SMPL page, SRC closes the list as NO
+         * does and keeps the page, the same way */
+        if (src_taken) {
+            if (!(flags & KEY_PRESS) || (flags & KEY_RELEASE))
+                src_taken = 0;
+            return 1;
+        }
+        if ((flags & KEY_PRESS) && !(flags & (KEY_REPEAT | KEY_RELEASE | 0x06))
+            && list_view && list_ctrl && WP_ALIVE(&list_ctrl)) {
+            src_taken = 1;
+            LIST_CLOSE(list_view, 0);
+            return 1;
+        }
         return 0;
     }
     if (code != KEY_SMPL)
@@ -1446,6 +1526,11 @@ int smpl_key(void *brain, void *ev)
         unsigned char *s = core_current_sound_item();
         if (n_machines <= 0 || !s || bound((signed char)s[SOUND_MACHINE], SMPL_REQUIRED))
             return 0;                               /* nothing to choose: stock's SMPL */
+        if (!smpl_page_shown()) {
+            list_after = LIST_AFTER_TICKS;          /* stock's TRK + SMPL opens the page first */
+            list_settle = 0;
+            return 0;
+        }
         smpl_taken = 1;
         list_open();
         return 1;

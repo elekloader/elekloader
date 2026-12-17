@@ -12,7 +12,6 @@
  "resources": {"core": "0.13"},
  "sources": ["sendbus.c", "sendbus.s", "clock.c"],
  "cflags": [
-  "-fno-late-combine-instructions",
   "-DIS_KEY_HELD_AT=0x40081c28",
   "-DPROJECT_SINGLETON_AT=0x4017fa0a",
   "-DTRACK_INDEX_OF_AT=0x400b693e",
