@@ -284,6 +284,8 @@ the one a mod that uses it names in `resources.core`.
   A factor a mod holds on the level the host's MAIN L/R return is mixed
   in at, which no setting reaches in Overbridge mode (0.35; ADAPTING.md,
   "USB return level (core-ar2 0.35, Analog Rytm MKII)").
+  Extension fields that take writes again once a Drive Loader lifts the
+  guard after a load core guarded by itself (0.36).
   Its companions with Modwerk's Rytm base's names, so Modwerk's
   Rytm mods link on it (ADAPTING.md, "Modwerk's Rytm names"):
   - [sendbus-ar2](../mods/sendbus-ar2): the send bus and its effects
@@ -312,6 +314,7 @@ the one a mod that uses it names in `resources.core`.
   "Cold blobs on the Analog Four MKII (core-a4mk2 0.15)"). The USB input's
   gain, one of the setting's steps held by a mod (0.16;
   ADAPTING.md, "USB input gain (core-a4mk2 0.16, Analog Four MKII)").
+  The guard's lift starting the extension, as core-ar2 0.36 (0.17).
 - **Octatrack** ([mods/core-ot](../mods/core-ot)): a source of its own. It
   takes the mods' RAM from the sample and recorder memory, only what they
   use and at most 10 MB, and has a hook bus of the Octatrack's own: the UI,

@@ -3029,6 +3029,19 @@ def test_core_ar2_0_23_turns_through_the_dial():
     assert test_core_ar2_scale.main() == 0
 
 
+def test_core_extension_starts_when_the_guard_lifts():
+    """core-ar2 0.36 and core-a4mk2 0.17: core_store_guard(0) after a load core guarded by itself starts the
+    extension that load left out, so extension fields take writes again before the next load. Built for the
+    computer and run by tests/test_core_extio_guard.py, whose cases this runs."""
+    import shutil
+    if not shutil.which('cc') or not os.path.exists(os.path.join(HERE, 'core_extio_guard_host.c')):
+        print('  skipped: no cc, or not the repository\'s folders')
+        return
+    sys.path.insert(0, HERE)
+    import test_core_extio_guard
+    assert test_core_extio_guard.main() == 0
+
+
 def test_probed_cflags_go_in_only_when_the_compiler_takes_them():
     """Issue #448: -fno-fold-mem-offsets is added for a gcc that takes it (14 and later), and
     -fno-late-combine-instructions for one that takes that (15 and later), each asked alone, once

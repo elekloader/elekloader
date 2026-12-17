@@ -234,6 +234,7 @@ static volatile int proj_slot = -1, slot_next = -1;
 #define ACTIVE_BYTE (*(volatile signed char *)0x4045c8c1)   /* stock's active slot, -1 none */
 static unsigned loaded_id;
 static volatile unsigned char guard, guard_auto;
+static int load_boot;                   /* the last finished load was the boot's (core_store_guard) */
 
 static unsigned gen(int scope)
 {
@@ -603,6 +604,7 @@ void core_ext_new(void);
 int core_ext_relayout(void);
 int core_ext_cold_relayout(void);
 void core_ext_finish(int boot, int slot);
+void core_ext_unguard(int boot, int slot);
 void core_ext_load_failed(void);
 void core_ext_load_begin(void);
 int core_ext_loading(void);
@@ -1031,6 +1033,7 @@ int st_proj_load(void *live, unsigned char *src, void *progress)
      * checked the image before it wrote anything) keeps the records */
     if (r & 255) {
         moved_set(pmv, nmv, 0, 0);
+        load_boot = ext_boot;                /* the guard's lift starts the extension as this load would */
         core_ext_finish(ext_boot, proj_slot);
     } else
         core_ext_load_failed();
@@ -1840,7 +1843,8 @@ unsigned core_project_layout_id(void)
  * global slots, the tagged store with its header); the save into any other
  * target is as ever. Off, from on: the stored project then drops what this
  * layout can't read and takes this build's header, as an unguarded load
- * does. Every project load sets it again, CREATE NEW clears it. UI task. */
+ * does, and the extension the guarded load left out starts as that load's
+ * would have (core_ext_unguard), so mods' fields take writes again. Every project load sets it again, CREATE NEW clears it. UI task. */
 void core_store_guard(int on)
 {
     if (on)
@@ -1848,6 +1852,7 @@ void core_store_guard(int on)
     else if (guard) {
         guard = 0;
         stored_clear();
+        core_ext_unguard(load_boot, proj_slot);
     }
 }
 
