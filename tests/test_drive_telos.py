@@ -202,6 +202,16 @@ class TelosTest(unittest.TestCase):
         self.assertIn('transfers/new-2.elemod=14', out[-1])          # the name taken there: -2, naming new
         self.assertIn('transfers/new.elemod=12', out[-1])            # the other one's, kept
 
+    def test_an_upload_onto_an_empty_store_makes_its_folders(self):
+        """The raw store (0.21) keeps no file without its folder, and a store a flash from stock
+        started has no .lib or transfers: END makes them (emulator, 2026-12-17: the first PUT on
+        P22S and P21S answered WRITE, "open failed: .lib/...")."""
+        out = self.run_('strictdirs', *self.upload('new.elemod', b'N' * 700), 'tree')
+        r = [parse(o) for o in out if o.startswith('OUT ')]
+        self.assertEqual([st for _c, _s, st, _b in r], [OK, OK, OK, OK])
+        self.assertIn('.lib/new.elemod=700', out[-1])
+        self.assertIn('transfers/new.elemod=4', out[-1])
+
     def test_upload_order_crc_and_abort(self):
         data = b'Z' * 1100
         lines = self.TREE + [req(BEGIN, 1, struct.pack('>IIB', len(data), zlib.crc32(data), 0) + name('z.elemod')
