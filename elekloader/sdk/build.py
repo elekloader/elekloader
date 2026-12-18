@@ -300,7 +300,7 @@ def for_release(mod, dev, rel):
 # kept when "exports" leaves them out
 KEPT = desc.AREA_SYMS + desc.STAGING + (desc.STAGE_TOP, desc.PAYLOAD_SKIP, desc.ABS16, desc.STD_MAP,
                                         desc.COLLECTIONS, desc.CLAIMS, desc.STOCK_SHADOW, desc.KNOBS,
-                                        desc.OFFSETS)
+                                        desc.OFFSETS, desc.POOLS)
 KEPT_PREFIX = 'sdk_alpha_registration_'
 
 
