@@ -291,7 +291,7 @@ core_tasks:
 | build descriptor's shadow over those) to CORE_STOCK_COPY. Not in .boot:
 | .boot stays the plain copier, the one Taktone's converter recognises when
 | it puts a Digitakt build on a Digitone.
-        .text
+        .section .run, "ax"
         .globl  core_stock_site
 core_stock_site:
         lea     -12(%sp), %sp
