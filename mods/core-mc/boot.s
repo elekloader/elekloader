@@ -1,5 +1,5 @@
 | SPDX-License-Identifier: GPL-2.0-or-later
-| Copyright (C) 2026 drumkilla and the elekloader contributors.
+| Copyright (C) 2026 drumkilla, durchgemacht and the elekloader contributors.
 | Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 | core-mc 0.3 (Model:Cycles 1.13): ev_boot, a mod's work once at boot, before
 | the OS starts. core.s's .boot (BOOT_INIT) calls core_boot_init after it has

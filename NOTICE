@@ -19,7 +19,12 @@ in elekloader/sdk/include) and their hook-site maps (the firmware addresses
 each core hooks, per OS) are elekloader's work. Their authors are named in
 each core's mod.json and at the top of each source file: irpina; Iced-Cream
 (core-ar2, core-a4mk2); Toon Stegen (core-dt2); Simon Johansson (core-dn2,
-and machine work across the cores); drumkilla (core-mc, core-ms).
+and machine work across the cores); drumkilla (core-mc, core-ms);
+durchgemacht (core-mc); Dracyr (the sequencer events, and the key LEDs and
+block parameters of core-dn1); gdeo607 (the master output in core). The
+first Analog Rytm MKII profile and its proof-of-concept core are
+ConnorWay32's, the Analog Rytm MKI profile is draadpiraat's, and the
+Digitakt II's raw SHARC payloads are gdeo607's.
 
 A copy or a changed version of these files must keep those notices and say
 what was changed (GNU GPL version 2, sections 1 and 2a). A core written
@@ -29,8 +34,10 @@ the wording.
 
 Code from other projects
 ------------------------
-These files come from digikit (https://github.com/m-dwyer/digikit),
-under the GNU GPL version 2 or (at your option) any later version. Each file names its origin in its header.
+These files come from digikit (https://github.com/m-dwyer/digikit, which
+now leads to https://github.com/ElekLabs/digikit), under the GNU GPL version
+2 or (at your option) any later version. Each file names its origin in its
+header.
 
   elekloader/codec/elz.py        dt2/elz.py, by Em D
   elekloader/codec/aplib.py      dt2/aplib.py, by Em D; the match-finder and
@@ -38,6 +45,17 @@ under the GNU GPL version 2 or (at your option) any later version. Each file nam
   elekloader/codec/transport.py  the transport encoders and checksums from
                                  dt2/build.py, by Em D; changes by irpina
   elekloader/isa/coldfire.py     emu/cfisa.py, by irpina
+
+The 8-in-7 decoders of elekloader/syx.py and elekloader/elek.py (the loop
+that restores each group's high bits) follow digikit's dt2/container.py, by
+Em D.
+
+digikit has been under the GNU AGPL version 3 or later since 12 October 2026
+(its revision 25719350f80e51b89d3a1075679409b6fcc4a24d). These files were
+taken in September 2026, while it was under the GNU GPL version 2 or later
+(from its revision c282f0ccdc6d5aed239a2cc7e655765da071682d), and they have
+been in elekloader since its first commit of 25 September 2026. Nothing in
+them comes from a digikit revision after the change.
 
 The TypeScript engine
 ---------------------
@@ -69,7 +87,10 @@ included here but one sequence: the eight instructions of
 mods/usb-midi-ot/framer.s that run the firmware's MIDI framer once are those
 of octabam's usbmidi_rx_run_framer (modules/usb/usbmidi_rx.s, MIT, (c) 2026
 Sam Banks), as the exception frame the framer's rte pops leaves no other way
-to enter it.
+to enter it. web/upstream/octabam.json lists, for each octabam module, its
+name and the firmware places it hooks, read from octabam's manifests at the
+revision the file names (elekloader.sdk.octabam --sites). "The MIT licence",
+below, has octabam's notice.
 
 Digitone II synth registration
 -----------------------------
@@ -84,6 +105,24 @@ are checked against the user's OS 1.12 file at build time.
 tests/test_dn2_filter_capture.py runs DigiKit's coupled emulator from a
 checkout the user supplies (ELEKLOADER_DIGIKIT); no DigiKit code is
 included here.
+
+Digitone II SHARC code
+----------------------
+The SHARC memory the Digitone II profile leaves alone (the special window,
+the boot ROM's workspace and the L1 cache tails:
+elekloader/devices/digitone_mk2.py, docs/SHARC-DN2.md) comes from the
+memory investigation
+in naturarum/dn2-cfw (https://github.com/naturarum/dn2-cfw,
+GPL-2.0-or-later, revision 5c95c78180348c825518f2bda8d2cf1afb2a312a,
+notes/T3.2-sharc-memmap.md). No dn2-cfw code is included here.
+examples/sharc-sine, examples/sharc-sine-asm and examples/sharc-sine-probe
+are by Simon Johansson, who first published them, and keeps a paired C
+example, in https://github.com/simonjohansson/digitone-2-mod-hack
+(GPL-2.0-or-later).
+They are built with Selache (https://github.com/js216/selache, revision
+2b26d3b75c53063575bc5c820fa0d38879335187; its tools are GPL-3.0). Nothing of
+Selache is included here: a build takes its MIT stdint.h from the user's
+checkout, and links no startup or runtime library.
 
 Modwerk's Analog Rytm MKII base
 --------------------------------
@@ -114,6 +153,52 @@ come from the same base at revision
   .../analog-rytm-mk2/modwerk/   include/modwerk/fx.h (npp1993, repeat98,
                                  stigmagit), voice.h, dsp.h, amp.h (npp1993,
                                  repeat98), fx-sends.h (npp1993)
+
+Modwerk's Octatrack machine registry
+------------------------------------
+Parts of mods/machines-ot/machines.c follow Modwerk's machine registry
+(https://github.com/repeat98/modwerk,
+sdk/machines/octatrack/elekloader/machine_registry.c as of revision
+e0e436eafe254900e0a16737b2173af2be5164c2, MIT, Copyright (c) 2026 Jannik
+Aßfalg (repeat98)): which machine owns a track (owner, orphan and the known
+signatures), leaving a machine, the assign flow, the validator chain and the
+render dispatch. That file says it is adapted from POLY8's shared machine
+controller (sdk/octabam/modules/poly8/shared-machine.c in the same
+repository, MIT, by repeat98), which says its chooser seams derive from Sam
+Banks's and Modwerk's Analog BD and VECTOR. The table setup, the rows, the
+pages and the rest of the file are irpina's, and the file as a whole is
+under the GNU GPL version 2 or (at your option) any later version.
+elekloader/sdk/include/octatrack/machines.h says, in its header, what its
+record takes from Modwerk's.
+
+The MIT licence
+---------------
+The MIT-licensed code named above is used under these terms, with these
+copyright notices:
+
+  Copyright (c) 2026 Sam Banks (octabam: the eight instructions of
+  mods/usb-midi-ot/framer.s)
+  Copyright (c) 2026 Jannik Aßfalg (repeat98) (Modwerk's machine registry
+  and POLY8's shared machine controller: the parts of
+  mods/machines-ot/machines.c named above)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 DigiSplash
 ----------

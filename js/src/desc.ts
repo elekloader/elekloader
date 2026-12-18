@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 irpina and the elekloader contributors.
+// Copyright (C) 2026 Iced-Cream, irpina and the elekloader contributors.
 // Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // The build descriptor, `core_desc` (docs/DRIVE.md, "The build descriptor"). Ported from elekloader's desc.py
 // (GPL-2.0-or-later): the same block, byte for byte. A mod that imports core_desc makes the linker write it after the

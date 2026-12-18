@@ -1124,6 +1124,23 @@ static u8 req[REQ_MAX];
 /* END: the stage's bytes checked and committed, as the route's upload. -> a status, or -1 when the
  * UI task finishes it (SET on, when asked for or the file is in /mods/active). An upload over a
  * file in use waits as <name>.new, and the next boot gives its line the new CRC (skip.h). */
+/* the folders above DL_DIR "/" rel, made when missing: the raw store (0.21) keeps no file without
+ * its folder, and a store a flash from stock started has no .lib or transfers yet (emulator,
+ * 2026-12-17: the first PUT answered WRITE, "open failed: .lib/..."); as the A4 loader's. Under
+ * dl_lock */
+static void make_parents(const char *rel)
+{
+    char path[DL_PATH_MAX];
+    u32 k, n = dl_strlen(DL_DIR) + 1;
+    path_of(path, rel);
+    for (k = n; path[k]; k++)
+        if (path[k] == '/') {
+            path[k] = 0;
+            dl_fs_mkdir(path);           /* fails when it is there: fine */
+            path[k] = '/';
+        }
+}
+
 static int end_upload(void)
 {
     u32 c;
@@ -1138,6 +1155,11 @@ static int end_upload(void)
         return S_ORDER;
     }
     c = dl_crc32(dl_stage_at, up.size);
+    if (c == up.crc) {
+        make_parents(up.rel);
+        if (up.link[0])
+            make_parents(up.link);
+    }
     r = c != up.crc ? -1 : dl_commit_file(up.rel, dl_stage_at, up.size, &pending);
     if (!r && up.link[0] && dl_lib_put(up.link, up.rel))
         r = 4;                           /* saved, but no pointer: the next boot's sweep removes it */
