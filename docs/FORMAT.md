@@ -23,6 +23,7 @@ made for different releases.
 | `sites` | changes to the stock image (below) |
 | `resources` | `regions`: run-time memory it claims, each inside one of the device's free areas; `names`: named resources such as `sysex:0x7d`, `settings:FAST AUDIO`, `drive:/cfw/slices.a`; `core` (format 2): the oldest core version it links with, such as `"3.0"` (elekloader 0.4.0 and older ignore it) |
 | `requires`, `conflicts` | lists of mod ids |
+| `converter` | Optional target key such as `"taktone"`. A restricted mod requires that converter at check and build time. |
 | `signature` | reserved; `null` |
 
 A **site** is a change to the stock main OS:
@@ -279,15 +280,30 @@ each program on its own.
    instructions, the copied-block rules hold, and the image is what the
    mods declared ("The finished image" below).
 
+### External payloads in format 2
+
+In the SDK manifest, `ext_payload` names a file relative to the mod directory.
+The built package stores its nonempty contents as base64. The linker accepts
+one payload per build, aligns its start to four bytes after the linked image
+and any storage trailer, and exposes `__ext_payload_src` and `__ext_payload_len`.
+The layout records the address range with an exclusive end. The mod supplies
+the startup code that copies the payload into its reserved runtime memory.
+
+For a Taktone CPU 2 mod, set `"converter": "taktone"` and include `"cpu2"`
+in `resources.names`. That name reserves CPU 2 and enables the Shop badge.
+The payload itself does not select a converter or reserve a processor.
+
 ### Checks
 
 Nothing is built unless all of these pass:
 
 - **The stock image.** Every site's stock bytes hash to what the mod
   expects, and every code site is whole instructions.
-- **Bytes.** No two mods touch the same bytes. That covers sites and the
-  bytes that table entries `claim`: for example, the image bytes a run-time
-  fix-up rewrites in a copy.
+- **Bytes.** Two mods may share a main OS site only when each has one
+  unambiguous `data` site with the same address, length and replacement
+  bytes and neither site has relocations. The loader still checks each
+  stock hash. Code sites, partial overlaps and table entry claims remain
+  exclusive. Equal relocation placeholders can resolve to different values.
 - **Memory.** Regions do not overlap and lie in free areas; with +Drive,
   not in core's linker area. RAM and fast-SRAM budgets hold.
 - **Names.** No named resource is claimed twice, and no symbol is exported

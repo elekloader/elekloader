@@ -75,6 +75,22 @@ Around them:
 - **On a phone** the page is one column (the profiles at its end), and a tab
   bar switches between Mods, Build and About.
 
+## Taktone builds
+
+Load the stock Digitakt MK1 OS 1.53 or 1.54 file, select Taktone in the
+build profile and choose mods for that base OS. A Taktone-only mod cannot
+build for a stock Digitakt. The **Taktone only · uses CPU 2** badge also
+identifies the exclusive CPU 2 resource. A CPU 1 mod such as Scenes can
+accompany a CPU 2 mod when their hooks and memory allocations are compatible.
+
+On a site with a bundled Taktone Core snapshot, also supply factory
+Digitone OS 1.43. A separate worker verifies the archive against the digest
+in `build.json`, then converts the linked Digitakt image locally. Use the
+`-install.syx` receiver for first installation from stock and the
+`-update.syx` receiver for an existing Taktone installation. A site without
+the snapshot requires a separate conversion step. For packages using
+`TKDN6`, confirm the converter supports donor injection before building.
+
 ## How it works
 
 ```
@@ -181,13 +197,19 @@ and the files with their sha256.
 - **Clashes** greys out a card whose file can never go in one build with
   what is ticked. The note under the summary, and the same note in the
   details sheet, say which ticked mod it clashes with and why: both patch
-  the same place, one names the other as incompatible, both claim the same
+  overlapping bytes with incompatible patches, one names the other as incompatible, both claim the same
   name, symbol, table or memory, or one is a whole build. A mod it would
   bring along counts too: DT-FM needs machine pages, which clashes with
   DigiSlicer. These are the link check's rules that need no stock file.
   Each shop file's `footprint` in `shop/index.json` (`build_web.footprint`)
   carries what they need, and your own files have it from the engine. The
   check as you tick still has the last word.
+
+  For literal data sites, `footprint.literals` maps decimal start addresses
+  to SHA-256 digests of the replacement bytes. The page allows a shared
+  span only when both endpoints and both digests match. Missing digests
+  keep the conflict visible. Rebuild the catalog and engine together when
+  updating an older site.
 - **TELOS-ready** (a pill in the card's foot) says the file loads from the
   TELOS store of its device's TELOS build: on its own, or with other shop
   mods beside it in the store. **TELOS + flash** says it loads there once

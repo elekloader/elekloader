@@ -78,8 +78,10 @@ what you see when it is broken (section 5 has the fixes).
 4. **Do not patch the shared sites: subscribe.** On the Digitakt mk1 the
    core mod owns the sites in the table below. Subscribe to their events
    instead of hooking them. *"... overlap"*.
-5. **One owner per byte.** No two mods may patch overlapping bytes, or bytes
-   another mod's table entries claim. *"... overlap"*.
+5. **Patch ownership.** Two mods can share a literal `kind: "data"`,
+   `op: "bytes"` replacement only when the address, length and bytes match
+   exactly and neither site has relocations. Hooks and table claims remain
+   exclusive. See [link checks](FORMAT.md#checks) and [external payloads](FORMAT.md#external-payloads-in-format-2).
 6. **Let the linker place you.** Your code and data go in sections; never
    hard-code the address of your own code or data. Budgets are shared by
    every mod: on the Digitakt mk1, 128 KB of RAM (`.run` + `.bss`), or
