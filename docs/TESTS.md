@@ -66,6 +66,7 @@ there, so say in the pull request which of them you ran.
 python tests/test_units.py        # includes SHARC; missing optional inputs are reported as skips
 python tests/test_link_refusals.py   # needs nothing: every refusal of the linker, refused and passed
 python tests/test_core_ar2_scale.py   # needs a C compiler (cc): core-ar2's dial scale; test_units.py runs it too
+python tests/test_core_extio_guard.py   # needs cc on x86-64 Linux: core-ar2's and core-a4mk2's extension when the guard lifts; test_units.py runs it too
 python tests/test_core_ar2_sample.py  # needs the unicorn module and m68k-linux-gnu (or ELEKLOADER_CROSS); skipped without them
 python tests/test_core_ar2_fx_sends.py   # the same needs: core-ar2 0.27's ev_fx_sends, run on a ColdFire
 ELEKLOADER_STOCK=Digitakt_OS1.53.syx ELEKLOADER_MODS=path/to/mods python tests/test_link.py
