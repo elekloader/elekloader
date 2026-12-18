@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 irpina and the elekloader contributors.
+// Copyright (C) 2026 Iced-Cream, irpina and the elekloader contributors.
 // Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // Mod storage: the lockfile and the allocator (docs/ADAPTING.md, "Mod storage"). Ported from elekloader's store.py
 // (GPL-2.0-or-later): the same lockfile, the same places for the same fields, the same messages.
@@ -129,7 +129,7 @@ export type Move = { mod: string; sym: string; scope: string; offset: number; bi
 export type PoolId = { pool: string; mod: string; index: number; id: number }
 /** What the unit's +Drive keeps (store.py, "drive"; drivestore.reserve): its live layout ID, each scope's low mark,
  * and the codes and CCs its fields and parked fields hold. Not stored data: not part of the layout ID. */
-export type Drive = { id: string; low: Record<string, number>; codes: number[] | Record<string, number[]>; ccs: number[] }
+export type Drive = { id: string; low: Record<string, number>; codes: number[] | Record<string, number[]>; ccs: number[]; pool_ids?: Record<string, number[]> }
 export const DRIVE_KEY = 'drive'
 export type Knob = { mod: string; first: number; count: number }
 export type Machine = { mod: string; index: number; slot: number; knobs: number }
@@ -711,46 +711,63 @@ function checkPoolIds(lock: Record<string, any>): void {
 }
 
 /** Give each mod in want (mod id -> n) n ids of the pool named pool, span = [first, last], in lock (changed in place;
- * {} for a build without a lockfile). -> [mod id -> [id, ...], notes]. Throws ModError. store.pool_ids. */
-export function poolIds(lock: Partial<Lock>, pool: string, want: Map<string, number>, span: [number, number]): [Map<string, number[]>, string[]] {
+ * {} for a build without a lockfile). Never an id in taken (the ids flashed modules hold, for the +Drive's); a new id
+ * skips those in avoid (the unit's +Drive's, for a flashed build) until no other is left. down: new ids from the top
+ * down (the +Drive's). -> [mod id -> [id, ...], notes]. Throws ModError, with .mod the mod that got none.
+ * store.pool_ids. */
+export function poolIds(lock: Partial<Lock>, pool: string, want: Map<string, number>, span: [number, number],
+  taken: Iterable<number> = [], avoid: Iterable<number> = [], down = false): [Map<string, number[]>, string[]] {
   const [first, last] = span
+  const tk = new Set(taken)
+  const av = new Set([...avoid].filter(v => !tk.has(v)))
+  const ids: number[] = []
+  if (down) for (let v = last; v >= first; v--) ids.push(v)
+  else for (let v = first; v <= last; v++) ids.push(v)
   const mine = (lock.pool_ids ?? []).filter(r => r.pool === pool)
   const freed0 = (lock.freed_pool_ids ?? []).filter(r => r.pool === pool)
   if (!want.size && !mine.length && !freed0.length) return [new Map(), []]
   const notes: string[] = [], held: PoolId[] = []
   let freed: PoolId[] = []
   for (const r of mine) {
-    if (r.index < (want.get(r.mod) ?? 0) && first <= r.id && r.id <= last) held.push({ ...r })
+    if (r.index < (want.get(r.mod) ?? 0) && first <= r.id && r.id <= last && !tk.has(r.id)) held.push({ ...r })
+    else if (tk.has(r.id)) notes.push(`${r.mod}: id ${r.id} of pool ${pool} given up: a flashed mod holds it`)
     else {
       freed.push({ ...r })
       notes.push(`${r.mod}: id ${r.id} of pool ${pool} freed, kept for it until the unused ids run out`)
     }
   }
-  freed.push(...freed0.filter(r => first <= r.id && r.id <= last).map(r => ({ ...r })))
+  freed.push(...freed0.filter(r => first <= r.id && r.id <= last && !tk.has(r.id)).map(r => ({ ...r })))
   const kept = new Set(held.map(r => r.mod + '\0' + r.index))
+  const hint = ', which the +Drive holds: the Drive Loader gives its mod another'
   for (const mod of [...want.keys()].sort(cmpStr)) {
     for (let i = 0; i < want.get(mod)!; i++) {
       if (kept.has(mod + '\0' + i)) continue
-      const taken = new Set(held.map(r => r.id))
-      const back = freed.filter(r => r.mod === mod && r.index === i && !taken.has(r.id))
+      const heldIds = new Set([...held.map(r => r.id), ...tk])
+      const back = freed.filter(r => r.mod === mod && r.index === i && !heldIds.has(r.id))
       freed = freed.filter(r => !(r.mod === mod && r.index === i))
       let at: number
       if (back.length) {
         at = back[back.length - 1].id
-        notes.push(`${mod}: id ${at} of pool ${pool} back`)
+        notes.push(`${mod}: id ${at} of pool ${pool} back${av.has(at) ? hint : ''}`)
       } else {
-        const busy = new Set([...taken, ...freed.map(r => r.id)])
-        let fit: number[] = []
-        for (let v = first; v <= last; v++) if (!busy.has(v)) fit.push(v)
+        const busy = new Set([...heldIds, ...av, ...freed.map(r => r.id)])
+        let fit = ids.filter(v => !busy.has(v))
         if (!fit.length && freed.length) {
           notes.push(`pool ${pool}: ids freed by ${[...new Set(freed.map(r => r.mod))].sort(cmpStr).join(', ')} given out again`)
           freed = []
-          fit = []
-          for (let v = first; v <= last; v++) if (!taken.has(v)) fit.push(v)
+          fit = ids.filter(v => !heldIds.has(v) && !av.has(v))
         }
-        if (!fit.length) throw new ModError(`${mod} asks for more ids from the pool ${pool} than it has free (${first}..${last})`)
+        if (!fit.length) {
+          fit = ids.filter(v => !heldIds.has(v))
+          if (fit.length) notes.push(`${mod}: id ${fit[0]} of pool ${pool}${hint}; no other is left`)
+        }
+        if (!fit.length) {
+          const e = new ModError(`${mod} asks for more ids from the pool ${pool} than it has free (${first}..${last})`)
+          ;(e as ModError & { mod?: string }).mod = mod     // the +Drive linker refuses that mod (drive.ts)
+          throw e
+        }
         at = fit[0]
-        notes.push(`${mod}: id ${at} of pool ${pool}`)
+        if (!av.size || !av.has(at)) notes.push(`${mod}: id ${at} of pool ${pool}`)
       }
       held.push({ pool, mod, index: i, id: at })
     }
@@ -852,7 +869,8 @@ export function machines(lock: Partial<Lock>, want: Map<string, number[]>, slots
 export function checkDrive(d: unknown, devKey: string): asserts d is Drive {
   const [first, last] = supports(devKey) ? codeRange(devKey) : [0, -1]
   const pool = spec(devKey).ccs ?? []
-  if (!isDict(d) || !sameKeys(d, ['id', 'low', 'codes', 'ccs'])) throw new ModError('lockfile: "drive" gives id, low, codes and ccs')
+  if (!isDict(d) || !sameKeys(Object.fromEntries(Object.entries(d).filter(([k]) => k !== 'pool_ids')), ['id', 'low', 'codes', 'ccs']))
+    throw new ModError('lockfile: "drive" gives id, low, codes and ccs (and pool_ids)')
   idVal(d.id, 'drive id')
   const low = d.low
   if (!isDict(low) || !sameKeys(low, SCOPES) || !SCOPES.every(s => whole(low[s]) && low[s] >= 0 && low[s] <= 0xFFFF))
@@ -867,6 +885,9 @@ export function checkDrive(d: unknown, devKey: string): asserts d is Drive {
       throw new ModError(`lockfile: "drive" "codes" gives a sorted list of the device's codes per track kind (${ks.join(', ')}): the ${devKey} numbers them per kind`)
   } else if (!sortedIn(codes, inRange)) throw new ModError('lockfile: "drive" "codes" is a sorted list of the device\'s codes')
   if (!sortedIn(d.ccs, c => pool.includes(c))) throw new ModError('lockfile: "drive" "ccs" is a sorted list of the device\'s ccs')
+  if (Object.hasOwn(d, 'pool_ids') && (!isDict(d.pool_ids)
+      || !Object.values(d.pool_ids as Record<string, unknown>).every(v => sortedIn(v, c => c >= 0 && c <= 0xFFFF))))
+    throw new ModError('lockfile: "drive" "pool_ids" maps a pool\'s name to a sorted list of ids')
 }
 
 /** What the +Drive keeps (the lockfile's "drive") -> how many lock codes it holds, of every kind. store.drive_codes. */

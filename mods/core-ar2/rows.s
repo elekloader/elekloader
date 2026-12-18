@@ -8,30 +8,32 @@
         .globl  core_memcpy, core_row_load, core_rebuild, core_trig_locks
         .globl  core_memset, core_new, core_new_array, core_track_clear, core_step_clear
         .globl  core_trig_list, core_euclid_list, core_lock_paste, core_dump_check
-        .globl  core_lockclr_list, core_lockclr_step
+        .globl  core_lockclr_list, core_lockclr_step, core_memcpy_stream
+        .globl  core_follow_flags, core_rows_lo, core_rows_hi
         .align  2
 
 | 0x40098bc0, memcpy (dst, src, n): `movea.l 4(%sp),%a1; movea.l 8(%sp),%a0`.
 | A copy of 88 bytes or more takes the mod locks of the step records copied.
+| (0.33) core_follow_flags first: while nothing is followed, stock's copy.
 core_memcpy:
         moveq   #88,%d0
         cmp.l   12(%sp),%d0
         bhi.w   0f
-        tst.l   core_step_owners          | (0.17) step owners: always followed
-        bne.w   1f
-        tst.l   core_stepx_follow         | (0.28) per-step fields: a copy
-        beq.w   4f                        | whose source or destination meets
-        move.l  8(%sp),%d0                | the live patterns or the side
-        move.l  %d0,%d1                   | store's span
+        tst.l   core_follow_flags         | (0.33) no step owners, per-step fields,
+        beq.w   0f                        | lock entries or extension follow
+        tst.w   core_follow_flags         | (0.33) step owners or per-step fields:
+        beq.w   4f                        | a copy whose source or destination
+        move.l  8(%sp),%d0                | meets the live patterns (the step
+        move.l  %d0,%d1                   | owners' dense tags and the per-step
+        add.l   12(%sp),%d1               | fields' records) or the side store's
+        bsr.w   stepx_meets               | span; any other copy can carry tags or
+        bne.w   1f                        | fields only as ledger entries, which
+        move.l  4(%sp),%d0                | the test at 4 finds (the 0.17 step
+        move.l  %d0,%d1                   | owners' "always followed", README)
         add.l   12(%sp),%d1
         bsr.w   stepx_meets
         bne.w   1f
-        move.l  4(%sp),%d0
-        move.l  %d0,%d1
-        add.l   12(%sp),%d1
-        bsr.w   stepx_meets
-        bne.w   1f
-4:      tst.l   core_rows_ents            | no lock entries: nothing to follow,
+4:      tst.b   core_follow_flags+2       | no lock entries: nothing to follow,
         beq.w   3f                        | stock's copy alone (or the extension's)
         move.l  8(%sp),%d0                | (0.17) src and dst both outside
         cmp.l   core_rows_hi,%d0          | [core_rows_lo, core_rows_hi), the
@@ -45,7 +47,7 @@ core_memcpy:
         add.l   12(%sp),%d0
         cmp.l   core_rows_lo,%d0
         bhi.w   1f
-3:      tst.b   core_ext_follow           | (0.28) an item's copy carries its
+3:      tst.b   core_follow_flags+3       | (0.28) an item's copy carries its
         beq.w   0f                        | extension handle: core_ext_copied
         move.l  4(%sp),%d0                | (0.28) not into a stored image: the
         sub.l   #0x405c8f20,%d0           | stored project's (a part save) or
@@ -96,10 +98,24 @@ core_memcpy:
         lea     12(%sp),%sp
         move.l  (%sp)+,%d0
         rts
+
+| (0.33) stock's memcpy past the hook: the displaced instructions, then its
+| body. Also core_memcpy_stream, the target of the two Overbridge packers'
+| keep2 sites (0x40005d06 in the to-host packer 0x40005c6e, 0x40005f60 in
+| the from-host packer 0x40005e9c): each loads memcpy's address into a
+| register once and calls it for whole 48-byte frames between the USB
+| packet buffers and the audio rings, never pattern, kit, sound or
+| extension memory, so the audio interrupt's stream copies skip the tests
+| above (about 15,400 a second with the stream on). (0.35) In
+| .text.core_hot, on its own 16-byte line.
+        .section .text.core_hot, "ax", @progbits
+        .balign 16
+core_memcpy_stream:
 memcpy_body:
         movea.l 4(%sp),%a1
         movea.l 8(%sp),%a0
         jmp     0x40098bc8
+        .text
 
 | 0x40098c08, memset (dst, c, n): `movea.l 8(%sp),%a0; moveq...`. The mod
 | locks in a block of 88 bytes or more go.
@@ -107,17 +123,17 @@ core_memset:
         moveq   #88,%d0
         cmp.l   12(%sp),%d0
         bhi.s   1f
-        tst.l   core_step_owners          | (0.17) nothing to drop: no step
-        bne.s   0f                        | owners, no per-step fields (0.28)
-        tst.l   core_stepx_follow         | in the live patterns or the side
-        beq.s   4f                        | store's span, and the block outside
-        move.l  4(%sp),%d0                | the entries' span (or none)
-        move.l  %d0,%d1
-        add.l   12(%sp),%d1
+        tst.l   core_follow_flags         | (0.33) nothing followed
+        beq.s   1f
+        tst.w   core_follow_flags         | (0.33) step owners or per-step
+        beq.s   4f                        | fields: a block that meets the live
+        move.l  4(%sp),%d0                | patterns or the side store's span;
+        move.l  %d0,%d1                   | elsewhere tags and fields are ledger
+        add.l   12(%sp),%d1               | entries (4)
         bsr.w   stepx_meets
         bne.s   0f
-4:      tst.l   core_rows_ents
-        beq.s   1f
+4:      tst.b   core_follow_flags+2       | and the block outside the entries'
+        beq.s   1f                        | span (or none)
         move.l  4(%sp),%d0
         cmp.l   core_rows_hi,%d0
         bcc.s   1f
@@ -141,19 +157,19 @@ core_new_array:
         addq.l  #4,%sp
         tst.l   %d0
         beq.s   1f
-        tst.l   core_step_owners          | (0.17) nothing to drop: no step
-        bne.s   0f                        | owners, no per-step fields (0.28)
-        tst.l   core_stepx_follow         | in the side store's span (a block
-        beq.s   4f                        | given out is never in the live
-        move.l  %d0,-(%sp)                | patterns), and the block outside
-        move.l  %d0,%d1                   | the entries' span (or none)
+        tst.l   core_follow_flags         | (0.33) nothing followed
+        beq.s   1f
+        tst.b   core_follow_flags+1       | per-step fields: the side store's
+        beq.s   4f                        | span (a block given out is never in
+        move.l  %d0,-(%sp)                | the live patterns, so a step owner's
+        move.l  %d0,%d1                   | dense tags are never there either)
         add.l   8(%sp),%d1
         bsr.w   stepx_meets
         move.l  (%sp)+,%d0
         tst.l   %d1
         bne.s   0f
-4:      tst.l   core_rows_ents
-        beq.s   1f
+4:      tst.b   core_follow_flags+2       | and the block outside the entries'
+        beq.s   1f                        | span (or none)
         cmp.l   core_rows_hi,%d0
         bcc.s   1f
         move.l  %d0,%d1
@@ -360,3 +376,19 @@ core_dump_check:
         move.l  %d2,16(%sp)
         move.l  %d3,12(%sp)
         jmp     0x4000d7a4
+
+| (0.33) the wrappers' gate line, 16-byte aligned: core_follow_flags's four
+| bytes are step owners present (steps.c, at core_boot_drive), per-step
+| fields followed (stepxio.c), lock entries present (rows.c, with
+| core_rows_ents) and the extension's follow (extio.c); each starts as "on"
+| where it is not yet known. Then the span every ledger entry's address is
+| in (rows.c).
+        .data
+        .balign 16
+core_follow_flags:
+        .byte   1, 1, 0, 0
+core_rows_lo:
+        .long   0xffffffff
+core_rows_hi:
+        .long   0
+        .long   0

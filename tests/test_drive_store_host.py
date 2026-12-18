@@ -11,6 +11,7 @@ Needs a C compiler (cc). The notes drive_store.py writes for a person are not co
 does not make them."""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -47,7 +48,9 @@ def caps(src):
     loader reads."""
     with open(os.path.join(src, 'dstore.h'), encoding='utf-8') as fh:
         h = fh.read()
-    return {'ext': '#define DS_ALL ' in h, 'cold': '#define DS_CPROJECT ' in h, 'keyed': '#define DS_MAX_KEYED ' in h}
+    m = re.search(r'DS_COLD = (\d+)', h)          # its flag: 64 on the Rytm, 128 on the A4 (whose 64 is DS_CV)
+    return {'pins': '#define DS_PINS ' in h, 'ext': '#define DS_ALL ' in h, 'cold': '#define DS_CPROJECT ' in h, 'keyed': '#define DS_MAX_KEYED ' in h,
+            'cold_flag': int(m.group(1)) if m else 0}
 
 
 def want_words(mods, cap):
@@ -64,13 +67,15 @@ def want_words(mods, cap):
         keys.update(sc)
         for f in m['storage']:
             flags = sum(v for k, v in FLAGS if f.get(k) is True) | (8 if f.get('smooth') is False else 0) \
-                | (64 if f.get('track') == 'cv' or (f.get('cold') is True and cap['cold']) else 0)
+                | (64 if f.get('track') == 'cv' else 0) | (cap['cold_flag'] if f.get('cold') is True else 0)
             w = '%s %s %d %d %d %d' % (m['id'].encode('utf-8').hex(), f['sym'].encode('utf-8').hex(),
                                        SCOPES.index(f['scope']) + 1, f.get('bits', 8), f.get('init', 0), flags)
             if cap['ext']:
                 w += ' %d %d %d' % (WHERE.get(f.get('inline'), 0), f.get('count', 0), f.get('bytes', 0))
             if cap['keyed']:
                 w += ' %d' % KEY_NUM.get(keys.get(f['sym']), 0)
+            if cap['pins']:
+                w += ' %s' % f.get('offset', '-')
             out.append(w)
     return out
 
@@ -114,13 +119,32 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
     sys.path.insert(0, ROOT)
     from elekloader import drive_store as ds
     from elekloader.elemod import ModError
-    rnd, fails, nx, nk, nc = random.Random(seed), [], 0, 0, 0
+    rnd, fails, nx, nk, nc, npin, nref = random.Random(seed), [], 0, 0, 0, 0, 0
     room = {'sound': 56, 'kit': 64, 'global': 40, 'track': 16, 'pattern': 32, 'project': 3776}
     if a4:
         room = {'sound': 32, 'kit': 128, 'global': 64, 'track': 16, 'pattern': 32, 'project': 18224}
     names = ['a', 'b', 'duck', 'fx-sends', 'lfo-rnd', 'voice-dac', '\u00e9cho', 'zed', 'z2']
 
+    def pin(f, r):
+        """Sometimes an "offset" (a loader that places them): in the item's bits, in its record, on another's."""
+        if f["scope"] not in room or r.random() >= 0.15:
+            return f
+        if 'bytes' in f:
+            f['offset'] = 8 * r.choice([0, 3, 100, 600, 5000, 2000000])
+        elif 'count' in f or f.get('inline') is False:
+            f['offset'] = r.choice([0, 8, 64, 4000, 4030, 4032, 12096, 70000])
+        else:
+            f['offset'] = r.choice([0, 4, 8, 12, 20, 30, room[f['scope']] - f['bits'], room[f['scope']] - 8, 5000])
+        return f
+
     def mod(i, ver, ext=False, keyed=False, cold=False):
+        m = mod_(i, ver, ext, keyed, cold)
+        if cap['pins']:
+            r = random.Random(i * 7919 + ver)
+            m['storage'] = [pin(f, r) for f in m['storage']]
+        return m
+
+    def mod_(i, ver, ext=False, keyed=False, cold=False):
         r = random.Random(i * 1000 + ver)
         fields = []
         for k in range(r.randint(1, 3)):
@@ -240,6 +264,7 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
                 fails.append(name + ' (fit)')
                 continue
             refused = {x[0] for x in short}
+            nref += sum(1 for x in short if x[1] == 'offset')
             mods = [m for m in mods if m['id'] not in refused]
             try:
                 p = ds.allocate(b, st, ds.Want(mods))
@@ -252,6 +277,7 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
                    'gens': [sm['generations'][s] for s in SCOPES + XSCOPES + CSCOPES if s in sm['generations']],
                    'fields': sm['fields'], 'parked': sm['parked'], 'codes': sm['codes'], 'ccs': sm['ccs'],
                    'inits': sm['inits'], 'handles': sm['handles'], 'lfo_dsts': sm['lfo_dsts'], 'store': sm['store']}
+            npin += any('offset' in f for m in mods for f in m['storage'])
             if 'ext_layout' in sm:
                 nx += any('x' in st_f['scope'] for st_f in p.state['fields'])
                 nk += any(st_f.get('key') for st_f in p.state['fields'])
@@ -271,8 +297,8 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
                     if got.get(key) != exp[key]:
                         print('  %s %s: got %s want %s' % (name, key, got.get(key), exp[key]))
             st, prev = ds.decode(p.bytes), p.bytes
-    print('%s %d random runs of %d steps (%d placements with extension fields, %d with keyed ones, %d with cold blobs)'
-          % ('ok  ' if not fails else 'FAIL', runs, steps, nx, nk, nc))
+    print('%s %d random runs of %d steps (%d placements with extension fields, %d with keyed ones, %d with cold blobs, '
+          '%d with an "offset", %d refused for one)' % ('ok  ' if not fails else 'FAIL', runs, steps, nx, nk, nc, npin, nref))
     return fails
 
 
@@ -335,6 +361,36 @@ def main(a4=False):
     print('%s a bad .store reads as none' % ('ok  ' if ok else 'FAIL'))
     if not ok:
         fails.append('bad store')
+    # pool ids (the header's flags bit 0) ride on the knob runs' formats, extension and cold ones too: the
+    # loader keeps a previous .store's ids whole (ds_pools_in 0) and writes them after the runs
+    from elekloader import drive_store as ds
+    far = (ds.FORMAT_EXT, ds.FORMAT_COLD, ds.FORMAT_EXT_KINDS, ds.FORMAT_COLD_KINDS)
+    pooled = {'pool_ids': [{'pool': 'smpl_machines', 'mod': 'temposlice', 'index': 0, 'id': 29}],
+              'freed_pool_ids': [{'pool': 'smpl_machines', 'mod': 'a-gone-mod', 'index': 0, 'id': 28}]}
+    seen = set()
+    for run in data['runs']:
+        prev = None
+        if not cap['ext'] and any(bj.get('ext') for bj, _s in run['steps']):
+            continue
+        for (bj, (op, arg)), want in zip(run['steps'], run['results']):
+            fmt = int.from_bytes(prev[4:6], 'big') if prev else None
+            if op == 'place' and 'store' in want and fmt in far + (ds.FORMAT_ONE_KNOBS, ds.FORMAT_KNOBS) \
+                    and fmt not in seen:
+                seen.add(fmt)
+                p_in = ds.encode(dict(ds.decode(prev), **pooled))
+                r = subprocess.run([exe], input=step_input(bj, [M[k] for k in arg], p_in, op, arg, cap),
+                                   capture_output=True, text=True)
+                exp = ds.encode(dict(ds.decode(bytes.fromhex(want['store'])), **pooled))
+                ok = not r.returncode and bytes.fromhex(json.loads(r.stdout)['store']) == exp
+                print('%s pool ids kept over format %d' % ('ok  ' if ok else 'FAIL', fmt))
+                n += 1
+                if not ok:
+                    fails.append('pool ids, format %d' % fmt)
+            if op == 'fit':
+                continue
+            prev = bytes.fromhex(want['store']) if 'store' in want else prev
+    if not seen & set(far) and cap['ext']:
+        fails.append('pool ids: no extension or cold step in the vectors')
     if fails:
         print('%d of %d failed' % (len(fails), n + 1))
         return 1

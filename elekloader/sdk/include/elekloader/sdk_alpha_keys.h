@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Copyright (C) 2026 the elekloader contributors. */
+/* Copyright (C) 2026 Simon Johansson and the elekloader contributors. */
 /* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* Private: the companions' and sdk_alpha_host's, not a machine's. The keys held on one track and what a
  * mono machine's .play and .prio (sdk_alpha_machine.h) make of each press and release, as the Digitone

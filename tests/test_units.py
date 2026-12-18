@@ -2607,8 +2607,8 @@ def test_core_ar2_0_23_sample_intake():
 def test_core_ar2_0_27_fx_sends():
     """core-ar2 0.27's ev_fx_sends (fx.s), Modwerk's Rytm base's event: the delay's site, core's
     since the FX skip, calls each entry with the delay's and the reverb's send buses before core's
-    delay routine, the whole MAC unit saved around them; a render table with spare room declares
-    it, fx.h gives the prototype and modwerk/fx-sends.h Modwerk's name for it.
+    delay routine (stock's delay itself while the skip is off, 0.34), the whole MAC unit saved
+    around them; a render table with spare room declares it, fx.h gives the prototype and modwerk/fx-sends.h Modwerk's name for it.
     tests/test_core_ar2_fx_sends.py runs it."""
     import re
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
@@ -2625,7 +2625,11 @@ def test_core_ar2_0_27_fx_sends():
     body = asm[asm.index('core_fx_delay_site:'):asm.index('core_fx_reverb_site:')]
     assert re.search(r'tst\.l\s+ev_fx_sends\n\s+beq\s+9f', body)
     assert re.search(r'pea\s+REVERB_BUS\n\s+pea\s+DELAY_BUS\n\s+jsr\s+\(%a0\)', body)
-    assert re.search(r'9:\s+jsr\s+core_fx_delay\n\s+move\.w\s+0x8000fbb6,%d3\n\s+rts', body)
+    # 0.34: core's delay while the skip is on, stock's itself while it is off
+    assert re.search(r'9:\s+tst\.b\s+core_fx_skip_want\n\s+beq\.s\s+8f\n\s+tst\.l\s+core_fx_skip_hold\n'
+                     r'\s+bne\.s\s+8f\n\s+jsr\s+core_fx_delay\n\s+move\.w\s+0x8000fbb6,%d3\n\s+rts', body)
+    assert re.search(r'8:\s+jsr\s+DELAY\s.*\n\s+move\.w\s+0x8000fbb6,%d3\n\s+rts', body)
+    assert re.search(r'\.equ\s+DELAY, 0x4010da24', asm) and re.search(r'\.equ\s+REVERB, 0x4010d434', asm)
     for reg in ('macsr', 'acc0', 'acc1', 'acc2', 'acc3', 'accext01', 'accext23', 'mask'):      # read, then put back
         assert re.search(r'move\.l\s+%' + reg + r',%d', body) and re.search(r'move\.l\s+%d[01],%' + reg + r'\n', body), reg
     assert re.search(r'\.equ\s+DELAY_BUS, 0x80007a44', asm) and re.search(r'\.equ\s+REVERB_BUS, 0x80007b44', asm)
@@ -2971,6 +2975,37 @@ def test_the_rytm_pre_link_ranges_are_ordered_and_inside_the_main_os():
     assert any(lo <= 0x401006ee and hi == 0x401009e0 for lo, hi, _k, _w in pre)
     assert not any(lo <= 0x401009e0 < hi for lo, hi, _k, _w in pre)
     assert sum(k == 1 and w.startswith('constructor') for lo, hi, k, w in pre) == 146   # the table's count
+
+def test_the_typescript_profiles_carry_the_same_pre_link_ranges():
+    """js/src/devices.ts carries every release's pre-link ranges as the Python profile does: they go into the
+    build descriptor (core_desc), so a release missing them builds a shorter descriptor in the web page's engine
+    (the Analog Four MKII 1.56's were missing, 2026-12-09: 1968 bytes, 164 ranges of 12)."""
+    import re
+    from elekloader import devices
+    ts = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'js', 'src', 'devices.ts')).read()
+    seen = 0
+    for dev in devices.devices():
+        for rel in dev.releases.values():
+            at = ts.find("'%s'" % rel.syx_sha256)
+            assert at >= 0, (dev.key, rel.version)
+            nxt = ts.find('rel(', at)
+            head = ts[at:nxt if nxt >= 0 else len(ts)]
+            got = []
+            if 'prelink: [' in head:
+                body = head[head.index('prelink: ['):]
+                body = body[:body.index('\n      ]')]
+                got = [(int(lo, 16), int(hi, 16), int(k)) for lo, hi, k in
+                       re.findall(r'\[(0x[0-9a-f]+), (0x[0-9a-f]+), (\d)', body)]
+                for name, k in re.findall(r'\.\.\.(\w+)\.map\(.*?\[lo, hi, (\d)', body):   # a shared list of pairs
+                    table = ts[ts.index('const %s' % name):]
+                    table = table[:table.index('\n]')]
+                    got += [(int(lo, 16), int(hi, 16), int(k)) for lo, hi in
+                            re.findall(r'\[(0x[0-9a-f]+), (0x[0-9a-f]+)\]', table)]
+                got.sort()
+            assert got == sorted((lo, hi, k) for lo, hi, k, _w in rel.prelink), (dev.key, rel.version)
+            seen += bool(rel.prelink)
+    assert seen >= 2
+
 
 def test_core_ar2_0_21_starts_the_mods_area_above_the_usb_feedback_ring():
     """Stock 1.74 rewrites 0x47B47440-0x47B47480 (its USB audio feedback ring) while a host has the

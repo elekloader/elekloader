@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 Iced-Cream and the elekloader contributors. */
+/* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-ar2 0.30: the sample scope (docs/ADAPTING.md, "Sample-scope fields").
  * A storage field declared "scope": "sample" is laid out by elekloader as a
  * project array of 127 elements ("bits") or a project blob of 127 equal parts
@@ -78,6 +80,7 @@ static const unsigned char *pool(void)
 }
 
 void core_sample_clear_stock(void *proj, int slot);     /* slots.s */
+void core_sample_clear_seen(void *proj, int slot);      /* samples.c: stock's clear and ev_sample_slot */
 void core_sample_reload_stock(void *proj);
 #else
 const unsigned char *pool(void);
@@ -181,7 +184,7 @@ void core_sample_boot_init(void)
 /* 0x400b730c(proj, slot), slots.s */
 void core_sample_clear(void *proj, int slot)
 {
-    core_sample_clear_stock(proj, slot);
+    core_sample_clear_seen(proj, slot);
     core_sample_check();
 }
 

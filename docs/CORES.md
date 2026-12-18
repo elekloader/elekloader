@@ -274,6 +274,16 @@ the one a mod that uses it names in `resources.core`.
   slot, with the project and its global slots (0.29; ADAPTING.md, "Cold
   blobs"). Fields kept per project sample slot, cleared when a slot's
   file changes between loads (0.30; ADAPTING.md, "Sample-scope fields").
+  Tracks a mod holds out of the main mix and the effects send, beside
+  AUDIO ROUTING's own, with a bypass word, and the last audio block an
+  Overbridge host sent audio in (0.31; ADAPTING.md, "Routing holds
+  (core-ar2 0.31, Analog Rytm MKII)").
+  Keys held while one of stock's wait popups (DELETING...,
+  CLEARING..., WAIT) covers a background job, so NO can't close the popup
+  and the view under it before the job's done step calls that view (0.32).
+  A factor a mod holds on the level the host's MAIN L/R return is mixed
+  in at, which no setting reaches in Overbridge mode (0.35; ADAPTING.md,
+  "USB return level (core-ar2 0.35, Analog Rytm MKII)").
   Its companions with Modwerk's Rytm base's names, so Modwerk's
   Rytm mods link on it (ADAPTING.md, "Modwerk's Rytm names"):
   - [sendbus-ar2](../mods/sendbus-ar2): the send bus and its effects
@@ -299,7 +309,9 @@ the one a mod that uses it names in `resources.core`.
   that keep their extension record (0.14; ADAPTING.md, "Extension
   storage"). Byte blobs kept only on the eMMC, in an area of their own per
   project slot, with the project and its global slots (0.15; ADAPTING.md,
-  "Cold blobs on the Analog Four MKII (core-a4mk2 0.15)").
+  "Cold blobs on the Analog Four MKII (core-a4mk2 0.15)"). The USB input's
+  gain, one of the setting's steps held by a mod (0.16;
+  ADAPTING.md, "USB input gain (core-a4mk2 0.16, Analog Four MKII)").
 - **Octatrack** ([mods/core-ot](../mods/core-ot)): a source of its own. It
   takes the mods' RAM from the sample and recorder memory, only what they
   use and at most 10 MB, and has a hook bus of the Octatrack's own: the UI,

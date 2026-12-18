@@ -238,7 +238,15 @@ extern int32_t core_knob_list_id;
  * turn, a lock and MIDI to, and the graphic spans them as core_knob_looks'
  * do. The value's text stays core_params' (a core_params entry may answer
  * stock ids). Called in the UI task, often: answer from RAM. The linker
- * refuses an entry whose ids take 469..554. */
+ * refuses an entry whose ids take 469..554.
+ *
+ * (0.34) The destination lists (LFO DEST's menu and value, the
+ * VELOCITY MOD and AFTERTOUCH knobs) show a faced stock id under its face's
+ * name and label too, asked with sound 0 (the current track's) and with
+ * core_face_dst set to 1 for the call: a face that only shows a state on
+ * the page (a mode's label, say) answers 0 then, so that the destination
+ * keeps the machine's name. A face whose label is the record's own short
+ * label keeps stock's names there. */
 struct core_knob_face {
     const char *label;      /* up to 4 characters; 0: the record's */
     const char *name;       /* up to 32; 0: the record's */
@@ -246,6 +254,8 @@ struct core_knob_face {
     const void *ui;         /* an 84-byte UI record of the mod's own; 0: look's */
     int32_t min, max, def;  /* min < max: the range and default (8.8); else the record's */
 };
+
+extern int32_t core_face_dst;   /* 1 while a destination list asks (0.34) */
 
 struct core_knob_faces {
     int32_t first, last;    /* the stock ids this entry answers for */
@@ -307,5 +317,63 @@ struct core_view_page {
                                      * (0.15) On one of the view's stock pages it adds no
                                      * page: it is that page's shown */
 };
+
+/* ---- ev_knob_key (0.34) ----------------------------------------------
+ * A knob's push, repeat and release on a parameter page (keys 0x70..0x77,
+ * knob 0..7 A..H), with the knob's parameter id, before stock's knob set
+ * handles it: f(view, id, knob, key, flags, held), flags the key event's
+ * (0x01 press, 0x08 repeat, 0x10 release), held CORE_KNOB_HELD_TRIG and/or
+ * CORE_KNOB_HELD_PAD. Return 1 to take it: stock does nothing with it.
+ * Stock has no FUNC + push of its own (a FUNC + push is a plain push: a list
+ * for a list knob, else the name); with a trig held a push and release clears
+ * the knob's lock. UI task.
+ *
+ *     "subscribe": [{"event": "ev_knob_key", "fn": "my_knob_key", "order": 50}] */
+#define CORE_KNOB_HELD_TRIG 1
+#define CORE_KNOB_HELD_PAD 2
+typedef int (*ev_knob_key_t)(void *view, int32_t id, int32_t knob, int32_t key, uint32_t flags, uint32_t held);
+
+/* ---- core_param_guards (0.34) -------------------------------------
+ * A core_param_guards entry may refuse a set of a parameter of track
+ * 0..11's sound through stock's setter (0x400a906c): a knob's turn, MIDI CC
+ * and NRPN, RANDOMIZE PAGE. It answers 1 with *stored the value the
+ * parameter holds (8.8), and stock stores, locks and sends nothing; 0 lets
+ * the set through. A lock made with a trig held, live recording and RELOAD
+ * PAGE don't go through the setter. Called in the UI and MIDI tasks: answer
+ * from RAM.
+ *     "contribute": [{"to": "core_param_guards", "order": 50, "data": "00000000",
+ *                     "relocs": [[0, "abs32", "sym:my_guard", 0]]}] */
+typedef int (*core_param_guard_t)(int32_t track, int32_t id, int32_t *stored);
+
+/* ---- core_knob_draws (0.34) ----------------------------------------
+ * A core_knob_draws entry may change how the SAMPLE view (the SMPL page)
+ * draws a knob: *value is the value its dial shows (8.8) and *locked, when
+ * set, draws the knob inverted as a p-locked step's knob is. *turned is 1
+ * while the knob is being turned or was just pushed (stock then shows its
+ * value text in place of its label, as it always does for an inverted
+ * knob); set to 0, the label shows. It answers 1 when it changed them (the
+ * first such entry wins), 0 to pass. The stored value is not touched. UI
+ * task. */
+typedef int (*core_knob_draw_t)(int32_t id, int32_t *value, int32_t *locked, int32_t *turned);
+
+/* ---- core_knob_overdraws (0.34) ------------------------------------
+ * A core_knob_overdraws entry is called right after the SAMPLE view (the
+ * SMPL page) draws a knob, to draw over it: gfx the screen's bitmap, (cx,
+ * cy) the knob's centre as stock's draw takes it, id its parameter,
+ * compact 1 on SMPL page 2 (no dial) and locked 1 when stock drew it
+ * inverted (after core_knob_draws). Stock's own marks, relative to it: an
+ * inverted knob's XOR box (0x40070726) is cx - 9, cy - 7 .. cx + 9, cy + 7,
+ * compact cx - 13, cy - 14 .. cx + 13, cy - 8 (the text line); the text
+ * line is drawn at cy - 13. UI task. */
+typedef void (*core_knob_overdraw_t)(void *gfx, int32_t cx, int32_t cy, int32_t id, int32_t compact,
+                                     int32_t locked);
+
+/* ---- core_name_popups (0.34) --------------------------------------
+ * As a knob turns, stock names it in a popup at the bottom left: a lit box
+ * (0, 0x37)..(0x43, 0x3f) with the name in it unlit, from x 2, y 0x39. A
+ * core_name_popups entry is called right after stock draws it, while it
+ * shows, with the screen's bitmap, the name and its width in pixels (the
+ * name ends at x 2 + width): to draw beside the name, say. UI task. */
+typedef void (*core_name_popup_t)(void *gfx, const char *name, int32_t width);
 
 #endif

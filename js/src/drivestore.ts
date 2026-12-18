@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 irpina and the elekloader contributors.
+// Copyright (C) 2026 Iced-Cream, irpina and the elekloader contributors.
 // Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
 // +Drive storage: the boot allocator's twin and /mods/.store (docs/DRIVE.md, "+Drive storage"). Ported from
 // elekloader's drive_store.py (GPL-2.0-or-later): the same placements, the same .store bytes, the same notes.
@@ -27,11 +27,14 @@ const XSCOPES = store.XSCOPES as readonly string[]
 const ALL_SCOPES = [...store.SCOPES, ...store.XSCOPES] as string[]
 export const EXT_ROOM = (store.EXT_SECTORS - 1) * store.EXT_PAYLOAD * 8   // an extension scope's room in bits
 export const FORMAT_COLD = 6                    // format 5 with the cold scopes (core-ar2 0.29)
+export const FORMAT_COLD_KINDS = 8              // format 7 with the cold scopes (core-a4mk2 0.15)
 const CSCOPES = store.CSCOPES as readonly string[]
 // a cold scope's room in bits: the project's or a global slot's part of a cold area (store.py's 'cold' room)
 export const COLD_ROOM: Record<string, number> = { cproject: 1000 * store.COLD_PAYLOAD * 8, cglobal: 64 * store.COLD_PAYLOAD * 8 }
 const FAR = [...XSCOPES, ...CSCOPES]            // the scopes outside the item's bytes: extension, then cold
 export const MAX_KNOB_RUNS = 512   // knob runs, and again freed runs, a .store keeps (dstore.h)
+export const FLAG_POOLS = 1                     // the header's flags bit 0: the +Drive mods' pool ids after the knob runs
+export const MAX_POOL_IDS = 512    // pool ids, and again freed ones, a .store keeps (dstore.h)
 const KINDS = ['synth', 'fx', 'cv']             // format 2's kind numbers 1..3
 const HEAD = 0x28
 const SCOPE_REC = 8
@@ -72,7 +75,7 @@ type NewField = { mod: string; sym: string; scope: string | null; offset: number
   count?: number; bytes?: number; key?: string }
 export type Ext = { used: Record<string, number>; gen: Record<string, number>; ram: number; bytes: number; sectors: number }
 export type Cold = { used: Record<string, number>; gen: Record<string, number> }   // core-ar2 0.29
-type WantF = { scope: string; bits: number; init: number; count?: number; bytes?: number; key?: string; mode: store.Where; far: string }
+type WantF = { scope: string; bits: number; init: number; count?: number; bytes?: number; key?: string; mode: store.Where; far: string; pin?: number }
 export type Code = { mod: string; sym: string; code: number; kind?: string }
 export type Cc = { mod: string; sym: string; cc: number }
 export type ScopeState = { fgen: number; gen: number; low: number }
@@ -81,6 +84,7 @@ export type State = {
   next_code: number | Record<string, number>
   fields: Field[]; parked: Field[]; codes: Code[]; freed_codes: Code[]; ccs: Cc[]; freed_ccs: Cc[]
   knobs?: store.Knob[]; freed_knobs?: store.Knob[]; next_knob?: number   // formats 3 and 4: the +Drive mods' knob runs
+  pool_ids?: store.PoolId[]; freed_pool_ids?: store.PoolId[]             // flags bit 0: the +Drive mods' pool ids
 }
 
 // ---- what the flashed build gives ----------------------------------------------------------------------------
@@ -231,6 +235,7 @@ export class Want {
   inline = new Map<string, store.Where>(); counts = new Map<string, number>(); blobs = new Map<string, number>()
   cold = new Set<string>()                      // core-ar2 0.29: the cold blobs ("cold": true)
   keys = new Map<string, string>()              // the keyed fields: 'scene', 'perf', 'sample' or 'step'
+  pins = new Map<string, number>()              // the fields with an "offset": their first bit
 
   constructor(mods: Record<string, any>[] = []) {
     const sorted = [...mods].sort((a, b) => cmpStr(a.id, b.id))
@@ -253,6 +258,7 @@ export class Want {
       for (const s of store.parseHandles(m)) this.handles.add(K(mid, s))
       for (const [s, v] of store.parseInits(m)) this.inits.set(K(mid, s), v)
       for (const s of store.parseCvs(m)) this.cvs.add(K(mid, s))
+      for (const [s, v] of store.parseOffsets(m)) this.pins.set(K(mid, s), v)
       for (const [s, v] of store.parseInline(m)) this.inline.set(K(mid, s), v)
       for (const [s, v] of store.parseCounts(m)) this.counts.set(K(mid, s), v)
       for (const [s, v] of store.parseBlobs(m)) this.blobs.set(K(mid, s), v)
@@ -272,6 +278,7 @@ export class Want {
     w.counts = new Map([...this.counts].filter(([k]) => mine(k)))
     w.blobs = new Map([...this.blobs].filter(([k]) => mine(k)))
     w.keys = new Map([...this.keys].filter(([k]) => mine(k)))
+    w.pins = new Map([...this.pins].filter(([k]) => mine(k)))
     return w
   }
 
@@ -352,14 +359,21 @@ function isWide(f: { scope: string | null; offset: number | null; count?: number
   return CSCOPES.includes(f.scope!) || XSCOPES.includes(f.scope!) && (f.offset! >= store.WIDE || !!f.count || !!f.bytes)
 }
 
-/** Place fields of an extension scope above the flashed build's used bits, clear of held. -> the end bit.
+/** Place fields of an extension scope above the flashed build's used bits, clear of held: first the pinned ones at
+ * their offsets, then the others in order. -> the end bit, or null where a pinned field's bits are taken.
  * drive_store._xpack. */
-function xpack(base: Base, xs: string, fs: NewField[], held: Field[] = []): number {
-  const [room, used] = base.info(xs)
+function xpack(base: Base, xs: string, fs: NewField[], held: Field[] = [], pins: Map<string, number> = new Map(),
+  room: number = base.info(xs)[0]): number | null {
+  const used = base.info(xs)[1]
   const taken: [number, number][] = [[0, used], ...spans(held)]
   let end = Math.max(used, ...taken.map(([, b]) => b))
-  for (const f of fs) {
-    const at = store.fitField(taken, f, room, store.pageOf(xs))
+  for (const f of [...fs.filter(f => pins.has(keyOf(f))), ...fs.filter(f => !pins.has(keyOf(f)))]) {
+    let at: number | null
+    if (pins.has(keyOf(f))) {
+      at = pins.get(keyOf(f))!
+      const e = at + store.span(f)
+      if (e > room || taken.some(([a, b]) => a < e && at! < b)) return null
+    } else at = store.fitField(taken, f, room, store.pageOf(xs))
     if (at === null)
       throw new ModError(`the +Drive mods need more ${xs} storage than a project's ${CSCOPES.includes(xs) ? 'cold area' : 'extension'} has`)
     f.offset = at
@@ -376,19 +390,91 @@ export function extGeo(base: Base, ends: Record<string, number>): store.ExtGeome
   return store.extGeometry(lock, base.device, false)
 }
 
-/** Each field's scope in a fresh placement of w. drive_store._fresh_scopes. */
-function freshScopes(base: Base, w: Want): Map<string, string> {
+/** The scope of a field with an "offset": its scope "inline": true, its far scope "inline": false, and "prefer" its
+ * scope where its bits lie in what the flashed build leaves of the item's, else its far scope.
+ * drive_store._pinned_scope. */
+function pinnedScope(base: Base, w: Want, d: [string, string, string, number]): string {
+  const k = K(d[0], d[1]), scope = d[2], m = w.mode(k, base.ext !== null)
+  if (m === true) return scope
+  if (m === false) return w.far(k, scope)
+  const [room, used] = base.scopes[scope]
+  return used <= w.pins.get(k)! && w.pins.get(k)! + d[3] <= room ? scope : w.far(k, scope)
+}
+
+/** The first field with an "offset" whose bits are not all there for it. -> [its key, the bits that clash], or null.
+ * drive_store._pin_clash. */
+function pinClash(base: Base, w: Want): [string, number] | null {
+  const taken: Record<string, [number, number][]> = {}
+  for (const d of w.decls) {
+    const k = K(d[0], d[1])
+    if (!w.pins.has(k)) continue
+    const s = pinnedScope(base, w, d), f = w.shape(k, d[3])
+    const [room, used] = base.info(s)
+    const lo = w.pins.get(k)!, n = store.span(f), hi = lo + n
+    let bad = Math.min(n, Math.max(0, used - lo) + Math.max(0, hi - room))
+    const page = f.bytes ? null : store.pageOf(s)
+    if (bad || !page) { /* as it is */ }
+    else if (n <= page && Math.floor(lo / page) !== Math.floor((hi - 1) / page)) bad = hi - Math.floor((hi - 1) / page) * page
+    else if (n > page && lo % page) bad = page - lo % page
+    if (!bad) bad = (taken[s] ?? []).reduce((t, [a, b]) => t + Math.max(0, Math.min(hi, b) - Math.max(lo, a)), 0)
+    if (bad) return [k, bad]
+    ;(taken[s] ??= []).push([lo, hi])
+  }
+  return null
+}
+
+/** A scope's inline fields around pinned ones, from top down: pinned [offset, bits] stay; each of musts, then each
+ * of prefs, at the highest bits below top clear of those placed, a pref only at or above used. -> [musts' offsets,
+ * prefs' offsets (null: no room), the lowest bit]. drive_store._top_place. */
+function topPlace(top: number, used: number, pinned: [number, number][], musts: number[], prefs: number[]):
+  [number[], (number | null)[], number] {
+  const taken: [number, number][] = pinned.map(([a, n]) => [a, a + n])
+  const fit = (n: number) => {
+    let at = top - n
+    for (;;) {
+      const hit = taken.filter(([a, b]) => at < b && a < at + n).map(([a]) => a)
+      if (!hit.length) return at
+      at = Math.min(...hit) - n
+    }
+  }
+  const mo: number[] = [], po: (number | null)[] = []
+  for (const n of musts) { const at = fit(n); mo.push(at); taken.push([at, at + n]) }
+  for (const n of prefs) {
+    const at = fit(n)
+    po.push(at >= used ? at : null)
+    if (at >= used) taken.push([at, at + n])
+  }
+  return [mo, po, Math.min(top, ...taken.map(([a]) => a))]
+}
+
+/** Each field's scope in a fresh placement of w; low gets the lowest bit of a scope with pinned fields.
+ * drive_store._fresh_scopes. */
+function freshScopes(base: Base, w: Want, low: Record<string, number> | null = null): Map<string, string> {
   const ext = base.ext !== null, out = new Map<string, string>(), free: Record<string, number> = {}
   const extra = base.dstFields(w.decls, w.lfos)
+  const by = [...w.decls].sort((a, b) => cmpKey([a[0], a[1]], [b[0], b[1]]))
+  const pinned = new Map(w.decls.filter(d => w.pins.has(K(d[0], d[1]))).map(d => [K(d[0], d[1]), pinnedScope(base, w, d)]))
+  const around = new Map<string, boolean>()
   for (const s of SCOPES) {
     const [room, used] = base.scopes[s]
     free[s] = room - used - extra.filter(d => d[2] === s).reduce((n, d) => n + d[3], 0)
       - w.decls.filter(d => d[2] === s && w.mode(K(d[0], d[1]), ext) === true).reduce((n, d) => n + d[3], 0)
+    if ([...pinned.values()].includes(s)) {
+      const musts = [...w.decls.filter(d => d[2] === s && !pinned.has(K(d[0], d[1])) && w.mode(K(d[0], d[1]), ext) === true),
+        ...extra.filter(d => d[2] === s)].sort((a, b) => cmpKey([a[0], a[1]], [b[0], b[1]]))
+      const prefs = by.filter(d => d[2] === s && !pinned.has(K(d[0], d[1])) && w.mode(K(d[0], d[1]), ext) === store.PREFER)
+      const [, po, lo] = topPlace(room, used, w.decls.filter(d => pinned.get(K(d[0], d[1])) === s)
+        .map(d => [w.pins.get(K(d[0], d[1]))!, d[3]] as [number, number]), musts.map(d => d[3]), prefs.map(d => d[3]))
+      prefs.forEach((d, i) => around.set(K(d[0], d[1]), po[i] !== null))
+      if (low) low[s] = lo
+    }
   }
-  for (const [mid, sym, scope, bits] of [...w.decls].sort((a, b) => cmpKey([a[0], a[1]], [b[0], b[1]]))) {
+  for (const [mid, sym, scope, bits] of by) {
     const k = K(mid, sym), m = w.mode(k, ext)
-    if (m === true) out.set(k, scope)
+    if (pinned.has(k)) out.set(k, pinned.get(k)!)
+    else if (m === true) out.set(k, scope)
     else if (m === false) out.set(k, w.far(k, scope))
+    else if (around.has(k)) out.set(k, around.get(k) ? scope : X(scope))
     else if (bits <= free[scope]) { out.set(k, scope); free[scope] -= bits }
     else out.set(k, X(scope))
   }
@@ -409,7 +495,7 @@ function extNeed(base: Base, w: Want): [number, number] {
   const wide0 = XSCOPES.reduce((n, xs) => n + fs[xs].filter(f => f.count || f.bytes).length, 0) + cold
   let ends: Record<string, number>
   try {
-    ends = Object.fromEntries(XSCOPES.map(xs => [xs, xpack(base, xs, fs[xs])]))
+    ends = Object.fromEntries(XSCOPES.map(xs => [xs, xpack(base, xs, fs[xs], [], w.pins)!]))
   } catch (e) {
     if (e instanceof ModError) return [base.ext.sectors + 1, wide0]
     throw e
@@ -436,14 +522,19 @@ const DST_SYMS: string[] = [store.LOCK_DST, store.FX_LOCK_DST]
 const dstSym = (scope: string) => scope === 'sound' ? store.LOCK_DST : store.FX_LOCK_DST
 
 function needs(base: Base, w: Want): [string, number, number, (k: string) => boolean][] {
+  const clash = pinClash(base, w)
+  if (clash) return [['offset', clash[1], 0, k => k === clash[0]]]   // a field's "offset" not all there: first
   const out: [string, number, number, (k: string) => boolean][] = []
   const extra = base.dstFields(w.decls, w.lfos)
-  const sc = freshScopes(base, w)
+  const low: Record<string, number> = {}
+  const sc = freshScopes(base, w, low)
   for (const s of SCOPES) {
     const [room, used] = base.scopes[s]
     const mine = new Set(w.decls.filter(d => sc.get(K(d[0], d[1])) === s).map(d => K(d[0], d[1])))
     const more = extra.filter(d => d[2] === s).reduce((n, d) => n + d[3], 0)
-    out.push([s, w.decls.filter(d => mine.has(K(d[0], d[1]))).reduce((n, d) => n + d[3], 0) + more, room - used, k => mine.has(k)])
+    let n = w.decls.filter(d => mine.has(K(d[0], d[1]))).reduce((t, d) => t + d[3], 0) + more
+    if (s in low) n = room - low[s]             // pinned fields: the others around them, down to the lowest bit
+    out.push([s, n, room - used, k => mine.has(k)])
   }
   if (base.ext !== null) {                      // core-ar2 0.28: a project's extension, then its table's entries
     const xmine = new Set([...sc].filter(([, v]) => XSCOPES.includes(v)).map(([k]) => k))
@@ -451,7 +542,13 @@ function needs(base: Base, w: Want): [string, number, number, (k: string) => boo
     out.push(['extension', sectors, base.ext.sectors, k => xmine.has(k)])
     for (const cs of base.cold !== null ? CSCOPES : []) {   // core-ar2 0.29: each cold scope's part, in bits
       const cmine = new Set([...sc].filter(([, v]) => v === cs).map(([k]) => k))
-      out.push([cs, [...cmine].reduce((n, k) => n + 8 * w.blobs.get(k)!, 0), COLD_ROOM[cs] - base.cold!.used[cs], k => cmine.has(k)])
+      let n = [...cmine].reduce((t, k) => t + 8 * w.blobs.get(k)!, 0)
+      if ([...cmine].some(k => w.pins.has(k))) {   // pinned blobs: where the packing ends
+        const fs = [...cmine].sort((a, b) => cmpKey(unK(a), unK(b))).map(k =>
+          ({ ...w.shape(k, 8), mod: unK(k)[0], sym: unK(k)[1], scope: cs, offset: null }) as NewField)
+        n = xpack(base, cs, fs, [], w.pins, 2 ** 40)! - base.cold!.used[cs]
+      }
+      out.push([cs, n, COLD_ROOM[cs] - base.cold!.used[cs], k => cmine.has(k)])
     }
     const fmine = new Set([...sc].filter(([, v]) => FAR.includes(v)).map(([k]) => k))
     out.push([store.FIELDS_TABLE, wide, base.room[store.FIELDS_TABLE] ?? 0, k => fmine.has(k)])
@@ -550,12 +647,13 @@ const codeOrder = (a: Code, b: Code) => (a.kind ? KINDS.indexOf(a.kind) : 0) - (
 /** The state -> /mods/.store's bytes (format 2 for a state with codes per track kind). drive_store.encode. */
 export function encode(st: State): Uint8Array {
   const o = new Out(), kd = kinded(st), nc = st.next_code as any
+  const pooled = !!(st.pool_ids?.length || st.freed_pool_ids?.length)
   const ext = hasExt(st)
   const cold = hasCold(st)
-  if (cold && (!ext || kd)) throw new Error('a .store with cold scopes keeps the extension scopes and no codes per track kind')
-  const kn = !!(st.knobs?.length || st.freed_knobs?.length || st.next_knob) || ext
+  if (cold && !ext) throw new Error('a .store with cold scopes keeps the extension scopes')
+  const kn = !!(st.knobs?.length || st.freed_knobs?.length || st.next_knob) || ext || pooled
   for (const c of [...MAGIC]) o.u8(c.charCodeAt(0))
-  o.u16(cold ? FORMAT_COLD : ext ? (kd ? FORMAT_EXT_KINDS : FORMAT_EXT) : kn ? (kd ? FORMAT_KNOBS : FORMAT_ONE_KNOBS) : kd ? FORMAT_KINDS : FORMAT); o.u16(0); o.u32(0); o.u32(0)
+  o.u16(cold ? (kd ? FORMAT_COLD_KINDS : FORMAT_COLD) : ext ? (kd ? FORMAT_EXT_KINDS : FORMAT_EXT) : kn ? (kd ? FORMAT_KNOBS : FORMAT_ONE_KNOBS) : kd ? FORMAT_KINDS : FORMAT); o.u16(pooled ? FLAG_POOLS : 0); o.u32(0); o.u32(0)
   o.u32(st.flashed_id); o.u32(st.id); o.u8(kd ? nc.synth : nc); o.u8(st.ids.length)
   for (const n of [st.fields.length, st.parked.length, st.codes.length, st.freed_codes.length, st.ccs.length, st.freed_ccs.length]) o.u16(n)
   o.u8(kd ? nc.fx : 0); o.u8(kd ? nc.cv : 0)
@@ -586,6 +684,14 @@ export function encode(st: State): Uint8Array {
       o.u32(r.first); o.u16(r.count); o.u8(m.length); o.u8(0); o.bytes(m); o.pad()
     }
   }
+  if (pooled) {
+    const held = st.pool_ids ?? [], freed = st.freed_pool_ids ?? []
+    o.u16(held.length); o.u16(freed.length)
+    for (const r of [...held, ...freed]) {
+      const [p, m] = names(r.pool, r.mod)
+      o.u16(r.id); o.u16(r.index); o.u8(p.length); o.u8(m.length); o.u16(0); o.bytes(p); o.bytes(m); o.pad()
+    }
+  }
   const raw = new Uint8Array(o.b)
   const v = new DataView(raw.buffer)
   v.setUint32(8, raw.length)
@@ -602,11 +708,14 @@ export function decode(raw: Uint8Array | null): State | null {
     const fmt = v.getUint16(4)
     if (String.fromCharCode(...raw.subarray(0, 4)) !== MAGIC
       || (fmt !== FORMAT && fmt !== FORMAT_KINDS && fmt !== FORMAT_KNOBS && fmt !== FORMAT_ONE_KNOBS && fmt !== FORMAT_EXT
-        && fmt !== FORMAT_EXT_KINDS && fmt !== FORMAT_COLD)
+        && fmt !== FORMAT_COLD && fmt !== FORMAT_EXT_KINDS && fmt !== FORMAT_COLD_KINDS)
       || v.getUint32(8) !== raw.length) return null
-    const ext = fmt === FORMAT_EXT || fmt === FORMAT_EXT_KINDS || fmt === FORMAT_COLD, cold = fmt === FORMAT_COLD
+    const flags = v.getUint16(6)
+    if ((flags & ~FLAG_POOLS) || ((flags & FLAG_POOLS) && (fmt === FORMAT || fmt === FORMAT_KINDS))) return null
+    const ext = fmt === FORMAT_EXT || fmt === FORMAT_COLD || fmt === FORMAT_EXT_KINDS || fmt === FORMAT_COLD_KINDS
+    const cold = fmt === FORMAT_COLD || fmt === FORMAT_COLD_KINDS
     const scopes = [...SCOPES, ...(ext ? XSCOPES : []), ...(cold ? CSCOPES : [])]
-    const kd = fmt === FORMAT_KINDS || fmt === FORMAT_KNOBS || fmt === FORMAT_EXT_KINDS
+    const kd = fmt === FORMAT_KINDS || fmt === FORMAT_KNOBS || fmt === FORMAT_EXT_KINDS || fmt === FORMAT_COLD_KINDS
     const z = new Uint8Array(raw); z.fill(0, 0x0c, 0x10)
     if (crc32(z) !== v.getUint32(0x0c)) return null
     const nids = raw[0x19]
@@ -672,7 +781,7 @@ export function decode(raw: Uint8Array | null): State | null {
         ;(list as any[]).push(e)
       }
     }
-    if (fmt === FORMAT_KNOBS || fmt === FORMAT_ONE_KNOBS || fmt === FORMAT_EXT || fmt === FORMAT_EXT_KINDS || fmt === FORMAT_COLD) {
+    if (fmt === FORMAT_KNOBS || fmt === FORMAT_ONE_KNOBS || fmt === FORMAT_EXT || fmt === FORMAT_COLD || fmt === FORMAT_EXT_KINDS || fmt === FORMAT_COLD_KINDS) {
       if (at + 8 > raw.length) return null
       const nk = v.getUint16(at), nfk = v.getUint16(at + 2), nxt = v.getUint32(at + 4)
       at += 8
@@ -691,6 +800,22 @@ export function decode(raw: Uint8Array | null): State | null {
       if (nk || nfk || nxt || !ext) st.next_knob = nxt
       else { delete st.knobs; delete st.freed_knobs }
     }
+    if (flags & FLAG_POOLS) {
+      if (at + 4 > raw.length) return null
+      const nh = v.getUint16(at), nfr = v.getUint16(at + 2)
+      at += 4
+      if (nh > MAX_POOL_IDS || nfr > MAX_POOL_IDS) return null
+      st.pool_ids = []; st.freed_pool_ids = []
+      for (const [list, n] of [[st.pool_ids, nh], [st.freed_pool_ids, nfr]] as const) {
+        for (let i = 0; i < n; i++) {
+          if (at + 8 > raw.length) return null
+          const id = v.getUint16(at), index = v.getUint16(at + 2)
+          const [pool, mod, next] = nm(at + 8, raw[at + 4], raw[at + 5])
+          list.push({ pool, mod, index, id })
+          at = next
+        }
+      }
+    }
     if (at !== raw.length) return null
     return st
   } catch (e) {
@@ -707,12 +832,15 @@ const copy = (st: State): State => JSON.parse(JSON.stringify(st))
 export function reserve(st: State): store.Drive {
   const uniq = (v: number[]) => [...new Set(v)].sort((a, b) => a - b)
   const held = [...st.codes, ...st.freed_codes]
+  const pools = new Map<string, number[]>()
+  for (const r of [...st.pool_ids ?? [], ...st.freed_pool_ids ?? []]) { if (!pools.has(r.pool)) pools.set(r.pool, []); pools.get(r.pool)!.push(r.id) }
   return {
     id: '0x' + (st.id >>> 0).toString(16).padStart(8, '0'),
     low: Object.fromEntries(store.SCOPES.map(s => [s, st.scopes[s].low])),
     codes: kinded(st) ? Object.fromEntries(KINDS.map(k => [k, uniq(held.filter(c => c.kind === k).map(c => c.code))]))
       : uniq(held.map(c => c.code)),
     ccs: uniq([...st.ccs, ...st.freed_ccs].map(c => c.cc)),
+    ...(pools.size ? { pool_ids: Object.fromEntries([...pools.keys()].sort().map(p => [p, uniq(pools.get(p)!)])) } : {}),
   }
 }
 
@@ -947,7 +1075,12 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
     if ([...wantF.keys()].some(k => unK(k)[1] === sym)) throw new ModError(`the storage field ${sym} is declared by two mods`)
     const k = K(mid, sym)
     wantF.set(k, { ...want.shape(k, bits), scope, init: want.inits.get(k) ?? 0, mode: dstK.has(k) ? true : want.mode(k, ext),
-      far: want.far(k, scope) })
+      far: want.far(k, scope), ...(want.pins.has(k) ? { pin: want.pins.get(k)! } : {}) })   // an "offset": its first bit
+  }
+  const pins = new Map([...wantF].filter(([, w]) => w.pin !== undefined).map(([k, w]) => [k, w.pin!]))
+  const pinScope = (f: { mod: string; sym: string }) => {
+    const w = wantF.get(keyOf(f))!
+    return pinnedScope(base, want, [f.mod, f.sym, w.scope, w.bits])
   }
   type Sh = [string, number, number, number, number]
   const shapeOf = (f: Field): Sh => [store.baseScope(f.scope), f.bits, f.init ?? 0, f.count ?? 0, f.bytes ?? 0]
@@ -956,6 +1089,7 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
     const a = shapeOf(f), b: Sh = [w.scope, w.bits, w.init, w.count ?? 0, w.bytes ?? 0]
     if (!a.every((v, i) => v === b[i])) return false
     if (CSCOPES.includes(f.scope) !== CSCOPES.includes(w.far)) return false   // cold or not (core-ar2 0.29)
+    if (w.pin !== undefined && f.offset !== w.pin) return false               // not at its "offset"
     return w.mode === store.PREFER || w.mode === SCOPES.includes(f.scope)
   }
   const genTo = new Map<string, number>(), why = new Map<string, string>()
@@ -1008,7 +1142,8 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
   for (const f of added) {
     if (f.scope === null) {
       const w = wantF.get(keyOf(f))!
-      if (w.mode === true) f.scope = w.scope
+      if (w.pin !== undefined) f.scope = pinScope(f)   // pinned: as fit() saw it
+      else if (w.mode === true) f.scope = w.scope
       else if (w.mode === false) f.scope = w.far
     }
   }
@@ -1023,15 +1158,33 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
     if (free < 0) throw new ModError(`the +Drive mods need more ${s} storage than the build leaves`)
     const pref = fields.filter(f => store.baseScope(f.scope ?? X(wantF.get(keyOf(f))!.scope)) === s && mode(f) === store.PREFER
       && (f.scope === s || f.scope === null)).sort(byKey)
-    for (const f of pref) {
-      if (f.bits <= free) { f.scope = s; free -= f.bits } else {
-        if (f.offset !== null)                  // a "prefer" field that was inline
-          notes.push(`${f.mod} ${f.sym}: to its ${s} extension record, for the bits "inline": true fields need; its values are dropped with the repack`)
-        f.scope = X(s); f.offset = null
-      }
+    const out = (f: NewField) => {
+      if (f.offset !== null)                    // a "prefer" field that was inline
+        notes.push(`${f.mod} ${f.sym}: to its ${s} extension record, for the bits "inline": true fields need; its values are dropped with the repack`)
+      f.scope = X(s); f.offset = null
     }
     let at = room
-    for (const f of fields.filter(f => f.scope === s).sort(byKey)) { at -= f.bits; f.offset = at }
+    if ([...must, ...pref].some(f => pins.has(keyOf(f)))) {
+      // fields with an "offset": those of the scope at their bits, the others around them (topPlace), a "prefer"
+      // one with no room, or pinned elsewhere, to its extension record
+      const here = [...must, ...pref].filter(f => pins.has(keyOf(f)) && (must.includes(f) || pinScope(f) === s))
+      const m = must.filter(f => !pins.has(keyOf(f))).sort(byKey), p = pref.filter(f => !pins.has(keyOf(f)))
+      const [mo, po, lo] = topPlace(room, used, here.map(f => [pins.get(keyOf(f))!, f.bits] as [number, number]),
+        m.map(f => f.bits), p.map(f => f.bits))
+      const sp = here.map(f => [pins.get(keyOf(f))!, pins.get(keyOf(f))! + f.bits]).sort((a, b) => a[0] - b[0] || a[1] - b[1])
+      at = lo
+      if (at < used || sp.some(([, e]) => e > room) || sp.some((q, i) => i > 0 && q[0] < sp[i - 1][1]))
+        throw new ModError(`the +Drive mods need more ${s} storage than the build leaves`)
+      for (const f of pref) if (pins.has(keyOf(f)) && !here.includes(f)) out(f)
+      for (const f of here) { f.scope = s; f.offset = pins.get(keyOf(f))! }
+      m.forEach((f, i) => { f.offset = mo[i] })
+      p.forEach((f, i) => { if (po[i] === null) out(f); else { f.scope = s; f.offset = po[i] } })
+    } else {
+      for (const f of pref) {
+        if (f.bits <= free) { f.scope = s; free -= f.bits } else out(f)
+      }
+      for (const f of fields.filter(f => f.scope === s).sort(byKey)) { at -= f.bits; f.offset = at }
+    }
     sc.low = at
     repacked.add(s)
     if (at < room || gen !== base.scopes[s][2])
@@ -1043,6 +1196,29 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
     if (genTo.has(s)) { repack(s, genTo.get(s)!); continue }
     const must = added.filter(f => f.scope === s && f.offset === null)
     const pref = added.filter(f => f.scope === null && wantF.get(keyOf(f))!.scope === s)
+    if (must.some(f => pins.has(keyOf(f)))) {
+      // new fields with an "offset": each at its bits, in the scope's never-used bits (below the low mark), the
+      // other new fields around them below the mark; else the scope is repacked
+      const sp = must.filter(f => pins.has(keyOf(f))).map(f => [pins.get(keyOf(f))!, pins.get(keyOf(f))! + f.bits])
+        .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+      const m = must.filter(f => !pins.has(keyOf(f)))
+      const [mo, po, at] = topPlace(sc.low, used, sp.map(([a, e]) => [a, e - a] as [number, number]), m.map(f => f.bits),
+        pref.map(f => f.bits))
+      if (sp[0][0] < used || sp.at(-1)![1] > sc.low || sp.some((q, i) => i > 0 && q[0] < sp[i - 1][1])) {
+        why.set(s, 'a field\'s "offset" is on bits another holds')
+        repack(s, bump(sc.gen))
+        continue
+      }
+      if (at < used) {
+        why.set(s, 'its never-used bits ran out')
+        repack(s, bump(sc.gen))
+        continue
+      }
+      for (const f of must) f.offset = pins.has(keyOf(f)) ? pins.get(keyOf(f))! : mo[m.indexOf(f)]
+      pref.forEach((f, i) => { if (po[i] === null) f.scope = X(s); else { f.scope = s; f.offset = po[i] } })
+      sc.low = at
+      continue
+    }
     let avail = sc.low - used - must.reduce((n, f) => n + f.bits, 0)
     if (avail < 0) {
       why.set(s, 'its never-used bits ran out')
@@ -1059,7 +1235,9 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
     sc.gen = gen
     st.parked = st.parked.filter(f => f.scope !== xs)
     const fs = fields.filter(f => f.scope === xs).sort(byKey)
-    sc.low = xpack(base, xs, fs)
+    const end = xpack(base, xs, fs, [], pins)
+    if (end === null) throw new ModError(`the +Drive mods' fields with an "offset" share ${xs} bits`)
+    sc.low = end
     repacked.add(xs)
     if (fs.length || gen !== base.info(xs)[2])
       notes.push(`+Drive ${xs} storage repacked (generation ${gen}), as ${why.get(xs)}: projects saved before load it at defaults`)
@@ -1070,7 +1248,13 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
       if (genTo.has(xs)) { xrepack(xs, genTo.get(xs)!); continue }
       const pend = fields.filter(f => f.scope === xs && f.offset === null).sort(byKey)
       const held = [...fields, ...st.parked].filter(f => f.scope === xs && f.offset !== null) as Field[]
-      sc.low = Math.max(sc.low, xpack(base, xs, pend, held))
+      const end = xpack(base, xs, pend, held, pins)
+      if (end === null) {                       // a pinned field on bits another holds or held
+        why.set(xs, 'a field\'s "offset" is on bits another holds')
+        xrepack(xs, bump(sc.gen))
+        continue
+      }
+      sc.low = Math.max(sc.low, end)
     }
     const ends = () => Object.fromEntries(XSCOPES.map(xs => [xs, Math.max(base.ext!.used[xs],
       ...([...fields, ...st.parked] as Field[]).filter(f => f.scope === xs).map(f => f.offset + store.span(f)))]))
@@ -1105,7 +1289,9 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
       && (w.bytes ?? 0) === (f.bytes ?? 0)
     if (parked.has(k)) notes.push(`${f.mod} ${f.sym} (${f.scope}): parked; its bits and values are kept for when it comes back`)
     else notes.push(`${f.mod} ${f.sym} (${f.scope}): ${w === undefined ? 'parked, and its scope repacked'
-      : sameKind && w.init !== (f.init ?? 0) ? 'changed its init' : sameKind ? 'moved by its "inline"' : 'changed size'}, its data is dropped`)
+      : sameKind && w.init !== (f.init ?? 0) ? 'changed its init'
+      : w.pin !== undefined && w.pin !== f.offset && same(f, { ...w, pin: f.offset }) ? 'moved to its offset'
+      : sameKind ? 'moved by its "inline"' : 'changed size'}, its data is dropped`)
   }
   for (const f of added) {
     if (back.has(keyOf(f))) notes.push(`${f.mod} ${f.sym}: back at bit ${f.offset} of ${f.scope} storage, with the values it had`)

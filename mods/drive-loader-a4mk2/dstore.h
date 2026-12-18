@@ -16,18 +16,26 @@
 #include "dl.h"
 
 #define DS_SCOPES 6                      /* sound, kit, global, track, pattern, project (1..6) */
-#define DS_ALL 12                        /* and their extension scopes, xsound .. xproject (7..12; core-a4mk2 0.14) */
+#define DS_ALL 14                        /* and their extension scopes, xsound .. xproject (7..12; core-a4mk2 0.14),
+                                          * and the cold scopes (core-a4mk2 0.15): */
+#define DS_CPROJECT 13                   /* cproject and cglobal here, 14 and 15 in .store and the layout ID */
+#define DS_CGLOBAL 14                    /* (store.py SCOPE_NUM; 13 is SC_TABLE) */
 #define DS_FIRST_CODE 0x70               /* the Analog Four MKII's lock codes, 0x70..0x7f a kind */
 #define DS_LAST_CODE 0x7f
 #define DS_KINDS 3                       /* synth, FX, CV (format 2's kinds 1..3) */
 #define DS_FORMAT 2                      /* /mods/.store with codes per kind */
 #define DS_FORMAT_KNOBS 3                /* and the +Drive mods' knob runs (written only when it has any) */
 #define DS_FORMAT_EXT 7                  /* format 3 with the extension scopes (written when the build keeps them) */
+#define DS_FORMAT_COLD 8                 /* (0.6) format 7 with the cold scopes (written when the build keeps them) */
 #define DS_MAX_KNOBS 512                 /* knob runs, and again freed runs, a .store keeps */
 #define DS_KNOB_TOP 0xFFFF               /* store.KNOB_TOP */
+#define DS_FLAG_POOLS 1                 /* the header's flags (+6) bit 0: the +Drive mods' pool ids follow the
+                                          * knob runs (format 3 or later; written only when it has any) */
+#define DS_MAX_POOL_IDS 512              /* pool ids, and again freed ones, a .store keeps */
 #define DS_MAX_IDS 15                    /* ancestors kept */
 #define DS_MAX_INITS 63                  /* core_field_inits' slots 1..63 */
 #define DS_MAX_BITS 32
+#define DS_PINS 1                        /* a field's "offset" is placed (struct ds_want's pinned, pin) */
 #define DS_NAME_MAX 255                  /* a mod id or a symbol in .store, in bytes */
 /* the loader's own room for a .store it reads (a file past it reads as none: a fresh placement) */
 #define DS_MAX_FIELDS 512                /* fields, and again parked fields */
@@ -42,7 +50,8 @@
 #define DS_LFO_DST_BITS 7                /* the core's LFO destination fields (store.py lock_dst) */
 
 /* a declared field's flags (mod.json "storage") */
-enum { DS_LOCK = 1, DS_CC = 2, DS_LFO = 4, DS_ROUGH = 8, DS_ROUTE = 16, DS_HANDLE = 32, DS_CV = 64 };
+enum { DS_LOCK = 1, DS_CC = 2, DS_LFO = 4, DS_ROUGH = 8, DS_ROUTE = 16, DS_HANDLE = 32, DS_CV = 64,
+       DS_COLD = 128 };                  /* a cold blob ("cold": true, core-a4mk2 0.15; the Rytm's DS_COLD is 64) */
 
 /* the extension (store.py: EXT_PAYLOAD, EXT_SECTORS, WIDE, SC_TABLE, MAX_BLOB, MAX_COUNT, FIELDS_TABLE's kinds) */
 #define DS_EXT_PAYLOAD 504               /* a sector's bytes before its footer */
@@ -54,7 +63,11 @@ enum { DS_LOCK = 1, DS_CC = 2, DS_LFO = 4, DS_ROUGH = 8, DS_ROUTE = 16, DS_HANDL
 #define DS_SC_TABLE 13                   /* a descriptor's scope for one: bits 0..15 index core_ext_fields */
 #define DS_MAX_BLOB (1u << 21)
 #define DS_MAX_COUNT (1u << 16)
-enum { DS_KIND_FIELD, DS_KIND_ARRAY, DS_KIND_BLOB };
+enum { DS_KIND_FIELD, DS_KIND_ARRAY, DS_KIND_BLOB, DS_KIND_COLD };
+/* the cold area's parts (core-a4mk2 0.15, cold.h COLD_PMAX, COLD_GMAX), in bits */
+#define DS_COLD_PAY 500
+#define DS_COLD_PROOM (1000 * DS_COLD_PAY * 8)
+#define DS_COLD_GROOM (64 * DS_COLD_PAY * 8)
 /* a field's "inline" (store.parse_inline): the default "prefer", true, false */
 enum { DS_PREFER, DS_INLINE, DS_OUTLINE };
 /* a keyed field's key (drive_store.KEYS): one value per performance or step, laid out as the array it stands
@@ -65,11 +78,13 @@ enum { DS_KEY_NONE, DS_KEY_SCENE, DS_KEY_PERF, DS_KEY_SAMPLE, DS_KEY_STEP, DS_KE
 #define DS_MAX_KEYED 32                  /* scene, perf and step fields a core keeps, each (scenekeep.c SK_MAX) */
 
 /* what fit() finds short, in the order it checks them */
-enum { DS_W_SOUND, DS_W_KIT, DS_W_GLOBAL, DS_W_TRACK, DS_W_PATTERN, DS_W_PROJECT, DS_W_EXT, DS_W_FIELDS_TABLE,
-       DS_W_SCENE, DS_W_PERF, DS_W_STEP, DS_W_CODES_SYNTH, DS_W_CODES_FX, DS_W_CODES_CV, DS_W_CODES_TABLE,
-       DS_W_INITS_TABLE, DS_W_HANDLES_TABLE, DS_W_N };
-extern const char *const ds_what[DS_W_N];   /* "sound" ... "extension", "core_ext_fields", "scene-fields",
-                                             * "perf-fields", "step-fields", "codes-synth" ... "core_lock_codes" ... */
+enum { DS_W_SOUND, DS_W_KIT, DS_W_GLOBAL, DS_W_TRACK, DS_W_PATTERN, DS_W_PROJECT, DS_W_EXT, DS_W_CPROJECT,
+       DS_W_CGLOBAL, DS_W_FIELDS_TABLE, DS_W_SCENE, DS_W_PERF, DS_W_STEP, DS_W_CODES_SYNTH, DS_W_CODES_FX,
+       DS_W_CODES_CV, DS_W_CODES_TABLE, DS_W_INITS_TABLE, DS_W_HANDLES_TABLE, DS_W_OFFSET, DS_W_N };
+extern const char *const ds_what[DS_W_N];   /* "sound" ... "extension", "cproject", "cglobal", "core_ext_fields",
+                                             * "scene-fields", "perf-fields", "step-fields", "codes-synth" ...,
+                                             * "core_lock_codes" ..., "offset" (a field's "offset" not all there:
+                                             * before it in fit) */
 
 /* The flashed build, as the boot sees it (drive_store.Base). */
 struct ds_base {
@@ -90,6 +105,9 @@ struct ds_base {
     u32 xused[DS_SCOPES], xgen[DS_SCOPES];   /* each extension scope's flashed bits and generation */
     u32 xsectors;                        /* a project's extension: the budget */
     u32 nfields;                         /* core_ext_fields' flashed entries */
+    /* core-a4mk2 0.15: the record's cold rows (with core_ext_cold), has_cold 0 without them; only with has_ext */
+    u32 has_cold;
+    u32 cused[2], cgen[2];               /* cproject's and cglobal's flashed bits and generation */
     /* keyed fields: the keys the core keeps for loaded mods too (bit k for DS_KEY_*, from its exports
      * core_perf_moved, core_step_moved), and the flashed core_ext_fields entries of each key */
     u32 keeps;
@@ -108,6 +126,8 @@ struct ds_want {
     u32 init;
     u32 count, bytes;                    /* an array's elements, a blob's bytes (bits 8); else 0 */
     u8 key;                              /* DS_KEY_*: the scope it was declared in, expanded (dlink.c) */
+    u8 pinned;                           /* an "offset": the field's first bit is pin, wherever it goes */
+    u32 pin;
 };
 
 /* fit(), one refusal at a time: the first short resource of the set (the entries with off[i]
@@ -123,8 +143,8 @@ int ds_fit_one(const struct ds_base *b, const struct ds_want *w, u32 n, const u8
 /* /mods/.store, decoded (drive_store's state). */
 struct ds_field {
     const char *mod, *sym;
-    u8 scope, bits;                      /* scope 1..12 */
-    u8 kind;                             /* DS_KIND_* */
+    u8 scope, bits;                      /* scope 1..14 (DS_CPROJECT, DS_CGLOBAL) */
+    u8 kind;                             /* DS_KIND_*: DS_KIND_COLD in a cold scope */
     u8 placed;                           /* the allocator's own: off holds a place */
     u8 key;                              /* DS_KEY_* (.store's fourth byte of a format 7 record) */
     u32 off;
@@ -140,10 +160,15 @@ struct ds_knob {                         /* a mod's run of knob ids (store.knobs
     const char *mod;
     u32 first, count;
 };
+struct ds_pid {                          /* an id a mod holds in an id pool (store.pool_ids) */
+    const char *pool, *mod;
+    u16 id, index;
+};
 struct ds_state {
     u32 flashed_id, id;
     u8 next_code[DS_KINDS];              /* each kind's next never-used code, top down */
     u8 ext;                              /* format 7: the extension scopes are there */
+    u8 cold;                             /* format 8: and the cold scopes */
     u8 fgen[DS_ALL], gen[DS_ALL];
     u32 low[DS_ALL];                     /* an extension scope's: its end, the highest bit given out */
     u32 nids;
@@ -153,6 +178,8 @@ struct ds_state {
     struct ds_tag cd[DS_MAX_TAGS], fcd[DS_MAX_TAGS], cc[DS_MAX_TAGS], fcc[DS_MAX_TAGS];
     u32 nkn, nfkn, next_knob;            /* format 3: the knob runs, the freed runs, the next id */
     struct ds_knob kn[DS_MAX_KNOBS], fkn[DS_MAX_KNOBS];
+    u32 npid, nfpid;                     /* flags bit 0: the pool ids, the freed ones */
+    struct ds_pid pid[DS_MAX_POOL_IDS], fpid[DS_MAX_POOL_IDS];
     char *names;                         /* the decoded names (dl_alloc), 0 for none */
 };
 /* The knob runs the boot link gives (dlink.c knob_runs): ds_allocate writes them into the new
@@ -162,6 +189,13 @@ struct ds_knobset {
     const struct ds_knob *kn, *fkn;
 };
 extern const struct ds_knobset *ds_knobs_in;
+/* The pool ids the boot link gives (dlink.c pool_alloc): ds_allocate writes them into the new .store in
+ * place of the old one's; 0 keeps the old one's. */
+struct ds_poolset {
+    u32 n, nf;
+    const struct ds_pid *pid, *fpid;
+};
+extern const struct ds_poolset *ds_pools_in;
 
 /* .store bytes -> a state from the heap, 0 for a file the allocator does not take (missing, cut
  * short, another format, a wrong CRC, a bad record, past the loader's room) or no memory. */
@@ -209,6 +243,9 @@ struct ds_out {
     u32 nfents;
     u32 ext_layout[6];
     u32 ext_ram;
+    /* core-a4mk2 0.15, with has_cold: the cold layout words (core_ext_cold) */
+    u32 has_cold;
+    u32 cold_layout[2];
     u8 *bytes;                           /* the new /mods/.store */
     u32 nbytes;
 };

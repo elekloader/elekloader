@@ -300,7 +300,8 @@ def for_release(mod, dev, rel):
 # names the linker reads off a mod's exports (desc.py's loader flags, the SDK machines' step):
 # kept when "exports" leaves them out
 KEPT = desc.AREA_SYMS + desc.STAGING + (desc.STAGE_TOP, desc.PAYLOAD_SKIP, desc.ABS16, desc.STD_MAP,
-                                        desc.COLLECTIONS, desc.CLAIMS, desc.STOCK_SHADOW, desc.KNOBS)
+                                        desc.COLLECTIONS, desc.CLAIMS, desc.STOCK_SHADOW, desc.KNOBS,
+                                        desc.OFFSETS)
 KEPT_PREFIX = 'sdk_alpha_registration_'
 
 

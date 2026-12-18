@@ -149,6 +149,8 @@ def test_core_ar2_sites():
             ptrs.update({0x401e84f8 + 0x30: 0x400e4db6, 0x401e71cc + 0x30: 0x400e4db6})
             # (0.15) the SAMPLE view's draw (vtable 0x401e3420 +0x10), for a page that went away
             ptrs[0x401e3420 + 0x10] = 0x400d2004
+            # and its knob draw (+0x94), for core_knob_draws (looks.s, core_knob_draw_site)
+            ptrs[0x401e3420 + 0x94] = 0x40037a56
             assert a in ptrs and want == ptrs[a].to_bytes(4, 'big'), s
             continue
         ok, note = elemod.insn_check(img, a, len(want), DEV)
@@ -164,7 +166,7 @@ def test_core_ar2_sites():
     assert d['SOUND_CHANGED'] == '0x' + vset['stock'][-8:]
     # each jmp stub's resume address: its site plus the bytes it displaces
     # (st_vel_get also does the read after them and resumes at the exit)
-    for k, t in (('VEL_PUSH_RET', 'st_vel_push'), ('VEL_SET_RET', 'st_vel_set'),
+    for k, t in (('VEL_SET_RET', 'st_vel_set'),
                  ('VEL_ROUTE_RET', 'st_vel_route'), ('AT_ROUTE_RET', 'st_at_route')):
         x = [x for x in mod['sites'] if x.get('target') == t][0]
         assert int(d[k], 16) == int(x['addr'], 16) + len(x['stock']) // 2, k
@@ -205,8 +207,8 @@ def test_core_ar2_sites():
     # mod storage's sites (core-ar2 0.3: 32 of the 40), the 4 page sites,
     # the 10 view sites, the step and the FX keep, 0.7's OS upgrade restart, the 13 lock
     # sites (0.8), the 18 lock row sites (0.8), the 7 scene and performance sites (0.8)
-    # and the NRPN and CC in sites (0.8), and the engine push's velocity and
-    # aftertouch index sites and the routes' knob label (0.9), the FX set's five vtable entries,
+    # and the NRPN and CC in sites (0.8), and the engine push's route entries (one site
+    # from 0.33) and the routes' knob label (0.9), the FX set's five vtable entries,
     # the FX words' save and the FX and sound edits' write into the stored kit (0.9),
     # the project save to a +Drive slot (0.10, ev_project_save), and the six
     # length and scale setters (0.11, ev_steps' LENGTH), and the five moments (0.11: the SysEx
@@ -229,12 +231,29 @@ def test_core_ar2_sites():
     # paste's entries (0.28, extio.s), the trig page's two lock clears (0.28, rows.s), and the
     # scene and performance lists' fourteen (0.28, scenekeep.s: copy, cut, paste, undo, clear
     # and clear all of each, and the host's two list writes), and the slot clear's and the slots'
-    # reload's (0.30, slots.s) and the library's get and put (0.30, libkeep.s)
-    assert len(mod['sites']) == 219
+    # reload's (0.30, slots.s) and the library's get and put (0.30, libkeep.s), and the routing
+    # holds' two and the Overbridge fetch's call (0.31, routehold.s), and the Overbridge
+    # packers' two (0.33, rows.s), less the route entries' two of three (0.33, routes.s), and the
+    # sample services' two (0.34, samples.s: the span routine's entry and the sound setup menu's
+    # row 1 add) and the slice and sample machines' eight (0.34: the sample rate set's call, page 2's
+    # playhead, the SAMPLE view's knob draw, the knob name popup, FREEZE TRACK's bake, a faced
+    # knob's label, the trig's step and the knob key), and the USB return level's (0.35, usbmix.s)
+    assert len(mod['sites']) == 233
     # (0.17) the UI, MIDI and voice events' sites give "len" and "stock_sha256", no stock bytes,
-    # the knob flags' and the sender's entry's too, and 0.30's libkeep.s
+    # the knob flags' and the sender's entry's too, and 0.30's libkeep.s and 0.31's routehold.s,
+    # and every 0.34 site (with page 2's draw pointer, now hashed too), and 0.35's usbmix.s
     ui = [x for x in mod['sites'] if 'stock_sha256' in x]
-    assert len(ui) == 43 and all('stock' not in x for x in ui)
+    assert len(ui) == 58 and all('stock' not in x for x in ui)
+    # the sample services (samples.s): the span routine's entry displaces its first two
+    # instructions (8 bytes, resumed at +8), and the menu's row 1 add is the constructor's
+    # call and its stack clean-up (6); the slot clear's entry is slots.s's (0.30)
+    sm = {x['addr']: (x['len'], x['op'], x['target']) for x in mod['sites']
+          if x.get('target') in ('core_span_site', 'core_sample_clear_site', 'core_sound_rows_site')}
+    assert sm == {'0x4011bf44': (8, 'jmp', 'core_span_site'),
+                  '0x400b730c': (6, 'jmp', 'core_sample_clear_site'),
+                  '0x400ef184': (6, 'jsr', 'core_sound_rows_site')}, sm
+    assert mod['collections']['ev_sample_slot'] == mod['collections']['core_sound_rows'] == \
+        {'entry': 4, 'spare': 256}
     # (0.17) the knob flags' sites (flags.s), their stock bytes checked by sha256 above
     fl = {x['addr']: (x['len'], x['target']) for x in mod['sites'] if x.get('target', '').startswith('core_flags_')}
     assert fl == {'0x40007234': (10, 'core_flags_hook'), '0x40039fbe': (10, 'core_flags_turn_site'),
@@ -242,7 +261,7 @@ def test_core_ar2_sites():
                   '0x40039d94': (12, 'core_flags_list_site')}, fl
     # the sound push's arguments, followed by its PC-relative jsr to 0x4011dace, which stays
     x = [x for x in mod['sites'] if x.get('target') == 'core_trig_sound'][0]
-    assert x['op'] == 'jsr' and x['addr'] == '0x4011f5f6', x
+    assert x['op'] == 'jmp' and x['addr'] == '0x4011f5f6', x
     o = 0x4011f5f6 - DEV.main_load
     assert img[o:o + 12].hex() == '2f02486a00144ebae4d0508f', x
     # 0.16: the UI skip's site is __dynamic_cast's link and movem, 8 bytes; its stock
@@ -291,13 +310,13 @@ def test_core_ar2_sites():
                          ('st_sound_through', 0x400bd412, '4fefffbc48d77c3c')):
         x = [x for x in mod['sites'] if x.get('target') == t][0]
         assert x['op'] == 'jmp' and int(x['addr'], 16) == addr and x['stock'] == was, x
-    # 0.9: each index site is the route's code load and its add, 6 bytes,
-    # rejoining at the index's store
-    for addr, target, want in ((0x4011f6b2, 'core_vel_index', '7729006fd680'),
-                                (0x4011f6d8, 'core_at_index', '752a008bd3c2')):
-        x = [x for x in mod['sites'] if x.get('target') == target][0]
-        assert (int(x["addr"], 16), x["op"], x["stock"]) == (addr, "jmp", want), x
-        assert img[addr - DEV.main_load:addr + 6 - DEV.main_load].hex() == want, x
+    # 0.9: the route entries; from 0.33 one site, the velocity loop's first instruction
+    # (the amount's copy), running both loops and rejoining at the push's exit
+    x = [x for x in mod['sites'] if x.get('target') == 'core_route_push'][0]
+    assert (x["addr"], x["op"], x["stock"]) == ('0x4011f6a8', 'jmp', '3169007004c0'), x
+    assert img[0x4011f6a8 - DEV.main_load:0x4011f6ae - DEV.main_load].hex() == x['stock'], x
+    assert img[0x4011f6e6 - DEV.main_load:0x4011f6e8 - DEV.main_load].hex() == '4280'   # clr.l %d0
+    assert not [x for x in mod['sites'] if x.get('target') in ('st_vel_push', 'core_vel_index', 'core_at_index')]
     x = [x for x in mod['sites'] if x.get('target') == 'core_route_label'][0]
     assert (x['addr'], x['op']) == ('0x4004b81a', 'jmp'), x
     assert img[0x4004b81a - DEV.main_load:0x4004b82a - DEV.main_load].hex() == x['stock'] == \
@@ -330,11 +349,13 @@ def test_core_ar2_sites():
                                    'core_lock_turn_vt', 'core_memset', 'core_new', 'core_new_array',
                                    'core_track_clear', 'core_step_clear', 'core_trig_list',
                                    'core_euclid_list', 'core_lock_paste', 'core_dump_out',
-                                   'core_dump_check')}
+                                   'core_dump_check', 'core_memcpy_stream')}
     assert rows == {0x40098bc0: ('jmp', 'core_memcpy', '226f0004206f0008'),
                     0x40098c08: ('jmp', 'core_memset', '206f000871af000b'),
                     0x40082a40: ('jmp', 'core_new', '4ef9400827c4'),
                     0x40082a46: ('jmp', 'core_new_array', '4ef9400827c4'),
+                    0x40005d06: ('keep2', 'core_memcpy_stream', '4bf940098bc0'),   # (0.33) the Overbridge
+                    0x40005f60: ('keep2', 'core_memcpy_stream', '4df940098bc0'),   # packers' lea of memcpy
                     0x4001197c: ('jmp', 'core_track_clear', '4feffff048d70c0c'),
                     0x400ac86e: ('jmp', 'core_step_clear', '4fefffe448d704fc'),
                     0x400c4d62: ('jmp', 'core_trig_list', '286effac202c0008'),
@@ -382,8 +403,8 @@ def test_core_ar2_sites():
     assert ins == [(0, 'core_load_in'), (1, 'core_voice_boot')], ins
     assert sub['ev_render_out']['fn'] == 'core_load_out' and sub['ev_render_out']['order'] == 100
     # mod storage's own sites, with the FX and sound edits' writes into the stored kit (0.9)
-    # and the project save (0.10)
-    assert len([x for x in mod['sites'] if x.get('target', '').startswith('st_')]) == 35
+    # and the project save (0.10); the velocity push's went into core_route_push (0.33)
+    assert len([x for x in mod['sites'] if x.get('target', '').startswith('st_')]) == 34
 
 
 
@@ -708,6 +729,65 @@ def test_core_ar2_usb_in_gain():
         patch.build(SYX, [core, app], version='1.74', log=lambda *a: None)
 
 
+def test_core_ar2_route_hold():
+    """Routing holds (0.31, routehold.s): three sites by length and hash, the audio interrupt's
+    place after its choice of the two routing masks, the second routine's choice, and the
+    interrupt's call of the Overbridge fetch; and route-hold-check links (the build needs the
+    cross toolchain)."""
+    import hashlib
+    import shutil
+    import tempfile
+    from elekloader import patch
+    from elekloader.sdk import build as sdkbuild
+    with open(os.path.join(ROOT, 'mods', 'core-ar2', 'mod.json')) as fh:
+        j = json.load(fh)
+    want = {'core_route_hold_site': ('0x401212da', 6), 'core_route_hold_site2': ('0x4010ecc6', 14),
+            'core_usb_stream_site': ('0x4011fdac', 6)}
+    sites = {x['target']: x for x in j['sites'] if x.get('target') in want}
+    assert {t: (x['addr'], x['len']) for t, x in sites.items()} == want, sites
+    assert all(x['op'] == 'jsr' and 'stock' not in x for x in sites.values()), sites
+    assert 'routehold.s' in j['sources']
+    _r, _s, img = stock()
+    if REL.version != '1.74':
+        raise Skip('core-ar2 routehold is for 1.74')
+    for x in sites.values():
+        o = int(x['addr'], 16) - DEV.main_load
+        assert hashlib.sha256(img[o:o + x['len']]).hexdigest() == x['stock_sha256'], x
+    if not shutil.which(os.environ.get('ELEKLOADER_CROSS', DEV.toolchain['prefix']) + 'as'):
+        raise Skip('no cross assembler (ELEKLOADER_CROSS)')
+    with tempfile.TemporaryDirectory() as tmp:
+        core = sdkbuild.build(os.path.join(ROOT, 'mods', 'core-ar2'), SYX, tmp)[0]
+        app = sdkbuild.build(os.path.join(ROOT, 'examples', 'route-hold-check-ar2'), SYX, tmp)[0]
+        patch.build(SYX, [core, app], version='1.74', log=lambda *a: None)
+
+
+
+def test_core_ar2_usb_mix():
+    """The USB return level (0.35, usbmix.s): one site by length and hash, the two stores after the
+    return mixer's coefficient load, which stays stock's `move.l #imm,%d6`; and usb-mix-check links
+    (the build needs the cross toolchain)."""
+    import hashlib
+    import shutil
+    import tempfile
+    from elekloader import patch
+    from elekloader.sdk import build as sdkbuild
+    with open(os.path.join(ROOT, 'mods', 'core-ar2', 'mod.json')) as fh:
+        j = json.load(fh)
+    sites = [x for x in j['sites'] if x.get('target') == 'core_usb_mix_site']
+    assert [(x['addr'], x['len'], x['op']) for x in sites] == [('0x4010edb4', 8, 'jsr')], sites
+    _r, _s, img = stock()
+    if REL.version != '1.74':
+        raise Skip('core-ar2 usbmix is for 1.74')
+    o = 0x4010edb4 - DEV.main_load
+    assert hashlib.sha256(img[o:o + 8]).hexdigest() == sites[0]['stock_sha256']
+    assert img[o - 6:o - 4].hex() == '2c3c'         # move.l #imm,%d6, read by usbmix.c
+    if not shutil.which(os.environ.get('ELEKLOADER_CROSS', DEV.toolchain['prefix']) + 'as'):
+        raise Skip('no cross assembler (ELEKLOADER_CROSS)')
+    with tempfile.TemporaryDirectory() as tmp:
+        core = sdkbuild.build(os.path.join(ROOT, 'mods', 'core-ar2'), SYX, tmp)[0]
+        app = sdkbuild.build(os.path.join(ROOT, 'examples', 'usb-mix-check-ar2'), SYX, tmp)[0]
+        patch.build(SYX, [core, app], version='1.74', log=lambda *a: None)
+
 # What Modwerk's Rytm mods (repeat98/modwerk 0c070e1, their .elemod files) take from its Rytm base: the
 # names each imports and the tables each adds to, which sendbus-ar2, voices-ar2 and amp-ar2 provide.
 MW_MODS = {
@@ -788,6 +868,39 @@ def test_modwerk_companions():
         if len(files) == len(MW_MODS):
             patch.build(SYX, [core] + list(built.values()) + list(files.values()), version='1.74',
                         log=lambda *a: None)
+
+
+# core-ar2 0.34's tables, each open to +Drive mods (spare entries in a build with the Drive Loader)
+CORE_034_TABLES = ('ev_sample_slot', 'core_sound_rows', 'core_sample_marks', 'core_sample_overdraw',
+                   'core_sample_ranges', 'ev_knob_key', 'ev_euclid_bake', 'core_param_guards',
+                   'core_knob_draws', 'core_knob_overdraws', 'core_name_popups')
+
+
+def test_core_ar2_034_links():
+    """core-ar2 0.34 builds and links with the Drive Loader and prompt-check, and the build
+    descriptor gives each of its new tables room for +Drive mods"""
+    import shutil
+    import tempfile
+    from elekloader import desc, patch
+    from elekloader.sdk import build as sdkbuild
+    with open(os.path.join(ROOT, 'mods', 'core-ar2', 'mod.json')) as fh:
+        cols = json.load(fh)['collections']
+    for t in CORE_034_TABLES:
+        assert cols[t] == {'entry': 4, 'spare': 256}, (t, cols.get(t))
+    _r, _s, _img = stock()
+    if REL.version != '1.74':
+        raise Skip('core-ar2 0.34 is for 1.74')
+    if not shutil.which(os.environ.get('ELEKLOADER_CROSS', DEV.toolchain['prefix']) + 'as'):
+        raise Skip('no cross assembler (ELEKLOADER_CROSS)')
+    with tempfile.TemporaryDirectory() as tmp:
+        mods = [sdkbuild.build(os.path.join(ROOT, d), SYX, os.path.join(tmp, os.path.basename(d)))[0]
+                for d in ('mods/core-ar2', 'mods/drive-loader-ar2', 'examples/prompt-check-ar2')]
+        out, _man = patch.build(SYX, mods, version='T034', log=lambda *a: None)
+        img = desc._main_image(out['syx'], DEV.key)
+        d = desc.decode(img, desc.find(img)[0])
+        tables = {t['name']: t for t in d['tables']}
+        for t in CORE_034_TABLES:
+            assert tables[t]['capacity'] > tables[t]['count'], tables[t]
 
 
 if __name__ == '__main__':

@@ -79,8 +79,9 @@ void core_store_set(unsigned field, void *item, int index, unsigned value);
 void core_project_edited(void);
 
 /* the audio interrupt's view, per track: the LFO's mod code (0: a stock
- * destination) and the offset (lock.s writes both) */
-volatile unsigned char core_lfo_code[13];
+ * destination) and the offset (lock.s writes both); the code is line 4 of
+ * core's hot data (hot.s, 0.35) */
+extern volatile unsigned char core_lfo_code[13];
 volatile int16_t core_lfo_value[13];
 
 /* each code's parameter, made once, on the first ask */
@@ -592,6 +593,42 @@ struct core_knob_face {
     const char *label, *name;
 };
 const struct core_knob_face *core_knob_face(int id, void *sound);
+
+/* (0.34) a faced stock id's name and label in the destination lists
+ * (lock.s, routes.s), asked with core_face_dst set (pages.h), or 0. A face
+ * with the record's own short label keeps stock's names there (GS80: a
+ * machine's TUN named TUN showed TUN in place of Tune). */
+int32_t core_face_dst;
+
+static const struct core_knob_face *dst_face(int id)
+{
+    const struct core_knob_face *f;
+    if (id <= 0 || id >= PSEUDO)
+        return 0;
+    core_face_dst = 1;
+    f = core_knob_face(id, 0);
+    core_face_dst = 0;
+    if (f && f->label) {                /* the record's own label: the same parameter, stock's names */
+        const char *a = f->label, *b = *(const char *const *)(0x401bfbc8u + 0x34u * (unsigned)id + 0x30u);
+        while (b && *a && *a == *b)
+            a++, b++;
+        if (b && *a == *b)
+            return 0;
+    }
+    return f;
+}
+
+const char *core_dst_face_name(int id)
+{
+    const struct core_knob_face *f = dst_face(id);
+    return f ? f->name : 0;
+}
+
+const char *core_dst_face_label(int id)
+{
+    const struct core_knob_face *f = dst_face(id);
+    return f ? f->label : 0;
+}
 
 static const struct core_knob_face *set_face(void *set, int id)
 {

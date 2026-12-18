@@ -1,0 +1,23 @@
+{
+ "id": "groups-check",
+ "version": "0.1",
+ "title": "SMPL groups check",
+ "category": "Examples",
+ "license": "GPL-2.0-or-later",
+ "description": "A test for smpl-machines' groups on the Analog Rytm MKII: four silent SMPL machines (no engine) in the list TRK + SMPL opens. GRP A1 and GRP A2 in group TEST A, GRP B1 in TEST B, GRP NONE in none; TEST A is declared twice, the outline icon at order 40 (it must show) and a solid one at order 60 (it must not); TEST B has a checkered icon. Expected list: DEFAULT, divider, GRP A1 (outline icon), GRP A2, divider, GRP B1 (checkered icon), divider, GRP NONE.",
+ "device": "analog-rytm-mk2",
+ "os": "1.74",
+ "sources": ["check.c"],
+ "pool_ids": {"smpl_machines": 4},
+ "contribute": [
+  {"to": "smpl_machines", "order": 50, "data": "00000000", "relocs": [[0, "abs32", "sym:gc_none", 0]]},
+  {"to": "smpl_machines", "order": 50, "data": "00000000", "relocs": [[0, "abs32", "sym:gc_b1", 0]]},
+  {"to": "smpl_machines", "order": 50, "data": "00000000", "relocs": [[0, "abs32", "sym:gc_a2", 0]]},
+  {"to": "smpl_machines", "order": 50, "data": "00000000", "relocs": [[0, "abs32", "sym:gc_a1", 0]]},
+  {"to": "smpl_groups", "order": 60, "data": "00000000", "relocs": [[0, "abs32", "sym:gc_group_a_lose", 0]]},
+  {"to": "smpl_groups", "order": 40, "data": "00000000", "relocs": [[0, "abs32", "sym:gc_group_a", 0]]},
+  {"to": "smpl_groups", "order": 50, "data": "00000000", "relocs": [[0, "abs32", "sym:gc_group_b", 0]]}
+ ],
+ "resources": {"core": "0.17"},
+ "requires": ["core", "smpl-machines"]
+}
