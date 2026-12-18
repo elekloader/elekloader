@@ -126,6 +126,7 @@ export type Converter = {
   guard: number                                  // ... and the bytes either side it also wants stock
   allow: [number, number][]                      // spans it takes over from a build (its startup call): exempt
   ddrTop: number                                 // the linker's areas end here at most (0: no limit)
+  updateMax?: number | null                      // maximum decoded update bytes (8-byte preamble + container)
   convert: string                                // where the user converts the build, said to them
   recovery: string                               // how to get the converted unit back to stock (the device's own is not)
   url: string
@@ -152,6 +153,7 @@ export const TAKTONE: Converter = {
   guard: 32,
   allow: [[0x4000053b, 3]],
   ddrTop: 0x47be0000,
+  updateMax: 0x200000,
   convert: 'convert the .syx with Taktone (it also needs the stock Digitakt OS of the same version '
     + 'and the Digitone OS 1.43); send its -recovery.syx to a Digitone on stock, its other .syx '
     + 'to one already on Taktone',
@@ -739,10 +741,14 @@ export function forConverter(d: Device, key: string, r: Release): Device {
   const prot = spans.filter(([a, n]) => !t.allow.some(([x, m]) => x === a && m === n))
     .map(([a, n]): [number, number, string] => [a - t.guard, a + n + t.guard, `${t.name} rewrites 0x${a.toString(16).padStart(8, '0')}`])
   const cap = (a: Range): Range => (t.ddrTop ? [a[0], Math.min(a[1], t.ddrTop)] : a)
+  const updateMax = t.updateMax != null
+    ? (d.updateMax != null ? Math.min(d.updateMax, t.updateMax) : t.updateMax)
+    : d.updateMax
   return {
     ...d, protected: [...d.protected, ...prot], ddr: cap(d.ddr),
     coreDdr: d.coreDdr.map(([v, a]): [string, Range] => [v, cap(a)]),
-    areas: Object.fromEntries(Object.entries(d.areas).map(([k, a]) => [k, k === 'ddr' ? cap(a) : a])), converter: t,
+    areas: Object.fromEntries(Object.entries(d.areas).map(([k, a]) => [k, k === 'ddr' ? cap(a) : a])),
+    updateMax, converter: t,
   }
 }
 

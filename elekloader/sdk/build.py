@@ -108,6 +108,7 @@ becomes an ordinary site over those zeros, and its labels become absolute
 symbols, so nothing new is needed to load it.
 """
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -445,8 +446,21 @@ def build(mdir, stock_path, out_dir=None, extra=None):
             fh.write('        .section .run, "ax"\n        .globl  str_name\n'
                      'str_name: .asciz "%s %s"\n        .balign 2\n' % (mod['name_string'], version))
         srcs.append(p)
+    ext_payload_bytes = None
+    if mod.get('ext_payload') is not None:
+        ep_spec = mod['ext_payload']
+        if not isinstance(ep_spec, str) or not ep_spec:
+            raise BuildError('mod.json: "ext_payload" is a file path')
+        ep_path = os.path.join(mdir, ep_spec)
+        try:
+            with open(ep_path, 'rb') as fh:
+                ext_payload_bytes = fh.read()
+        except OSError as e:
+            raise BuildError('ext_payload: %s' % e) from e
+        if not ext_payload_bytes:
+            raise BuildError('ext_payload: %s is empty' % ep_spec)
     if not srcs and not mod.get('sites') and not extra.get('sites') and not mod.get('fixed') \
-            and not mod.get('dsp') and sharc_doc is None and raw_doc is None:
+            and not mod.get('dsp') and sharc_doc is None and raw_doc is None and ext_payload_bytes is None:
         raise BuildError('mod.json names no sources and no sites: nothing to build')
     defs = []
     for k, v in mod.get('defsym', {}).items():
@@ -761,6 +775,11 @@ def build(mdir, stock_path, out_dir=None, extra=None):
         doc['events'] = mod['events']
     if mod.get('std'):                      # a core's map: standard event -> its table
         doc['std'] = mod['std']
+    if mod.get('converter') is not None:
+        doc['converter'] = mod['converter']
+    if ext_payload_bytes is not None:
+        doc['ext_payload'] = base64.b64encode(ext_payload_bytes).decode('ascii')
+        doc['build']['ext_payload_sha256'] = sha(ext_payload_bytes)
     raw = (json.dumps(doc, indent=1) + '\n').encode()
     try:
         m = link.Mod2(json.loads(raw), mid)                # the loader's own validation
