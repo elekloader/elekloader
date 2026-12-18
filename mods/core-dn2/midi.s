@@ -15,8 +15,14 @@
 | that returns nonzero takes the CC: the router stops there and the stock
 | does not apply it. With none taking it, the compare, and the router goes
 | on as stock. Not at interrupt level: the MIDI input's task.
+| core-dt2 1.3 builds this file too (MIDI_LATE), at the Digitakt II's twin:
+| the router 0x40042a2e, the site 0x40042a48, ROUTER_EXIT 0x40042ae4.
 
+        .ifdef  MIDI_LATE                       | core-dt2 1.3: after 1.2's code, so it keeps its place
+        .section .sdata.ev, "ax"
+        .else                                   | core-dn2: in .run, where 0.4 has it
         .section .run, "ax"
+        .endif
         .globl  core_midi_cc
 core_midi_cc:
         move.l  44(%sp), %d5            | flags: the load the jsr replaced

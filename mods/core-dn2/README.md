@@ -178,6 +178,64 @@ crashed the UI task was skipped on the next boot, and a project saved with
 a mod asked for it when loaded after the mod was switched off. Not yet run
 on a unit.
 
+## The firmware's moments and std1 (0.6)
+
+Core builds core-dt2's [events.s](../core-dt2/events.s),
+[leds.s](../core-dt2/leds.s), [std.c](../core-dt2/std.c) and
+[stdui.s](../core-dt2/stdui.s) with OS 1.12's addresses (`std.c` with
+`-DCORE_DN2`, for `digitone-mk2/*.h`): twenty-one more sites, each the
+Digitone II's twin of the Digitone mk1's (core-dn1 5.0's) site, read whole
+in the 1.12 image (bytes, no branch inside, the mk1's arguments). It all
+sits in `.sdata.*`, so 0.5's code, data, `.bss` and symbols keep their
+places. core-dt2's README, "The firmware's moments (1.3)", describes each
+routine; the Digitone II's sites:
+
+| site | was | event |
+|---|---|---|
+| 0x400cf24e | `jsr 0x4002e8d0`: the init task starts the UI task, then spins | `ev_boot_ui()`, `ev_idle()` |
+| 0x400042e0, 0x40004336 | the USB stack marks the device configured (`move.l d0,0x4058f220`) or dropped | `ev_usb(configured)` |
+| 0x400d99de | the sequencer tick interrupt's entry (`lea -144(sp)`) | `ev_seq_tick()` |
+| 0x40120aec, 0x40120b56 | the MIDI task's status handler call, DIN and USB | `ev_midi_in(msg, len, source)`, may take |
+| 0x401212a2 | `tst.l 0x42432b2d` in the program change handler 0x40121296 | `ev_midi_pc(channel, program, flags)`, may take |
+| 0x40123484 | the entry of the port switch | `ev_midi_out(len, buf, port)`, may take |
+| 0x4011d9fe, 0x4011e3f4, 0x4011dce0 | the view stack's push, replace and pop | `ev_view(op, container, a, b)` |
+| 0x40049746 | the global mute's setter (the routine after it, 0x400498ee, is the solo's) | `ev_mute(this, track, muted)` |
+| 0x40037b74 | the parameter setter, a virtual (vtable word 0x401dbc88) | `ev_param_set(page, id, value, track, rec, notify)` |
+| 0x400f6c4c | `jsr 0x40134770`: the load of slot -1 copies the empty project over the working one | `ev_project_new(project)` |
+| 0x4002c87a | `jsr (pc) 0x4002c3c6; move.l d2,-(sp)`: the LED frame clears the LEDs | `ev_key_leds(mgr)`, as core-dt2's |
+| 0x40026a3c | `move.l d3,(a3,d0.l*4); move.l -104(fp),d0`: the note-on loop stores voice d2's track | `ev_voice_on(voice, track)`, interrupt |
+| 0x4002b06e | the entry of the voice free (`lea -16(sp)`, `moveq` 15 into d1) | `ev_voice_free(voice)`, interrupt |
+| 0x40067794 | `move.l d3,-(sp); move.l a2,-(sp); movea.l 236(a0),a0` in the pages' knob handler 0x40067470 (take: its tail 0x400676ba) | `ev_param_turn(view, id, delta, knob)`, may take (later in 0.6) |
+| 0x40043b92, 0x400466ee, 0x400464a0 | the entries of the pattern copy, paste and clear workers | `ev_pattern_clip(op)` (later in 0.6) |
+
+`ev_midi_cc` is 0.4's. The setter is the Digitakt II's (last slot 100, no
+paired ids). The `std` map is core-dt2 1.3's (its README, "Standard events
+(1.3)"), and `ev_voice_end` too, on `ev_voice_free`: 26 of std1's 29 events
+(20 of the 21 shared); core-dt2's stdui.s lists the places its
+thunks read, with the Digitone II's. Where the Digitone II differs: keys 50..54 are VOICE,
+ARP, PLUS, STACK and MINUS (the Digitakt II's 50 is SAMPLING), LEDs 50..53
+ARP, PLUS, STACK and MINUS, and its voices are allocated (sixteen, any
+track) where the Digitakt II's track is its voice. The LED frame's site is
+from our LED map (the mk1's twin); the MIDI receive call (0x40120b56), the
+send (0x40123484) and the view push (0x4011d9fe) are also anchors in
+digikit's `ports/dn2-1.12.toml` (lead: digikit ports/dn2-1.12.toml).
+digikit by Em D - https://github.com/ElekLabs/digikit - was a source of
+leads; every address was read and confirmed in the stock image.
+
+Its `.run` is 7848 bytes (4960 of them these), its `.bss` 4488.
+
+In digikit's emulator (ColdFire only), with
+[examples/std-check-mk2](../../examples/std-check-mk2), `ev_boot_ui`,
+`ev_tick`, `ev_draw` (the test pattern where std1 puts it), `ev_key_leds`,
+`ev_settings`, `ev_view`, `ev_key`, `ev_enc`, `ev_midi_in`, `ev_midi_cc`,
+`ev_midi_pc`, `ev_midi_out`, `ev_mute` and `ev_project` fired as std1 says;
+later in 0.6, `ev_mode`, `ev_pattern` and `ev_clip` as on the Digitakt
+II; `ev_param_turn` and `ev_param_set` were not exercised (no knob edit
+there).
+The sequencer's and the block interrupts do not run there, so
+`ev_seq_tick`, `ev_voice_on` and `ev_voice_free` were not reached, and
+`ev_usb` needs a USB host. Not run on a unit.
+
 ## Validation and limits
 
 Core 0.5 is experimental. `tests/test_digitone2.py` checks the stock sites,
