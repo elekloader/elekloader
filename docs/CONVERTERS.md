@@ -55,6 +55,23 @@ share the same application. Use `-install.syx` from stock or the startup
 menu and `-update.syx` from running Taktone. Check sample storage after switching from stock. Format only if needed after backing up. The conversion report records the source commit
 and intermediate hash. The CLI and desktop still produce intermediates.
 
+### External payloads in format 2
+
+In the SDK manifest, `ext_payload` names a file relative to the mod directory.
+The built package stores its nonempty contents as base64. The linker accepts
+one payload per build, aligns its start to four bytes after the linked image
+and any storage trailer, and exposes `__ext_payload_src` and `__ext_payload_len`.
+The layout records the address range with an exclusive end. The mod supplies
+the startup code that copies the payload into its reserved runtime memory.
+
+For a Taktone CPU 2 mod, set `"converter": "taktone"` and include `"cpu2"`
+in `resources.names`. That name reserves CPU 2 and enables the Shop badge.
+The payload itself does not select a converter or reserve a processor.
+
+For packages requiring a `TKDN6` slot, verify that the snapshot or separate
+converter supports donor injection. Check `dn_serial6_injected` in the
+conversion report before using either receiver.
+
 ### Linker contract
 
 What the converter profile adds, each found in Taktone's converter:

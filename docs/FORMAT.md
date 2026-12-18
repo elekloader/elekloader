@@ -1,7 +1,6 @@
 # The .elemod format
 
-A `.elemod` is a JSON file. How to make one is [ADAPTING.md](ADAPTING.md).
-Every mod names its **target**: the stock release it was made for, by hash.
+Each [.elemod](ADAPTING.md) is JSON targeting a stock release by hash.
 
 ```json
 "target": {"device": "digitakt-mk1", "product": "Digitakt mk1", "os": "1.53",
@@ -9,21 +8,20 @@ Every mod names its **target**: the stock release it was made for, by hash.
 ```
 
 `section3_*` describe the device's main OS section, whatever its id.
-elekloader refuses a mod whose target it does not know, or a set of mods
-made for different releases.
+All mods must target one known release.
 
 ## Shared fields
 
 | field | |
 |---|---|
 | `elemod` | 1 or 2: the format (files from before 0.2 say `"dtmod"` and end in `.dtmod`; both still load) |
-| `id`, `version` | the mod's name and version; `requires`/`conflicts` name other ids |
+| `id`, `version` | mod name and version |
 | `title`, `description`, `category`, `author` | for people |
 | `license` | an SPDX identifier for the mod's own bytes, e.g. `GPL-2.0-or-later`; shown in the loader and by `lint` |
 | `sites` | changes to the stock image (below) |
 | `resources` | `regions`: run-time memory it claims, each inside one of the device's free areas; `names`: named resources such as `sysex:0x7d`, `settings:FAST AUDIO`, `drive:/cfw/slices.a`; `core` (format 2): the oldest core version it links with, such as `"3.0"` (elekloader 0.4.0 and older ignore it) |
-| `requires`, `conflicts` | lists of mod ids |
-| `converter` | Optional target key such as `"taktone"`. A restricted mod requires that converter at check and build time. |
+| `requires`, `conflicts` | lists of other mod ids |
+| `converter` | Required [converter](CONVERTERS.md) key, if set. |
 | `signature` | reserved; `null` |
 
 A **site** is a change to the stock main OS:
@@ -279,30 +277,15 @@ each program on its own.
    instructions, the copied-block rules hold, and the image is what the
    mods declared ("The finished image" below).
 
-### External payloads in format 2
-
-In the SDK manifest, `ext_payload` names a file relative to the mod directory.
-The built package stores its nonempty contents as base64. The linker accepts
-one payload per build, aligns its start to four bytes after the linked image
-and any storage trailer, and exposes `__ext_payload_src` and `__ext_payload_len`.
-The layout records the address range with an exclusive end. The mod supplies
-the startup code that copies the payload into its reserved runtime memory.
-
-For a Taktone CPU 2 mod, set `"converter": "taktone"` and include `"cpu2"`
-in `resources.names`. That name reserves CPU 2 and enables the Shop badge.
-The payload itself does not select a converter or reserve a processor.
-
 ### Checks
 
 Nothing is built unless all of these pass:
 
 - **The stock image.** Every site's stock bytes hash to what the mod
   expects, and every code site is whole instructions.
-- **Bytes.** Two mods may share a main OS site only when each has one
-  unambiguous `data` site with the same address, length and replacement
-  bytes and neither site has relocations. The loader still checks each
-  stock hash. Code sites, partial overlaps and table entry claims remain
-  exclusive. Equal relocation placeholders can resolve to different values.
+- **Bytes.** Only identical literal data sites can overlap. Each mod needs
+  one matching address, length and replacement with no relocations.
+  Code, partial overlaps and table claims stay exclusive.
 - **Memory.** Regions do not overlap and lie in free areas; with +Drive,
   not in core's linker area. RAM and fast-SRAM budgets hold.
 - **Names.** No named resource is claimed twice, and no symbol is exported
