@@ -1190,6 +1190,18 @@ def test_the_shop_lists_what_each_file_may_not_share():
     assert json.loads(json.dumps(f)) == f                  # it goes in shop/index.json as it is
 
 
+    m.exports.clear()
+    m.collections.clear()
+    m.contribute.clear()
+    m.names.clear()
+    m.sites = [dict(addr=10, len=4, kind='data', new=bytes(4), relocs=[])]
+    a = build_web.footprint(m)
+    assert not build_web.clash(a, json.loads(json.dumps(a)))
+    for change in (dict(new=b'abcd'), dict(addr=11), dict(kind='code'), dict(relocs=[1])):
+        m.sites = [dict(addr=10, len=4, kind='data', new=bytes(4), relocs=[]) | change]
+        assert build_web.clash(a, build_web.footprint(m))
+
+
 def test_merged_pull_requests_claim_entries_for_the_leaderboard():
     pack = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'packaging')
     if not os.path.exists(os.path.join(pack, 'build_web.py')):
@@ -3074,6 +3086,130 @@ def test_a_build_of_many_mods_gets_a_short_file_name():
     assert gui.suggested_name(few, '1.54') == 'custom-1.54-digihealth+digislicer.syx'
     many = [{'id': 'some-mod-%d' % i} for i in range(25)]
     assert gui.suggested_name(many, '1.54') == 'custom-1.54-25-mods.syx'
+
+
+def test_taktone_budget_enforcement_ui_badge_and_sdk_ext_payload():
+    """Taktone target enforcement, 2 MiB conservative update budget, UI badge, and sdk.build ext_payload."""
+    import base64
+    import shutil
+    from dataclasses import replace
+    from elekloader import gui, patch
+    from elekloader.sdk import build as sdk_build
+
+    dt = [d for d in devices.devices() if d.key == 'digitakt-mk1'][0]
+    rel = dt.releases['1.54']
+    tdev = dt.for_converter('taktone', rel)
+    assert dt.converters['taktone'].update_max == 0x200000
+    assert tdev.update_max == 0x200000 and tdev.converter.key == 'taktone'
+
+    # Taktone oversize output: syx.verify enforces 8 + o.total <= 0x200000
+    body = b'main os image ' * 100
+    packed = syx.pack_main(body)
+    cont = _container([(5, 0, bytes(0x200000)), (3, dt.main_load, packed)])
+    stream = struct.pack('>II', len(cont), transport.content_checksum(cont)) + cont
+    assert 8 + len(cont) > 0x200000
+    raw = transport.encode_syx(stream, dt.sysex_id, FRAMING0, FRAMING1)
+    st = syx.Syx(raw)
+    try:
+        syx.verify(raw, st, body, tdev)
+        assert False, 'accepted Taktone container over 2 MiB'
+    except syx.SyxError as e:
+        assert 'exceeds the measured USB update limit of 2097152 bytes' in str(e), e
+
+    # Synthetic Digitakt mk1 stock .syx + 1.54 Taktone converter support via patch.build & LoaderModel
+    stock_img = b'\x4e\x71' * (rel.main_len // 2)
+    stock_packed = syx.pack_main(stock_img)
+    stock_cont = _container([(5, 0, b'meta'), (3, dt.main_load, stock_packed)])
+    stock_stream = struct.pack('>II', len(stock_cont), transport.content_checksum(stock_cont)) + stock_cont
+    stock_raw = transport.encode_syx(stock_stream, dt.sysex_id, FRAMING0, FRAMING1)
+    syn_rel = replace(rel, version='1.54', syx_sha256=elemod.sha(stock_raw), main_sha256=elemod.sha(stock_img))
+    orig_rel = dt.releases['1.54']
+    dt.releases['1.54'] = syn_rel
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            stock_path = os.path.join(tmp, 'stock.syx')
+            with open(stock_path, 'wb') as fh:
+                fh.write(stock_raw)
+
+            # sdk.build: converter passthrough (with per-port override) & ext_payload
+            mdir = os.path.join(tmp, 'mod')
+            os.makedirs(mdir)
+            payload_bytes = b'CPU2BLOB_DATA_12345'
+            with open(os.path.join(mdir, 'cpu2.bin'), 'wb') as fh:
+                fh.write(payload_bytes)
+            with open(os.path.join(mdir, 'mod.json'), 'w') as fh:
+                json.dump({
+                    'id': 'mnm-voices', 'version': '0.1', 'title': 'MNM Voices',
+                    'device': 'digitakt-mk1', 'os': '1.53',
+                    'converter': 'other',
+                    'ext_payload': 'cpu2.bin',
+                    'resources': {'names': ['cpu2']},
+                    'requires': ['core'],
+                    'ports': {'1.54': {'converter': 'taktone'}},
+                }, fh)
+            elemod_path, built_m = sdk_build.build(mdir, stock_path, out_dir=tmp)
+            assert built_m.converter == 'taktone'
+            assert built_m.ext_payload == payload_bytes
+            with open(elemod_path) as fh:
+                built_doc = json.load(fh)
+            assert built_doc['converter'] == 'taktone'
+            assert base64.b64decode(built_doc['ext_payload']) == payload_bytes
+
+            # Write a minimal core and test patch.build refusal on stock vs acceptance with converter='taktone'
+            core_path = os.path.join(tmp, 'core.elemod')
+            with open(core_path, 'w') as fh:
+                json.dump({
+                    'elemod': 2, 'id': 'core', 'version': '4.0',
+                    'target': devices.target_of(dt, syn_rel),
+                    'sections': {'.boot': {'align': 4, 'len': 2, 'parts': [['hex', '4e75']]}},
+                    'symbols': {'core_fn': ['.boot', 0]}, 'exports': ['core_fn'],
+                    'collections': {'ev_x': {'entry': 4}},
+                }, fh)
+            try:
+                patch.build(stock_path, [core_path, elemod_path], version='TT01', check_only=True, log=lambda *a: None)
+                assert False, 'patch.build accepted taktone mod on stock digitakt-mk1'
+            except patch.PatchError as e:
+                assert "requires converter 'taktone' (target is stock)" in str(e), e
+            _, man = patch.build(stock_path, [core_path, elemod_path], version='TT01',
+                                  check_only=True, log=lambda *a: None, converter='taktone')
+            assert man['converter']['key'] == 'taktone'
+
+            # LoaderModel.describe & LoaderModel.check
+            lib = os.path.join(tmp, 'lib')
+            os.makedirs(lib)
+            shutil.copyfile(core_path, os.path.join(lib, 'core.elemod'))
+            shutil.copyfile(elemod_path, os.path.join(lib, 'mnm.elemod'))
+            model = gui.LoaderModel(stock=stock_path, library=lib, settings=os.path.join(tmp, 'settings.json'))
+            desc_stock = model.describe(os.path.join(lib, 'mnm.elemod'))
+            assert desc_stock['fits'] is False
+            assert desc_stock['converter'] == 'taktone'
+            assert desc_stock['badge'] == 'Taktone only \u00b7 uses CPU 2'
+            chk_stock = model.check([os.path.join(lib, 'core.elemod'), os.path.join(lib, 'mnm.elemod')])
+            assert not chk_stock['ok'] and "requires converter 'taktone' (target is stock)" in chk_stock['problems'][0]
+
+            model.converter = 'taktone'
+            desc_tt = model.describe(os.path.join(lib, 'mnm.elemod'))
+            assert desc_tt['fits'] is True
+            assert desc_tt['badge'] == 'Taktone only \u00b7 uses CPU 2'
+            chk_tt = model.check([os.path.join(lib, 'core.elemod'), os.path.join(lib, 'mnm.elemod')])
+            assert chk_tt['ok'] is True, chk_tt
+
+            # web/bridge.py exposes badge through describe() and mods()
+            import unittest.mock
+            with unittest.mock.patch('os.makedirs'):
+                from web import bridge
+            orig_model = bridge.model
+            bridge.model = model
+            try:
+                bd = bridge.describe(os.path.join(lib, 'mnm.elemod'))
+                assert bd['badge'] == 'Taktone only \u00b7 uses CPU 2' and bd['converter'] == 'taktone'
+                ms = bridge.mods({'converter': 'taktone'}, None)
+                mnm_desc = [x for x in ms if x['id'] == 'mnm-voices'][0]
+                assert mnm_desc['fits'] is True and mnm_desc['badge'] == 'Taktone only \u00b7 uses CPU 2'
+            finally:
+                bridge.model = orig_model
+    finally:
+        dt.releases['1.54'] = orig_rel
 
 
 if __name__ == '__main__':

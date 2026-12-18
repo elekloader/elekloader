@@ -75,6 +75,8 @@ Around them:
 - **On a phone** the page is one column (the profiles at its end), and a tab
   bar switches between Mods, Build and About.
 
+See [Taktone builds](CONVERTERS.md#browser-builds-and-releases) for donor files and receiver selection.
+
 ## How it works
 
 ```
@@ -178,16 +180,14 @@ and the files with their sha256.
 - **✓ In build** marks a mod in your build; a click takes it out of the
   build, and it stays in your mods.
 - **Remove** takes it out of your mods.
-- **Clashes** greys out a card whose file can never go in one build with
-  what is ticked. The note under the summary, and the same note in the
-  details sheet, say which ticked mod it clashes with and why: both patch
-  the same place, one names the other as incompatible, both claim the same
-  name, symbol, table or memory, or one is a whole build. A mod it would
-  bring along counts too: DT-FM needs machine pages, which clashes with
-  DigiSlicer. These are the link check's rules that need no stock file.
-  Each shop file's `footprint` in `shop/index.json` (`build_web.footprint`)
-  carries what they need, and your own files have it from the engine. The
-  check as you tick still has the last word.
+- **Clashes** disables incompatible cards. The summary and details name
+  the conflicting mod and reason. The page checks dependencies too.
+  DT-FM needs machine pages, which clashes with DigiSlicer. Conflicts
+  include incompatible patches, explicit exclusions, shared names,
+  symbols, tables or memory, and whole builds.
+  The page uses `footprint` in `shop/index.json` or the engine's local
+  file details. Only matching spans with matching SHA-256 replacement
+  digests in `literals` can share a data patch. The linker checks again.
 - **TELOS-ready** (a pill in the card's foot) says the file loads from the
   TELOS store of its device's TELOS build: on its own, or with other shop
   mods beside it in the store. **TELOS + flash** says it loads there once

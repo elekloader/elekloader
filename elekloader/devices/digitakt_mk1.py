@@ -65,8 +65,9 @@ TAKTONE = Converter(
     guard=32,
     allow=((0x4000053b, 3),),
     ddr_top=0x47BE0000,
+    update_max=0x200000,
     convert='convert the .syx with Taktone (it also needs the stock Digitakt OS of the same version '
-            'and the Digitone OS 1.43); send its -recovery.syx to a Digitone on stock, its other .syx '
+            'and the Digitone OS 1.43); send its -install.syx to a Digitone on stock, its -update.syx '
             'to one already on Taktone',
     recovery='hold FUNC while powering on the Digitone, press TRIG 4 (OS UPGRADE) and send the stock '
              'Digitone OS .syx over DIN MIDI',

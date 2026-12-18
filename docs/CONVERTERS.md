@@ -18,8 +18,8 @@ next. The TypeScript engine has the same (`forConverter` in
 On the web page ([WEB.md](WEB.md#how-it-works)) the converter is the profile's
 choice: **Build for**, under the stock file, and the TELOS page's device list,
 which offers the converter's unit beside its device. The check and the build
-then go for it (the bridge's `converter`), and the result says to convert the
-file and gives the converter's recovery. `devices.json` and the bridge list
+then use it (the bridge's `converter`). Pages with a pinned Taktone worker
+finish the conversion locally. Older pages link to the standalone converter. `devices.json` and the bridge list
 each device's `converters`; a page on an engine without them offers none.
 
 ## Taktone: Digitakt mk1 builds for an original Digitone
@@ -29,10 +29,50 @@ converts a stock or modified Digitakt 1.53 or 1.54 firmware so it runs on an
 original Digitone. It is the Digitakt mk1 profile's one converter
 (`converters`, `TAKTONE` in `digitakt_mk1.py`): a build for it is a Digitakt
 build (the same stock file, the same mods and cores), linked against
-`Device.for_converter('taktone', release)`, and the user converts the result
-with Taktone, which also needs the stock Digitakt OS and the Digitone OS 1.43.
+`Device.for_converter('taktone', release)`, and Taktone converts the result
+using the original Digitakt OS and stock Digitone OS 1.43.
 `elekloader.patch --converter taktone`, the window model's `converter` and the
 web page's **Build for** build it.
+
+### Browser builds and releases
+
+The shared Shop page carries a reviewed Core source archive and a snapshot
+description under `site/taktone/`. Updating Taktone itself has no effect on
+either Elekloader site. The Taktone maintainer supplies changes by Shop PR.
+Packaging reads only local data and never runs the Taktone builder. Run
+`python packaging/taktone.py /path/to/shop/site` with Node 24 installed to
+verify the archive hash, credits, protected areas, RAM and update limits.
+CI rejects incompatible snapshots. Missing or invalid snapshots during
+deployment leave the existing standalone conversion flow available.
+A conversion failure at runtime never exposes a partial firmware download.
+
+Selecting Taktone keeps the Digitakt input (including a SysEx extracted from
+an Elektron ZIP) and asks for the factory Digitone 1.43 SysEx. The second
+worker starts only after a successful Digitakt build and uses the same
+Pyodide files as the primary worker. Both Core and the UI check the final
+decoded update size (container plus eight bytes) against the 2 MiB limit. The two verified files
+share the same application. Use `-install.syx` from stock or the startup
+menu and `-update.syx` from running Taktone. Check sample storage after switching from stock. Format only if needed after backing up. The conversion report records the source commit
+and intermediate hash. The CLI and desktop still produce intermediates.
+
+### External payloads in format 2
+
+In the SDK manifest, `ext_payload` names a file relative to the mod directory.
+The built package stores its nonempty contents as base64. The linker accepts
+one payload per build, aligns its start to four bytes after the linked image
+and any storage trailer, and exposes `__ext_payload_src` and `__ext_payload_len`.
+The layout records the address range with an exclusive end. The mod supplies
+the startup code that copies the payload into its reserved runtime memory.
+
+For a Taktone CPU 2 mod, set `"converter": "taktone"` and include `"cpu2"`
+in `resources.names`. That name reserves CPU 2 and enables the Shop badge.
+The payload itself does not select a converter or reserve a processor.
+
+For packages requiring a `TKDN6` slot, verify that the snapshot or separate
+converter supports donor injection. Check `dn_serial6_injected` in the
+conversion report before using either receiver.
+
+### Linker contract
 
 What the converter profile adds, each found in Taktone's converter:
 

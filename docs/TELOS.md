@@ -68,8 +68,9 @@ Transfer and Elektroid neither see nor hold it. Their READMEs:
 On an original Digitone running [Taktone](https://water-feature.github.io/taktone/),
 which puts the Digitakt mk1's OS on it, TELOS is the Digitakt mk1's file in a
 build **for Taktone**: pick Taktone on the TELOS page (or
-`elekloader.patch --converter taktone`), then convert the `.syx` with
-Taktone before you flash it. The mods have half the Digitakt's RAM there, the
+`elekloader.patch --converter taktone`), then follow the conversion instructions.
+The integrated page requests Digitone OS 1.43 and converts locally. CLI
+builds still need the standalone Taktone converter. The mods have half the Digitakt's RAM there, the
 unit answers USB as a Digitakt mk1 (`--device digitakt-mk1`), and back to
 stock is the Digitone's startup menu over DIN MIDI. A TELOS build made for a
 Digitakt is not for Taktone, though its converter takes it

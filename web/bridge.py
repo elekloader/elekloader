@@ -15,10 +15,14 @@ import hashlib
 import json
 import os
 import shutil
+import struct
 import time
 
 import elekloader
-from elekloader import devices, elemod, formats, gui, patch, splash
+from elekloader import devices, elemod, formats, gui, patch, splash, syx
+from elekloader.codec import transport
+from elekloader.devices.digitakt_mk1 import TAKTONE
+from elekloader.devices.digitone_mk1 import DEVICE as DIGITONE
 
 WORK = '/work'
 STOCK, MODS, CORE, OUT = (os.path.join(WORK, d) for d in ('stock', 'mods', 'core', 'out'))
@@ -122,6 +126,39 @@ def set_stock(args, data):
     return st
 
 
+def digitakt_reference():
+    """The verified SysEx, even when the user supplied Elektron's ZIP."""
+    if model.converter != 'taktone' or model.dev.key != 'digitakt-mk1':
+        raise ValueError('Expected a Taktone build')
+    return model._parsed.raw
+
+
+def takt_restore(args, data):
+    """Wrap verified stock Digitone 1.43 for the running Taktone updater."""
+    if not model.stock['ok'] or model.dev.key != 'digitakt-mk1' or model.rel.version not in TAKTONE.spans:
+        raise ValueError('Load supported stock Digitakt firmware first')
+    raw = data.to_bytes()
+    if hashlib.sha256(raw).hexdigest() != DIGITONE.releases['1.43'].syx_sha256:
+        raise ValueError('Choose the original Digitone OS 1.43 SysEx')
+    stock = syx.Syx(raw)
+    receiver = model._parsed
+    stream = struct.pack('>II', stock.total, stock.checksum) + stock.container
+    if len(stream) > TAKTONE.update_max:
+        raise ValueError('Restore file exceeds the Taktone update limit')
+    out = transport.encode_syx(stream, receiver.device_id, *receiver.framing)
+    result = syx.Syx(out)
+    if (result.container != stock.container or result.checksum != stock.checksum
+            or result.device_id != receiver.device_id
+            or transport.encode_syx(stream, stock.device_id, *stock.framing) != raw):
+        raise ValueError('Restore file verification failed')
+    name = 'Digitone-1.43-restore-from-running-Taktone-USB.syx'
+    path = os.path.join(WORK, name)
+    with open(path, 'wb') as fh:
+        fh.write(out)
+    return {'files': [{'name': name, 'path': path, 'bytes': len(out),
+                       'sha256': hashlib.sha256(out).hexdigest()}]}
+
+
 def add_mod(args, data):
     """Add a mod to the library, as Install from file does: it must load. From
     the shop, it must also be the file the shop lists (args['sha256'])."""
@@ -173,11 +210,15 @@ def remove_mod(args, data):
 
 
 def mods(args, data):
+    if 'converter' in args:
+        model.converter = args.get('converter') or None
     return [describe(p) for p in model.files()]
 
 
 def tick(args, data):
     """Tick a mod, with the mods it requires (as the window does)."""
+    if 'converter' in args:
+        model.converter = args.get('converter') or None
     descs = {p: describe(p) for p in model.files()}
     return sorted(gui.with_requirements(descs, set(args['enabled']), args['path']))
 
@@ -266,7 +307,7 @@ def build(args, data, progress=None):
 
 
 CALLS = {f.__name__: f for f in (info, add_core, set_stock, add_mod, make_splash, remove_mod, mods,
-                                  tick, check, version)}
+                                  tick, check, version, takt_restore)}
 
 
 def call(name, args_json, data=None, progress=None):

@@ -53,6 +53,7 @@ for (const file of [
   'tests/test_sdk_alpha.py', 'tests/sdk_alpha_harness.py', 'tests/sdk_alpha_devices.py',
   'tests/test_sdk_alpha_render.py', 'tests/test_sdk_alpha_host.py',
   'tests/fixtures/sharc.json',
+  'web/bridge.py',
   // test_units reads these by path: core-a4mk2 0.14's keep sites, and the TypeScript device profiles
   ...readdirSync(join(HERE, '../mods/core-a4mk2')).filter(n => /\.(c|h|s|json)$/.test(n))
     .map(n => 'mods/core-a4mk2/' + n),
