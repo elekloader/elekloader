@@ -128,6 +128,19 @@ typedef void (*ev_euclid_bake_t)(int track, int after);
  * range). UI task. */
 int core_euclid_data_step(int track, int step);
 
+/* (core 0.37) ev_trig_vel: int32_t f(int32_t track, int32_t vel), the
+ * velocity a sequencer trig plays, each handler given the one before's; in
+ * the clock's interrupt. ev_param_block: void f(uint32_t pre), before
+ * (pre 1) and after (pre 0) stock's per-block LFO pass over the tracks'
+ * parameter words, in the audio interrupt. ev_analog_frame:
+ * void f(uint32_t *frame), the analog voices' control frame (0x800063c0)
+ * once a block, before stock sends it, in the audio interrupt; std1's
+ * ev_voice_start and ev_voice_end say which track owns each voice.
+ * core_track_words(t): track t's (0..12, 12 the FX track) 42 parameter
+ * words as its trigs left them, after the p-locks and before the LFO (read
+ * them in ev_param_block's pre 1), 0 for another t. */
+const volatile uint16_t *core_track_words(int32_t t);
+
 /* audio blocks: core_block in analog-rytm-mk2/load.h */
 
 #endif

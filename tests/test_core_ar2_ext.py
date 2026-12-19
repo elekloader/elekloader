@@ -3,7 +3,7 @@
 fields back after ticks, a save and a power cycle; a power cut at any write of a save, torn or not, reading
 the new values, the old ones or defaults and never a mix; a torn tick write costing its own sector; a field
 set while its sector is written; records grown or a scope added between builds; a generation's repack; stamps;
-handles shared, held and foreign; loads and pastes read in runs, with and without the run calls; and
+handles shared, held and foreign; (0.37) handles with no field, the header sector alone; loads and pastes read in runs, with and without the run calls; and
 ext_geo_from's layout against store.ext_geometry. And the cold blobs
 (mods/core-ar2/cold.c, 0.29) with tests/core_ar2_cold_host.c: the overlay, saves, SAVE AS, pastes, the boot's
 carry, and a power cut at any write of each, torn or not. And the sample scope (mods/core-ar2/slots.c, 0.30) with
