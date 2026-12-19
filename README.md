@@ -28,7 +28,7 @@ Questions? See [Contact](#contact).
 | Analog Rytm MKII | 1.74 | supported |
 | Digitakt II | 1.17 | experimental |
 | Digitone II | 1.12 | experimental, with SHARC (DSP) mods and [machines](docs/MACHINES-DN2.md) |
-| Analog Four MKII | 1.56 | experimental: a proof-of-concept core |
+| Analog Four MKII | 1.56 | supported |
 | Analog Rytm MKI | 1.73, 1.74 | experimental: whole builds; linkable mods in its DDR area need a core, none ships here yet |
 
 Every device has a **core** mod, attached to each
