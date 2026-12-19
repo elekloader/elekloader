@@ -22,6 +22,7 @@ const unsigned core_ext_fields[1];
 char core_xh_sound[1], core_xh_kit[1], core_xh_pattern[1], core_x_id[1], core_x_count[1];
 #ifndef CORE_A4
 volatile unsigned core_follow_flags;
+const ev_ext_t ev_ext[1];                   /* (core-ar2 0.37) no ev_ext handler */
 #endif
 unsigned core_store_stage_dropped;
 static int guarded;
