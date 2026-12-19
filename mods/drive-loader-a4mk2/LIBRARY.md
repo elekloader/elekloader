@@ -38,7 +38,7 @@ A route read or size of a pointer gives its entry's, so a client sees the mod in
 ## A pointer on the route
 
 Stock's +Drive entry (kind 2) points at a byte offset on the card, and a Clear's writer erases or
-zeroes the first sector it points at (README.md, "The /mods route"). So a pointer's entry points
+zeroes the first sector it points at (README.md, "No /mods route", which keeps the block writer). So a pointer's entry points
 at the pointer's own run with its entry's size: a Clear never reaches the library entry. `+0x1c`,
 which stock calls before a read stream and before an upload's first chunk but not before a Clear,
 points the copy at the entry's run, so a read streams the mod; an upload's `+0x3c` then points it

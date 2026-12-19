@@ -323,7 +323,7 @@ Nothing is built unless all of these pass:
 ### +Drive mods
 
 A build with the Drive Loader (`mods/drive-loader-ar2/`, which imports
-`core_desc`) links more mods at boot from `/mods` on the unit's +Drive
+`core_desc`) links more mods at boot from its `/mods` store
 into the +Drive area. This section is what such a mod and `/mods/active`
 may hold; the link and tools are in [DRIVE.md](DRIVE.md).
 

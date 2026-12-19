@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* A made-up ekFS for the Drive Loader's host tests (tests/drive_lib_host.c, tests/drive_projunit_host.c):
+/* A made-up file store (before 0.21 ekFS) for the Drive Loader's host tests (tests/drive_lib_host.c, tests/drive_projunit_host.c):
  * paths below DL_DIR, a file opened to write makes its folders, rename never over a name there.
  * Include it after dl.h and fs.h. */
 #define MAXF 512
@@ -99,7 +99,7 @@ int dl_fs_mkdir(const char *p)
 struct hf { int i; unsigned at; };
 int dl_fs_open(dl_file *f, const char *p, int write)
 {
-    struct hf *h = (struct hf *)f->raw;
+    struct hf *h = (struct hf *)(void *)f;
     const char *r = rel_of(p);
     h->i = r ? find(r) : -1;
     h->at = 0;
@@ -111,7 +111,7 @@ int dl_fs_open(dl_file *f, const char *p, int write)
 }
 int dl_fs_read(dl_file *f, void *buf, unsigned n)
 {
-    struct hf *h = (struct hf *)f->raw;
+    struct hf *h = (struct hf *)(void *)f;
     unsigned k;
     if (h->i < 0)
         return -1;
@@ -122,7 +122,7 @@ int dl_fs_read(dl_file *f, void *buf, unsigned n)
 }
 int dl_fs_write(dl_file *f, const void *buf, unsigned n)
 {
-    struct hf *h = (struct hf *)f->raw;
+    struct hf *h = (struct hf *)(void *)f;
     if (h->i < 0)
         return -1;
     fsn[h->i].data = realloc(fsn[h->i].data, fsn[h->i].n + n + 1);
@@ -158,6 +158,6 @@ int dl_list_dir(const char *rel, struct dl_ent *out, int max)
         }
         k++;
     }
-    return out ? (k < max ? k : max) : k + 2;      /* the count with "." and "..", as stock's */
+    return out ? (k < max ? k : max) : k;          /* the count, without "." and "..", as the store's (0.21) */
 }
 

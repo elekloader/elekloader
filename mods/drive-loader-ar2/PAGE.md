@@ -98,9 +98,9 @@ SAMPLES:
   and data parked, the panels open so that VIEW BUILD and FORGET DATA can be reached; the file
   list keeps its `NO MODS ON +DRIVE` row.
 - **APPLY & RESTART** is the A4's (mods/drive-loader-a4mk2/PAGE.md, "APPLY & RESTART"), with
-  core-ar2's calls (`analog-rytm-mk2/system.h`); `dl_key` takes keys while `RESTARTING`
-  shows. The action panel is rebuilt with the list (`page_rows`), whose clear puts its cursor
-  on row 0, so it never stays on a gone row.
+  core-ar2's calls (`analog-rytm-mk2/system.h`); `dl_key` takes keys while `RESTARTING...`
+  shows, shown again until the reset (`restart_tick`). The action panel, rebuilt with the
+  list (`page_rows`), puts its cursor on row 0.
 - **No files.** With no `.elemod` and no folder in `/mods` the list has one row,
   `NO MODS ON +DRIVE`, which YES does nothing to, and neither panel opens unless data is parked.
   A build list with no row (nothing in the build and nothing parked, or after CLEAR BUILD,
@@ -133,9 +133,9 @@ SAMPLES:
 - **A save in steps.** LOAD TO BUILD, UPDATE BUILD, UNLOAD and CLEAR BUILD check the new set
   one file a tick (`dl_check_start`, `dl_check_step`, `dl_check_finish`: the same check as
   `dl_check`), taking the staging buffer and the mutex for one file at a time, so the key path
-  and USB stay free between files. A box says `CHECKING n MODS`, and the result's box follows. Until it ends, the
-  page's actions answer `BUSY: TRY AGAIN` and its background check waits. FORGET DATA runs
-  the same way, and waits 1 s after a key as the save does.
+  and USB stay free between files. `CHECKING n MODS` shows until it ends, then `RESTART TO
+  APPLY?` if the build now differs, else the result. Actions but INFO and VIEW BUILD answer
+  `BUSY` meanwhile; reopening the page finishes it. FORGET DATA runs alike.
 - **Keys first.** Work in the UI task holds stock's UI event queue. Reading a whole 481 KB
   file every 2 ticks lets it grow about 40 events a second, and past 16 queued analoghealth
   refuses a remote key as busy until it expires at 2 s; the refused key never reaches
@@ -160,7 +160,7 @@ SAMPLES:
 - **Reading files.** The page reads each file into the stage (STAGE.md), which it
   takes only while it reads that one file. The route answers `busy` then, and only then. A
   separate buffer for the UI task would cost area, or limit what the page can check. Every
-  ekFS call is made under `dl_lock`.
+  store call is made under `dl_lock`.
 - **Keeping off reads.** Stock streams a read out of the buffer after the route fills it, so
   a page check during a read would hand the client the page's bytes under a good CRC.
   ReadOpen (`0x4008b4a0`) makes a reader that copies the entry, its functions included, after

@@ -85,8 +85,10 @@ As the Rytm's page, with these differences:
   this page draws its own rows, and keeps the placeholder so an empty page acts the same on
   both units.
 - **Closing.** NO closes the page; a background read gives the buffer back to the route at
-  once. A save that is running goes on to its end with the page closed (its result box is not
-  shown); opening the page again drops a save still running, as on the Rytm.
+  once. A save goes on with the page closed, and the next opening shows its result; opening
+  the page during one finishes it first. Its box (`CHECKING n MODS`, `FORGETTING DATA`) stays
+  until it ends, keys going past it to the page; then `RESTART TO APPLY?` (YES: APPLY &
+  RESTART) for a save leaving the build unlike the running one, else the result's box.
 - **Background work** is the Rytm's: one file a check, a stretch a tick, quiet for 1 s after any
   key or turn, at most a quarter of the UI task (`WORK_SHARE`, timed with DTIM0's count), and
   only while the page shows and its frames are drawn. `/mods/.status`'s `check: n/N` line is
@@ -113,8 +115,8 @@ empty but data parked, the panels still open, so FORGET DATA can be reached.
 The build list's action pane gets a sixth row, APPLY & RESTART, while the saved set differs
 from the running one: a build row reads `+ON` or `-OFF`, or `E<n>` for a saved mod the last boot
 refused or dropped (another boot tries it again). Parked data doesn't count: FORGET DATA
-rewrites it at once. YES on its confirm closes the pane, shows `RESTARTING` and takes no more
-keys; 2 s later (as stock's SUCCESS! REBOOTING shows, and so YES's release and a remote key's
+rewrites it at once. YES on its confirm (or on `RESTART TO APPLY?` after a save) closes the
+pane, shows `RESTARTING...` until the reset and takes no more keys; 2 s later (as stock's SUCCESS! REBOOTING shows, and so YES's release and a remote key's
 status are answered first) the page keeps the working project as it is now (core-a4mk2's
 `core_project_keep`: its image repacked from the live project, mod fields included, and written
 to the +Drive, which the boot reads back), then takes the crash guard off
@@ -159,7 +161,7 @@ closed panels, every key and turn taken while the page shows and passed on after
 BUILD's confirm and the `/mods/active` it writes, NO on the confirm window, the build list after
 a load, scrolling by UP/DOWN, FUNC and the DATA encoder, the message box's close by a key
 and by time, and APPLY & RESTART: shown only while the sets differ, NO on its confirm doing
-nothing, YES showing `RESTARTING`, keeping it through a key, and calling `core_project_keep`, then
+nothing, YES showing `RESTARTING...`, keeping it through a key, and calling `core_project_keep`, then
 `core_restart` with `dl_lock` held and the crash guard off. The host's 4-byte files are pointers
 into a made-up library: a pointer's row under its own name, a mod in two folders counted once, MOVE and
 MOVE HERE (and MOVE HERE in the same folder cancelling), DELETE of one folder's pointer with the

@@ -112,7 +112,8 @@ typedef void (*ev_store_adopt_fn)(unsigned scope, void *live, const unsigned cha
  *   carried; 0 for none.
  * core_store_guard(1) / (0): the live project's saved mod data stays as
  *   saved while on; off writes the live layout's header into the stored
- *   project. core_store_guarded: on or not.
+ *   project and starts the extension a guarded load left out, so extension
+ *   fields take writes again. core_store_guarded: on or not.
  * core_store_guard_auto(1), from ev_boot_drive: a load of a project whose
  *   layout this build can't read turns the guard on before ev_project;
  *   its sounds and kits reach their mods through ev_store_adopt. */

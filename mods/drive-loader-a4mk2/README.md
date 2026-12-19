@@ -49,47 +49,23 @@ the linker and the page keep drive-loader-ar2's logic. Sector I/O is stock's raw
 write 0x40072376 (each takes the card mutex and works through stock's DMA buffer); the store writes
 whole sectors only, since a write of part of one writes the DMA buffer's leftovers after it.
 
-## The /mods route
+## No /mods route
 
-As the Rytm's: a RouteTypeHandler added in the resolver's getter (site 0x40095ec8, the guard set
-after stock's two handlers are added; the handler add 0x40019596 moves a single owning pointer where
-the Rytm's copies a shared_ptr), patterns `/mods` to three folders deep, `.build` (the build
-descriptor), `.status`, `.store`, `FOLDER/.dir` (mkdir) and `.mv` (move). What differs is that files
-are **+Drive entries (kind 2)** over their own sectors, with no RAM stage:
+Stock's Data router has no `/mods`: Transfer and the Data listing neither see nor hold the
+loader's files, and TELOS's SysEx ([TELOS.md](TELOS.md)) is the only way in from a computer (READ
+gives `.build`, `.status`, `.store`, `.units`, `active` and any listed mod). Folders and moves are
+the MODS page's. `route.c` and `route.s` keep the commit TELOS's END uses, `.status`'s text
+(`dl_status_now`) and the descriptor's exports (`drive_payload_abi`, `drive_abs16`, ...); the Data
+router handler's code there has no caller and is not registered (no site at 0x40095ec8).
 
-- **Reads** stream from the file's run through stock's +Drive reader, at any size.
-- **Uploads** go straight to sectors. `+0x1c` sees the upload's payload size (stock puts the
-  header's size in the entry's copy first) and refuses one larger than the largest free run;
-  `+0x3c`, which stock calls on the same copy just before it makes the +Drive writer, reserves the
-  run and writes its byte offset into the copy's `+0x0c`; `+0x6c` checks the header; `+0x4c`, after
-  the writer reported every byte and the content hash passed, makes the run the file. A failed
-  upload never reaches `+0x4c`, and its reservation is only in memory, so it costs nothing.
-  Every std::function slot of an entry holds its own copy of the closure, so the upload in flight
-  is the route's own record (one upload at a time per Data handler), not the closure's: `+0x1c`
-  keeps the copy there tagged with its resolution's serial, and `+0x3c` reserves only for the same
-  resolution (tests/test_drive_a4_route.py).
-- **Uploads in more than one chunk.** Stock's +Drive block writer (the write at 0x4001d9fc) takes
-  at most the larger of the bytes it still has to write and the bytes it still has to accept.
-  Between chunks it keeps up to a sector's worth in its ring, so the first count is the larger
-  one, and the chunk that ends the payload also takes the container's 12-byte footer: the footer
-  is never processed and WriteClose refuses the upload ("Footer was not processed"). A one-chunk
-  upload has nothing left over, so it closes. The site at 0x4001da16 (2 bytes, stock SHA-256
-  16119cec...233dc2) makes that bound always the bytes still to accept. It changes nothing for a
-  write that fits what is left, so stock's other +Drive writers behave as before. [Traced in the
-  emulator, 2026-11-15: an 18,466-byte upload in three chunks had 481 bytes in the ring at its
-  last chunk, which took 2,125 bytes with 2,113 left to accept.]
-- **Folders an upload names.** The store keeps no file whose folder isn't in its directory, where
-  the Rytm's stock file system makes the folders as it writes. So `+0x4c` makes the file's missing
-  folders first (`make_parent`, as `FOLDER/.dir` does) and then commits; a folder it can't make (a
-  file of that name) leaves the run unused and notes `commit failed: no folder for NAME`. `+0x4c`
-  can't refuse, so the clients read `.status`'s `last:` line after each upload (`/mods/active` too) and report anything
-  but `saved NAME` (`Mods.upload`; tests/drive_a4_route_host.c, tests/test_drive.py).
-- **A new name** resolves to the scratch sector with size 0 and no Clear permission; a Clear of a
-  file erases or zeroes at most its own first sector, then deletes it.
-- **Permissions** are read, write and clear only: Copy and Swap would make writers without a
-  reservation.
-- `.status` gives the room (the largest free run and the total) and the directory's generation in
-  place of the Rytm's stage line.
+**Stock's +Drive block writer** (the write at 0x4001d9fc) takes
+at most the larger of the bytes it still has to write and the bytes it still has to accept.
+Between chunks it keeps up to a sector's worth in its ring, so the first count is the larger
+one, and the chunk that ends the payload also takes the container's 12-byte footer: the footer
+is never processed and WriteClose refuses the upload ("Footer was not processed"). A one-chunk
+upload has nothing left over, so it closes. The site at 0x4001da16 (2 bytes, stock SHA-256
+16119cec...233dc2) makes that bound always the bytes still to accept. It changes nothing for a
+write that fits what is left, so stock's other +Drive writers behave as before.
 
 ## The boot
 

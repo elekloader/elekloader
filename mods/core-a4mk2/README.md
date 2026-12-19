@@ -182,10 +182,11 @@ project and the stored project's name only. So:
 - **Per-part saves**: each of stock's saves of a track, a pattern's settings,
   one lock or all locks also writes the pattern's track and pattern fields
   into the store, as core-ar2 0.3 does.
-- **The current kit**: `core_store_set` writes a field of the current kit or
-  of one of its sounds through to the stored copy of that kit, with its ID
-  and generation, as stock writes each parameter edit there. Other kits and
-  the pool reach the stored project through kit saves.
+- **Write-through**: `core_store_set` writes a field through to its
+  item's stored copy, as stock writes its own edits, so a power cycle with
+  no save keeps it: the current kit and its sounds (to that kit's copy), a
+  kit as last saved, a pool sound, a global slot (each whole, with ID and
+  generation), and a track or pattern (only the bytes the field spans).
 - **SAVE PROJECT AS**: stock writes only the project's name into the stored
   project, its own data being there already. After a whole save of the live
   project into another image, core copies its own bytes from that image
@@ -232,12 +233,9 @@ What differs from core-ar2 0.3:
 
 What it does not do:
 
-- **Fields of other kits and of the pool** set by a mod reach the stored
-  project at the next stock save of that kit or sound, or the next SAVE
-  PROJECT AS, not at once; the current kit's reach it at once.
-- **Track and pattern fields** reach the stored project at the next stock
-  save of that pattern's track, settings or locks, or the next SAVE PROJECT
-  AS, as on the Rytm.
+- **Fields of a kit as edited that isn't the current one** reach the
+  stored project at the next stock save of that kit, or the next SAVE
+  PROJECT AS, not at once, as its stock data does.
 - **Patterns copied by the SysEx project commands** don't take their
   pattern-track and pattern fields with them; core clears the target slot's.
 - The spare sound and FX words reach the engine through stock's parameter

@@ -58,9 +58,10 @@ uses elekloader's cores and its boot linker.
 
 On the Analog Four MKII and Analog Rytm MKII, TELOS is elekloader's Drive
 Loader under its name, with the same SETTINGS row. It answers TELOS's SysEx
-on the +Drive's `/mods` folder, so `telos` and the web page's TELOS view
-drive them as the other boxes, and `/mods` still takes files through
-Elektron Transfer, Elektroid or `elekloader mods`. Their READMEs:
+on `/mods`, the loader's own store in raw eMMC sectors, so `telos`, the web
+page's TELOS view and `elekloader mods` drive them as the other boxes. There
+is no `/mods` route (drive-loader-ar2 0.21, drive-loader-a4mk2 0.9): Elektron
+Transfer and Elektroid neither see nor hold it. Their READMEs:
 [a4mk2](https://github.com/elekloader/telos/blob/main/a4mk2/README.md),
 [ar2](https://github.com/elekloader/telos/blob/main/ar2/README.md).
 
@@ -169,12 +170,12 @@ can find either: unplug the other.
 list for you. See the
 [Octatrack README](https://github.com/elekloader/telos/blob/main/octatrack/README.md).
 
-**Analog Four MKII, Analog Rytm MKII:** the store is the +Drive's `/mods`
-folder. Sending formats nothing and removes nothing first: a file of the
+**Analog Four MKII, Analog Rytm MKII:** the store is the loader's `/mods`,
+in raw eMMC sectors beside the +Drive. Sending formats nothing and removes nothing first: a file of the
 same name is replaced where it is, and a file the build would not load with
 is sent but left off. On the A4, a file needs a free run of its size in the
-store, even when it replaces one. `/mods` also takes files through Elektron
-Transfer, Elektroid or `elekloader mods`.
+store, even when it replaces one. TELOS's SysEx is the only way in from a
+computer (`telos`, the TELOS view, `elekloader mods`).
 
 The files go as published. The unit links them against its own OS at boot.
 A mod in TELOS's store must be one the boot linker accepts. A mod that
