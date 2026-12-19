@@ -233,6 +233,23 @@ def _read_or_none(u, name):
         raise
 
 
+def active_names(raw):
+    """/mods/active's lines ("<path> <CRC, 8 hex>"; a path may hold spaces, as "~T " names do) -> the
+    file names, in order"""
+    out = []
+    for line in bytes(raw).decode('latin-1').splitlines():
+        line = line.rstrip('\r\n')
+        if not line.strip() or line.lstrip().startswith('#'):
+            continue
+        head, _sp, crc = line.rpartition(' ')
+        path = head if head and len(crc) == 8 and all(c in '0123456789abcdefABCDEF' for c in crc) else line
+        out.append(path.rsplit('/', 1)[-1])
+    return out
+
+
+TRANSFERS = ('transfers/', '~T TRANSFERS/')   # the loaders' upload folder; a test build's (DL_TEST_DIR)
+
+
 def backup(u):
     """Everything restore() needs, read over TELOS (protocol 3): {'mods': {name: bytes}, 'tree':
     u.tree(), 'active': [names in order], 'active_raw', 'store', 'units' (bytes or None)}. Each mod is
@@ -245,11 +262,7 @@ def backup(u):
             raise ModError('backup: %s read %d bytes for %d' % (e['name'], len(data), e['size']))
         mods[e['name']] = data
     active_raw = _read_or_none(u, 'active') or b''
-    active = []
-    for line in active_raw.decode('latin-1').splitlines():
-        line = line.strip()
-        if line and not line.startswith('#'):
-            active.append(line.split()[0].rsplit('/', 1)[-1])
+    active = active_names(active_raw)
     return {'mods': mods, 'tree': u.tree(), 'active': active, 'active_raw': active_raw,
             'store': _read_or_none(u, '.store'), 'units': _read_or_none(u, '.units')}
 
@@ -272,7 +285,7 @@ def restore(u, b, store=True):
         u.link(path, entry)
     paths = {p for p, _v in want}
     for kind, path, _v in u.tree():
-        if kind == 'P' and path.startswith('transfers/') and path not in paths and path not in before:
+        if kind == 'P' and path.startswith(TRANSFERS) and path not in paths and path not in before:
             u.unlink(path)
     for e in u.entries():                 # all off, then on in order: SET on appends a line
         if e['on']:
@@ -292,11 +305,7 @@ def restore(u, b, store=True):
     for name, data in b['mods'].items():
         if name not in ents or ents[name]['size'] != len(data):
             diffs.append('mod %s not back whole' % name)
-    got = []
-    for line in (_read_or_none(u, 'active') or b'').decode('latin-1').splitlines():
-        line = line.strip()
-        if line and not line.startswith('#'):
-            got.append(line.split()[0].rsplit('/', 1)[-1])
+    got = active_names(_read_or_none(u, 'active') or b'')
     if got != b['active']:
         diffs.append('active is %s, was %s' % (got, b['active']))
     return diffs
