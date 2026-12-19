@@ -179,3 +179,77 @@ test('READ (protocol 2): readFile goes by the length of each reply (384 from the
   assert.deepEqual(await u.readFile('big.elemod'), data)
   assert.deepEqual(asked, [0, 384, 768, 1152])
 })
+
+/** A protocol-3 Drive Loader (drive-loader-ar2 0.24, -a4mk2 0.11), as tests/test_drive_telos.py's harness answers:
+ * INFO with every entry at +26, ENTRY2's 64-byte names, READ .tree, LINK, UNLINK, MKDIR, .store sent back. */
+class Proto3 {
+  sent: { cmd: number; body: Uint8Array }[] = []
+  out: Uint8Array[] = []
+  tree = 'D drums/\nP drums/kick.elemod\tkick.elemod\nP drums/alt.elemod\tk2.elemod\nF x/notes.txt\t12\n'
+  long = 'long'.repeat(12) + '.elemod'
+  send(raw: Uint8Array) {
+    const cmd = raw[4], seq = raw[5], body = unpack7(raw.subarray(6, raw.length - 1))
+    this.sent.push({ cmd, body })
+    let rb = new Uint8Array(0)
+    const be = (n: number) => Uint8Array.of(n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255)
+    if (cmd === telos.C_INFO) {
+      rb = new Uint8Array(28)
+      rb.set([3, 1, 0, 1, 1, 0], 0)
+      rb.set(new TextEncoder().encode('0.5'), 18)
+      rb[27] = 2
+    } else if (cmd === telos.C_ENTRY2) {
+      rb = new Uint8Array(92)
+      const n = body[0] === 0 ? 'kick.elemod' : this.long
+      rb.set(new TextEncoder().encode(n), 12)
+      rb.set(be(9), 4)
+    } else if (cmd === telos.C_READ) {
+      const t = new TextEncoder().encode(this.tree)
+      rb = new Uint8Array(8 + t.length)
+      rb.set(be(t.length), 0)
+      rb.set(t, 8)
+    }
+    const plain = new Uint8Array(1 + rb.length)
+    plain.set(rb, 1)
+    this.out.push(telos.request(cmd | 0x40, seq, plain))
+  }
+  async receive(_ms: number) { return this.out.shift() ?? null }
+}
+
+test('protocol 3: ENTRY2, 64-byte names, .tree, LINK, UNLINK, MKDIR and .store back', async () => {
+  const port = new Proto3()
+  const u = new telos.Unit(port, 'analog-rytm-mk2')
+  const inf = await u.info()
+  assert.equal(inf.protocol, 3)
+  assert.equal(inf.all, 2)
+  const ents = await u.read()
+  assert.deepEqual(ents.map(e => e.name), ['kick.elemod', port.long])
+  assert.equal(port.sent.filter(s => s.cmd === telos.C_ENTRY2).length, 2)
+  await u.set(port.long, true)
+  const set = port.sent.at(-1)!
+  assert.equal(set.body.length, 1 + 64)                          // a 64-byte name field from protocol 3
+  assert.equal(new TextDecoder().decode(set.body.subarray(1, 1 + port.long.length)), port.long)
+  assert.deepEqual(await u.tree(), [
+    { kind: 'D', path: 'drums/' }, { kind: 'P', path: 'drums/kick.elemod', entry: 'kick.elemod' },
+    { kind: 'P', path: 'drums/alt.elemod', entry: 'k2.elemod' }, { kind: 'F', path: 'x/notes.txt', size: 12 }])
+  assert.equal(port.sent.at(-1)!.body.length, 4 + 64)             // READ .tree
+  await u.link('kits/909/kick.elemod', 'kick.elemod')
+  const l = port.sent.at(-1)!
+  assert.equal(l.cmd, telos.C_LINK)
+  assert.equal(l.body.length, 128 + 64)
+  assert.equal(new TextDecoder().decode(l.body.subarray(128, 139)), 'kick.elemod')
+  await u.unlink('transfers/kick.elemod')
+  assert.deepEqual([port.sent.at(-1)!.cmd, port.sent.at(-1)!.body.length], [telos.C_UNLINK, 128])
+  await u.mkdir('empty')
+  assert.deepEqual([port.sent.at(-1)!.cmd, port.sent.at(-1)!.body.length], [telos.C_MKDIR, 128])
+  await u.putStore('.store', new TextEncoder().encode('DLST'))
+  const begin = port.sent.find(s => s.cmd === telos.C_BEGIN)!
+  assert.equal(new TextDecoder().decode(begin.body.subarray(9, 15)), '.store')
+  assert.equal(begin.body[8], 0)                                 // never `on`
+})
+
+test('protocol 3 calls are refused on an older loader', async () => {
+  const u = new telos.Unit(new Proto3(), 'analog-rytm-mk2')
+  u.protocol = 2
+  await assert.rejects(u.tree(), /protocol 3/)
+  await assert.rejects(u.link('a/b.elemod', 'b.elemod'), /protocol 3/)
+})

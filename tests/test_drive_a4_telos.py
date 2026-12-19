@@ -27,7 +27,7 @@ INC = os.path.join(ROOT, 'elekloader', 'sdk', 'include')
 DS_DATA, DS_END = 0x3000 + 2 * 320 + 8, 0x7a000      # fs.h: the store's data sectors
 
 HDR = bytes((0xF0, 0x7D, 0x54, 0x4C))
-INFO, ENTRY, BEGIN, DATA, END, SET, DELETE, RESTART, ABORT, FORMAT, READ = range(1, 12)
+INFO, ENTRY, BEGIN, DATA, END, SET, DELETE, RESTART, ABORT, FORMAT, READ, LINK, UNLINK, MKDIR, ENTRY2 = range(1, 16)
 OK, BUSY, BAD, NO_STORE, EXISTS, DIR_FULL, NO_ROOM, ORDER, CRC, WRITE, NOT_FOUND, NO_UPLOAD = range(12)
 NO_FIT, IN_USE, RUNNING = 12, 13, 14
 
@@ -114,7 +114,8 @@ class TelosTest(unittest.TestCase):
         cmd, seq, st, body = out[0]
         self.assertEqual((cmd, seq, st), (INFO, 1, OK))
         proto, store, n, most, secs, free, largest = struct.unpack_from('>BBHHIII', body)
-        self.assertEqual((proto, store, n, most), (2, 1, 4, 256))   # protocol 2: READ (0.9)
+        self.assertEqual((proto, store, n, most), (3, 1, 4, 256))   # protocol 3 (0.11); ENTRY's: the short names
+        self.assertEqual(struct.unpack_from('>H', body, 26)[0], 5)  # every entry, the long one too (ENTRY2's)
         # the store's data sectors, its free ones and its largest free run
         self.assertEqual((secs, free, largest), (DS_END - DS_DATA, int(room[2]) // 512, int(room[1]) // 512))
         self.assertLess(free, secs)
@@ -328,6 +329,149 @@ class TelosTest(unittest.TestCase):
     def test_a_reply_waits_for_the_sender(self):
         out = self.run_(*self.TREE, 'sendfail 2', req(INFO, 1), 'tick 30')
         self.assertEqual(len([o for o in out if o.startswith('OUT')]), 1)
+
+
+    # ---- protocol 3 (0.24): the folder layout, long names, .store back ----
+
+    LONG = 'q' * 40 + '.elemod'
+
+    def read_all(self, nm, *lines):
+        """READ nm whole, its 64-byte name field (protocol 3), after lines"""
+        got, data, seq = 0, b'', 20
+        while True:
+            out = self.replies(*lines, req(READ, seq, struct.pack('>I', got) + name(nm, 64)), 'tick 60')
+            cmd, s, st, body = out[-1]
+            if st != OK:
+                return st, None
+            total, at = struct.unpack_from('>II', body)
+            data += body[8:]
+            got += len(body) - 8
+            if got >= total:
+                return st, data
+
+    def test_tree_lists_folders_pointers_and_files(self):
+        st, text = self.read_all('.tree', *self.TREE, 'dir empty', 'file a/b/c/d/deep.elemod LIB:')
+        self.assertEqual(st, OK)
+        lines = sorted(text.decode().splitlines())
+        self.assertEqual(lines, sorted([
+            'P a.elemod\ta.elemod', 'D drums/', 'P drums/b.elemod\tb.elemod', 'D drums/kicks/',
+            'P drums/kicks/c.elemod\tc.elemod', 'P drums/a.elemod\ta-2.elemod', 'D x/', 'F x/notes.txt\t1',
+            'D empty/', 'D a/', 'D a/b/', 'D a/b/c/']))      # 3 folders deep; .lib, .store and active left out
+
+    def test_entry2_lists_the_long_names_after_the_short(self):
+        out = self.replies(*self.TREE, req(ENTRY2, 1, b'\x04'), 'tick 30', req(ENTRY, 2, b'\x04'), 'tick 30',
+                           req(ENTRY2, 3, b'\x00'), 'tick 30')
+        (c1, _, s1, b1), (c2, _, s2, _b2), (c3, _, s3, b3) = out
+        self.assertEqual((c1, s1, len(b1)), (ENTRY2, OK, 92))
+        self.assertEqual(b1[12:76].rstrip(b'\0').decode(), self.LONG)
+        self.assertEqual(b1[76:92].rstrip(b'\0').decode(), 'q' * 15)
+        self.assertEqual(struct.unpack_from('>I', b1, 4)[0], 4)
+        self.assertEqual(s2, NOT_FOUND)                               # past ENTRY's short names
+        self.assertEqual(b3[12:76].rstrip(b'\0').decode(), 'a.elemod')
+
+    def test_a_long_name_reads_sets_and_deletes_by_its_64_byte_field(self):
+        st, data = self.read_all(self.LONG, *self.TREE)
+        self.assertEqual((st, data), (OK, b'long'))
+        out = self.run_(*self.TREE, req(SET, 1, b'\x01' + name(self.LONG, 64)), 'tick 60', 'cat active')
+        self.assertIn('CHECK 2 .lib/a.elemod .lib/' + self.LONG, out)
+        out = self.run_(*self.TREE, req(DELETE, 1, name(self.LONG, 64)), 'tick 30', 'tree')
+        self.assertEqual(parse([o for o in out if o.startswith('OUT')][0])[2], OK)
+        self.assertNotIn(self.LONG, out[-1])
+        out = self.replies(*self.TREE, req(DELETE, 1, name(self.LONG)), 'tick 30')
+        self.assertEqual(out[0][2], NOT_FOUND)                        # a 32-byte field cuts it short
+
+    def test_a_long_name_uploads(self):
+        nm = 'r' * 50 + '.elemod'
+        c = zlib.crc32(b'RR')
+        lines = [req(BEGIN, 10, struct.pack('>IIB', 2, c, 0) + name(nm, 64) + name('r', 16)), 'tick 30',
+                 req(DATA, 11, struct.pack('>I', 0) + b'RR'), req(END, 12), 'tick 40', 'tree']
+        out = self.run_(*self.TREE, *lines)
+        self.assertEqual([parse(o)[2] for o in out if o.startswith('OUT')], [OK, OK, OK])
+        self.assertIn('.lib/%s=2' % nm, out[-1])
+        self.assertIn('transfers/%s=4' % nm, out[-1])
+
+    def link(self, path, entry, seq=1):
+        return req(LINK, seq, name(path, 128) + name(entry, 64))
+
+    def test_link_puts_a_pointer_and_its_folders(self):
+        out = self.run_(*self.TREE, self.link('kits/909/b.elemod', 'b.elemod'), 'tick 30',
+                        self.link('kits/k2.elemod', 'a-2.elemod', 2), 'tick 30', 'tree')
+        self.assertEqual([parse(o)[2] for o in out if o.startswith('OUT')], [OK, OK])
+        self.assertIn(' kits/909/b.elemod=4', out[-1])               # the same name: the tag alone
+        self.assertIn(' kits/k2.elemod=14', out[-1])                 # LIB:a-2.elemod
+        st, text = self.read_all('.tree', *self.TREE, self.link('kits/k2.elemod', 'a-2.elemod', 2), 'tick 30')
+        self.assertIn('P kits/k2.elemod\ta-2.elemod', text.decode())
+
+    def test_link_refusals(self):
+        out = self.replies(*self.TREE,
+                           self.link('kits/n.elemod', 'nope.elemod', 1), 'tick 30',       # no such entry
+                           self.link('a/b/c/d/x.elemod', 'a.elemod', 2), 'tick 30',       # 4 folders
+                           self.link('.lib/x.elemod', 'a.elemod', 3), 'tick 30',          # the library
+                           self.link('../x.elemod', 'a.elemod', 4), 'tick 30',
+                           self.link('x/notes.txt', 'a.elemod', 5), 'tick 30',            # not .elemod
+                           self.link('drums/b.elemod', 'a.elemod', 6), 'tick 30',         # names another
+                           self.link('drums/b.elemod', 'b.elemod', 7), 'tick 30',         # already: fine
+                           self.link('a/b/c/x.elemod', 'a.elemod', 8), 'tick 30',         # 3 folders: fine
+                           'pagebusy 1', self.link('z/x.elemod', 'a.elemod', 9), 'tick 30')
+        self.assertEqual([st for _c, _s, st, _b in out],
+                         [NOT_FOUND, BAD, BAD, BAD, BAD, EXISTS, OK, OK, BUSY])
+
+    def test_unlink_drops_one_pointer_never_an_entry(self):
+        out = self.run_(*self.TREE, req(UNLINK, 1, name('drums/b.elemod', 128)), 'tick 30',
+                        req(UNLINK, 2, name('x/notes.txt', 128)), 'tick 30',
+                        req(UNLINK, 3, name('gone.elemod', 128)), 'tick 30',
+                        req(UNLINK, 4, name('a.elemod', 128)), 'tick 30', 'tree')
+        self.assertEqual([parse(o)[2] for o in out if o.startswith('OUT')], [OK, BAD, NOT_FOUND, OK])
+        self.assertNotIn(' a.elemod=', out[-1])
+        self.assertNotIn('drums/b.elemod', out[-1])
+        self.assertIn('.lib/a.elemod=4', out[-1])                    # the entries stay, b's with no pointer left
+        self.assertIn('.lib/b.elemod=6', out[-1])
+        out = self.replies(*self.TREE, 'file loose.elemod MODBYTES', req(UNLINK, 1, name('loose.elemod', 128)),
+                           'tick 30')
+        self.assertEqual(out[0][2], BAD)                              # a mod file itself: no pointer
+
+    def test_mkdir_makes_folders(self):
+        out = self.run_(*self.TREE, req(MKDIR, 1, name('new/deeper/3rd', 128)), 'tick 30',
+                        req(MKDIR, 2, name('a/b/c/d', 128)), 'tick 30', req(MKDIR, 3, name('.hide', 128)), 'tick 30',
+                        'tree')
+        self.assertEqual([parse(o)[2] for o in out if o.startswith('OUT')], [OK, BAD, BAD])
+        st, text = self.read_all('.tree', *self.TREE, req(MKDIR, 1, name('new/deeper/3rd', 128)), 'tick 30')
+        self.assertIn('D new/deeper/3rd/', text.decode())
+
+    def store_upload(self, nm, data, crc=None):
+        c = zlib.crc32(data) if crc is None else crc
+        lines = [req(BEGIN, 10, struct.pack('>IIB', len(data), c, 1) + name(nm) + name('s', 16)), 'tick 30']
+        for i, off in enumerate(range(0, len(data), 512)):
+            lines.append(req(DATA, 11 + i, struct.pack('>I', off) + data[off:off + 512]))
+        return lines + [req(END, 30), 'tick 40']
+
+    def test_store_put_waits_as_new_and_reads_back(self):
+        data = b'DLST' + b's' * 900
+        out = self.run_(*self.TREE, 'file .store OLD', *self.store_upload('.store', data), 'tree', 'cat active')
+        self.assertEqual([parse(o)[2] for o in out if o.startswith('OUT')], [OK, OK, OK, OK])
+        self.assertFalse([o for o in out if o.startswith('CHECK')])  # no SET, `on` or not
+        self.assertIn('.store.new=904', out[-2])
+        self.assertIn('.store=3', out[-2])                           # the live one until the boot
+        self.assertNotIn('transfers', out[-2])
+        st, got = self.read_all('.store.new', *self.TREE, *self.store_upload('.store', data))
+        self.assertEqual((st, got), (OK, data))
+        out = self.run_(*self.TREE, *self.store_upload('.units', b'DLSTu'), 'tree')
+        self.assertIn('.units.new=5', out[-1])
+        out = self.run_(*self.TREE, *self.store_upload('.store', data), req(DELETE, 40, name('.store.new')),
+                        'tick 30', 'tree')
+        self.assertEqual([parse(o)[2] for o in out if o.startswith('OUT')][-1], OK)
+        self.assertNotIn('.store.new', out[-1])
+
+    def test_store_put_refuses_a_bad_file(self):
+        out = self.replies(*self.TREE, *self.store_upload('.store', b'JUNK' * 10))
+        self.assertEqual(out[-1][2], BAD)                             # ds_decode refuses it
+        out = self.replies(*self.TREE, *self.store_upload('.store', b'DLST', crc=5))
+        self.assertEqual(out[-1][2], CRC)
+        out = self.run_(*self.TREE, *self.store_upload('.store', b'JUNK'), 'tree')
+        self.assertNotIn('.store.new', out[-1])
+        out = self.replies(*self.TREE, *self.store_upload('.build', b'DLST'))
+        self.assertEqual(out[0][2], BAD)                              # only .store and .units
+
 
 
 if __name__ == '__main__':

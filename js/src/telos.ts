@@ -15,10 +15,15 @@ import { crc32 } from './zip.ts'
 
 export const HDR = Uint8Array.of(0xf0, 0x7d, 0x54, 0x4c)
 export const C_INFO = 1, C_ENTRY = 2, C_BEGIN = 3, C_DATA = 4, C_END = 5, C_SET = 6, C_DELETE = 7, C_RESTART = 8,
-  C_ABORT = 9, C_FORMAT = 10, C_READ = 11
+  C_ABORT = 9, C_FORMAT = 10, C_READ = 11, C_LINK = 12, C_UNLINK = 13, C_MKDIR = 14, C_ENTRY2 = 15
 /** INFO's protocol from which a Drive Loader answers READ (drive-loader-ar2 0.21, -a4mk2 0.9: no /mods route, so TELOS
  * is the only way in) */
 export const READ_PROTOCOL = 2
+/** INFO's protocol from which a Drive Loader answers READ .tree, LINK, UNLINK, MKDIR, ENTRY2, 64-byte names and takes
+ * .store and .units back (drive-loader-ar2 0.24, -a4mk2 0.11; telos_unit.TREE_PROTOCOL) */
+export const TREE_PROTOCOL = 3
+export const LONG = 64                   // protocol 3's name field: 63 bytes and a NUL
+export const PATH = 128                  // LINK, UNLINK, MKDIR's path field
 export const CHUNK = 512                 // bytes a DATA carries (upload.c takes up to 512)
 export const MAX = 63                    // the store's entries
 export const DATA = 32                   // the first file sector: the store's KB are (sectors - DATA) / 2
@@ -157,7 +162,12 @@ export function parseReply(raw: Uint8Array): Reply | null {
 export type Info = {
   protocol: number; store: boolean; entries: number; most: number; sectors: number; free: number; largest: number
   version: string
+  /** protocol 3: every listed entry, the long names too (ENTRY2's) */
+  all?: number
 }
+/** A line of READ .tree (protocol 3): a folder ('D', its path with a trailing /), a pointer ('P', with the library
+ * entry it names) or another file ('F', with its size). */
+export type TreeLine = { kind: 'D' | 'P' | 'F'; path: string; entry?: string; size?: number }
 export type UnitEntry = { name: string; title: string; on: boolean; size: number; crc: number; state: number; code: number }
 /** A file to send: its name in the store (31 bytes at most), its title on the unit's page, on or off, its bytes. */
 export type ModEntry = { name: string; title: string; on: boolean; data: Uint8Array }
@@ -211,6 +221,7 @@ export class Unit {
   seq = 0
   most = MAX                            // INFO's: the names the unit lists at most (S_DIR_FULL's message on a drive)
   busyWaitMs = 50                       // between a BUSY reply and asking again
+  protocol = 0                          // INFO's, once asked: from 3 names go in 64-byte fields
 
   constructor(port: Port, deviceKey = 'digitone-mk1', timeoutMs?: number) {
     this.port = port
@@ -247,22 +258,71 @@ export class Unit {
   async info(): Promise<Info> {
     const b = await this.call(C_INFO)
     this.most = rd16(b, 4)
-    return {
+    this.protocol = b[0]
+    const inf: Info = {
       protocol: b[0], store: !!b[1], entries: rd16(b, 2), most: rd16(b, 4), sectors: rd32(b, 6), free: rd32(b, 10),
       largest: rd32(b, 14), version: cstr(b.subarray(18, 26)),
     }
+    if (b[0] >= TREE_PROTOCOL && b.length >= 28) inf.all = rd16(b, 26)
+    return inf
   }
 
-  /** The store's entries, with their boot state (STATE) and code (the boot linker's, drive.CODES). */
+  /** a name's field: 64 bytes once INFO said protocol 3, else 32 */
+  private name(s: string): Uint8Array { return field(s, this.protocol >= TREE_PROTOCOL ? LONG : 32) }
+
+  private need3(what: string): void {
+    if (this.protocol < TREE_PROTOCOL)
+      throw new ModError(`${what} needs TELOS protocol 3 (drive-loader-ar2 0.24, -a4mk2 0.11); the unit has ${this.protocol}`)
+  }
+
+  /** The store's entries, with their boot state (STATE) and code (the boot linker's, drive.CODES). From protocol 3 by
+   * ENTRY2, so names to 63 bytes too. */
   async read(): Promise<UnitEntry[]> {
     const out: UnitEntry[] = []
-    const n = (await this.info()).entries
-    for (let i = 0; i < n; i++) {
-      const b = await this.call(C_ENTRY, Uint8Array.of(i))
-      out.push({ name: cstr(b.subarray(12, 44)), title: cstr(b.subarray(44, 60)), on: !!(b[0] & ON),
+    const inf = await this.info()
+    const long = inf.protocol >= TREE_PROTOCOL, nm = long ? LONG : 32
+    for (let i = 0; i < (long ? inf.all ?? inf.entries : inf.entries); i++) {
+      const b = await this.call(long ? C_ENTRY2 : C_ENTRY, Uint8Array.of(i))
+      out.push({ name: cstr(b.subarray(12, 12 + nm)), title: cstr(b.subarray(12 + nm, 28 + nm)), on: !!(b[0] & ON),
         size: rd32(b, 4), crc: rd32(b, 8), state: b[1], code: b[2] })
     }
     return out
+  }
+
+  /** READ .tree (protocol 3): the MODS page's folders, the pointers in them and the other files, 3 folders deep. */
+  async tree(): Promise<TreeLine[]> {
+    this.need3('READ .tree')
+    const out: TreeLine[] = []
+    for (const line of new TextDecoder('latin1').decode(await this.readFile('.tree')).split('\n')) {
+      const kind = line[0], rest = line.slice(2), tab = rest.lastIndexOf('\t')
+      if (kind === 'D') out.push({ kind, path: rest })
+      else if (kind === 'P' && tab > 0) out.push({ kind, path: rest.slice(0, tab), entry: rest.slice(tab + 1) })
+      else if (kind === 'F' && tab > 0) out.push({ kind, path: rest.slice(0, tab), size: Number(rest.slice(tab + 1)) })
+    }
+    return out
+  }
+
+  /** a pointer at `path` below /mods (its folders made) to the listed mod `entry` */
+  async link(path: string, entry: string): Promise<void> {
+    this.need3('LINK')
+    await this.call(C_LINK, cat(field(path, PATH), field(entry, LONG)))
+  }
+
+  /** the pointer at `path` goes; the mod stays (the next boot drops one nothing names) */
+  async unlink(path: string): Promise<void> { this.need3('UNLINK'); await this.call(C_UNLINK, field(path, PATH)) }
+
+  async mkdir(path: string): Promise<void> { this.need3('MKDIR'); await this.call(C_MKDIR, field(path, PATH)) }
+
+  /** .store or .units sent back (protocol 3): checked, it waits as <name>.new and the next boot puts it in place */
+  async putStore(name: '.store' | '.units', data: Uint8Array): Promise<void> {
+    this.need3(`sending ${name} back`)
+    await this.add({ name, title: name, on: false, data })
+  }
+
+  /** a .store.new or .units.new sent and not yet put in place, dropped */
+  async dropPending(name: '.store.new' | '.units.new'): Promise<void> {
+    this.need3(`dropping ${name}`)
+    await this.call(C_DELETE, this.name(name))
   }
 
   async format(): Promise<void> { await this.call(C_FORMAT) }
@@ -273,7 +333,7 @@ export class Unit {
     const parts: Uint8Array[] = []
     let got = 0, total = -1
     while (total < 0 || got < total) {
-      const b = await this.call(C_READ, cat(be32(got), field(name, 32)))
+      const b = await this.call(C_READ, cat(be32(got), this.name(name)))
       total = rd32(b, 0)
       if (rd32(b, 4) !== got) throw new ModError(`READ ${name}: the unit answered offset ${rd32(b, 4)} for ${got}`)
       if (b.length === 8 && got < total) throw new ModError(`READ ${name}: no bytes at ${got} of ${total}`)
@@ -286,7 +346,7 @@ export class Unit {
 
   async add(e: ModEntry, progress?: (sent: number, total: number) => void): Promise<void> {
     const data = e.data
-    await this.call(C_BEGIN, cat(be32(data.length, crc32(data)), Uint8Array.of(e.on ? 1 : 0), field(e.name, 32), field(e.title, 16)))
+    await this.call(C_BEGIN, cat(be32(data.length, crc32(data)), Uint8Array.of(e.on ? 1 : 0), this.name(e.name), field(e.title, 16)))
     try {
       for (let off = 0; off < data.length; off += CHUNK) {
         await this.call(C_DATA, cat(be32(off), data.subarray(off, off + CHUNK)))
@@ -302,8 +362,8 @@ export class Unit {
     }
   }
 
-  async set(name: string, on: boolean): Promise<void> { await this.call(C_SET, cat(Uint8Array.of(on ? 1 : 0), field(name, 32))) }
-  async remove(name: string): Promise<void> { await this.call(C_DELETE, field(name, 32)) }
+  async set(name: string, on: boolean): Promise<void> { await this.call(C_SET, cat(Uint8Array.of(on ? 1 : 0), this.name(name))) }
+  async remove(name: string): Promise<void> { await this.call(C_DELETE, this.name(name)) }
   async restart(): Promise<void> { await this.call(C_RESTART) }
 }
 

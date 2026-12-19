@@ -31,6 +31,8 @@ name a library entry, as the Rytm's loader does ([LIBRARY.md](../drive-loader-ar
 | MODS page DELETE | the open folder's ticked ones | as a route Clear |
 | TELOS upload | a new entry gets one in `/mods/transfers` (`-2` to `-99` when the name is taken there); a re-upload adds none | `.lib/<name>` |
 | TELOS DELETE | every one naming it | deleted with its `.new`; refused while in `active` or in use |
+| TELOS LINK (0.11) | one written, its folders made | unchanged |
+| TELOS UNLINK (0.11) | that one deleted | kept, even with no pointer left: the next boot drops it then |
 | TELOS FORMAT | all | all (everything under `/mods`; FORMAT +DRIVE leaves the store alone) |
 
 A route read or size of a pointer gives its entry's, so a client sees the mod in each folder.
