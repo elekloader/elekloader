@@ -136,7 +136,9 @@ def facts(path, license=''):
     share (build_web.footprint) and the RAM it takes."""
     m = elemod.load_any(path)
     v2 = isinstance(m, link.Mod2)
+    badge = 'Taktone only \u00b7 uses CPU 2' if m.converter == 'taktone' and 'cpu2' in m.names else None
     return {'id': m.id, 'version': str(m.version), 'device': m.dev.key, 'os': m.rel.version,
+            'converter': m.converter, 'badge': badge,
             'license': m.doc.get('license') or license, 'named_license': bool(m.doc.get('license')),
             'title': m.doc.get('title', m.id), 'core': m.id == 'core', 'requires': list(m.requires),
             'needs_core': getattr(m, 'needs_core', None), 'description': ' '.join(str(m.doc.get('description', '')).split()),
@@ -164,6 +166,10 @@ def heads_up(f, known, site_cores, core_prints=None):
         else:
             out.append("builds with core %s, not the newest: it can't link with core %s (%s), so it can't share a "
                        'build with a mod that needs a newer core than %s' % (takes[-1], ok[-1], why[ok[-1]], takes[-1]))
+    if f.get('badge'):
+        out.append(f['badge'])
+    elif f.get('converter'):
+        out.append('requires converter %s' % f['converter'])
     if f.get('ram'):
         out.append('%.1f KB of RAM' % (f['ram'] / 1024.0))
     if f.get('footprint'):
@@ -589,6 +595,10 @@ def submit(fields, catalog=CATALOG, files_dir=None, cores_dir=None, update=False
         for f in taken:
             entry = dict(repo=repo, commit=commit, path=f['path']) if commit else dict(repo=repo, tag=tag, file=f['file'])
             entry['device'] = f['device']
+            if f.get('converter'):
+                entry['converter'] = f['converter']
+            if f.get('badge'):
+                entry['badge'] = f['badge']
             if f['held']:                              # a held entry's update (through the form) stays held
                 entry['hold'] = f['held']
             if off and not update and not commit:      # opted out (an automatic update never is: it would be left out)

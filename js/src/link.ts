@@ -13,12 +13,12 @@
 // sections of 24-bit little-endian words, and declare DSP tables (a collection with "space": "dsp.<payload>"). They are
 // placed in the P words of that payload a mod frees by claiming the area's name (the profile's dspAreas); a symbol there
 // is a DSP word address, and a `dsp24` relocation writes one as three little-endian bytes.
-import { concat, equal, sha } from './bytes.ts'
+import { concat, equal, fromBase64, sha } from './bytes.ts'
 import { type Device, type Range, type Release, imageEnd, linkable } from './devices.ts'
 import { pSpan } from './dsp.ts'
 import {
   type AnyMod, type Part, type Region, type Site, type Span, COMMON, ModError, RSIZE, cmpVersions, commonChecks, formatOf, get,
-  hexBytes, insnCheck, int, isDict, iter, overlaps, parseNeedsCore, parseParts, parseResources, parseSites, partsBytes, partsLen,
+  hexBytes, insnCheck, int, isDict, iter, overlaps, parseConverter, parseNeedsCore, parseParts, parseResources, parseSites, partsBytes, partsLen,
   pyEq, resolveTarget, sharcSite, summarize, unpack,
 } from './elemod.ts'
 import { PCREL, decodeColdFire, readerAt } from './isa/coldfire.ts'
@@ -58,6 +58,7 @@ export function payloadId(modId: string): number {
 }
 const MAX_ALIGN = 4096                      // a section's alignment: a power of two up to this
 const LINKER_SYMS = new Set(['__run_load', '__run_start', '__run_words', '__bss_start', '__bss_end', '__bss_words', '__run_hash', desc.SYM])
+const EXT_PAYLOAD_SYMS = new Set(['__ext_payload_src', '__ext_payload_len'])
 export const STD_SETS = ['std1']             // what a mod's "events" names (ADAPTING.md, "Standard events (std1)")
 const MAX_SPARE = 4096                      // a table's spare entries (a collection's "spare")
 // the tables a build descriptor gives no spare entries: the linker fills them, from payloads
@@ -182,6 +183,8 @@ export class Mod2 implements AnyMod {
   samples: string[] = []
   regions: Region[]
   names: string[]
+  converter: string | null
+  extPayload: Uint8Array | null = null
   needsCore: string | null
   requires: string[]
   conflicts: string[]
@@ -193,13 +196,20 @@ export class Mod2 implements AnyMod {
     this.sha256 = raw ? sha(raw) : null
     if (!pyEq(formatOf(doc), FORMAT2)) throw new ModError(`${name}: not a format-2 .elemod file`)
     const more = new Set(['sections', 'symbols', 'exports', 'imports', 'weak', 'relocs', 'collections', 'contribute', 'copied', 'storage', 'sharc',
-      'sharc_raw', 'knobs', 'machine_knobs', 'pages', 'id_pools', 'pool_ids', 'events', 'std'])
+      'sharc_raw', 'knobs', 'machine_knobs', 'pages', 'id_pools', 'pool_ids', 'events', 'std', 'ext_payload'])
     const extra = Object.keys(doc).filter(k => !COMMON.has(k) && !more.has(k)).sort()
     if (extra.length) throw new ModError(`${name}: unknown fields ${repr(extra)}`)
     for (const k of ['id', 'version', 'target', 'sections']) if (!(k in doc)) throw new ModError(`${name}: no "${k}"`)
     this.id = str(doc.id)
     this.version = str(doc.version)
     ;[this.dev, this.rel] = resolveTarget(doc, name)
+    this.converter = parseConverter(doc, name)
+    if ('ext_payload' in doc && doc.ext_payload !== null) {
+      const ep = doc.ext_payload
+      const decoded = typeof ep === 'string' && ep.length ? fromBase64(ep) : null
+      if (!decoded || !decoded.length) throw new ModError(`${name}: "ext_payload" is not valid base64`)
+      this.extPayload = decoded
+    }
     this.sections = new Map()
     for (const [sec, d] of items(doc.sections)) {
       const tag = dspTag(this.dev, sec)
@@ -696,6 +706,8 @@ export function check(mods: Mod2[], image: Uint8Array): string[] {
     }
   }
   if (sharcMods.length > 1) bad.push(`a build takes one SHARC mod; this one has ${sharcMods.map(m => m.label()).join(', ')}`)
+  const extPayMods = mods.filter(m => m.extPayload !== null)
+  if (extPayMods.length > 1) bad.push(`more than one mod carries ext_payload (${extPayMods.map(m => m.label()).join(', ')})`)
   for (const m of mods) {                   // DN2 machines: each registration and its kernel, in one mod
     const regs = kernelRegistrations(m, image)
     const have = new Set(isKernel(m) ? kernel(m).kernels.map(k => `${k.kind}:${k.id}`) : [])
@@ -776,7 +788,7 @@ export function check(mods: Mod2[], image: Uint8Array): string[] {
   for (const m of mods) {
     for (const [sym] of m.storage) {
       if (fields.has(sym)) bad.push(`${fields.get(sym)!.label()} and ${m.label()} both declare the storage field ${sym}`)
-      else if (owner.has(sym) || tables.has(sym) || LINKER_SYMS.has(sym) || store.GEN_SYMS.includes(sym))
+      else if (owner.has(sym) || tables.has(sym) || LINKER_SYMS.has(sym) || EXT_PAYLOAD_SYMS.has(sym) || store.GEN_SYMS.includes(sym))
         bad.push(`${m.label()}: the storage field ${sym} has the name of a symbol or table`)
       fields.set(sym, m)
     }
@@ -792,7 +804,8 @@ export function check(mods: Mod2[], image: Uint8Array): string[] {
       if (owner.has(x) || tables.has(x) || LINKER_SYMS.has(x) || sized.has(x) || m.weak.has(x)
         || (x.endsWith('_n') && tables.has(x.slice(0, -2))) || fields.has(x) || (x === KNOBS && m.knobs)
         || (x === MACHINES && m.machines.length) || (x === PAGES && m.pages)
-        || (x.startsWith(POOL) && m.poolIds.has(x.slice(POOL.length)))) continue
+        || (x.startsWith(POOL) && m.poolIds.has(x.slice(POOL.length)))
+        || (EXT_PAYLOAD_SYMS.has(x) && extPayMods.length)) continue
       bad.push(`${m.label()} imports ${x}, which no given mod exports`)
     }
     for (const c of m.contribute) {
@@ -951,6 +964,7 @@ export type Layout = {
   boot: [number, number]; run_load: number; ddr: [number, number]; bss: [number, number]; fast: [number, number]
   blob_len: number; payload: Range | null; sections: Record<string, number>; ddr_spare: number; fast_spare: number; ddr_size: number; fast_size: number
   desc?: [number, number]                      // a build with the build descriptor: where it is
+  ext_payload?: [number, number]
   reserve?: { units: number; end: number }   // a core sized to the mods: the pages it takes, and where they end
   dsp?: Record<string, DspLayout>              // words: P addresses of each payload's area
   sharc?: { decoded: number; decoded_sha256: string; stored: number; stored_sha256: string;
@@ -1191,7 +1205,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
         made(newLock).forEach((data, i) => entries.get(table)!.push([-1, '', i, core, { to: table, order: -1, data, relocs: [], claims: [], i, linker: true }]))
     const taken = new Set(order.flatMap(m => m.exports))
     for (const nm of storeSyms.keys())
-      if (taken.has(nm) || LINKER_SYMS.has(nm)) throw new ModError(`the storage field ${nm} has the name of a symbol a mod exports`)
+      if (taken.has(nm) || LINKER_SYMS.has(nm) || EXT_PAYLOAD_SYMS.has(nm)) throw new ModError(`the storage field ${nm} has the name of a symbol a mod exports`)
     ids.forEach((data, i) => entries.get(store.IDS_TABLE)!.push([-1, '', i, core, { to: store.IDS_TABLE, order: -1, data, relocs: [], claims: [], i, linker: true }]))
   }
   // knob ids: each "knobs" mod's run, past the ids mods' entries name themselves
@@ -1559,6 +1573,15 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
   if (withDesc) glob.set(desc.SYM, descAt)
   for (const [k, v] of [['__run_load', runLoad], ['__run_start', ddrBase], ['__run_words', Math.floor((runEnd - ddrBase) / 4)],
     ['__bss_start', runEnd], ['__bss_end', bssEnd], ['__bss_words', Math.floor((bssEnd - runEnd) / 4)]] as [string, number][]) glob.set(k, v)
+  const extPayMod = order.find(m => m.extPayload !== null) ?? null
+  let extPad = 0
+  if (extPayMod !== null) {
+    const rawEnd = image.length + (runLoad - end) + (runEnd - ddrBase) + trailerLen
+    const extOff = align(rawEnd, 4)
+    extPad = extOff - rawEnd
+    glob.set('__ext_payload_src', dev.mainLoad + extOff)
+    glob.set('__ext_payload_len', extPayMod.extPayload!.length)
+  }
   // a reserve sized to the mods, for a core that imports its symbols
   const sized = reserveNames(dev, glob)
   let units: number | null = null
@@ -1710,7 +1733,8 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
   if (!boot) throw new KeyError(`(${repr(core.id)}, '.boot')`)
   const blob = concat([boot, new Uint8Array(runLoad - end - boot.length), ddr])
   const tail = newLock ? store.trailer(newLock) : new Uint8Array(0)
-  const img = new Uint8Array(image.length + blob.length + tail.length)
+  const extData = extPayMod ? extPayMod.extPayload! : new Uint8Array(0)
+  const img = new Uint8Array(image.length + blob.length + tail.length + extPad + extData.length)
   img.set(image)
   const dspPut = (tag: string, word: number, data: Uint8Array) => {   // P words of a payload's area: main OS bytes
     const [lo, , at] = areas.get(tag)!
@@ -1728,6 +1752,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
   }
   img.set(blob, image.length)
   img.set(tail, image.length + blob.length)
+  if (extPayMod) img.set(extData, image.length + blob.length + tail.length + extPad)
   const bad = copiedRules(order, img, dev)
   if (dev.isa === 'coldfire') {
     // ColdFire stops with an address error on an odd jump target (an emulator may not): a jsr or jmp abs.l in
@@ -1813,6 +1838,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     }
   }
   if (withDesc) layout.desc = [descAt, descAt + descLen]
+  if (extPayMod) layout.ext_payload = [glob.get('__ext_payload_src')!, glob.get('__ext_payload_src')! + extPayMod.extPayload!.length]
   if (units !== null) layout.reserve = { units, end: ddrBase + units * dev.reserve![0] }   // the reserve the core takes
   if (areas.size) {
     const dspOut: Record<string, DspLayout> = {}

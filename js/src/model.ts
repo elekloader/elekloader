@@ -11,7 +11,7 @@ import * as formats from './formats.ts'
 import { type Mod2, ddrFor, link } from './link.ts'
 import { apply, type Mod } from './elemod.ts'
 import { basename, build as patchBuild, dirname, loadAny, save } from './patch.ts'
-import { PyException, truthy } from './py.ts'
+import { PyException, repr, truthy } from './py.ts'
 import type { Lock } from './store.ts'
 
 /** Python's OSError: a file that is not there. */
@@ -79,7 +79,9 @@ export function withRequirements(descs: Map<string, Desc>, enabled: Iterable<str
   const takes = (p: string, rid: string) => {
     const mine = spans(p)
     return ![...out].some(q => q !== p && descs.get(q)?.id !== rid && descs.get(q)?.id !== 'core'
-      && spans(q).some(([l, h]) => mine.some(([lo, hi]) => lo < h && l < hi)))
+      && spans(q).some(([l, h]) => mine.some(([lo, hi]) => lo < h && l < hi
+        && !(lo === l && hi === h && descs.get(p)?.literals?.[lo]
+          && descs.get(p)?.literals?.[lo] === descs.get(q)?.literals?.[l]))))
   }
   while (todo.length) {
     const d = descs.get(todo.pop()!) ?? {}
@@ -245,14 +247,20 @@ export class LoaderModel {
       throw e
     }
     const cat = get(m.doc, 'category')
+    const badge = m.converter === 'taktone' && m.names.includes('cpu2') ? 'Taktone only \u00b7 uses CPU 2' : null
     const d: Desc = {
       ...base, id: m.id, version: m.version, label: m.label(), for_device: m.dev.key,
       for_label: `${m.dev.name} ${m.rel.version}`,
-      fits: this.dev !== null && m.dev.key === this.dev.key && m.rel === this.rel,
+      converter: m.converter, badge,
+      fits: this.dev !== null && m.dev.key === this.dev.key && m.rel === this.rel
+        && (!m.converter || m.converter === this.converter),
       title: get(m.doc, 'title', m.id), description: get(m.doc, 'description', ''),
       category: truthy(cat) ? cat : (m.format !== 2 ? 'Whole build' : ''),
       author: get(m.doc, 'author', ''), license: get(m.doc, 'license', ''), sha256: m.sha256,
       requires: [...m.requires], conflicts: [...m.conflicts], names: [...m.names], needs_core: m.needsCore ?? null,
+    }
+    for (const s of m.sites) {
+      if (s.kind === 'data' && !s.relocs.length) (d.literals ??= {})[s.addr] = sha(s.new)
     }
     d.sites = m.sites.map(s => {
       let tgt = ''
@@ -311,10 +319,24 @@ export class LoaderModel {
     }
     const other = paths.filter(p => !descs.get(p)!.fits)
     if (other.length) {
-      for (const p of other) status[p] = ['warn', 'For ' + (descs.get(p)!.for_label ?? '?')]
+      const problems: string[] = []
+      let convOnly = true
+      for (const p of other) {
+        const d = descs.get(p)!
+        if (d.converter && d.converter !== this.converter && this.dev !== null
+            && d.for_device === this.dev.key && d.for_label === `${this.dev.name} ${this.rel!.version}`) {
+          const c = d.converter as string
+          const cname = this.dev.converters?.[c]?.name ?? c
+          status[p] = ['warn', 'For ' + cname]
+          problems.push(`${d.label}: requires converter ${repr(c)} (target is ${this.converter ?? 'stock'})`)
+        } else {
+          convOnly = false
+          status[p] = ['warn', 'For ' + (d.for_label ?? '?')]
+          problems.push(`${d.label} is made for ${d.for_label ?? '?'}; your stock firmware is ${this.dev!.name} ${this.rel!.version}`)
+        }
+      }
       return {
-        ok: false, headline: 'Made for other firmware', status,
-        problems: other.map(p => `${descs.get(p)!.label} is made for ${descs.get(p)!.for_label ?? '?'}; your stock firmware is ${this.dev!.name} ${this.rel!.version}`),
+        ok: false, headline: convOnly ? 'Requires a converter' : 'Made for other firmware', status, problems,
       }
     }
     if (!paths.length) return { ok: false, headline: 'No mods enabled', problems: [], status, empty: true }

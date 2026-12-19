@@ -337,6 +337,7 @@ def shop(path, folder, with_thumbs=True):
                                 if 'commit' in it else
                                 'https://github.com/%s/releases/tag/%s' % (it['repo'], it['tag'])),
                 'summary': it.get('summary', ''), 'needs_core': it.get('needs_core'),
+                'converter': it.get('converter'), 'badge': it.get('badge'),
                 'on_unit': it.get('on_unit', '')}
         png = thumb(it, folder) if with_thumbs else None
         if png:
@@ -377,6 +378,9 @@ def shop(path, folder, with_thumbs=True):
                          requires=list(m.requires), conflicts=list(m.conflicts),
                          ram=(m.size('.run') + m.size('.bss')) if v2 else 0,
                          fast=m.size('.fast') if v2 else 0, sites=len(m.sites),
+                         converter=m.converter,
+                         badge=('Taktone only \u00b7 uses CPU 2'
+                                if m.converter == 'taktone' and 'cpu2' in m.names else it.get('badge')),
                          footprint=footprint(m)), raw))
     return cs, out, pictures
 
@@ -390,11 +394,13 @@ def footprint(m):
     file cannot go in the build with what is ticked (app.js, clash)."""
     v2 = isinstance(m, link.Mod2)
     spans = [[s['addr'], s['addr'] + s['len']] for s in m.sites]
+    literals = {str(s['addr']): sha(s['new']) for s in m.sites
+                if s['kind'] == 'data' and not s['relocs']}
     if v2:
         spans += [[a, b] for c in m.contribute for a, b in c['claims']]
     return {'format': 2 if v2 else 1, 'conflicts': list(m.conflicts), 'names': list(m.names),
             'exports': sorted(m.exports) if v2 else [], 'tables': sorted(m.collections) if v2 else [],
-            'spans': sorted(spans),
+            'spans': sorted(spans), **({'literals': literals} if literals else {}),
             'regions': sorted([g['lo'], g['hi']] for g in m.regions)}
 
 
@@ -407,7 +413,11 @@ def clash(a, b):
         return 'a whole build combines with no separate mod'
     if a.get('id') in b['conflicts'] or b.get('id') in a['conflicts']:
         return 'one names the other as incompatible'
-    if meets(a['spans'], b['spans']):
+    def shared(lo, hi, l, h):
+        digest = a.get('literals', {}).get(str(lo))
+        return lo == l and hi == h and digest and digest == b.get('literals', {}).get(str(l))
+    if any(lo < h and l < hi and not shared(lo, hi, l, h)
+           for lo, hi in a['spans'] for l, h in b['spans']):
         return 'both patch the same place in the firmware'
     for key, say in (('names', 'both claim %s'), ('exports', 'both export %s'), ('tables', 'both declare the table %s')):
         x = both(a[key], b[key])
@@ -623,7 +633,9 @@ def main(argv=None):
         telos_ready.annotate([e for e, _ in items], a.telos, {e['sha256']: raw for e, raw in items if raw})
     if os.path.exists(a.out):
         shutil.rmtree(a.out)
+    import taktone
     site = page_files(a.web)
+    converter = taktone.optional_stage(web_dir(a.web), site)
     for n in ('LICENSE', 'NOTICE'):
         with open(os.path.join(ROOT, n), 'rb') as fh:
             site[n + '.txt'] = fh.read()
@@ -672,6 +684,7 @@ def main(argv=None):
             == tree)
     from elekloader import __version__
     site['build.json'] = json.dumps({
+        'taktone': converter,
         'elekloader': __version__, 'commit': commit, 'site_version': token,
         # elekloader's repository, for the page's links to its commits: $ELEKLOADER_REPOSITORY when another
         # repository builds the site from a checkout of elekloader (elekloader/shop), else the workflow's

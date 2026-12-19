@@ -72,7 +72,8 @@ def with_requirements(descs, enabled, path):
 
     def spans(p):
         x = descs.get(p, {})
-        return [] if x.get('format') == 1 else [(s[0], s[0] + s[1]) for s in x.get('sites', ())]
+        return [] if x.get('format') == 1 else [(s[0], s[0] + s[1], x.get('literals', {}).get(str(s[0])))
+                                                 for s in x.get('sites', ())]
 
     def versions(rid):
         """The listed files with the id, made for the stock firmware, oldest first."""
@@ -83,9 +84,9 @@ def with_requirements(descs, enabled, path):
     def takes(p, rid):
         """`p` patches no byte a mod of the selection patches (its other versions and the core apart)."""
         mine = spans(p)
-        return not any(lo < h and l < hi for q in out
+        return not any(lo < h and l < hi and not (lo == l and hi == h and key and key == other) for q in out
                        if q != p and descs.get(q, {}).get('id') not in (rid, 'core')
-                       for l, h in spans(q) for lo, hi in mine)
+                       for l, h, other in spans(q) for lo, hi, key in mine)
 
     while todo:
         d = descs.get(todo.pop(), {})
@@ -249,9 +250,13 @@ class LoaderModel:
             m = self.mod(path)
         except (OSError, elemod.ModError) as e:
             return dict(base, error=str(e), id=os.path.basename(path), label=base['file'])
+        badge = 'Taktone only \u00b7 uses CPU 2' \
+            if m.converter == 'taktone' and 'cpu2' in m.names else None
         d = dict(base, id=m.id, version=m.version, label=m.label(),
                  for_device=m.dev.key, for_label='%s %s' % (m.dev.name, m.rel.version),
-                 fits=self.dev is not None and m.dev.key == self.dev.key and m.rel == self.rel,
+                 converter=m.converter, badge=badge,
+                 fits=self.dev is not None and m.dev.key == self.dev.key and m.rel == self.rel
+                 and (not m.converter or m.converter == self.converter),
                  title=m.doc.get('title', m.id), description=m.doc.get('description', ''),
                  category=m.doc.get('category') or ('Whole build'
                                                     if not isinstance(m, link.Mod2) else ''),
@@ -266,6 +271,10 @@ class LoaderModel:
                 tgt = r[2][4:] if r[2].startswith('sym:') else r[2]
             sites.append((s['addr'], s['len'], s['kind'], tgt))
         d['sites'] = sites
+        literals = {str(s['addr']): elemod.sha(s['new']) for s in m.sites
+                    if s['kind'] == 'data' and not s['relocs']}
+        if literals:
+            d['literals'] = literals
         if isinstance(m, link.Mod2):
             d['format'] = 2
             d['ram'] = m.size('.run') + m.size('.bss')
@@ -314,12 +323,27 @@ class LoaderModel:
                         'status': status}
         other = [p for p in paths if not descs[p].get('fits')]
         if other:
+            problems = []
+            conv_only = True
             for p in other:
-                status[p] = ('warn', 'For ' + descs[p].get('for_label', '?'))
-            return {'ok': False, 'headline': 'Made for other firmware',
-                    'problems': ['%s is made for %s; your stock firmware is %s %s'
-                                 % (descs[p]['label'], descs[p].get('for_label', '?'),
-                                    self.dev.name, self.rel.version) for p in other],
+                d = descs[p]
+                if d.get('converter') and d['converter'] != self.converter \
+                        and self.dev is not None and d.get('for_device') == self.dev.key \
+                        and d.get('for_label') == '%s %s' % (self.dev.name, self.rel.version):
+                    c = d['converter']
+                    cname = self.dev.converters[c].name if c in self.dev.converters else c
+                    status[p] = ('warn', 'For ' + cname)
+                    problems.append('%s: requires converter %r (target is %s)'
+                                    % (d['label'], c, self.converter or 'stock'))
+                else:
+                    conv_only = False
+                    status[p] = ('warn', 'For ' + d.get('for_label', '?'))
+                    problems.append('%s is made for %s; your stock firmware is %s %s'
+                                    % (d['label'], d.get('for_label', '?'),
+                                       self.dev.name, self.rel.version))
+            return {'ok': False,
+                    'headline': 'Requires a converter' if conv_only else 'Made for other firmware',
+                    'problems': problems,
                     'status': status}
         if not paths:
             return {'ok': False, 'headline': 'No mods enabled', 'problems': [], 'status': status,
@@ -737,7 +761,14 @@ class LoaderWindow:
             if 'error' in d:
                 st, text = 'err', 'Invalid file'
             elif not d.get('fits') and self.model.dev is not None:
-                st, text = 'off', 'For ' + d.get('for_label', '?')
+                if d.get('converter') and d['converter'] != self.model.converter \
+                        and d.get('for_device') == self.model.dev.key \
+                        and d.get('for_label') == '%s %s' % (self.model.dev.name, self.model.rel.version):
+                    c = d['converter']
+                    cname = self.model.dev.converters[c].name if c in self.model.dev.converters else c
+                    st, text = 'off', 'For ' + cname
+                else:
+                    st, text = 'off', 'For ' + d.get('for_label', '?')
             elif not on:
                 st, text = 'off', 'Disabled'
             else:
@@ -887,6 +918,8 @@ class LoaderWindow:
         if 'error' in d:
             return [(d['error'], 'bad')]
         out = [(d.get('description') or 'No description.', ''), ('\n', '')]
+        if d.get('badge'):
+            out += [('\n', ''), (d['badge'] + '\n', 'h')]
         if d.get('format') == 1:
             out += [('\nWhole build', 'h'), ('\nThis file is one complete CFW build (patcher '
                                              'phase 1). It cannot be combined with separate '

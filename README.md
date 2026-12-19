@@ -13,9 +13,9 @@ Questions? See [Contact](#contact).
   the device. Mods change the main OS (and, on the Digitone II, a SHARC mod
   the DSP's section, inside fixed limits). Each output file is re-read and
   verified before it is written.
-- **Mods are checked against each other before anything is built.** Two
-  mods may not touch the same bytes, claim the same memory or the same
-  named resource, or leave a requirement unmet.
+- **Mods are checked against each other before anything is built.** Mods must
+  satisfy dependencies and respect exclusive memory and resource claims.
+  Overlapping patches are refused except for [identical literal data sites](docs/FORMAT.md#checks).
 
 ## Devices
 

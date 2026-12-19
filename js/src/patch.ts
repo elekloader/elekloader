@@ -92,6 +92,11 @@ export async function build(stock: File, modFiles: File[], version: string | nul
     built = withDevice(mods, dev)
     log(`for ${dev.converter!.name}: ${dev.converter!.convert}`)
   }
+  const devConv = dev.converter ? (typeof dev.converter === 'string' ? dev.converter : dev.converter.key) : null
+  for (const m of built) {
+    if (m.converter && m.converter !== devConv)
+      throw new PatchError(`${m.label()}: requires converter ${repr(m.converter)} (target is ${devConv ?? 'stock'})`)
+  }
   const v2 = built.filter(m => m.format === 2) as Mod2[]
   let linked: Linked | null = null
   let img: Uint8Array

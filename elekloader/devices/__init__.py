@@ -50,6 +50,7 @@ class Converter:
     allow: tuple = ()            # ((address, bytes), ...): spans the converter takes over from a
                                  # build (its startup call): exempt from the above
     ddr_top: int = 0             # the linker's areas end here at most (the converter's RAM above)
+    update_max: int = None       # maximum decoded update bytes (8-byte preamble + container), or None
     convert: str = ''            # where the user converts the build, said to them
     recovery: str = ''           # how to get the converted unit back to stock (the device's own is not)
     url: str = ''
@@ -159,10 +160,14 @@ class Device:
 
         def cap(area):
             return (area[0], min(area[1], t.ddr_top)) if t.ddr_top else area
+        update_max = (min(self.update_max, t.update_max)
+                      if self.update_max is not None else t.update_max) \
+            if t.update_max is not None else self.update_max
         return dataclasses.replace(
             self, protected=tuple(self.protected) + prot, ddr=cap(self.ddr),
             core_ddr=tuple((v, cap(a)) for v, a in self.core_ddr),
-            areas={k: (cap(a) if k == 'ddr' else a) for k, a in self.areas.items()}, converter=t)
+            areas={k: (cap(a) if k == 'ddr' else a) for k, a in self.areas.items()},
+            update_max=update_max, converter=t)
 
     def release_for(self, syx_sha256=None, main_sha256=None):
         for r in self.releases.values():

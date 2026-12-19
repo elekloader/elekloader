@@ -544,3 +544,69 @@ test('extension fields (core-ar2 0.28): each field in its item\'s extension unle
     ar.releases.splice(ar.releases.indexOf(rel), 1)
   }
 })
+
+test('Taktone converter enforcement, 2 MiB budget, badge, cpu2 conflict, and ext_payload', async () => {
+  const { LoaderModel, Store } = await import('../src/model.ts')
+  const dt = DIGITAKT_MK1, real = dt.releases.find(x => x.version === '1.54')!
+  const t = forConverter(dt, 'taktone', real)
+  assert.equal(dt.converters!.taktone.updateMax, 0x200000)
+  assert.equal(t.updateMax, 0x200000)
+  const image = new Uint8Array(real.mainLen)
+  for (let i = 0; i < image.length; i += 2) image.set([0x4e, 0x71], i)
+  const rel = { version: 'SYN', syxSha256: sha(new TextEncoder().encode('synthetic taktone')), mainSha256: sha(image), mainLen: image.length, binSha256: '' }
+  dt.releases.push(rel)
+  try {
+    const target = targetOf(dt, rel)
+    const coreDoc = {
+      elemod: 2, id: 'core', version: '4.0', target,
+      sections: { '.boot': { align: 4, len: 2, parts: [['hex', '4e75']] } },
+      symbols: { core_fn: ['.boot', 0] }, exports: ['core_fn'],
+      collections: { ev_x: { entry: 4 } },
+    }
+    const payload = [0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde]
+    const modDoc = {
+      elemod: 2, id: 'mnm', version: '1', target, converter: 'taktone', requires: ['core'],
+      resources: { names: ['cpu2'] },
+      ext_payload: Buffer.from(payload).toString('base64'),
+      sections: { '.run': { align: 4, len: 8, parts: [['hex', '0000000000000000']] } },
+      imports: ['core_fn', '__ext_payload_src', '__ext_payload_len'],
+      relocs: [['.run', 0, 'abs32', 'sym:__ext_payload_src', 0], ['.run', 4, 'abs32', 'sym:__ext_payload_len', 0]],
+    }
+    const core = new Mod2(structuredClone(coreDoc), 'core')
+    const m = new Mod2(structuredClone(modDoc), 'mnm')
+    assert.ok(check([core, m], image).some(x => x.includes("requires converter 'taktone' (target is stock)")))
+    const tReal = forConverter(dt, 'taktone', real)
+    const tSyn = { ...tReal, releases: dt.releases }
+    assert.deepEqual(check(withDevice([core, m], tSyn), image), [])
+    const out = link(withDevice([core, m], tSyn), image)
+    const src = out.map.get('__ext_payload_src')!, len = out.map.get('__ext_payload_len')!
+    assert.equal(len, payload.length)
+    assert.equal(src % 4, 0)
+    assert.deepEqual([...out.image.subarray(src - dt.mainLoad, src - dt.mainLoad + len)], payload)
+    const store = new Store()
+    store.write('/mods/mnm.elemod', new TextEncoder().encode(JSON.stringify(modDoc)))
+    const model = new LoaderModel(store, '/mods')
+    model.dev = dt
+    model.rel = rel
+    const dStock = model.describe('/mods/mnm.elemod')
+    assert.equal(dStock.fits, false)
+    assert.equal(dStock.badge, 'Taktone only \u00b7 uses CPU 2')
+    model.converter = 'taktone'
+    assert.equal(model.describe('/mods/mnm.elemod').fits, true)
+  } finally {
+    dt.releases.splice(dt.releases.indexOf(rel), 1)
+  }
+})
+
+test('only exact, unrelocated literal data sites can share firmware bytes', () => {
+  const d = DIGITAKT_MK1, r = d.releases[0], image = new Uint8Array(r.mainLen)
+  const site = { addr: '0x40001400', len: 4, kind: 'data', new: 'ffffffff', stock_sha256: sha(image.slice(0, 4)) }
+  const make = (id: string, extra = {}) => new Mod2({
+    elemod: 2, id, version: '1', target: targetOf(d, r), sites: [{ ...site, ...extra }],
+    sections: { '.run': { align: 4, parts: [['hex', '4e75']] } }, symbols: { fn: ['.run', 0] },
+  }, id)
+  const overlaps = (extra: object) => check([make('a'), make('b', extra)], image).some(x => x.includes(' overlap ('))
+  assert.equal(overlaps({}), false)
+  for (const change of [{ new: '00000000' }, { addr: '0x40001402' }, { relocs: [[0, 'abs32', 'sym:fn', 0]] }])
+    assert.equal(overlaps(change), true)
+})
