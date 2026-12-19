@@ -128,6 +128,14 @@ against the build before sending; a file that would not load is refused
 with its code, and nothing is sent. The view writes nothing but TELOS's
 store.
 
+On the Mod Shop's page the list also says which shop version each file is.
+When the shop has a newer version for the same OS that TELOS takes, its row
+gets **Update to v<n>**, and **Update all** does every one. The new file
+goes on or off as the old one was, and the old one is removed. On the A4 and
+Rytm a file that ran this boot stays, off, until the unit restarts: then
+connect again and press **Remove old copies**. Restart the unit to use the
+new versions.
+
 **From the command line.** The `telos` command does the same. It is one
 file, `tools/telos.py` in the TELOS repo, and needs Python 3.8 or newer but
 no elekloader:
