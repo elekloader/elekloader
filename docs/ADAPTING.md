@@ -4258,11 +4258,10 @@ its resources, and the linker refuses it next to a machine in that slot.
 A filled TEST slot's SRC page shows the knobs in the public machines'
 order (core-ar2 0.15), `knobs[1..7]` on A..G and LEV on H (stock's TEST
 pages put LEV on A, mods/core-ar2/README.md "TEST slots: knob order and
-knob looks (0.15)"). The hidden slots 34..43 keep their stock machine's
+knob looks (0.15)"). A hidden slot 34..43 keeps its stock machine's
 order, LEV on H but the rest on A..G in that machine's own order (40, 41
-and 42 shuffle them); from core-ar2 0.39 an entry there that sets
-`CORE_MACHINE_ORDER` in `flags` gets the public order too (ask for
-`"core": "0.39"`). A TEST record keeps the test machine's look (some draw
+and 42 shuffle them), unless the entry sets `CORE_MACHINE_ORDER` in
+`flags` (core-ar2 0.39), which gives it the public order too. A TEST record keeps the test machine's look (some draw
 as switches, or as ERR above 7); set `CORE_MACHINE_LOOKS` in the entry's
 `flags` and point `looks` at eight `{look, ui}`, one per knob, to draw one
 as any stock knob (`look`, a stock id; 0 keeps the record's) or with a UI

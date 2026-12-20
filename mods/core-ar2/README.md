@@ -408,10 +408,7 @@ the display value.
 
 The SRC page table `0x40288028 + 0x24 m` (name, ids on A..H) places
 records on knobs: LEV on H, but on A for TEST machines, whose order core
-makes public when a mod fills one (`place_knobs`, `knoborder.c`). The
-hidden machines put LEV on H but A..G in an order of their own (40, 41
-and 42 shuffle them); from 0.39 an entry there with `CORE_MACHINE_ORDER`
-gets the public order too, and one without keeps the stock order. Their UI records
+makes public when a mod fills one (`place_knobs`). Their UI records
 (0x401a7622) are the tests'; `CORE_MACHINE_LOOKS` replaces them (looks.c).
 
 ## Stock engines, trig sounds, core_param_set (0.15)
