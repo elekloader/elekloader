@@ -2360,7 +2360,7 @@ in an older build of another layout) can take it over once, through
 
 | event | when | C prototype | notes |
 |---|---|---|---|
-| `ev_store_adopt` | Analog Rytm MKII (core-ar2 0.20): each sound or kit that loads with a layout ID or generation the build does not read, after core zeroed its fields and before anything reads them; on every path a sound or kit loads (project, boot, library, pool, SysEx, copy) | `void f(unsigned scope, void *live, const unsigned char *src, unsigned id)` | `scope` is `STORE_SOUND` or `STORE_KIT`; `live` the live item, as `core_store_set` takes it; `src` the stored sound (162 B) or stored kit (2610 B) it was loaded from, read only; `id` the layout ID `src` carries, 0 for none (stock, or a build with no fields of that scope). A kit that carries this layout's ID while its sounds carry none comes with 0 too: such a build saved it since, and stock's kit save leaves the kit's spare bytes as they were, so they hold this layout's last bytes or that build's own. Every handler is called. Set your fields with `core_store_set`; they reach storage with the item's next save, which writes the build's ID, so the item is adopted once. Until that save each load calls the handler again with the same bytes: give the same result each time. Leave alone what you don't recognise. From the loading task: keep it short |
+| `ev_store_adopt` | Analog Rytm MKII (core-ar2 0.20): each sound or kit that loads with a layout ID or generation the build does not read, after core zeroed its fields and before anything reads them; on every path a sound or kit loads (project, boot, library, pool, SysEx, copy) | `void f(unsigned scope, void *live, const unsigned char *src, unsigned id)` | `scope` is `STORE_SOUND` or `STORE_KIT` (`STORE_PATTERN` for a pattern: "Patterns" below); `live` the live item, as `core_store_set` takes it; `src` the stored sound (162 B) or stored kit (2610 B) it was loaded from, read only; `id` the layout ID `src` carries, 0 for none (stock, or a build with no fields of that scope). A kit that carries this layout's ID while its sounds carry none comes with 0 too: such a build saved it since, and stock's kit save leaves the kit's spare bytes as they were, so they hold this layout's last bytes or that build's own. Every handler is called. Set your fields with `core_store_set`; they reach storage with the item's next save, which writes the build's ID, so the item is adopted once. Until that save each load calls the handler again with the same bytes: give the same result each time. Leave alone what you don't recognise. From the loading task: keep it short |
 
 Only bytes some build wrote can be adopted. Stock keeps no field data: its
 sound save clears the stored sound's spare bytes, so a project saved by
@@ -2373,6 +2373,30 @@ It covers storage fields only: lock rows (p-locks) and scene entries of
 another layout are dropped as before. A mod that wants its older build to
 keep reading the same projects pins its fields to its older bytes with `offset` ("A field on fixed bits",
 above); the handler then has nothing to move.
+
+**Patterns (core-ar2 0.38).** After a project load whose image carries a
+layout ID the build does not read (0 for a stock project or one saved
+before the mod used core storage), once the whole project is in, each of
+its 129 patterns comes to the same handlers with `scope` `STORE_PATTERN`:
+`live` the live pattern (the working pattern first, then
+`core_pattern_item(0..127)`), `src` its stored pattern (13,101 B), `id` the
+image's layout ID. It comes before `ev_project`, at boot too. A single
+pattern's SysEx dump is not handed over: without mod rows it carries no
+layout ID, so a dump of this layout's own pattern could not be told from a
+stock one. Two calls help a mod whose older build kept its machine's knobs
+at other sound indices, so that its patterns' stock p-locks land on the
+right knobs (`analog-rytm-mk2/store.h`):
+
+- **`core_pattern_sound(pattern, track)`**: the live sound the pattern's
+  kit gives track 0..11 (its machine at +104), 0 for none.
+- **`core_pattern_locks_map(pattern, track, map)`**, inside the handler's
+  call only: every stock p-lock of the track moves from code `c` (the sound
+  index it locks, 0..41; 9..16 are the SYN page's eight knobs) to `map[c]`,
+  with its fine part. `map` is a permutation of 0..41, so the rows keep
+  their count. Core writes the moved locks into the stored project's rows
+  at once (unless the guard keeps it as saved), so the pattern is adopted
+  once; later loads read this build's header. 1 moved, 0 nothing to move,
+  -1 a bad argument.
 
 **When a project changes.** A mod that keeps its own copy of a field, or
 sets things up per project, subscribes to `ev_project`:

@@ -103,6 +103,34 @@
  * same bytes, so a handler should give the same result each time. */
 typedef void (*ev_store_adopt_fn)(unsigned scope, void *live, const unsigned char *src, unsigned id);
 
+/* core-ar2 0.38: patterns through ev_store_adopt. After a project load
+ * whose image carries a layout ID this build does not read (id 0: stock,
+ * or a build from before the mod used core storage), once the whole
+ * project is in (its kits load after its patterns), each of its 129
+ * patterns comes with scope STORE_PATTERN: live the live pattern (the
+ * working pattern first, then core_pattern_item(0..127)), src its stored
+ * pattern (13,101 B) in the loaded image, read only, id the image's layout
+ * ID. Only from a whole project's load (the boot's too, after the +Drive
+ * mods are linked), before ev_project: a single pattern's SysEx dump is
+ * not handed over, since one without mod rows carries no layout ID.
+ * Pattern and track fields set here reach storage with the next save, as
+ * a sound's do; stock p-locks a handler moves are written into the stored
+ * project at once, so the pattern is adopted once.
+ *
+ * core_pattern_sound: the sound the pattern's kit gives track (0..11), the
+ * live sound as edited, as core_store_get takes it (+104 its machine); 0
+ * for a pattern with no kit, track 12 or a bad argument. Any task.
+ *
+ * core_pattern_locks_map: only inside a STORE_PATTERN handler's call, for
+ * the pattern it was handed: every stock p-lock of track (0..12) of code c
+ * (the sound index it locks, 0..41: 9..16 are the SYN page's eight knobs)
+ * moves to code map[c], with its fine part. map is 42 bytes, a permutation
+ * of 0..41, so the pattern's rows keep their count. 1 when a lock moved, 0
+ * when none did, -1 for a bad argument. A mod's own lock codes (42..127)
+ * are not touched. */
+void *core_pattern_sound(void *pattern, int track);
+int core_pattern_locks_map(void *pattern, int track, const unsigned char *map);
+
 /* core-ar2 0.24: per-project layouts (mods/core-ar2/store.c, its "per-project
  * state" comment), for a Drive Loader that gives each project slot its own
  * +Drive layout.

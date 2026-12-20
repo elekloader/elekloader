@@ -3029,6 +3029,19 @@ def test_core_ar2_0_23_turns_through_the_dial():
     assert test_core_ar2_scale.main() == 0
 
 
+def test_core_ar2_0_38_moves_a_patterns_locks():
+    """core-ar2 0.38's patadopt.c: core_pattern_locks_map moves a track's stock p-locks by a
+    permutation, only inside the handler's call for that pattern, and core_pattern_sound reads the
+    pattern's kit. Built for the computer and run by tests/test_core_ar2_patadopt.py."""
+    import shutil
+    if not shutil.which('cc') or not os.path.exists(os.path.join(HERE, 'core_ar2_patadopt_host.c')):
+        print('  skipped: no cc, or not the repository\'s folders')
+        return
+    sys.path.insert(0, HERE)
+    import test_core_ar2_patadopt
+    assert test_core_ar2_patadopt.main() == 0
+
+
 def test_core_extension_starts_when_the_guard_lifts():
     """core-ar2 0.36 and core-a4mk2 0.17: core_store_guard(0) after a load core guarded by itself starts the
     extension that load left out, so extension fields take writes again before the next load. Built for the

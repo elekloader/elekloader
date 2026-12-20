@@ -618,7 +618,10 @@ int st_sound_save(unsigned char *dst, unsigned char *live, int a)
  * with the item's next stock save or the next core_store_set on it, which
  * also writes this build's ID, so the item is adopted once. Until then each
  * load adopts it again from the same bytes. A handler should only read src,
- * and leave alone what it doesn't recognise. */
+ * and leave alone what it doesn't recognise.
+ *
+ * (0.38) Patterns come too, scope SC_PATTERN, but only from a whole
+ * project's load, once it has finished (patterns_adopt, below). */
 typedef void (*ev_store_adopt_t)(unsigned scope, void *live, const unsigned char *src, unsigned id);
 extern const ev_store_adopt_t ev_store_adopt[];
 
@@ -1247,6 +1250,43 @@ void core_rows_forget(void);
 
 static void guard_take(const unsigned char *img);
 static void stored_clear(void);
+
+/* ---- (0.38) patterns through ev_store_adopt (patadopt.c) ----
+ * After a load of an image whose layout ID this build does not read, each
+ * of its 129 patterns (the working pattern, then 1..128) goes to the
+ * handlers with scope SC_PATTERN: live the live pattern, src its stored
+ * pattern (13,101 B) in the loaded image, id the image's layout ID. The
+ * project load reads the patterns before the kits (0x4000cd2e), so this
+ * waits for the whole load. A pattern whose stock locks a handler moved
+ * (core_pattern_locks_map) has its rows rebuilt into the stored project
+ * at once (0x40009216, through rows.c's core_rebuild), unless the guard
+ * keeps the stored project as saved: the stored project's header is this
+ * build's from here on, so no later load of the pattern from it comes
+ * back here. A single pattern's SysEx dump is not handed over: with no
+ * mod rows it carries no layout ID, so this layout's own dump could not
+ * be told from a stock one. */
+#define STORED_PATTERN0 0x18
+#define STORED_PATTERN_SIZE 13101
+#define LOCKS_REBUILD ((int (*)(unsigned char *, unsigned char *, int))0x40009216)
+unsigned char *core_patadopt_live(int n);
+void core_patadopt_begin(unsigned char *live);
+int core_patadopt_end(void);
+
+static void patterns_adopt(unsigned char *from)
+{
+    unsigned id = store_id(from);
+    unsigned char *live;
+    int n;
+    if (!*ev_store_adopt)
+        return;
+    for (n = 0; n < 129; n++) {
+        live = core_patadopt_live(n);
+        core_patadopt_begin(live);
+        adopt(SC_PATTERN, live, from + STORED_PATTERN0 + STORED_PATTERN_SIZE * n, id);
+        if (core_patadopt_end() && !guard)
+            LOCKS_REBUILD(S + STORED_PATTERN0 + STORED_PATTERN_SIZE * n + REC_LOCKS, live + LIVE_LOCKS, 0);
+    }
+}
 static int ext_boot;                    /* (0.28) core_boot_drive is finishing the boot's load */
 
 static struct moved pmv[MOVES_MAX];
@@ -1279,6 +1319,8 @@ static void proj_finish(unsigned char *from)
     } else
         stored_clear();
     moved_set(pmv, nmv, 0, 0);
+    if (from && st_image && !known_id(store_id(from)))
+        patterns_adopt(from);           /* (0.38) once the kits are in too */
     load_boot = ext_boot;                /* the guard's lift starts the extension as this load would */
     core_ext_finish(ext_boot, proj_slot);    /* (0.28) the loaded project's extension */
     core_sample_sync();                  /* (0.30) its sample slots' identities: fields of a changed slot cleared */

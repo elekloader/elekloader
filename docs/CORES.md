@@ -286,6 +286,10 @@ the one a mod that uses it names in `resources.core`.
   "USB return level (core-ar2 0.35, Analog Rytm MKII)").
   Extension fields that take writes again once a Drive Loader lifts the
   guard after a load core guarded by itself (0.36).
+  A pattern's data from before the mod used core storage, handed to its
+  mod once a project has loaded, with its stock p-locks movable from one
+  knob to another (0.38, `ev_store_adopt`; ADAPTING.md, "Mod storage
+  (core-ar2 0.2, Analog Rytm MKII)").
   Its companions with Modwerk's Rytm base's names, so Modwerk's
   Rytm mods link on it (ADAPTING.md, "Modwerk's Rytm names"):
   - [sendbus-ar2](../mods/sendbus-ar2): the send bus and its effects
