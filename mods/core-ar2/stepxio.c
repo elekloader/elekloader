@@ -88,10 +88,11 @@ static int state = -1;                          /* -1 not set up, 0 no per-step 
  * guard's lift: extio.c's follow calls core_stepx_stale), and until then
  * the gate stays open and every record is read. */
 extern unsigned core_stepx_map[64];             /* rows.s: 2,048 bits, the Rytm's 1,703 records */
-static unsigned map_dirty[64];
-static struct stepx_map M = {core_stepx_map, map_dirty, 0, 0};
-static int stale = 1;                           /* the map is not to be trusted */
-static int building;                            /* rescan's walk: marks and checks count, the map not yet */
+extern unsigned core_stepx_dirty[64];           /* rows.s, as the map: in .data ahead of the hot lines, */
+extern unsigned char core_stepx_state[2];       /* so that core's .bss keeps its cache sets */
+static struct stepx_map M = {core_stepx_map, core_stepx_dirty, 0, 0};
+#define stale core_stepx_state[0]               /* the map is not to be trusted (1 at boot) */
+#define building core_stepx_state[1]            /* rescan's walk: marks and checks count, the map not yet */
 static unsigned steps[2 * STEPX_FIELDS + 1];    /* stepx's table: {bits, offset}, ended by 0 */
 unsigned core_stepx_dropped;                    /* entries a full side store or scope lost (stats) */
 
@@ -204,7 +205,7 @@ static void rescan(void)
         return;                                 /* none, or past the map: stale stays, the gate stays open */
     was = mask();
     for (i = 0; i < 64; i++)
-        core_stepx_map[i] = map_dirty[i] = 0;
+        core_stepx_map[i] = core_stepx_dirty[i] = 0;
     M.n = n;
     M.count = 0;
     building = 1;                               /* marks from here on count; the gate stays open */
@@ -253,7 +254,7 @@ void core_stepx_stale(void)
 {
     stale = 1;
     building = 0;
-    if (state != 0)
+    if (state > 0)                              /* not set up: the boot's 1 until setup, 0 after with no field */
         core_stepx_follow = 1;
 }
 
@@ -357,12 +358,14 @@ static int give(int g, const unsigned char *snap)
 }
 
 /* (0.38) after a move: the records it may have emptied checked, the gate
- * set */
+ * set; masked, so no mark falls between a check's look and its clear */
 static void settle(void)
 {
-    if (state > 0 && !stale)
+    unsigned was = mask();
+    if (state > 0 && (!stale || building))
         stepx_map_settle(&M, &X, rec_at);
     gate();
+    unmask(was);
 }
 
 static void named(int g)
@@ -417,8 +420,8 @@ void core_stepx_drop(unsigned a, unsigned n)
         was = mask();
         stepx_side_drop(&X, a, a + n);
         side_span();
-        unmask(was);
         gate();
+        unmask(was);
         return;
     }
     core_step_moved++;

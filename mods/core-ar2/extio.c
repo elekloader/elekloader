@@ -1060,7 +1060,6 @@ void core_ext_tick(void *ctrl)
         ev_deliver();                    /* (0.37) the events since the last tick */
     if (!ready || !live)
         return;
-    core_stepx_tick();                   /* (0.38) the step fields' map, after a load */
     sr = irq_mask();                     /* a job holds it: this tick does nothing, the UI keeps running */
     if (mutex[0] && mutex[0] != CURRENT_TASK) {
         irq_restore(sr);
@@ -1068,6 +1067,7 @@ void core_ext_tick(void *ctrl)
     }
     lock();
     irq_restore(sr);
+    core_stepx_tick();                   /* (0.38) the step fields' map, after a load: under the lock, as the scan */
     if (phase == 0)
         ext_scan_begin(&X);
     if (phase < 128 / KITS_A_TICK)
