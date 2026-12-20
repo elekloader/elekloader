@@ -3042,6 +3042,22 @@ def test_core_ar2_0_38_moves_a_patterns_locks():
     assert test_core_ar2_patadopt.main() == 0
 
 
+def test_core_ar2_0_38_adopts_patterns_at_the_boots_load():
+    """core-ar2 0.38: proj_finish hands patterns over by the layout ID taken before stored_clear. At the
+    boot's load from is S itself, and stored_clear writes this build's ID into it, so a test of
+    store_id(from) after the clear never adopted (found in the emulator gate, 2026-12-20)."""
+    src = open(os.path.join(HERE, '..', 'mods', 'core-ar2', 'store.c')).read()
+    body = src[src.index('static void proj_finish(unsigned char *from)'):]
+    body = body[:body.index('\n}\n')]
+    clear = body.index('stored_clear();')
+    call = body.index('patterns_adopt(')
+    assert clear < call
+    gate = body[clear:call]
+    assert 'store_id(from)' not in gate, 'patterns_adopt is gated by the ID after the clear'
+    assert 'known_id(loaded_id)' in gate
+    assert 'patterns_adopt(from, loaded_id)' in body
+
+
 def test_core_extension_starts_when_the_guard_lifts():
     """core-ar2 0.36 and core-a4mk2 0.17: core_store_guard(0) after a load core guarded by itself starts the
     extension that load left out, so extension fields take writes again before the next load. Built for the

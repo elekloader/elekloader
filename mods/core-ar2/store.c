@@ -1272,9 +1272,8 @@ unsigned char *core_patadopt_live(int n);
 void core_patadopt_begin(unsigned char *live);
 int core_patadopt_end(void);
 
-static void patterns_adopt(unsigned char *from)
+static void patterns_adopt(unsigned char *from, unsigned id)
 {
-    unsigned id = store_id(from);
     unsigned char *live;
     int n;
     if (!*ev_store_adopt)
@@ -1319,8 +1318,10 @@ static void proj_finish(unsigned char *from)
     } else
         stored_clear();
     moved_set(pmv, nmv, 0, 0);
-    if (from && st_image && !known_id(store_id(from)))
-        patterns_adopt(from);           /* (0.38) once the kits are in too */
+    /* (0.38) once the kits are in too; by the ID taken before the clear,
+     * which at the boot's load (from == S) has written this build's */
+    if (loaded_id && !known_id(loaded_id))
+        patterns_adopt(from, loaded_id);
     load_boot = ext_boot;                /* the guard's lift starts the extension as this load would */
     core_ext_finish(ext_boot, proj_slot);    /* (0.28) the loaded project's extension */
     core_sample_sync();                  /* (0.30) its sample slots' identities: fields of a changed slot cleared */
