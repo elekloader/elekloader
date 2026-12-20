@@ -579,6 +579,62 @@ static void t_handles(void)
     printf("ok %s\n", name);
 }
 
+/* (core-ar2 0.38) the scan is due only after a handle may have changed: a record given, a copy's mark; a
+ * scan's begin takes it, and a change during the scan asks for another */
+static void t_scan_due(void)
+{
+    const char *name = "scan due: set by a given record and a copy's mark, taken by a scan's begin";
+    struct ext_geo g;
+    struct ext *x;
+    unsigned h;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    x = fresh(&g);
+    CHECK(x->scan_due, "due after the clear");
+    ext_scan_begin(x);
+    ext_scan_end(x);
+    CHECK(!x->scan_due, "taken by the scan");
+    sput(x, XS_SOUND, 1, 0, 32, 5);              /* a field's write names nothing new */
+    CHECK(!x->scan_due, "not due after a write");
+    h = ext_alloc(x, XS_SOUND);
+    CHECK(h && x->scan_due, "due after a record given");
+    ext_scan_begin(x);
+    ext_scan_mark(x, XS_SOUND, h);
+    ext_scan_end(x);
+    CHECK(!x->scan_due, "taken again");
+    ext_mark_shared(x, XS_SOUND, h);
+    CHECK(x->scan_due, "due after a copy's mark");
+    ext_scan_begin(x);
+    ext_mark_shared(x, XS_SOUND, h);
+    ext_scan_mark(x, XS_SOUND, h);
+    ext_scan_end(x);
+    CHECK(x->scan_due, "a mark during a scan asks for another");
+    h = ext_clone(x, XS_SOUND, h);
+    CHECK(h, "clone");
+    gone(x);
+    printf("ok %s\n", name);
+}
+
+/* (core-ar2 0.38) ext_due walks the dirty map only after a bit was set since its last walk found none */
+static void t_due_flag(void)
+{
+    const char *name = "due flag: a write sets it, a drained tick's walk takes it, the next write sets it again";
+    struct ext_geo g;
+    struct ext *x;
+    factory();
+    geo(&g, 6, 3, 1, 1);
+    x = fresh(&g);
+    drain(x);
+    CHECK(!ext_due(x) && !x->dany, "nothing due after a drain");
+    CHECK(ext_tick(x, &io, WORK) == 0, "an idle tick writes nothing");
+    sput(x, XS_SOUND, ext_alloc(x, XS_SOUND), 0, 32, 9);
+    CHECK(x->dany && ext_due(x) && x->dany, "a write: due, and the flag kept");
+    drain(x);
+    CHECK(!ext_due(x) && !x->dany, "taken again");
+    gone(x);
+    printf("ok %s\n", name);
+}
+
 /* a header written with more records than the build keeps (0.28 before 2026-12-09: every handle value) */
 static void t_fewer_records(void)
 {
@@ -1614,6 +1670,8 @@ int main(int argc, char **argv)
     t_generation();
     t_stamps();
     t_handles();
+    t_scan_due();
+    t_due_flag();
     t_freed();
     t_bare();
     t_handles_added();

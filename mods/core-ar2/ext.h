@@ -75,6 +75,10 @@ struct ext {
     unsigned char sshared[EXT_HMAX / 8];
     unsigned char keep[EXT_HMAX / 8];   /* named by a stored copy the scan does not see (named) */
     unsigned char scanning;             /* a scan is between its begin and its end */
+    unsigned char scan_due;             /* (core-ar2 0.38) a handle may have changed since the last scan began:
+                                           a record given, a handle marked shared (a copy), a clear */
+    volatile unsigned char dany;        /* (core-ar2 0.38) a sector may be dirty: set with every dirty bit, taken by
+                                           ext_due when its walk finds none, so an idle tick walks nothing */
     unsigned char pending;              /* ext_restage: the header waits until every sector is written */
     unsigned pend_id, pend_count;       /* the stamp it will carry */
     unsigned char wvalid;               /* the working header on the device is ours, under (wid, wcount) */
@@ -147,7 +151,7 @@ int ext_rebase(struct ext *x, const struct ext_io *io, unsigned wbase, unsigned 
 int ext_detach(struct ext *x, const struct ext_io *io, unsigned wbase, unsigned id, unsigned count);
 int ext_copy(struct ext *x, const struct ext_io *io, unsigned from, unsigned to, unsigned id, unsigned count);
 int ext_tick(struct ext *x, const struct ext_io *io, unsigned base);
-int ext_due(const struct ext *x);
+int ext_due(struct ext *x);
 int ext_drain(struct ext *x, const struct ext_io *io, unsigned base);
 int ext_restage(struct ext *x, const struct ext_io *io, unsigned base, unsigned id, unsigned count);
 unsigned ext_crc32(const unsigned char *p, unsigned n);

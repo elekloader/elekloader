@@ -1068,15 +1068,21 @@ void core_ext_tick(void *ctrl)
     lock();
     irq_restore(sr);
     core_stepx_tick();                   /* (0.38) the step fields' map, after a load: under the lock, as the scan */
-    if (phase == 0)
-        ext_scan_begin(&X);
-    if (phase < 128 / KITS_A_TICK)
-        scan_kits(phase * KITS_A_TICK, (phase + 1) * KITS_A_TICK);
-    else {
-        scan_rest();
-        scan_end();
+    /* (0.38) a cycle only while a handle may have changed since the last one
+     * began (X.scan_due: a record given, a copy, a clear): with none, the
+     * last scan still holds. It only makes the shared marks exact again and
+     * counts junk; a save scans everything itself first */
+    if (phase || X.scan_due) {
+        if (phase == 0)
+            ext_scan_begin(&X);
+        if (phase < 128 / KITS_A_TICK)
+            scan_kits(phase * KITS_A_TICK, (phase + 1) * KITS_A_TICK);
+        else {
+            scan_rest();
+            scan_end();
+        }
+        phase = phase < 128 / KITS_A_TICK ? phase + 1 : 0;
     }
-    phase = phase < 128 / KITS_A_TICK ? phase + 1 : 0;
     if (!drain_on)
         ext_tick(&X, &io, work_sector());
     else if (ext_due(&X))
