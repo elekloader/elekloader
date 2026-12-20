@@ -94,4 +94,40 @@ extern volatile uint8_t core_sample_mute[8];
 /* the slot-blocks the mute has silenced, since boot */
 extern volatile uint32_t core_sample_mutes;
 
+/* ---- the trig-intake veto (0.38) ----
+ * core_trig_veto[t] nonzero: track t's trigs and releases never reach the
+ * voices (mods/core-ar2/stdvoice.s). At the audio interrupt's trig intake
+ * (0x40121090) the track is passed over: it takes no voice, so the track
+ * sharing its voice (RS-CP, MT-HT, CH-OH, CY-CB) may take it in the same
+ * block and is never cut by it; its sample layer does not start; its
+ * release does not end the voice's envelope, whoever owns the voice;
+ * ev_voice_start and ev_voice_end do not run for it. Everything before the
+ * intake is stock's: the sequencer, p-locks, TRK SEND MIDI's note
+ * (ev_seq_midi), core_trig_step. A vetoed trig is dropped, not deferred.
+ * Tracks 0..11 (BD..CB); the FX track has no voice.
+ * The rule, so that several mods compose: each mod owns one bit (a
+ * CORE_VETO_ bit below, or another agreed one) and sets and clears only
+ * that bit, with core_trig_veto_set and core_trig_veto_clear (one bset or
+ * bclr, so any context, the audio interrupt included, may call them).
+ * Set it before the track's next trig: a voice the track took before stays
+ * the track's until its partner takes it or a trig after the veto lifts. A
+ * byte read only when a trig or release reaches the intake: nothing per
+ * block. Ask for "core": "0.38". */
+extern volatile uint8_t core_trig_veto[12];
+#define CORE_VETO_MACHINE 0x01                  /* a machine that never sounds on the voice (a MIDI machine) */
+#define CORE_VETO_LEGATO 0x02                   /* a legato note: the voice plays on, no retrig */
+#define CORE_VETO_LINK 0x04                     /* a track whose voice another track plays */
+
+static inline void core_trig_veto_set(unsigned track, unsigned bit)
+{
+    if (track < 12)
+        __asm__ volatile("bset %0,(%1)" : : "d"(__builtin_ctz(bit) & 7), "a"(&core_trig_veto[track]) : "memory");
+}
+
+static inline void core_trig_veto_clear(unsigned track, unsigned bit)
+{
+    if (track < 12)
+        __asm__ volatile("bclr %0,(%1)" : : "d"(__builtin_ctz(bit) & 7), "a"(&core_trig_veto[track]) : "memory");
+}
+
 #endif

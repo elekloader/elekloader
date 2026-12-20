@@ -29,7 +29,8 @@
 |   0.35;
 | - HOT_DATA_OFF: the five lines below sit at sets 105..109, where the stock
 |   block path's data misses least; in 0.35 (.bss) they were at sets 5..9,
-|   among its busiest;
+|   among its busiest; (0.38) the veto's line 5 at set 110, with the tail
+|   16 bytes shorter, so everything after it keeps its address;
 | - HOT_DATA_TAIL: what the link puts after (the event tables, then the
 |   .bss) moves to sets that suit them with core alone; other mods' code
 |   comes ahead of the tables and the .bss, so with them this one is moot.
@@ -38,7 +39,7 @@
 | instruction changes, and the pads are never run or read.
 HOT_CODE_OFF  = 272
 HOT_DATA_OFF  = 1680
-HOT_DATA_TAIL = 1408
+HOT_DATA_TAIL = 1392
 
         .section .text.core_hot, "ax", @progbits
         .balign 2048
@@ -120,4 +121,12 @@ usb_mix_held:                           | usbmix.s: 0 while nobody holds it
 core_lfo_code:
         .space  13
         .space  3
+
+| line 5 (0.38): the trig-intake veto (stdvoice.s), a byte per track read at
+| the intake's trig and release sites, only when a trig or release reaches
+| them; not read in a block with neither
+        .globl  core_trig_veto
+core_trig_veto:
+        .space  12
+        .space  4
         .space  HOT_DATA_TAIL
