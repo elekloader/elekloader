@@ -51,6 +51,29 @@ void stepx_side_drop(struct stepx *x, unsigned a, unsigned b);       /* keys in 
  * record copied whole) as keys k + dst - src, replacing [dst, dst + n)'s */
 void stepx_side_copy(struct stepx *x, unsigned dst, unsigned src, unsigned n, unsigned rec);
 
+/* (0.38) does a track record hold any per-step field's bit? Tests every
+ * byte the fields' entries touch (a byte a field shares with its neighbour
+ * counts too, so it may say yes for a record with no step data, never no
+ * for one with some); 0 for no record */
+int stepx_any(const struct stepx *x, const unsigned char *rec);
+
+/* (0.38) the data gate's map: a bit per track record that may hold step
+ * data, set before such data is written and cleared only by a check that
+ * finds none (stepx_any); count the bits set. n records, words of
+ * (n + 31) / 32 in bits and dirty */
+struct stepx_map {
+    unsigned *bits;                     /* may hold data */
+    unsigned *dirty;                    /* may have lost it since: check again */
+    unsigned n, count;
+};
+void stepx_map_set(struct stepx_map *m, unsigned i);
+int stepx_map_has(const struct stepx_map *m, unsigned i);
+void stepx_map_dirty(struct stepx_map *m, unsigned i);
+/* record i is rec: set its bit if it holds data, clear it if not */
+void stepx_map_check(struct stepx_map *m, const struct stepx *x, unsigned i, const unsigned char *rec);
+/* check every dirty record (rec_of gives record i's bytes) */
+void stepx_map_settle(struct stepx_map *m, const struct stepx *x, const unsigned char *(*rec_of)(unsigned));
+
 /* the walk over stock's moves (stepxio.c gives the Rytm's side; the host
  * test a model's): steps are numbered g, a live step's record at addr(g)
  * and rec bytes long; span gives the live steps whose records start in

@@ -53,6 +53,12 @@ unsigned core_store_image_word(const unsigned char *img, unsigned field) { (void
 void core_sample_unsync(void) {}
 int core_track_copy_body(void *track) { (void)track; return 0; }
 int core_track_paste_body(void *track, int undo) { (void)track, (void)undo; return 0; }
+/* (core-ar2 0.38) the step fields' data gate (stepxio.c): not part of this test */
+void core_stepx_stale(void) {}
+void core_stepx_mark(const unsigned char *rec) { (void)rec; }
+void core_stepx_check(const unsigned char *rec) { (void)rec; }
+void core_stepx_handle(unsigned h) { (void)h; }
+void core_stepx_tick(void) {}
 #endif
 
 /* ---- the firmware's routines ---- */

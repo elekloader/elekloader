@@ -65,12 +65,33 @@ void core_ext_track_touch(const unsigned char *rec, unsigned len);
 int core_ext_track_ready(void);
 int core_ext_pattern_none(unsigned char *item);
 void core_ext_pattern_named(unsigned char *item);
+unsigned core_ext_track_count(void);            /* (0.38) extio.c: the track records by index */
+int core_ext_track_index(const unsigned char *rec);
+const unsigned char *core_ext_track_at(unsigned i);
+int core_ext_track_first(unsigned h);
 int core_steps_live(unsigned addr);             /* steps.c */
 int core_steps_span(unsigned a, unsigned b, int *g0, int *g1);
 unsigned core_steps_addr(int g);
 
 static struct stepx X;
 static int state = -1;                          /* -1 not set up, 0 no per-step field, 1 set up */
+
+/* (0.38) the data gate (README, "Per-step fields", the gate): a bit per
+ * live track record that may hold step data (core_stepx_map, rows.s, after
+ * the wrappers' gate line), set before such data is written and cleared by
+ * a check that finds none; while no bit is set and the side store is empty,
+ * core_stepx_follow is 0 and rows.s's wrappers leave stock's copies alone,
+ * as a build without per-step fields does. A record whose bit is clear
+ * reads as zeros without a look (take) and takes zeros without a write
+ * (give), so a copy over chordless tracks costs a bit test a step. The map
+ * is built again (rescan) after the records change wholesale (a load, the
+ * guard's lift: extio.c's follow calls core_stepx_stale), and until then
+ * the gate stays open and every record is read. */
+extern unsigned core_stepx_map[64];             /* rows.s: 2,048 bits, the Rytm's 1,703 records */
+static unsigned map_dirty[64];
+static struct stepx_map M = {core_stepx_map, map_dirty, 0, 0};
+static int stale = 1;                           /* the map is not to be trusted */
+static int building;                            /* rescan's walk: marks and checks count, the map not yet */
 static unsigned steps[2 * STEPX_FIELDS + 1];    /* stepx's table: {bits, offset}, ended by 0 */
 unsigned core_stepx_dropped;                    /* entries a full side store or scope lost (stats) */
 
@@ -154,6 +175,64 @@ void core_stepx_boot(void)
     core_stepx_follow = 0;
 }
 
+/* (0.38) the gate from the map and the side store, once the map is true */
+static void gate(void)
+{
+    if (state > 0 && !stale)
+        core_stepx_follow = M.count || X.n;
+}
+
+static const unsigned char *rec_at(unsigned i)
+{
+    return core_ext_track_at(i);
+}
+
+static unsigned mask(void);
+static void unmask(unsigned was);
+static int on(void);
+
+/* every live track record checked, each with interrupts masked (a field's
+ * set, a paste and a move write a record's data and its bit in one masked
+ * piece, so a check never falls between them); the UI task (a full map
+ * reads each record's step bytes once: about 0.9 MB for midi-ar2's fields,
+ * a few ms). Marks during it are kept: a record is cleared only by its own
+ * check */
+static void rescan(void)
+{
+    unsigned i, n = core_ext_track_count(), was;
+    if (!n || n > 32 * 64)
+        return;                                 /* none, or past the map: stale stays, the gate stays open */
+    was = mask();
+    for (i = 0; i < 64; i++)
+        core_stepx_map[i] = map_dirty[i] = 0;
+    M.n = n;
+    M.count = 0;
+    building = 1;                               /* marks from here on count; the gate stays open */
+    unmask(was);
+    for (i = 0; i < n && building; i++) {
+        was = mask();
+        if (building)
+            stepx_map_check(&M, &X, i, core_ext_track_at(i));
+        unmask(was);
+    }
+    was = mask();
+    if (building) {                             /* not made stale again meanwhile */
+        stepx_map_settle(&M, &X, rec_at);       /* records emptied after their check */
+        building = 0;
+        stale = 0;
+        gate();
+    }
+    unmask(was);
+}
+
+/* (0.38) ev_tick (extio.c's core_ext_tick, the UI task, records ready):
+ * the map built again once the records changed wholesale */
+void core_stepx_tick(void)
+{
+    if (on() > 0 && stale && core_ext_track_ready())
+        rescan();
+}
+
 /* per-step fields in this build; the side store runs whenever there are,
  * the track records only while the live project's are in (ready) */
 static int on(void)
@@ -166,6 +245,60 @@ static int on(void)
             core_stepx_follow = 0;
     }
     return state;
+}
+
+/* (0.38) extio.c's follow(): the records may have changed wholesale; the
+ * gate stays open until the next rescan */
+void core_stepx_stale(void)
+{
+    stale = 1;
+    building = 0;
+    if (state != 0)
+        core_stepx_follow = 1;
+}
+
+/* (0.38) step data is about to be written into rec (a field's set, a track
+ * paste): its bit and the gate first */
+void core_stepx_mark(const unsigned char *rec)
+{
+    int i;
+    if (state <= 0 || (stale && !building) || (i = core_ext_track_index(rec)) < 0)
+        return;
+    stepx_map_set(&M, (unsigned)i);
+    core_stepx_follow = 1;
+}
+
+/* (0.38) rec was written: its bit set to what it holds */
+void core_stepx_check(const unsigned char *rec)
+{
+    int i;
+    if (state <= 0 || (stale && !building) || (i = core_ext_track_index(rec)) < 0)
+        return;
+    stepx_map_check(&M, &X, (unsigned)i, rec);
+    gate();
+}
+
+/* (0.38) pattern handle h got records of its own (a copy of shared ones, or
+ * new at defaults): its 13 tracks checked */
+void core_stepx_handle(unsigned h)
+{
+    int i = core_ext_track_first(h), t;
+    if (state <= 0 || (stale && !building) || i < 0)
+        return;
+    for (t = 0; t < 13; t++)
+        stepx_map_check(&M, &X, (unsigned)(i + t), core_ext_track_at((unsigned)(i + t)));
+    gate();
+}
+
+/* the map's bit of a live step's record: -1 when it has none, else whether
+ * it may hold data (1 too while the map is stale) */
+static int map_of(const unsigned char *rec, int *index)
+{
+    int i = core_ext_track_index(rec);
+    *index = i;
+    if (i < 0)
+        return -1;
+    return stale || stepx_map_has(&M, (unsigned)i);
 }
 
 /* step g's object has no records: asked once an object in each copy or
@@ -184,12 +317,18 @@ static int carries(int g, unsigned a, unsigned n)
     return home >= a && home - a < n;
 }
 
-/* a live step's snapshot; nonzero when any entry is set */
+/* a live step's snapshot; nonzero when any entry is set; (0.38) zeros at
+ * once from a record the map says is empty */
 static int take(int g, unsigned char *snap)
 {
+    const unsigned char *rec;
+    int i;
     if (!core_ext_track_ready())
         return stepx_take(&X, 0, 0, snap);
-    return stepx_take(&X, core_ext_track_rec(item_of(g), g % STEPS / 64, 0), g % 64, snap);
+    rec = core_ext_track_rec(item_of(g), g % STEPS / 64, 0);
+    if (!map_of(rec, &i))
+        rec = 0;
+    return stepx_take(&X, rec, g % 64, snap);
 }
 
 /* a live step's entries set to snap, its record made its own when they
@@ -197,6 +336,7 @@ static int take(int g, unsigned char *snap)
 static int give(int g, const unsigned char *snap)
 {
     unsigned char cur[STEPX_MAX], *rec;
+    int i;
     if (!core_ext_track_ready())
         return 1;                               /* a load's or no extension: nothing to keep */
     take(g, cur);
@@ -207,9 +347,22 @@ static int give(int g, const unsigned char *snap)
         return 0;
     if (g / STEPS == none_obj)
         none_was = 0;
+    if (!stepx_zero(&X, snap)) {                /* (0.38) the map and the gate before the data */
+        core_stepx_mark(rec);
+    } else if ((!stale || building) && (i = core_ext_track_index(rec)) >= 0)
+        stepx_map_dirty(&M, (unsigned)i);       /* checked when the move is done (settle) */
     stepx_give(&X, rec, g % 64, snap);
     stepx_touch(&X, rec, g % 64, core_ext_track_touch);
     return 1;
+}
+
+/* (0.38) after a move: the records it may have emptied checked, the gate
+ * set */
+static void settle(void)
+{
+    if (state > 0 && !stale)
+        stepx_map_settle(&M, &X, rec_at);
+    gate();
 }
 
 static void named(int g)
@@ -246,6 +399,7 @@ void core_stepx_copy(unsigned dst, unsigned src, unsigned n)
     stepx_copy(&X, &ENV, dst, src, n);
     core_stepx_dropped = X.dropped;
     side_span();
+    settle();
 }
 
 /* above 0 while the trig page clears held trigs' locks (rows.s): live
@@ -264,6 +418,7 @@ void core_stepx_drop(unsigned a, unsigned n)
         stepx_side_drop(&X, a, a + n);
         side_span();
         unmask(was);
+        gate();
         return;
     }
     core_step_moved++;
@@ -271,6 +426,7 @@ void core_stepx_drop(unsigned a, unsigned n)
     stepx_drop(&X, &ENV, a, n);
     core_stepx_dropped = X.dropped;
     side_span();
+    settle();
 }
 
 /* trig copy and Euclid's convert (rows.c's core_rows_list): a live step's
@@ -312,5 +468,6 @@ int core_stepx_paste(unsigned addr, int item, int value)
         X.dropped++;
     core_stepx_dropped = X.dropped;
     unmask(was);
+    settle();
     return ok;
 }

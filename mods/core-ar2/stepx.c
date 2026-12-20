@@ -116,6 +116,65 @@ int stepx_zero(const struct stepx *x, const unsigned char *snap)
     return 1;
 }
 
+/* ---- (0.38) the data gate's map ---- */
+
+int stepx_any(const struct stepx *x, const unsigned char *rec)
+{
+    const unsigned *t;
+    unsigned a, b;
+    if (!rec)
+        return 0;
+    for (t = x->table; t && *t && x->bits; t += 2)
+        for (a = t[1] / 8, b = (t[1] + STEPX_STEPS * t[0] + 7) / 8; a < b; a++)
+            if (rec[a])
+                return 1;
+    return 0;
+}
+
+void stepx_map_set(struct stepx_map *m, unsigned i)
+{
+    unsigned w = 1u << (i & 31);
+    if (i >= m->n || m->bits[i >> 5] & w)
+        return;
+    m->bits[i >> 5] |= w;
+    m->count++;
+}
+
+int stepx_map_has(const struct stepx_map *m, unsigned i)
+{
+    return i < m->n && m->bits[i >> 5] >> (i & 31) & 1;
+}
+
+void stepx_map_dirty(struct stepx_map *m, unsigned i)
+{
+    if (stepx_map_has(m, i))
+        m->dirty[i >> 5] |= 1u << (i & 31);
+}
+
+void stepx_map_check(struct stepx_map *m, const struct stepx *x, unsigned i, const unsigned char *rec)
+{
+    unsigned w = 1u << (i & 31);
+    if (i >= m->n)
+        return;
+    m->dirty[i >> 5] &= ~w;
+    if (stepx_any(x, rec))
+        stepx_map_set(m, i);
+    else if (m->bits[i >> 5] & w) {
+        m->bits[i >> 5] &= ~w;
+        m->count--;
+    }
+}
+
+void stepx_map_settle(struct stepx_map *m, const struct stepx *x, const unsigned char *(*rec_of)(unsigned))
+{
+    unsigned k, b, d;
+    for (k = 0; k < (m->n + 31) / 32; k++)
+        for (d = m->dirty[k]; d; d &= d - 1) {
+            b = (unsigned)__builtin_ctz(d);
+            stepx_map_check(m, x, 32 * k + b, rec_of(32 * k + b));
+        }
+}
+
 /* ---- the side store: entries {key, snapshot} sorted by key ---- */
 
 static unsigned char *ent(const struct stepx *x, unsigned i)

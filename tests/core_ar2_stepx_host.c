@@ -217,6 +217,15 @@ static unsigned char truth[4000][STEPX_MAX];
 static unsigned ids = 1, handles = 1;
 static unsigned char mshared[HANDLES];          /* as of the last scan, and marks since (extio.c's) */
 
+/* (core-ar2 0.38) the data gate, as stepxio.c keeps it: a bit per record
+ * (handle h's track t: 2h + t) that may hold step data; with gated set,
+ * take reads a clear record as zeros, give marks before it writes, and a
+ * copy or clear with no bit set and an empty side store is not followed */
+static int gated, skipped;
+static unsigned mbits[(2 * HANDLES + 31) / 32], mdirty[(2 * HANDLES + 31) / 32];
+static struct stepx_map MAP = {mbits, mdirty, 2 * HANDLES, 0};
+static const unsigned char *m_rec(unsigned i) { return pool[i / 2][i % 2]; }
+
 static unsigned rd32(unsigned a)
 {
     return (unsigned)M[a] << 24 | (unsigned)M[a + 1] << 16 | (unsigned)M[a + 2] << 8 | M[a + 3];
@@ -277,6 +286,8 @@ static int named(unsigned h)
 static int m_take(int g, unsigned char *snap)
 {
     unsigned h = rd32(home_of(g));
+    if (gated && h && !stepx_map_has(&MAP, 2 * h + g % OBJ_STEPS / 64))
+        h = 0;
     return stepx_take(&X, h ? pool[h][g % OBJ_STEPS / 64] : 0, g % 64, snap);
 }
 
@@ -295,6 +306,16 @@ static int m_give(int g, const unsigned char *snap)
             memcpy(pool[n], pool[h], sizeof pool[n]);
         wr32(home_of(g), n);
         h = n;
+        if (gated) {                            /* extio.c's record(): core_stepx_handle */
+            stepx_map_check(&MAP, &X, 2 * h, pool[h][0]);
+            stepx_map_check(&MAP, &X, 2 * h + 1, pool[h][1]);
+        }
+    }
+    if (gated) {
+        if (!stepx_zero(&X, snap))
+            stepx_map_set(&MAP, 2 * h + g % OBJ_STEPS / 64);
+        else
+            stepx_map_dirty(&MAP, 2 * h + g % OBJ_STEPS / 64);
     }
     stepx_give(&X, pool[h][g % OBJ_STEPS / 64], g % 64, snap);
     return 1;
@@ -373,16 +394,55 @@ static int m_check(const char *what, int op)
     return 1;
 }
 
+/* the gate closed: rows.s leaves stock's copy alone */
+static int m_shut(void)
+{
+    if (gated && !MAP.count && !X.n) {
+        skipped++;
+        return 1;
+    }
+    return 0;
+}
+
 static void m_copy(unsigned dst, unsigned src, unsigned n)
 {
     memmove(M + dst, M + src, n);
+    if (m_shut())
+        return;
     stepx_copy(&X, &MENV, dst, src, n);
+    if (gated)
+        stepx_map_settle(&MAP, &X, m_rec);
 }
 
 static void m_drop(unsigned a, unsigned n)
 {
     memset(M + a, 0, n);
+    if (m_shut())
+        return;
     stepx_drop(&X, &MENV, a, n);
+    if (gated)
+        stepx_map_settle(&MAP, &X, m_rec);
+}
+
+/* the map against a full look: every record with data has its bit, and the
+ * count is the bits set */
+static int m_map_sound(const char *what, int op)
+{
+    unsigned i, c = 0;
+    if (!gated)
+        return 1;
+    for (i = 0; i < 2 * HANDLES; i++) {
+        c += stepx_map_has(&MAP, i);
+        if (stepx_any(&X, m_rec(i)) && !stepx_map_has(&MAP, i)) {
+            printf("FAIL walk-gated: op %d (%s): record %u holds data, its bit is clear\n", op, what, i);
+            return 0;
+        }
+    }
+    if (c != MAP.count) {
+        printf("FAIL walk-gated: op %d (%s): count %u, bits set %u\n", op, what, MAP.count, c);
+        return 0;
+    }
+    return 1;
 }
 
 static unsigned track_at(int k, int t, int s)
@@ -390,15 +450,22 @@ static unsigned track_at(int k, int t, int s)
     return LIVE + OBJ_SIZE * k + 88 * (64 * t + s);
 }
 
-static void walk(void)
+static void walk(int dense)
 {
     int g, op, ok = 1;
     const char *what = "";
     stepx_side_drop(&X, 0, 0xffffffffu);
     X.dropped = 0;
     memset(M, 0, sizeof M);
+    memset(pool, 0, sizeof pool);
+    memset(mshared, 0, sizeof mshared);
+    memset(mbits, 0, sizeof mbits);
+    memset(mdirty, 0, sizeof mdirty);
+    MAP.count = 0;
+    ids = handles = 1;
+    skipped = 0;
     for (g = 0; g < NOBJ * OBJ_STEPS; g++)
-        if (rnd(3))
+        if (dense ? rnd(3) : !rnd(40))
             m_set(g);
     for (op = 0; op < 3000 && ok; op++) {
         int k = rnd(NOBJ), k2 = rnd(NOBJ), t = rnd(2), t2 = rnd(2), s = rnd(64), s2 = rnd(64);
@@ -470,13 +537,69 @@ static void walk(void)
                 m_set(rnd(NOBJ * OBJ_STEPS));
             break;
         }
-        ok = m_check(what, op);
+        ok = m_check(what, op) && m_map_sound(what, op);
     }
     if (ok)
-        printf("ok walk: 3000 random moves, copies, clears and sets\n");
+        printf("ok walk%s: 3000 random moves, copies, clears and sets%s\n", gated ? "-gated" : "",
+               gated ? (skipped ? ", some with the gate shut" : ", the gate never shut") : "");
     else
         fails++;
     check(X.dropped == 0, "walk-dropped", "nothing dropped while there was room");
+}
+
+/* (core-ar2 0.38) the gate shut with no data anywhere, open from the first
+ * set, shut again once that step and the side store are cleared */
+static void gate_shut(void)
+{
+    unsigned char snap[STEPX_MAX];
+    int s0;
+    stepx_side_drop(&X, 0, 0xffffffffu);
+    memset(M, 0, sizeof M);
+    memset(pool, 0, sizeof pool);
+    memset(mshared, 0, sizeof mshared);
+    memset(mbits, 0, sizeof mbits);
+    memset(mdirty, 0, sizeof mdirty);
+    MAP.count = 0;
+    ids = handles = 1;
+    skipped = 0;
+    m_copy(track_at(1, 0, 0), track_at(0, 0, 0), 88 * 64);
+    m_copy(HEAP, track_at(0, 1, 0), 88 * 64);
+    check(skipped == 2 && !MAP.count && !X.n, "gate-shut", "copies with no step data anywhere are not followed");
+    m_set(5);
+    check(MAP.count == 1, "gate-open", "a set step opens the gate");
+    s0 = skipped;
+    m_copy(HEAP, track_at(0, 0, 0), 88 * 64);   /* step 5 into the side store */
+    check(skipped == s0 && X.n > 0, "gate-follows", "with data, a copy is followed");
+    m_take(5, snap);
+    memset(snap, 0, sizeof snap);
+    wr32(m_addr(5), 0);                        /* a mod clears step 5: its id 0 reads zeros */
+    m_give(5, snap);
+    stepx_map_settle(&MAP, &X, m_rec);
+    check(MAP.count == 0, "gate-cleared", "the record emptied clears its bit");
+    m_drop(HEAP, 88 * 64);
+    s0 = skipped;
+    m_copy(track_at(2, 0, 0), track_at(0, 0, 0), 88 * 64);
+    check(skipped == s0 + 1 && m_check("after the gate shut", 0), "gate-shut-again",
+          "no record bit and an empty side store shut the gate; steps still read right");
+}
+
+/* (core-ar2 0.38) stepx_any: a record's step bytes, nothing else */
+static void any_bytes(void)
+{
+    unsigned char r[2000];
+    unsigned end = (table[7] + 64 * table[6] + 7) / 8, i, ok = 1;
+    memset(r, 0, sizeof r);
+    check(!stepx_any(&X, r), "any-empty", "an empty record has no step data");
+    check(!stepx_any(&X, 0), "any-none", "no record has no step data");
+    for (i = table[1] / 8; i < end; i += 7) {
+        r[i] = 0x10;
+        ok &= stepx_any(&X, r);
+        r[i] = 0;
+    }
+    check(ok, "any-each", "a bit in any field's bytes is seen");
+    r[end + 1] = 0xff;
+    r[0] = table[1] >= 8 ? 0xff : 0;
+    check(!stepx_any(&X, r), "any-outside", "bytes past the fields are not step data");
 }
 
 int main(void)
@@ -487,6 +610,11 @@ int main(void)
     full();
     too_wide();
     stepx_setup(&X, table);
-    walk();
+    any_bytes();
+    walk(1);
+    gated = 1;
+    walk(1);
+    walk(0);
+    gate_shut();
     return fails != 0;
 }
