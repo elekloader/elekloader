@@ -3063,6 +3063,30 @@ def test_core_ar2_0_38_adopts_patterns_at_the_boots_load():
     assert 'core_patadopt_id(live, id)' in src
 
 
+def test_core_ar2_0_39_orders_a_hidden_slots_knobs():
+    """core-ar2 0.39: a hidden slot (34..43) whose entry sets CORE_MACHINE_ORDER shows knobs[1..7] on A..G
+    and LEV on H, as a filled TEST slot does; without it the stock machine's order stays. The 6-OP FM, JUNO
+    and MD client machines in 40, 41 and 42 read A..H shuffled (emulator, 2026-12-20). knoborder.c is built
+    for the computer and run by tests/test_core_ar2_knoborder.py."""
+    src = open(os.path.join(HERE, '..', 'mods', 'core-ar2', 'machines.c')).read()
+    setup = src[src.index('static int machine_setup('):]
+    setup = setup[:setup.index('\n}\n')]
+    assert 'm->engine && (s >= SLOT_TEST || (m->flags & CORE_MACHINE_ORDER))' in setup
+    assert 'place_knobs(s)' in setup
+    h = open(os.path.join(HERE, '..', 'elekloader', 'sdk', 'include', 'analog-rytm-mk2', 'machines.h')).read()
+    assert '#define CORE_MACHINE_ORDER 0x0004' in h
+    import json
+    mod = json.load(open(os.path.join(HERE, '..', 'mods', 'core-ar2', 'mod.json')))
+    assert 'knoborder.c' in mod['sources']
+    import shutil
+    if not shutil.which('cc') or not os.path.exists(os.path.join(HERE, 'core_ar2_knoborder_host.c')):
+        print('  skipped: no cc, or not the repository\'s folders')
+        return
+    sys.path.insert(0, HERE)
+    import test_core_ar2_knoborder
+    assert test_core_ar2_knoborder.main() == 0
+
+
 def test_core_extension_starts_when_the_guard_lifts():
     """core-ar2 0.36 and core-a4mk2 0.17: core_store_guard(0) after a load core guarded by itself starts the
     extension that load left out, so extension fields take writes again before the next load. Built for the

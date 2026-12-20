@@ -39,6 +39,12 @@
  * rest in each test's own order), and CORE_MACHINE_LOOKS (below) gives a
  * knob a stock knob's look in place of the test machine's.
  *
+ * The hidden slots 34..43 keep their stock machine's knob order: LEV on H,
+ * but the rest on A..G in that machine's own order (40, 41 and 42 shuffle
+ * them). From core 0.39 an entry there that sets CORE_MACHINE_ORDER in
+ * flags gets the public order too, knobs[1..7] on A..G and LEV on H (ask
+ * for "core": "0.39"). Without it the page is as in 0.38.
+ *
  * Mods that used these records as spare parameters (fx-sends, duck,
  * voice-dac) move off them for 0.13; one that still uses a slot's records
  * declares "machine:<n>" in its resources, so the linker refuses it next to
@@ -112,6 +118,9 @@ struct core_machine {
 
 /* flags (core 0.15) */
 #define CORE_MACHINE_LOOKS 0x0002   /* looks follows knobs[] */
+/* flags (core 0.39) */
+#define CORE_MACHINE_ORDER 0x0004   /* slots 34..43: knobs[1..7] on A..G, LEV on H,
+                                       as a filled TEST slot shows them */
 
 /* core 0.15: a knob's look (docs/ADAPTING.md, "Machines (core-ar2 0.5,
  * Analog Rytm MKII)"). A slot's records keep the UI record stock built for

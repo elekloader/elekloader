@@ -167,39 +167,20 @@ const struct core_machine_look *core_machine_look_of(int32_t id)
  * the machine's entry in the SRC page table (0x40288028 + 0x24m: the
  * page's name, then the ids on A..H; read through 0x400ff606, for the
  * knobs' draw and turn, 0x400d35b0) lists them. Every public machine and
- * the hidden 34..42 put sound index 9 (LEV) on H; the TEST machines put
- * it on A and the rest in an order of each test's own (44 and 46: 15 and
- * 16 on E and F). For a TEST slot a mod fills, core writes the public
- * order: index 10..16 on A..G, 9 on H, a position whose index has no
- * record getting the entry's own empty value. The sound's words, the CCs
- * and NRPNs follow the index, not the knob, so they do not move. */
+ * the hidden 34..42 put sound index 9 (LEV) on H, but a hidden machine
+ * puts 10..16 on A..G in an order of its own (0.39: 40, 41 and 42 do, seen
+ * on the knobs of a mod's machine in each); the TEST machines put LEV on
+ * A and the rest in an order of each test's own (44 and 46: 15 and 16 on
+ * E and F). For a TEST slot a mod fills, and (0.39) for a hidden slot
+ * whose entry sets CORE_MACHINE_ORDER, core writes the public order:
+ * index 10..16 on A..G, 9 on H, a position whose index has no record
+ * getting the entry's own empty value. The sound's words, the CCs and
+ * NRPNs follow the index, not the knob, so they do not move. */
+int core_knob_order(int32_t *ids, const uint8_t *records, int32_t s);  /* knoborder.c */
+
 static void place_knobs(int32_t s)
 {
-    int32_t *ids = (int32_t *)(SRC_PAGES + SRC_PAGE_SIZE * s + 4);
-    int32_t at[8], none = 0;
-    int have_none = 0, k;
-    for (k = 0; k < 8; k++)
-        at[k] = -1;
-    for (k = 0; k < 8; k++) {
-        int32_t id = ids[k], i;
-        uint8_t *r = RECORDS + RECORD_SIZE * id;
-        if ((uint32_t)id < RECORD_COUNT && L(r, 0x00) == s
-                && (i = L(r, 0x04) - 9) >= 0 && i < 8 && at[i] < 0) {
-            at[i] = id;
-        } else {
-            none = id;
-            have_none = 1;
-        }
-    }
-    for (k = 0; k < 8; k++)
-        if (at[k] < 0) {
-            if (!have_none)
-                return;                     /* not a layout core knows: leave it */
-            at[k] = none;
-        }
-    for (k = 0; k < 7; k++)
-        ids[k] = at[k + 1];
-    ids[7] = at[0];
+    core_knob_order((int32_t *)(SRC_PAGES + SRC_PAGE_SIZE * s + 4), RECORDS, s);
 }
 
 /* (0.15) Stock engines for any machine. The default machine of
@@ -306,8 +287,8 @@ static int machine_setup(const struct core_machine *m)
         NAMES[2 * s] = m->name;
     if (m->label)
         NAMES[2 * s + 1] = m->label;
-    if (s >= SLOT_TEST && m->engine)   /* a mod's own machine; a stock one keeps its order */
-        place_knobs(s);
+    if (m->engine && (s >= SLOT_TEST || (m->flags & CORE_MACHINE_ORDER)))
+        place_knobs(s);                 /* a mod's own machine; a stock one keeps its order */
     for (int id = 0; id < RECORD_COUNT; id++) {
         uint8_t *r = RECORDS + RECORD_SIZE * id;
         int32_t k = L(r, 0x04) - 9;
