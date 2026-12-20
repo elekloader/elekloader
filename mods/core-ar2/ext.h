@@ -75,7 +75,7 @@ struct ext {
     unsigned char sshared[EXT_HMAX / 8];
     unsigned char keep[EXT_HMAX / 8];   /* named by a stored copy the scan does not see (named) */
     unsigned char scanning;             /* a scan is between its begin and its end */
-    unsigned char scan_due;             /* (core-ar2 0.38) a handle may have changed since the last scan began:
+    unsigned char scan_due;             /* (core-ar2 0.39) a handle may have changed since the last scan began:
                                            a record given, a handle marked shared (a copy), a clear */
     unsigned char pending;              /* ext_restage: the header waits until every sector is written */
     unsigned pend_id, pend_count;       /* the stamp it will carry */

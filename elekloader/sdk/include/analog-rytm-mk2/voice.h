@@ -94,7 +94,7 @@ extern volatile uint8_t core_sample_mute[8];
 /* the slot-blocks the mute has silenced, since boot */
 extern volatile uint32_t core_sample_mutes;
 
-/* ---- the trig-intake veto (0.38) ----
+/* ---- the trig-intake veto (0.39) ----
  * core_trig_veto[t] nonzero: track t's trigs and releases never reach the
  * voices (mods/core-ar2/stdvoice.s). At the audio interrupt's trig intake
  * (0x40121090) the track is passed over: it takes no voice, so the track
@@ -112,7 +112,7 @@ extern volatile uint32_t core_sample_mutes;
  * Set it before the track's next trig: a voice the track took before stays
  * the track's until its partner takes it or a trig after the veto lifts. A
  * byte read only when a trig or release reaches the intake: nothing per
- * block. Ask for "core": "0.38". */
+ * block. Ask for "core": "0.39". */
 extern volatile uint8_t core_trig_veto[12];
 #define CORE_VETO_MACHINE 0x01                  /* a machine that never sounds on the voice (a MIDI machine) */
 #define CORE_VETO_LEGATO 0x02                   /* a legato note: the voice plays on, no retrig */

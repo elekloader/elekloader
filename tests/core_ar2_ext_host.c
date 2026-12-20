@@ -579,7 +579,7 @@ static void t_handles(void)
     printf("ok %s\n", name);
 }
 
-/* (core-ar2 0.38) the scan is due only after a handle may have changed: a record given, a copy's mark; a
+/* (core-ar2 0.39) the scan is due only after a handle may have changed: a record given, a copy's mark; a
  * scan's begin takes it, and a change during the scan asks for another */
 static void t_scan_due(void)
 {

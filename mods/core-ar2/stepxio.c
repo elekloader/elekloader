@@ -65,7 +65,7 @@ void core_ext_track_touch(const unsigned char *rec, unsigned len);
 int core_ext_track_ready(void);
 int core_ext_pattern_none(unsigned char *item);
 void core_ext_pattern_named(unsigned char *item);
-unsigned core_ext_track_count(void);            /* (0.38) extio.c: the track records by index */
+unsigned core_ext_track_count(void);            /* (0.39) extio.c: the track records by index */
 int core_ext_track_index(const unsigned char *rec);
 const unsigned char *core_ext_track_at(unsigned i);
 int core_ext_track_first(unsigned h);
@@ -76,7 +76,7 @@ unsigned core_steps_addr(int g);
 static struct stepx X;
 static int state = -1;                          /* -1 not set up, 0 no per-step field, 1 set up */
 
-/* (0.38) the data gate (README, "Per-step fields", the gate): a bit per
+/* (0.39) the data gate (README, "Per-step fields", the gate): a bit per
  * live track record that may hold step data (core_stepx_map, rows.s, after
  * the wrappers' gate line), set before such data is written and cleared by
  * a check that finds none; while no bit is set and the side store is empty,
@@ -176,7 +176,7 @@ void core_stepx_boot(void)
     core_stepx_follow = 0;
 }
 
-/* (0.38) the gate from the map and the side store, once the map is true */
+/* (0.39) the gate from the map and the side store, once the map is true */
 static void gate(void)
 {
     if (state > 0 && !stale)
@@ -226,7 +226,7 @@ static void rescan(void)
     unmask(was);
 }
 
-/* (0.38) ev_tick (extio.c's core_ext_tick, the UI task, records ready):
+/* (0.39) ev_tick (extio.c's core_ext_tick, the UI task, records ready):
  * the map built again once the records changed wholesale */
 void core_stepx_tick(void)
 {
@@ -248,7 +248,7 @@ static int on(void)
     return state;
 }
 
-/* (0.38) extio.c's follow(): the records may have changed wholesale; the
+/* (0.39) extio.c's follow(): the records may have changed wholesale; the
  * gate stays open until the next rescan */
 void core_stepx_stale(void)
 {
@@ -258,7 +258,7 @@ void core_stepx_stale(void)
         core_stepx_follow = 1;
 }
 
-/* (0.38) step data is about to be written into rec (a field's set, a track
+/* (0.39) step data is about to be written into rec (a field's set, a track
  * paste): its bit and the gate first */
 void core_stepx_mark(const unsigned char *rec)
 {
@@ -269,7 +269,7 @@ void core_stepx_mark(const unsigned char *rec)
     core_stepx_follow = 1;
 }
 
-/* (0.38) rec was written: its bit set to what it holds */
+/* (0.39) rec was written: its bit set to what it holds */
 void core_stepx_check(const unsigned char *rec)
 {
     int i;
@@ -279,7 +279,7 @@ void core_stepx_check(const unsigned char *rec)
     gate();
 }
 
-/* (0.38) pattern handle h got records of its own (a copy of shared ones, or
+/* (0.39) pattern handle h got records of its own (a copy of shared ones, or
  * new at defaults): its 13 tracks checked */
 void core_stepx_handle(unsigned h)
 {
@@ -318,7 +318,7 @@ static int carries(int g, unsigned a, unsigned n)
     return home >= a && home - a < n;
 }
 
-/* a live step's snapshot; nonzero when any entry is set; (0.38) zeros at
+/* a live step's snapshot; nonzero when any entry is set; (0.39) zeros at
  * once from a record the map says is empty */
 static int take(int g, unsigned char *snap)
 {
@@ -348,7 +348,7 @@ static int give(int g, const unsigned char *snap)
         return 0;
     if (g / STEPS == none_obj)
         none_was = 0;
-    if (!stepx_zero(&X, snap)) {                /* (0.38) the map and the gate before the data */
+    if (!stepx_zero(&X, snap)) {                /* (0.39) the map and the gate before the data */
         core_stepx_mark(rec);
     } else if ((!stale || building) && (i = core_ext_track_index(rec)) >= 0)
         stepx_map_dirty(&M, (unsigned)i);       /* checked when the move is done (settle) */
@@ -357,7 +357,7 @@ static int give(int g, const unsigned char *snap)
     return 1;
 }
 
-/* (0.38) after a move: the records it may have emptied checked, the gate
+/* (0.39) after a move: the records it may have emptied checked, the gate
  * set; masked, so no mark falls between a check's look and its clear */
 static void settle(void)
 {

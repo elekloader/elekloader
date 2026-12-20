@@ -999,7 +999,7 @@ animation, before any project loads: return nonzero after drawing the frame on `
 labels than stock's widget shows (Modwerk's "wide dial") swaps the widget in `ev_setup_dial`; no site of its
 own.
 
-### A trig's START and the renderers' time on the Octatrack (core-ot 0.38)
+### A trig's START and the renderers' time on the Octatrack (core-ot 0.39)
 
 `ev_track_start(unsigned trk, unsigned type, stock)` runs in the frame interrupt as a track's trig is about
 to call its machine type's START: return a START to call instead (`start(trk, arg, flags)`, as stock's) or 0
@@ -3173,7 +3173,7 @@ note): keep them short, never wait, and send MIDI only with
 - `ev_trig_vel` (core 0.37), `int32_t f(track, vel)`: the velocity a
   sequencer trig plays, in the clock's interrupt; each handler gets the one
   before's and returns the velocity to play.
-- `core_trig_veto` (core 0.38, `analog-rytm-mk2/voice.h`): a byte per
+- `core_trig_veto` (core 0.39, `analog-rytm-mk2/voice.h`): a byte per
   track (0..11); while a track's byte is nonzero the audio interrupt's trig
   intake skips its trigs and releases, so its voice is not taken and stock
   plays nothing for it, while the sequencer's MIDI out still goes. A mod

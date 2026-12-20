@@ -217,7 +217,7 @@ static unsigned char truth[4000][STEPX_MAX];
 static unsigned ids = 1, handles = 1;
 static unsigned char mshared[HANDLES];          /* as of the last scan, and marks since (extio.c's) */
 
-/* (core-ar2 0.38) the data gate, as stepxio.c keeps it: a bit per record
+/* (core-ar2 0.39) the data gate, as stepxio.c keeps it: a bit per record
  * (handle h's track t: 2h + t) that may hold step data; with gated set,
  * take reads a clear record as zeros, give marks before it writes, and a
  * copy or clear with no bit set and an empty side store is not followed */
@@ -547,7 +547,7 @@ static void walk(int dense)
     check(X.dropped == 0, "walk-dropped", "nothing dropped while there was room");
 }
 
-/* (core-ar2 0.38) the gate shut with no data anywhere, open from the first
+/* (core-ar2 0.39) the gate shut with no data anywhere, open from the first
  * set, shut again once that step and the side store are cleared */
 static void gate_shut(void)
 {
@@ -583,7 +583,7 @@ static void gate_shut(void)
           "no record bit and an empty side store shut the gate; steps still read right");
 }
 
-/* (core-ar2 0.38) stepx_any: a record's step bytes, nothing else */
+/* (core-ar2 0.39) stepx_any: a record's step bytes, nothing else */
 static void any_bytes(void)
 {
     unsigned char r[2000];

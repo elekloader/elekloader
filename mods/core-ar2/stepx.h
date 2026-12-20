@@ -51,13 +51,13 @@ void stepx_side_drop(struct stepx *x, unsigned a, unsigned b);       /* keys in 
  * record copied whole) as keys k + dst - src, replacing [dst, dst + n)'s */
 void stepx_side_copy(struct stepx *x, unsigned dst, unsigned src, unsigned n, unsigned rec);
 
-/* (0.38) does a track record hold any per-step field's bit? Tests every
+/* (0.39) does a track record hold any per-step field's bit? Tests every
  * byte the fields' entries touch (a byte a field shares with its neighbour
  * counts too, so it may say yes for a record with no step data, never no
  * for one with some); 0 for no record */
 int stepx_any(const struct stepx *x, const unsigned char *rec);
 
-/* (0.38) the data gate's map: a bit per track record that may hold step
+/* (0.39) the data gate's map: a bit per track record that may hold step
  * data, set before such data is written and cleared only by a check that
  * finds none (stepx_any); count the bits set. n records, words of
  * (n + 31) / 32 in bits and dirty */

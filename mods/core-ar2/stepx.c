@@ -116,7 +116,7 @@ int stepx_zero(const struct stepx *x, const unsigned char *snap)
     return 1;
 }
 
-/* ---- (0.38) the data gate's map ---- */
+/* ---- (0.39) the data gate's map ---- */
 
 int stepx_any(const struct stepx *x, const unsigned char *rec)
 {

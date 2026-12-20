@@ -511,7 +511,7 @@ unsigned ext_alloc(struct ext *x, unsigned scope)
     if (x->scanning)
         set(x->sused, b);
     item(x, scope, h, 0, 0);
-    x->scan_due = 1;                    /* (0.38) a new name: the tick scans again */
+    x->scan_due = 1;                    /* (0.39) a new name: the tick scans again */
     return h;
 }
 

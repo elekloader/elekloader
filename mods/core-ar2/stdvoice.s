@@ -9,7 +9,7 @@
 | handler on either event the call is skipped: two tests per trig or
 | release. C may change %d0, %d1, %a0 and %a1, which both sites keep.
 |
-| (0.38) The trig-intake veto: core_trig_veto[%d0] nonzero (hot.s) and the
+| (0.39) The trig-intake veto: core_trig_veto[%d0] nonzero (hot.s) and the
 | track's trig or release goes on to the next track (0x40121120, where stock
 | goes for a voice already taken this block) before stock writes the owner
 | or the release: the track takes no voice, sets no bit of %d4, so its
@@ -28,7 +28,7 @@
 | voice's previous owner (live after): `move.l (0,%a2,%d6.l),%d6; move.b
 | %d0,(0,%a1,%d1.l)`, then on at 0x401210b6.
 core_std_voice_trig_site:
-        lea     core_trig_veto,%a3        | (0.38) the veto
+        lea     core_trig_veto,%a3        | (0.39) the veto
         tst.b   (0,%a3,%d0.l)
         bne.s   8f
         move.l  (0,%a2,%d6.l),%d6         | the track's trig flags
@@ -46,13 +46,13 @@ core_std_voice_trig_site:
         movem.l (%sp),%d0-%d1/%a0-%a1
         lea     16(%sp),%sp
 9:      jmp     0x401210b6
-8:      jmp     0x40121120                | (0.38) vetoed: the next track
+8:      jmp     0x40121120                | (0.39) vetoed: the next track
 
 | 0x4012110e, a release (state 2) of voice %d1: `lsl.l #5,%d1; moveq #4,%d7;
 | move.l %d7,(0,%a0,%d1.l)`, the amp envelope's state to release, then on
 | at 0x40121116 (also a branch target, so not covered).
 core_std_voice_rel_site:
-        lea     core_trig_veto,%a3        | (0.38) the veto
+        lea     core_trig_veto,%a3        | (0.39) the veto
         tst.b   (0,%a3,%d0.l)
         bne.s   8f
         tst.l   std_voice_end
@@ -68,4 +68,4 @@ core_std_voice_rel_site:
         moveq   #4,%d7
         move.l  %d7,(0,%a0,%d1.l)
         jmp     0x40121116
-8:      jmp     0x40121120                | (0.38) vetoed: the next track
+8:      jmp     0x40121120                | (0.39) vetoed: the next track
