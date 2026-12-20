@@ -3173,6 +3173,13 @@ note): keep them short, never wait, and send MIDI only with
 - `ev_trig_vel` (core 0.37), `int32_t f(track, vel)`: the velocity a
   sequencer trig plays, in the clock's interrupt; each handler gets the one
   before's and returns the velocity to play.
+- `core_trig_veto` (core 0.38, `analog-rytm-mk2/voice.h`): a byte per
+  track (0..11); while a track's byte is nonzero the audio interrupt's trig
+  intake skips its trigs and releases, so its voice is not taken and stock
+  plays nothing for it, while the sequencer's MIDI out still goes. A mod
+  owns one bit (`CORE_VETO_MACHINE`, `CORE_VETO_LEGATO`, `CORE_VETO_LINK`),
+  sets it with `core_trig_veto_set(track, bit)` before the trig it means to
+  stop, and clears it with `core_trig_veto_clear`.
 - `ev_param_block` (core 0.37), `void f(pre)`: around stock's LFO pass over
   the tracks' parameter words, once an audio block, in the audio interrupt;
   a mod that moves stock's own parameters for a block writes them with

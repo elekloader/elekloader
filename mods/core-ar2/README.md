@@ -946,9 +946,9 @@ store, and a pattern object's go with its handle. Core walks
 `"scope": "step"`.
 
 rows.s sends a copy, clear or allocation of 88 bytes or more to rows.c
-only for a follower set in `core_follow_flags` whose span it meets; the
-Overbridge packers skip it (`core_memcpy_stream`). Sending all cost about
-10 points of idle CPU on a unit.
+only for a follower set in `core_follow_flags` whose span it meets
+(0.38: step fields while any hold data, stepxio.c); the
+Overbridge packers skip it (`core_memcpy_stream`).
 
 ## Moments (0.11)
 
