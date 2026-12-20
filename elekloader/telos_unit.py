@@ -250,6 +250,13 @@ def active_names(raw):
 TRANSFERS = ('transfers/', '~T TRANSFERS/')   # the loaders' upload folder; a test build's (DL_TEST_DIR)
 
 
+def switch_off_all(u):
+    """Every mod in /mods/active off, last line first: SET checks the set left after each, so a mod
+    another one requires (smpl-machines under temposlice) goes after the mods that need it."""
+    for name in reversed(active_names(_read_or_none(u, 'active') or b'')):
+        u.set(name, False)
+
+
 def backup(u):
     """Everything restore() needs, read over TELOS (protocol 3): {'mods': {name: bytes}, 'tree':
     u.tree(), 'active': [names in order], 'active_raw', 'store', 'units' (bytes or None)}. Each mod is
@@ -287,9 +294,7 @@ def restore(u, b, store=True):
     for kind, path, _v in u.tree():
         if kind == 'P' and path.startswith(TRANSFERS) and path not in paths and path not in before:
             u.unlink(path)
-    for e in u.entries():                 # all off, then on in order: SET on appends a line
-        if e['on']:
-            u.set(e['name'], False)
+    switch_off_all(u)                     # all off, then on in order: SET on appends a line
     for name in b['active']:
         u.set(name, True)
     if store:

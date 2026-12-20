@@ -105,9 +105,8 @@ class BackupTest(unittest.TestCase):
             self.assertIn(('F', 'notes/readme.txt', 2), b['tree'])
             before = port.run('tree')[0]
             # the run's clear: every mod off, then deleted (the pointers go with them)
-            for e in u.entries():
-                if e['on']:
-                    u.set(e['name'], False)
+            T.switch_off_all(u)
+            self.assertEqual(T.active_names(u.read_file('active')), [])
             for e in u.entries():
                 u.remove(e['name'])
             self.assertEqual(u.entries(), [])
