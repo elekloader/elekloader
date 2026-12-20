@@ -615,26 +615,6 @@ static void t_scan_due(void)
     printf("ok %s\n", name);
 }
 
-/* (core-ar2 0.38) ext_due walks the dirty map only after a bit was set since its last walk found none */
-static void t_due_flag(void)
-{
-    const char *name = "due flag: a write sets it, a drained tick's walk takes it, the next write sets it again";
-    struct ext_geo g;
-    struct ext *x;
-    factory();
-    geo(&g, 6, 3, 1, 1);
-    x = fresh(&g);
-    drain(x);
-    CHECK(!ext_due(x) && !x->dany, "nothing due after a drain");
-    CHECK(ext_tick(x, &io, WORK) == 0, "an idle tick writes nothing");
-    sput(x, XS_SOUND, ext_alloc(x, XS_SOUND), 0, 32, 9);
-    CHECK(x->dany && ext_due(x) && x->dany, "a write: due, and the flag kept");
-    drain(x);
-    CHECK(!ext_due(x) && !x->dany, "taken again");
-    gone(x);
-    printf("ok %s\n", name);
-}
-
 /* a header written with more records than the build keeps (0.28 before 2026-12-09: every handle value) */
 static void t_fewer_records(void)
 {
@@ -1671,7 +1651,6 @@ int main(int argc, char **argv)
     t_stamps();
     t_handles();
     t_scan_due();
-    t_due_flag();
     t_freed();
     t_bare();
     t_handles_added();

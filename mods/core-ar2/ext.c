@@ -312,7 +312,6 @@ void ext_touch(struct ext *x, const unsigned char *at, unsigned len)
     for (s = ram_sec(&x->g, o), e = ram_sec(&x->g, o + len - 1); s <= e; s++) {
         set(x->dirty, s);
         set(x->sdirty, s);
-        x->dany = 1;
     }
 }
 
@@ -1067,7 +1066,6 @@ static int run_out(struct ext *x, const struct ext_io *io)
     was = io->mask(io->ctx);
     for (i = 0; i < n; i++)
         set(x->run_work ? x->dirty : x->sdirty, x->run_s[i]);
-    x->dany = 1;
     io->unmask(io->ctx, was);
     return -1;
 }
@@ -1105,7 +1103,6 @@ static int put_at(struct ext *x, const struct ext_io *io, unsigned at, unsigned 
     if (io->write(io->ctx, at, b)) {
         was = io->mask(io->ctx);
         set(m, s);
-        x->dany = 1;
         io->unmask(io->ctx, was);
         return -1;
     }
@@ -1162,7 +1159,7 @@ int ext_restage(struct ext *x, const struct ext_io *io, unsigned base, unsigned 
     for (s = 1; s < x->g.sectors; s++) {      /* the interrupt kept out a sector at a time */
         was = io->mask(io->ctx);
         if (s >= EXT_MAPN || (x->wover ? bit(x->sdirty, s) : holds(x, s)))
-            set(x->dirty, s), any = 1, x->dany = 1;
+            set(x->dirty, s), any = 1;
         io->unmask(io->ctx, was);
     }
     if (!any) {
@@ -1398,7 +1395,7 @@ int ext_rebase(struct ext *x, const struct ext_io *io, unsigned wbase, unsigned 
         if (x->wover && s < EXT_MAPN && !bit(x->sdirty, s))
             clr(x->dirty, s);
         else if (!x->wover && (s >= EXT_MAPN || holds(x, s)))
-            set(x->dirty, s), x->dany = 1;
+            set(x->dirty, s);
         io->unmask(io->ctx, was);
     }
     if (x->wover)
@@ -1424,7 +1421,7 @@ int ext_detach(struct ext *x, const struct ext_io *io, unsigned wbase, unsigned 
     for (s = 1; s < x->g.sectors; s++) {
         was = io->mask(io->ctx);
         if (s >= EXT_MAPN || holds(x, s))
-            set(x->dirty, s), x->dany = 1;
+            set(x->dirty, s);
         io->unmask(io->ctx, was);
     }
     if (ext_flush(x, io, wbase))
@@ -1546,21 +1543,20 @@ head:
 
 /* whether ext_tick has work: a dirty sector, a header the map needs, or
  * ext_restage's header (core's drain task is woken on it) */
-int ext_due(struct ext *x)
+int ext_due(const struct ext *x)
 {
     unsigned i, n;
     if (x->pending || (x->wstale && x->wvalid))
         return 1;
-    if (x->g.sectors < 2 || !x->dany)    /* (0.38) no dirty bit set since the last walk found none */
+    if (x->g.sectors < 2)
         return 0;
-    x->dany = 0;                         /* taken before the walk: a bit set meanwhile sets it again */
     n = x->g.sectors / 8;                /* whole bytes, sector 0 (the header) left out */
     for (i = 0; i < n; i++)
         if (x->dirty[i] & (i ? 0xff : 0xfe))
-            return x->dany = 1;
+            return 1;
     for (i = n * 8 > 1 ? n * 8 : 1; i < x->g.sectors; i++)
         if (bit(x->dirty, i))
-            return x->dany = 1;
+            return 1;
     return 0;
 }
 
@@ -1573,8 +1569,6 @@ int ext_tick(struct ext *x, const struct ext_io *io, unsigned base)
         return x->pending ? pend_header(x, io, base) : 0;
     if (x->wstale && x->wvalid && !x->pending)   /* the last tick's sector was new to the map */
         return ext_write_header(x, io, base, x->wid, x->wcount) ? -1 : 1;
-    if (!x->dany && !x->pending)        /* (0.38) nothing dirty: ext_due's walk found none since */
-        return 0;
     if (x->cursor < 1 || x->cursor >= x->g.sectors)
         x->cursor = 1;
     for (i = 0, s = x->cursor; i < x->g.sectors - 1; i++, s = s + 1 < x->g.sectors ? s + 1 : 1) {
