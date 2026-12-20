@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
 /* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
-/* core-ar2 0.15 (from machines.c in 0.39): the public knob order on a
+/* core-ar2 0.15 (from machines.c in 0.38): the public knob order on a
  * machine's SRC page. ids is the machine's entry in the SRC page table
  * (machines.c, place_knobs): the record ids on A..H. records is the
  * parameter records (0x34 bytes each, the owner machine at +0x00, the
@@ -13,7 +13,7 @@
  * a layout core knows. Plain C with no addresses, so the host test builds
  * it (tests/test_core_ar2_knoborder.py).
  *
- * core-ar2 0.42: core_knob_midi gives the records on an entry's A..H the
+ * core-ar2 0.38: core_knob_midi gives the records on an entry's A..H the
  * CC and NRPN of their knob position, as 0.5.3-era machines that kept LEV
  * on A had them: ref[p] is {+0x18, +0x1c} for position p (CC 16 + p, NRPN
  * 1:p, stock's own words from slot 35's records, which carry them for

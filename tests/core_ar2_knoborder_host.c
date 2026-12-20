@@ -118,7 +118,7 @@ int main(void)
     CHECK(core_knob_order(ids, records, 40) == 1, "an entry with a repeat is written");
     CHECK(ids[0] == 301 && ids[1] == 301 && ids[2] == 303 && ids[7] == 300, "the repeat fills the missing knob");
 
-    /* 0.42: the CCs and NRPNs follow the knob */
+    /* 0.38: the CCs and NRPNs follow the knob */
     {
         int32_t ref[8][2];
         for (int p = 0; p < 8; p++) {

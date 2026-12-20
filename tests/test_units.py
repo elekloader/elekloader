@@ -3063,8 +3063,8 @@ def test_core_ar2_0_38_adopts_patterns_at_the_boots_load():
     assert 'core_patadopt_id(live, id)' in src
 
 
-def test_core_ar2_0_39_orders_a_hidden_slots_knobs():
-    """core-ar2 0.39: a hidden slot (34..43) whose entry sets CORE_MACHINE_ORDER shows knobs[1..7] on A..G
+def test_core_ar2_0_38_orders_a_hidden_slots_knobs():
+    """core-ar2 0.38: a hidden slot (34..43) whose entry sets CORE_MACHINE_ORDER shows knobs[1..7] on A..G
     and LEV on H, as a filled TEST slot does; without it the stock machine's order stays. The 6-OP FM, JUNO
     and MD client machines in 40, 41 and 42 read A..H shuffled (emulator, 2026-12-20). knoborder.c is built
     for the computer and run by tests/test_core_ar2_knoborder.py."""
@@ -3087,8 +3087,8 @@ def test_core_ar2_0_39_orders_a_hidden_slots_knobs():
     assert test_core_ar2_knoborder.main() == 0
 
 
-def test_core_ar2_0_42_order_ccs_follow_the_knob():
-    """core-ar2 0.42: an entry that sets CORE_MACHINE_ORDER gets CC 16..23 and NRPN 1:0..7 by knob A..H (LEV on
+def test_core_ar2_0_38_order_ccs_follow_the_knob():
+    """core-ar2 0.38: an entry that sets CORE_MACHINE_ORDER gets CC 16..23 and NRPN 1:0..7 by knob A..H (LEV on
     H: CC 23), as the Sidecar 0.5.3 machines had them; slot 35's words are read once before any entry is written,
     and the TEST slots copy those. Unflagged entries keep CCs by sound index. knoborder.c's core_knob_midi is built
     for the computer and run by tests/test_core_ar2_knoborder.py."""
@@ -3101,11 +3101,11 @@ def test_core_ar2_0_42_order_ccs_follow_the_knob():
     assert 'L(q, 0x18)' not in setup
     import json
     mod = json.load(open(os.path.join(HERE, '..', 'mods', 'core-ar2', 'mod.json')))
-    assert mod['version'] == '0.42'
+    assert mod['version'] == '0.38'
 
 
-def test_core_ar2_0_40_machine_texts_and_faces():
-    """core-ar2 0.40: an entry with CORE_MACHINE_FNS answers its knobs' value texts and faces by knob, after the
+def test_core_ar2_0_38_machine_texts_and_faces():
+    """core-ar2 0.38: an entry with CORE_MACHINE_FNS answers its knobs' value texts and faces by knob, after the
     mods' core_params and core_knob_faces entries, at param_value_text's last word (core_lock_text), in a number
     look and in core_knob_face; a face with no look keeps the CORE_MACHINE_LOOKS look. machfns.c is built for
     the computer and run by tests/test_core_ar2_machfns.py."""

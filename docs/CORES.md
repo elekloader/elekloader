@@ -291,14 +291,14 @@ the one a mod that uses it names in `resources.core`.
   knob to another (0.38, `ev_store_adopt`; ADAPTING.md, "Mod storage
   (core-ar2 0.2, Analog Rytm MKII)").
   A machine in a hidden slot with its knobs in the public order on the
-  SRC page, as a filled TEST slot has them (0.39, `CORE_MACHINE_ORDER`;
+  SRC page, as a filled TEST slot has them (0.38, `CORE_MACHINE_ORDER`;
   ADAPTING.md, "Machines (core-ar2 0.5, Analog Rytm MKII)").
   A machine's own value texts and labels by knob, with no stock record
-  ids (0.40, `CORE_MACHINE_FNS`; same section).
+  ids (0.38, `CORE_MACHINE_FNS`; same section).
   CCs and NRPNs for a +Drive mod's machine in a TEST slot, as a flashed
-  one has them (0.41).
+  one has them (0.38).
   CCs and NRPNs by knob for a `CORE_MACHINE_ORDER` machine: CC 16..23
-  and NRPN 1:0..7 on A..H (0.42; same section).
+  and NRPN 1:0..7 on A..H (0.38; same section).
   Its companions with Modwerk's Rytm base's names, so Modwerk's
   Rytm mods link on it (ADAPTING.md, "Modwerk's Rytm names"):
   - [sendbus-ar2](../mods/sendbus-ar2): the send bus and its effects

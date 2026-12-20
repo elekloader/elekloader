@@ -139,7 +139,7 @@ static uint8_t *ref_record(int32_t k)
     return 0;
 }
 
-/* (0.42) Slot 35's CC and NRPN words for sound index 9 + k, read once
+/* (0.38) Slot 35's CC and NRPN words for sound index 9 + k, read once
  * before any entry is written: an entry in 35 itself that sets
  * CORE_MACHINE_ORDER moves its records' words to their knobs, and the
  * TEST slots and later (+Drive) entries copy stock's. -1 where 35 has no
@@ -161,7 +161,7 @@ static void take_ref_midi(void)
 
 void core_store_boot_init(void);    /* store.c (0.14) */
 
-/* (0.40) machfns.c: the machine filling the slot of stock record id, and
+/* (0.38) machfns.c: the machine filling the slot of stock record id, and
  * the knob (knobs[]' index) the record is, else 0 */
 const struct core_machine *core_machine_knob_at(const uint8_t *records, int32_t id,
                                                 const struct core_machine *const *slots, int32_t *k);
@@ -183,7 +183,7 @@ const struct core_machine_look *core_machine_look_of(int32_t id)
     return l->look || l->ui ? l : 0;
 }
 
-/* (0.40) lock.c and looks.c: the value text and the face the machine
+/* (0.38) lock.c and looks.c: the value text and the face the machine
  * filling the slot of stock record id gives (CORE_MACHINE_FNS; machines.h):
  * 1 when buf is written, 0 for the look's own; the face, or 0 */
 int core_machine_text(int32_t id, int32_t value, char *buf)
@@ -205,10 +205,10 @@ const struct core_knob_face *core_machine_face(int32_t id, void *sound)
  * page's name, then the ids on A..H; read through 0x400ff606, for the
  * knobs' draw and turn, 0x400d35b0) lists them. Every public machine and
  * the hidden 34..42 put sound index 9 (LEV) on H, but a hidden machine
- * puts 10..16 on A..G in an order of its own (0.39: 40, 41 and 42 do, seen
+ * puts 10..16 on A..G in an order of its own (0.38: 40, 41 and 42 do, seen
  * on the knobs of a mod's machine in each); the TEST machines put LEV on
  * A and the rest in an order of each test's own (44 and 46: 15 and 16 on
- * E and F). For a TEST slot a mod fills, and (0.39) for a hidden slot
+ * E and F). For a TEST slot a mod fills, and (0.38) for a hidden slot
  * whose entry sets CORE_MACHINE_ORDER, core writes the public order:
  * index 10..16 on A..G, 9 on H, a position whose index has no record
  * getting the entry's own empty value. The sound's words, the CCs and
@@ -221,7 +221,7 @@ static void place_knobs(int32_t s)
     core_knob_order((int32_t *)(SRC_PAGES + SRC_PAGE_SIZE * s + 4), RECORDS, s);
 }
 
-/* (0.42) For an entry that sets CORE_MACHINE_ORDER (hidden or TEST slot),
+/* (0.38) For an entry that sets CORE_MACHINE_ORDER (hidden or TEST slot),
  * the CCs and NRPNs follow the knob, not the sound index: the record on
  * knob A..H gets CC 16..23 and NRPN 1:0..7 (so LEV, index 9, on H takes
  * CC 23), as 0.5.3-era machines that showed index 9 on A had them on
@@ -371,7 +371,7 @@ static int machine_setup(const struct core_machine *m)
         }
     }
     if (m->engine && (m->flags & CORE_MACHINE_ORDER))
-        place_midi(s);                  /* (0.42) CC 16 + p on knob p */
+        place_midi(s);                  /* (0.38) CC 16 + p on knob p */
     return 1;
 }
 
@@ -385,7 +385,7 @@ void core_boot_init(void)
     core_std_boot();
 }
 
-/* (0.41) Stock's MIDI-in maps: one pass over the records
+/* (0.38) Stock's MIDI-in maps: one pass over the records
  * (FUN_40006cd8, no arguments; its only call is in main()'s setup, at
  * 0x40100966, between .boot and ev_boot_drive) files each record's +0x18
  * and +0x1c into the tables a CC or NRPN in reads (per machine, CC 16..23
@@ -402,7 +402,7 @@ void core_boot_init(void)
  * core_boot_drive), before the boot's project load is finished: the
  * flashed entries are done and skipped, a +Drive entry for a free slot is
  * written as a flashed one is at .boot. rec_of follows the records' owner
- * and index, which no entry changes, so it stays as filed. (0.41) When it
+ * and index, which no entry changes, so it stays as filed. (0.38) When it
  * wrote one, stock's MIDI-in maps are built again from the records, so
  * the slot's CCs and NRPNs reach it as a flashed one's do. Returns how
  * many it wrote: the boot's load of the working project ran before them,

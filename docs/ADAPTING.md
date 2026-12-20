@@ -4261,10 +4261,10 @@ pages put LEV on A, mods/core-ar2/README.md "TEST slots: knob order and
 knob looks (0.15)"). A hidden slot 34..43 keeps its stock machine's
 order, LEV on H but the rest on A..G in that machine's own order (40, 41
 and 42 shuffle them), unless the entry sets `CORE_MACHINE_ORDER` in
-`flags` (core-ar2 0.39), which gives it the public order too. A record's
+`flags` (core-ar2 0.38), which gives it the public order too. A record's
 CC and NRPN follow its sound index (CC 16 + k, NRPN 1:k for index 9 + k)
 whichever knob shows it, except in an entry with `CORE_MACHINE_ORDER`
-(core-ar2 0.42; hidden or TEST slot), which gets them by knob,
+(core-ar2 0.38; hidden or TEST slot), which gets them by knob,
 CC 16..23 and NRPN 1:0..7 on A..H (LEV on H: CC 23), in and out, so a
 machine whose older build kept LEV on A keeps its MIDI numbers. A TEST record keeps the test machine's look (some draw
 as switches, or as ERR above 7); set `CORE_MACHINE_LOOKS` in the entry's
@@ -4287,7 +4287,7 @@ const struct core_machine my_machine = {
 
 A machine whose knobs need value texts or labels of its own (an engine's
 name on its ENG knob, labels that change with ENG) sets
-`CORE_MACHINE_FNS` (core-ar2 0.40) and points `fns` at a
+`CORE_MACHINE_FNS` (core-ar2 0.38) and points `fns` at a
 `struct core_machine_fns`, which answers by knob, `k` being `knobs[]`'
 index (0 is LEV), so no stock record id is needed:
 

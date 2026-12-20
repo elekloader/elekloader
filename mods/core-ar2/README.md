@@ -380,9 +380,9 @@ records (408..460) have no MIDI (+0x18, +0x1c -1). For each record a mod
 knob uses in 44..52, `core_boot_init` copies +0x18 (CC 16 + k high, LSB
 0xffff low) and +0x1c (NRPN 1:k, `1 << 7 | k`) from slot 35's record at
 the same index. A `CORE_MACHINE_ORDER` entry's records take them by knob
-position instead (0.42, knoborder.c): CC 16..23 on A..H. Stock builds its
+position instead (0.38, knoborder.c): CC 16..23 on A..H. Stock builds its
 MIDI-in maps (CC `0x413dd3b4 + 32 m`) from the records once, before
-`ev_boot_drive`; for a +Drive entry core builds them again (0.41). The
+`ev_boot_drive`; for a +Drive entry core builds them again (0.38). The
 TEST machines have fewer records (machines.h) and +0x24 = 0 (34..42 and
 public records: 0x600, the LFO, velocity and aftertouch list kinds);
 core copies it from slot 35 only for `CORE_MACHINE_DESTS` entries.
@@ -406,7 +406,7 @@ the display value.
 The SRC page table `0x40288028 + 0x24 m` (name, ids on A..H) places
 records on knobs (TEST: LEV on A; core makes it public, `place_knobs`).
 Their UI records (0x401a7622) are the tests': `CORE_MACHINE_LOOKS` and
-`CORE_MACHINE_FNS` (0.40, machfns.c) replace them.
+`CORE_MACHINE_FNS` (0.38, machfns.c) replace them.
 
 ## Stock engines, trig sounds, core_param_set (0.15)
 

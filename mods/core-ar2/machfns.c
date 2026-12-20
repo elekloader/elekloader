@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
 /* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
-/* core-ar2 0.40: a machine knob's own value text and face (machines.h,
+/* core-ar2 0.38: a machine knob's own value text and face (machines.h,
  * CORE_MACHINE_FNS). A stock record id belongs to the machine filling its
  * slot when the record's owner (+0x00) is that slot and its sound index
  * (+0x04) is 9..16 with a named knob: core_machine_knob_at answers the
