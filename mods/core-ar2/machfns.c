@@ -61,3 +61,16 @@ const struct core_knob_face *core_machine_face_at(const struct core_machine *m, 
         return 0;
     return m->fns->face(k, sound);
 }
+
+/* where a number look's text of width w starts, centred on x but kept
+ * on the 128-pixel screen: a wide name on knob A would start left of 0
+ * and lose its first letter */
+int32_t core_number_left(int32_t x, int32_t w)
+{
+    int32_t left = x - w / 2;
+    if (left + w > 128)
+        left = 128 - w;
+    if (left < 0)
+        left = 0;
+    return left;
+}

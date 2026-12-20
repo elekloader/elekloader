@@ -55,6 +55,8 @@ static const struct core_machine without = {44, 0, -1, 0xff, 0, "N", "N",
 static const struct core_machine nofns = {46, 0, -1, 0xff, CORE_MACHINE_FNS, "O", "O",
     {KN("LEV"), KN("ENG"), KN("P2"), KN("P3"), KN("P4"), KN("P5"), KN("P6"), KN("P7")}, 0, 0};
 
+int32_t core_number_left(int32_t x, int32_t w);
+
 int main(void)
 {
     const struct core_machine *slots[19] = {0};
@@ -98,6 +100,12 @@ int main(void)
     CHECK(core_machine_face_at(&with, 3, 0) == 0, "no face");
     CHECK(core_machine_face_at(&without, 2, 0) == 0, "no CORE_MACHINE_FNS: no face");
     CHECK(core_machine_face_at(&nofns, 2, 0) == 0, "CORE_MACHINE_FNS with no fns: no face");
+
+    /* a number look's text stays on the 128-pixel screen */
+    CHECK(core_number_left(64, 20) == 54, "centred in the middle");
+    CHECK(core_number_left(8, 30) == 0, "a wide name on knob A starts at 0");
+    CHECK(core_number_left(124, 30) == 98, "a wide name on the last knob ends at 127");
+    CHECK(core_number_left(8, 200) == 0, "wider than the screen starts at 0");
 
     if (fails)
         printf("%d failed\n", fails);

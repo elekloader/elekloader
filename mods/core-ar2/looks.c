@@ -257,6 +257,20 @@ extern const struct core_param *const core_params[];   /* zero-terminated */
 
 int core_machine_text(int32_t id, int32_t value, char *buf);    /* machines.c (0.40) */
 
+int32_t core_number_left(int32_t x, int32_t w);                    /* machfns.c (0.40) */
+
+/* (0.40) a number look's text, centred on the knob as stock's, unless
+ * that would run off the screen: then it is kept on it */
+static void number_text(void *bmp, int32_t x, int32_t y, const char *buf)
+{
+    int32_t w = core_text_width(CORE_FONT_MAIN, buf);
+    int32_t left = core_number_left(x, w);
+    if (left == x - w / 2)
+        core_text_draw(bmp, CORE_FONT_MAIN, x, y - 2, CORE_ALIGN_CENTRE, buf);
+    else
+        core_text_draw(bmp, CORE_FONT_MAIN, left, y - 2, CORE_ALIGN_LEFT, buf);
+}
+
 int core_number_look(int32_t id, int32_t value, void *bmp, int32_t x, int32_t y)
 {
     const uint8_t *u = UIREC(id);
@@ -280,11 +294,11 @@ int core_number_look(int32_t id, int32_t value, void *bmp, int32_t x, int32_t y)
         if (r != 1)
             return 0;                   /* 2: stock goes on with its own number */
         buf[sizeof buf - 1] = 0;
-        core_text_draw(bmp, CORE_FONT_MAIN, x, y - 2, CORE_ALIGN_CENTRE, buf);
+        number_text(bmp, x, y, buf);
         return 1;
     }
     if ((uint32_t)id < STOCK_IDS && core_machine_text(id, value, buf)) {   /* (0.40) the machine's text */
-        core_text_draw(bmp, CORE_FONT_MAIN, x, y - 2, CORE_ALIGN_CENTRE, buf);
+        number_text(bmp, x, y, buf);
         return 1;
     }
     return 0;

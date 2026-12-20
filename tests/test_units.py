@@ -3107,6 +3107,7 @@ def test_core_ar2_0_40_machine_texts_and_faces():
     number = number[:number.index('\n}\n')]
     assert number.index('core_params;') < number.index('core_machine_text(id, value, buf)')
     assert '(f->ui || f->look)) {' in looks
+    assert number.count('number_text(bmp, x, y, buf);') == 2   # kept on the screen (knob A's wide names)
     import json
     mod = json.load(open(os.path.join(core, 'mod.json')))
     assert 'machfns.c' in mod['sources']

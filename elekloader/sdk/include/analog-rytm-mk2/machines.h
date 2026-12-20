@@ -157,7 +157,8 @@ struct core_machine_look {
  *           for the look's own text. Asked wherever stock asks the value's
  *           text (the header as the knob turns, the bottom bar) and by a
  *           number look (look 41, SMP's: the text drawn in place of the
- *           graphic), after the mods' core_params entries.
+ *           graphic, centred on the knob but kept on the screen), after
+ *           the mods' core_params entries.
  *     face  knobs[k]'s face for sound (pages.h, core_knob_faces' rules: a
  *           live sound item, or 0 for the current track's), or 0 for the
  *           record's: a label and name that follow the sound (a knob whose
