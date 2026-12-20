@@ -380,10 +380,9 @@ profile's `slot_claims` already covered 0..53. The TEST machines' records
 (408..460) have no MIDI: +0x18 and +0x1c are -1. For each record a mod
 knob uses in 44..52, `core_boot_init` copies +0x18 (CC 16 + k in the high
 half, LSB 0xffff) and +0x1c (NRPN 1:k, `1 << 7 | k`) from slot 35's record
-at the same sound index, which carries what 34..42 carry. Stock builds its
-CC map (`0x413dd3b4 + 32 m`, one record id per CC 16..23) from the records
-after core's writes. +0x20 is 0 on every hidden record, 34..43 included,
-so it is not written. The TEST machines have fewer records (machines.h),
+at the same sound index, which carries what 34..42 carry. Stock builds its MIDI-in
+maps (CC `0x413dd3b4 + 32 m`) from the records once, before `ev_boot_drive`;
+for a +Drive entry core builds them again (0.41, machines.c). The TEST machines have fewer records (machines.h),
 and they also
 have +0x24 = 0, where 34..42 and every public machine record have 0x600,
 the list kinds that make a record an LFO, velocity and aftertouch

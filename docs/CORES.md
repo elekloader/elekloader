@@ -295,6 +295,8 @@ the one a mod that uses it names in `resources.core`.
   ADAPTING.md, "Machines (core-ar2 0.5, Analog Rytm MKII)").
   A machine's own value texts and labels by knob, with no stock record
   ids (0.40, `CORE_MACHINE_FNS`; same section).
+  CCs and NRPNs for a +Drive mod's machine in a TEST slot, as a flashed
+  one has them (0.41).
   Its companions with Modwerk's Rytm base's names, so Modwerk's
   Rytm mods link on it (ADAPTING.md, "Modwerk's Rytm names"):
   - [sendbus-ar2](../mods/sendbus-ar2): the send bus and its effects

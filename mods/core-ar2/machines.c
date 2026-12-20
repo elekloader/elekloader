@@ -345,13 +345,26 @@ void core_boot_init(void)
     core_std_boot();
 }
 
+/* (0.41) Stock's MIDI-in maps: one pass over the records
+ * (FUN_40006cd8, no arguments; its only call is in main()'s setup, at
+ * 0x40100966, between .boot and ev_boot_drive) files each record's +0x18
+ * and +0x1c into the tables a CC or NRPN in reads (per machine, CC 16..23
+ * at 0x413dd3b4 + 32m and NRPN 1:0..7 at 0x413dcd14 + 32m; per track and
+ * for the FX track), with the knob-to-record map. Nothing builds them
+ * again, so a TEST slot written at ev_boot_drive had no machine rows and
+ * its CCs and NRPNs did nothing. The pass clears what it rebuilds and only
+ * writes the rest, allocates nothing, and at ev_boot_drive no task runs. */
+#define MIDI_MAPS_BUILD ((void (*)(void))0x40006cd8)
+
 /* (0.22) The +Drive mods' machines. The Drive Loader merges their
  * core_machines entries into the table's spare entries at ev_boot_drive,
  * after .boot has walked it, so core walks it again there (store.c,
  * core_boot_drive), before the boot's project load is finished: the
  * flashed entries are done and skipped, a +Drive entry for a free slot is
  * written as a flashed one is at .boot. rec_of follows the records' owner
- * and index, which no entry changes, so it stays as filed. Returns how
+ * and index, which no entry changes, so it stays as filed. (0.41) When it
+ * wrote one, stock's MIDI-in maps are built again from the records, so
+ * the slot's CCs and NRPNs reach it as a flashed one's do. Returns how
  * many it wrote: the boot's load of the working project ran before them,
  * with those slots still hidden (voice mask 0), so it set a track playing
  * one to DISABLE, and core_boot_drive loads the project again. */
@@ -361,5 +374,7 @@ int core_boot_drive_machines(void)
     int n = 0;
     for (e = core_machines; *e; e++)
         n += machine_setup(*e);
+    if (n)
+        MIDI_MAPS_BUILD();
     return n;
 }
