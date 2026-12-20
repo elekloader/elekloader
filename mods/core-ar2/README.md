@@ -407,9 +407,9 @@ the display value.
 ## TEST slots: knob order and knob looks (0.15)
 
 The SRC page table `0x40288028 + 0x24 m` (name, ids on A..H) places
-records on knobs: LEV on H, but on A for TEST machines, whose order core
-makes public when a mod fills one (`place_knobs`). Their UI records
-(0x401a7622) are the tests'; `CORE_MACHINE_LOOKS` replaces them (looks.c).
+records on knobs (TEST: LEV on A; core makes it public, `place_knobs`).
+Their UI records (0x401a7622) are the tests': `CORE_MACHINE_LOOKS` and
+`CORE_MACHINE_FNS` (0.40, machfns.c) replace them.
 
 ## Stock engines, trig sounds, core_param_set (0.15)
 

@@ -293,6 +293,8 @@ the one a mod that uses it names in `resources.core`.
   A machine in a hidden slot with its knobs in the public order on the
   SRC page, as a filled TEST slot has them (0.39, `CORE_MACHINE_ORDER`;
   ADAPTING.md, "Machines (core-ar2 0.5, Analog Rytm MKII)").
+  A machine's own value texts and labels by knob, with no stock record
+  ids (0.40, `CORE_MACHINE_FNS`; same section).
   Its companions with Modwerk's Rytm base's names, so Modwerk's
   Rytm mods link on it (ADAPTING.md, "Modwerk's Rytm names"):
   - [sendbus-ar2](../mods/sendbus-ar2): the send bus and its effects

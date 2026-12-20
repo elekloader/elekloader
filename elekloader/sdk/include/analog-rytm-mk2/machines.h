@@ -114,6 +114,7 @@ struct core_machine {
     const char *label;      /* four letters: "BDT9"; 0: the slot's stock label */
     struct core_machine_knob knobs[8];  /* sound indices 9..16: LEV, then A..H's order */
     const struct core_machine_look *looks;  /* CORE_MACHINE_LOOKS: 8, knobs[]' order */
+    const struct core_machine_fns *fns;     /* CORE_MACHINE_FNS (core 0.40) */
 };
 
 /* flags (core 0.15) */
@@ -121,6 +122,8 @@ struct core_machine {
 /* flags (core 0.39) */
 #define CORE_MACHINE_ORDER 0x0004   /* slots 34..43: knobs[1..7] on A..G, LEV on H,
                                        as a filled TEST slot shows them */
+/* flags (core 0.40) */
+#define CORE_MACHINE_FNS 0x0008     /* fns follows looks */
 
 /* core 0.15: a knob's look (docs/ADAPTING.md, "Machines (core-ar2 0.5,
  * Analog Rytm MKII)"). A slot's records keep the UI record stock built for
@@ -142,6 +145,31 @@ struct core_machine {
 struct core_machine_look {
     int32_t look;
     const void *(*ui)(int32_t id);
+};
+
+/* core 0.40: a knob's value text and face of the machine's own. With
+ * CORE_MACHINE_FNS set, fns answers for the slot's records while the mod
+ * fills it, by knob (k, knobs[]' index: 0 is LEV), so a machine needs no
+ * stock record ids:
+ *
+ *     text  writes knobs[k]'s value text for value (8.8, the sound's word)
+ *           into buf (up to 11 characters and the 0) and answers 1, or 0
+ *           for the look's own text. Asked wherever stock asks the value's
+ *           text (the header as the knob turns, the bottom bar) and by a
+ *           number look (look 41, SMP's: the text drawn in place of the
+ *           graphic), after the mods' core_params entries.
+ *     face  knobs[k]'s face for sound (pages.h, core_knob_faces' rules: a
+ *           live sound item, or 0 for the current track's), or 0 for the
+ *           record's: a label and name that follow the sound (a knob whose
+ *           meaning changes with another knob's value), after the mods'
+ *           core_knob_faces entries. A face with no look and no ui keeps
+ *           the knob's CORE_MACHINE_LOOKS look.
+ *
+ * Either may be 0. Called in the UI task, often: answer from RAM. */
+struct core_knob_face;
+struct core_machine_fns {
+    int (*text)(int32_t k, int32_t value, char *buf);
+    const struct core_knob_face *(*face)(int32_t k, void *sound);
 };
 
 /* flags (core 0.15) */

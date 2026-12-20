@@ -4280,6 +4280,39 @@ const struct core_machine my_machine = {
     {/* knobs */}, my_looks};
 ```
 
+A machine whose knobs need value texts or labels of its own (an engine's
+name on its ENG knob, labels that change with ENG) sets
+`CORE_MACHINE_FNS` (core-ar2 0.40) and points `fns` at a
+`struct core_machine_fns`, which answers by knob, `k` being `knobs[]`'
+index (0 is LEV), so no stock record id is needed:
+
+```c
+static int my_text(int32_t k, int32_t value, char *buf)   /* value 8.8 */
+{
+    if (k != 1)
+        return 0;                       /* the look's own text */
+    strcpy(buf, names[(value * 4) >> 15]);   /* up to 11 characters */
+    return 1;
+}
+static const struct core_knob_face *my_face(int32_t k, void *sound)
+{
+    return k >= 2 ? &faces[engine_of(sound)][k - 2] : 0;   /* sound 0: the current track's */
+}
+static const struct core_machine_fns my_fns = {my_text, my_face};
+const struct core_machine my_machine = {
+    45, my_engine, -1, 0xff, CORE_MACHINE_LOOKS | CORE_MACHINE_FNS, "MY VOICE", "MYVC",
+    {/* knobs */}, my_looks, &my_fns};
+```
+
+The text is asked after the mods' `core_params` entries, wherever stock
+asks a value's text (the header as the knob turns, the bottom bar), and by
+a number look (look 41, SMP's), which draws it in place of the graphic: a
+knob that shows a name rather than a dial takes look 41. The face is
+asked after the mods' `core_knob_faces` entries, with their rules
+(`pages.h`); a face with no `look`, `ui` or range keeps the knob's
+`CORE_MACHINE_LOOKS` look. Both are called in the UI task, often: answer
+from RAM.
+
 The engine is called once per 32-frame block for each voice running the
 machine, from the audio interrupt, as stock's are: `frame` is the analog
 control frame and `blk` the track's parameter block (word k is the

@@ -141,26 +141,43 @@ static uint8_t *ref_record(int32_t k)
 
 void core_store_boot_init(void);    /* store.c (0.14) */
 
+/* (0.40) machfns.c: the machine filling the slot of stock record id, and
+ * the knob (knobs[]' index) the record is, else 0 */
+const struct core_machine *core_machine_knob_at(const uint8_t *records, int32_t id,
+                                                const struct core_machine *const *slots, int32_t *k);
+int core_machine_text_at(const struct core_machine *m, int32_t k, int32_t value, char *buf);
+const struct core_knob_face *core_machine_face_at(const struct core_machine *m, int32_t k, void *sound);
+
 /* (0.15) looks.c: the look core_machines gives stock record id, while a
  * mod fills its slot (CORE_MACHINE_LOOKS; machines.h), else 0 */
 const struct core_machine_look *core_machine_look_of(int32_t id)
 {
-    const uint8_t *r;
     const struct core_machine *m;
     const struct core_machine_look *l;
-    int32_t s, k;
-    if ((uint32_t)id >= RECORD_COUNT)
+    int32_t k;
+    if (!(m = core_machine_knob_at(RECORDS, id, slot_machine, &k)))
         return 0;
-    r = RECORDS + RECORD_SIZE * id;
-    s = L(r, 0x00);
-    k = L(r, 0x04) - 9;
-    if (s < SLOT_FIRST || s > SLOT_LAST || k < 0 || k > 7)
-        return 0;
-    m = slot_machine[s - SLOT_FIRST];
-    if (!m || !(m->flags & CORE_MACHINE_LOOKS) || !m->looks || !m->knobs[k].name)
+    if (!(m->flags & CORE_MACHINE_LOOKS) || !m->looks)
         return 0;
     l = &m->looks[k];
     return l->look || l->ui ? l : 0;
+}
+
+/* (0.40) lock.c and looks.c: the value text and the face the machine
+ * filling the slot of stock record id gives (CORE_MACHINE_FNS; machines.h):
+ * 1 when buf is written, 0 for the look's own; the face, or 0 */
+int core_machine_text(int32_t id, int32_t value, char *buf)
+{
+    int32_t k;
+    const struct core_machine *m = core_machine_knob_at(RECORDS, id, slot_machine, &k);
+    return m ? core_machine_text_at(m, k, value, buf) : 0;
+}
+
+const struct core_knob_face *core_machine_face(int32_t id, void *sound)
+{
+    int32_t k;
+    const struct core_machine *m = core_machine_knob_at(RECORDS, id, slot_machine, &k);
+    return m ? core_machine_face_at(m, k, sound) : 0;
 }
 
 /* (0.15) Which knob of the SRC page shows a record is not in the record:

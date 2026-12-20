@@ -3087,6 +3087,37 @@ def test_core_ar2_0_39_orders_a_hidden_slots_knobs():
     assert test_core_ar2_knoborder.main() == 0
 
 
+def test_core_ar2_0_40_machine_texts_and_faces():
+    """core-ar2 0.40: an entry with CORE_MACHINE_FNS answers its knobs' value texts and faces by knob, after the
+    mods' core_params and core_knob_faces entries, at param_value_text's last word (core_lock_text), in a number
+    look and in core_knob_face; a face with no look keeps the CORE_MACHINE_LOOKS look. machfns.c is built for
+    the computer and run by tests/test_core_ar2_machfns.py."""
+    core = os.path.join(HERE, '..', 'mods', 'core-ar2')
+    h = open(os.path.join(HERE, '..', 'elekloader', 'sdk', 'include', 'analog-rytm-mk2', 'machines.h')).read()
+    assert '#define CORE_MACHINE_FNS 0x0008' in h
+    assert 'const struct core_machine_fns *fns;' in h
+    lock = open(os.path.join(core, 'lock.c')).read()
+    text = lock[lock.index('int core_lock_text('):]
+    assert text.index('core_machine_text(id, value, buf)') < text.index('core_lock_knob_param(')
+    looks = open(os.path.join(core, 'looks.c')).read()
+    face = looks[looks.index('const struct core_knob_face *core_knob_face('):]
+    face = face[:face.index('\n}\n')]
+    assert face.index('core_knob_faces;') < face.index('core_machine_face(id, sound)')
+    number = looks[looks.index('int core_number_look('):]
+    number = number[:number.index('\n}\n')]
+    assert number.index('core_params;') < number.index('core_machine_text(id, value, buf)')
+    assert '(f->ui || f->look)) {' in looks
+    import json
+    mod = json.load(open(os.path.join(core, 'mod.json')))
+    assert 'machfns.c' in mod['sources']
+    import shutil
+    if not shutil.which('cc') or not os.path.exists(os.path.join(HERE, 'core_ar2_machfns_host.c')):
+        print('  skipped: no cc, or not the repository\'s folders')
+        return
+    sys.path.insert(0, HERE)
+    import test_core_ar2_machfns
+    assert test_core_ar2_machfns.main() == 0
+
 def test_core_extension_starts_when_the_guard_lifts():
     """core-ar2 0.36 and core-a4mk2 0.17: core_store_guard(0) after a load core guarded by itself starts the
     extension that load left out, so extension fields take writes again before the next load. Built for the
