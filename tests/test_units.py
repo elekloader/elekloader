@@ -3055,7 +3055,12 @@ def test_core_ar2_0_38_adopts_patterns_at_the_boots_load():
     gate = body[clear:call]
     assert 'store_id(from)' not in gate, 'patterns_adopt is gated by the ID after the clear'
     assert 'known_id(loaded_id)' in gate
+    assert 'loaded_id &&' not in gate, 'a project with no storage (ID 0) is handed over too'
     assert 'patterns_adopt(from, loaded_id)' in body
+    # each pattern with its kit's ID: the image's may be junk at the boot (2026-12-20)
+    kit = src[src.index('int st_kit_load('):]
+    assert 'core_patadopt_kit_loaded(live, id)' in kit[:kit.index('\n}\n')]
+    assert 'core_patadopt_id(live, id)' in src
 
 
 def test_core_extension_starts_when_the_guard_lifts():

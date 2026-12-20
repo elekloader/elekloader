@@ -2380,7 +2380,9 @@ before the mod used core storage), once the whole project is in, each of
 its 129 patterns comes to the same handlers with `scope` `STORE_PATTERN`:
 `live` the live pattern (the working pattern first, then
 `core_pattern_item(0..127)`), `src` its stored pattern (13,101 B), `id` the
-image's layout ID. It comes before `ev_project`, at boot too. A single
+layout ID its kit carried at that kit's load (the image's when it has no
+kit): a project no core with storage saved may hold anything in its store
+bytes, and at boot those are what memory held. It comes before `ev_project`, at boot too. A single
 pattern's SysEx dump is not handed over: without mod rows it carries no
 layout ID, so a dump of this layout's own pattern could not be told from a
 stock one. Two calls help a mod whose older build kept its machine's knobs

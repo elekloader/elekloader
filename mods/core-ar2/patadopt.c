@@ -23,6 +23,14 @@
  * move in the store is a move in the rows; it changes no count, so the
  * rows' room (71) is as before.
  *
+ * A pattern carries no layout ID of its own, and the image's may be
+ * unreadable: a project no core with storage has saved has whatever was
+ * in its store bytes, and at the boot's load those are the stored
+ * project's in memory, which nothing cleared (0.5.3's state read
+ * 0xa72c2d8a, emulator gate 2026-12-20). So a pattern is handed over with
+ * the layout ID its kit carried at that kit's last load (st_kit_load),
+ * decided 2026-12-20.
+ *
  * The pattern's kit: its settings' data (the live pattern +85683, the
  * object 0x400ab34a gives) holds it at +4, a signed byte, -1 for none
  * (0x400aaef8). The pattern objects sit at odd addresses: bytes only. */
@@ -34,6 +42,7 @@
 #define LIVE_PATTERN_SIZE 85760
 #define LIVE_KITS (LIVE_PROJECT + 0xa8cf18)
 #define LIVE_KIT_SIZE 2531
+#define LIVE_KITS_SAVED 0x4f180                 /* then the kits as saved */
 #define LIVE_KIT_SOUNDS 42
 #define LIVE_SOUND_SIZE 152
 #define LIVE_LOCKS 0x2e91
@@ -90,6 +99,34 @@ int core_patadopt_end(void)
 {
     adopting = 0;
     return moved;
+}
+
+/* the layout ID each kit carried at its last load, and whether it has had one */
+static unsigned kit_id[128];
+static unsigned char kit_seen[128];
+
+/* st_kit_load: the kit at live (one of the 128, as edited or as saved) was
+ * loaded from an item of layout id (0 for none) */
+void core_patadopt_kit_loaded(const unsigned char *live, unsigned id)
+{
+    unsigned o;
+    if (live < LIVE_KITS)
+        return;
+    o = (unsigned)(live - LIVE_KITS);
+    if (o >= LIVE_KITS_SAVED)
+        o -= LIVE_KITS_SAVED;
+    if (o % LIVE_KIT_SIZE || o / LIVE_KIT_SIZE >= 128)
+        return;
+    kit_id[o / LIVE_KIT_SIZE] = id;
+    kit_seen[o / LIVE_KIT_SIZE] = 1;
+}
+
+/* the layout ID a live pattern is handed over with: its kit's, else dflt
+ * (no kit, or one not loaded since the boot) */
+unsigned core_patadopt_id(const unsigned char *pattern, unsigned dflt)
+{
+    int kit = (signed char)((const volatile unsigned char *)pattern)[LIVE_SETTINGS + SETTINGS_KIT];
+    return (unsigned)kit < 128 && kit_seen[kit] ? kit_id[kit] : dflt;
 }
 
 /* the sound the pattern's kit gives track (0..11), the live sound as edited,

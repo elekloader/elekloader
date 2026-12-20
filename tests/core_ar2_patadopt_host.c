@@ -22,6 +22,8 @@ void core_patadopt_begin(unsigned char *live);
 int core_patadopt_end(void);
 void *core_pattern_sound(void *pattern, int track);
 int core_pattern_locks_map(void *pattern, int track, const unsigned char *map);
+void core_patadopt_kit_loaded(const unsigned char *live, unsigned id);
+unsigned core_patadopt_id(const unsigned char *pattern, unsigned dflt);
 
 static int fails;
 #define CHECK(c, why) do { if (!(c)) { fails++; printf("FAIL %s (line %d)\n", why, __LINE__); } } while (0)
@@ -45,7 +47,7 @@ int main(void)
     unsigned char map[42], bad[42], *p, *q;
     int c, r;
     core_host_patterns = calloc(129, PATTERN_SIZE);
-    core_host_kits = calloc(128, KIT_SIZE);
+    core_host_kits = calloc(256, KIT_SIZE);    /* as edited, then as saved */
     if (!core_host_patterns || !core_host_kits)
         return 2;
 
@@ -106,6 +108,21 @@ int main(void)
     CHECK(core_pattern_sound(p, 12) == 0, "the FX track has no sound");
     p[SETTINGS + 4] = 0x80;
     CHECK(core_pattern_sound(p, 0) == 0, "a kit past 127");
+
+    /* the ID a pattern is handed over with: its kit's at its last load */
+    p[SETTINGS + 4] = 3;
+    CHECK(core_patadopt_id(p, 0xa72c2d8a) == 0xa72c2d8a, "a kit not loaded since the boot: the image's");
+    core_patadopt_kit_loaded(core_host_kits + KIT_SIZE * 3, 0);
+    CHECK(core_patadopt_id(p, 0xa72c2d8a) == 0, "kit 3 loaded untagged: 0, whatever the image's");
+    core_patadopt_kit_loaded(core_host_kits + KIT_SIZE * 128 + KIT_SIZE * 5, 0x1234);
+    p[SETTINGS + 4] = 5;
+    CHECK(core_patadopt_id(p, 0) == 0x1234, "kit 5 through its saved copy");
+    core_patadopt_kit_loaded(core_host_kits + KIT_SIZE * 5 + 1, 0);
+    core_patadopt_kit_loaded(core_host_kits + KIT_SIZE * 256, 0);
+    core_patadopt_kit_loaded(core_host_kits - KIT_SIZE, 0);
+    CHECK(core_patadopt_id(p, 0) == 0x1234, "no kit's address is left alone");
+    p[SETTINGS + 4] = 0xff;
+    CHECK(core_patadopt_id(p, 77) == 77, "no kit: the image's");
 
     if (!fails)
         printf("ok\n");

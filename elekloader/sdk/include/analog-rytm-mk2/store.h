@@ -109,8 +109,10 @@ typedef void (*ev_store_adopt_fn)(unsigned scope, void *live, const unsigned cha
  * project is in (its kits load after its patterns), each of its 129
  * patterns comes with scope STORE_PATTERN: live the live pattern (the
  * working pattern first, then core_pattern_item(0..127)), src its stored
- * pattern (13,101 B) in the loaded image, read only, id the image's layout
- * ID. Only from a whole project's load (the boot's too, after the +Drive
+ * pattern (13,101 B) in the loaded image, read only, id the layout ID its
+ * kit carried at that kit's load (the image's for a pattern with no kit:
+ * a project no core with storage saved may hold anything in its store
+ * bytes). Only from a whole project's load (the boot's too, after the +Drive
  * mods are linked), before ev_project: a single pattern's SysEx dump is
  * not handed over, since one without mod rows carries no layout ID.
  * Pattern and track fields set here reach storage with the next save, as
