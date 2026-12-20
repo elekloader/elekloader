@@ -4261,7 +4261,12 @@ pages put LEV on A, mods/core-ar2/README.md "TEST slots: knob order and
 knob looks (0.15)"). A hidden slot 34..43 keeps its stock machine's
 order, LEV on H but the rest on A..G in that machine's own order (40, 41
 and 42 shuffle them), unless the entry sets `CORE_MACHINE_ORDER` in
-`flags` (core-ar2 0.39), which gives it the public order too. A TEST record keeps the test machine's look (some draw
+`flags` (core-ar2 0.39), which gives it the public order too. A record's
+CC and NRPN follow its sound index (CC 16 + k, NRPN 1:k for index 9 + k)
+whichever knob shows it, except in an entry with `CORE_MACHINE_ORDER`
+(core-ar2 0.42; hidden or TEST slot), which gets them by knob,
+CC 16..23 and NRPN 1:0..7 on A..H (LEV on H: CC 23), in and out, so a
+machine whose older build kept LEV on A keeps its MIDI numbers. A TEST record keeps the test machine's look (some draw
 as switches, or as ERR above 7); set `CORE_MACHINE_LOOKS` in the entry's
 `flags` and point `looks` at eight `{look, ui}`, one per knob, to draw one
 as any stock knob (`look`, a stock id; 0 keeps the record's) or with a UI

@@ -297,6 +297,8 @@ the one a mod that uses it names in `resources.core`.
   ids (0.40, `CORE_MACHINE_FNS`; same section).
   CCs and NRPNs for a +Drive mod's machine in a TEST slot, as a flashed
   one has them (0.41).
+  CCs and NRPNs by knob for a `CORE_MACHINE_ORDER` machine: CC 16..23
+  and NRPN 1:0..7 on A..H (0.42; same section).
   Its companions with Modwerk's Rytm base's names, so Modwerk's
   Rytm mods link on it (ADAPTING.md, "Modwerk's Rytm names"):
   - [sendbus-ar2](../mods/sendbus-ar2): the send bus and its effects

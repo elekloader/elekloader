@@ -12,6 +12,7 @@
 #define RECORD_COUNT 469
 
 int core_knob_order(int32_t *ids, const uint8_t *records, int32_t s);
+int core_knob_midi(const int32_t *ids, uint8_t *records, int32_t s, const int32_t ref[8][2]);
 
 static uint8_t records[RECORD_SIZE * RECORD_COUNT];
 static int fails;
@@ -35,6 +36,31 @@ static void entry(int32_t *ids, int32_t base, const int *idx, int32_t e)
 {
     for (int k = 0; k < 8; k++)
         ids[k] = idx[k] < 0 ? e : base + idx[k] - 9;
+}
+
+static int32_t word(int32_t id, int o)
+{
+    int32_t v;
+    memcpy(&v, records + RECORD_SIZE * id + o, 4);
+    return v;
+}
+
+static void set_word(int32_t id, int o, int32_t v)
+{
+    memcpy(records + RECORD_SIZE * id + o, &v, 4);
+}
+
+/* stock's MIDI words for index 9 + k: CC 16 + k in the high half (LSB 0xffff), NRPN 1:k */
+static int32_t cc_word(int k) { return (int32_t)((uint32_t)(16 + k) << 16 | 0xffff); }
+static int32_t nrpn_word(int k) { return 1 << 7 | k; }
+
+/* slot s's records from base, each with stock's MIDI for its index */
+static void midi_by_index(int32_t base, int n)
+{
+    for (int k = 0; k < n; k++) {
+        set_word(base + k, 0x18, cc_word(k));
+        set_word(base + k, 0x1c, nrpn_word(k));
+    }
 }
 
 /* A..G show 10..16 and H shows 9 */
@@ -91,6 +117,55 @@ int main(void)
     entry(ids, 300, (const int[8]){ 10, 10, 12, 13, 14, 15, 16, 9 }, 0);
     CHECK(core_knob_order(ids, records, 40) == 1, "an entry with a repeat is written");
     CHECK(ids[0] == 301 && ids[1] == 301 && ids[2] == 303 && ids[7] == 300, "the repeat fills the missing knob");
+
+    /* 0.42: the CCs and NRPNs follow the knob */
+    {
+        int32_t ref[8][2];
+        for (int p = 0; p < 8; p++) {
+            ref[p][0] = cc_word(p);
+            ref[p][1] = nrpn_word(p);
+        }
+
+        /* a hidden slot (40) put in the public order: A..G = 10..16 get CC 16..22, LEV on H CC 23 */
+        midi_by_index(300, 8);
+        entry(ids, 300, fm, 0);
+        core_knob_order(ids, records, 40);
+        CHECK(core_knob_midi(ids, records, 40, (const int32_t (*)[2])ref) == 8, "eight records written");
+        for (int p = 0; p < 7; p++)
+            CHECK(word(301 + p, 0x18) == cc_word(p) && word(301 + p, 0x1c) == nrpn_word(p),
+                  "index 10 + p on knob p has CC 16 + p and NRPN 1:p");
+        CHECK(word(300, 0x18) == cc_word(7) && word(300, 0x1c) == nrpn_word(7), "LEV on H has CC 23, NRPN 1:7");
+
+        /* again: the same words (a +Drive pass over a written slot changes nothing) */
+        core_knob_midi(ids, records, 40, (const int32_t (*)[2])ref);
+        CHECK(word(300, 0x18) == cc_word(7) && word(301, 0x18) == cc_word(0), "a second pass is the same");
+
+        /* a TEST slot (44): records with no MIDI (-1) keep none, the rest follow the knob */
+        midi_by_index(330, 8);
+        set_word(333, 0x18, -1);                /* index 12: no mod knob, no MIDI */
+        set_word(333, 0x1c, -1);
+        entry(ids, 330, test44, 0);
+        core_knob_order(ids, records, 44);
+        CHECK(core_knob_midi(ids, records, 44, (const int32_t (*)[2])ref) == 7, "seven records written");
+        CHECK(word(333, 0x18) == -1 && word(333, 0x1c) == -1, "a record with no MIDI keeps none");
+        CHECK(word(331, 0x18) == cc_word(0) && word(330, 0x18) == cc_word(7), "TEST: A has CC 16, LEV on H CC 23");
+
+        /* five records with the empty value on E..G: the empty value's record is not touched */
+        midi_by_index(340, 5);
+        set_word(468, 0x18, 0x1234);
+        entry(ids, 340, five, 468);
+        core_knob_order(ids, records, 34);
+        CHECK(core_knob_midi(ids, records, 34, (const int32_t (*)[2])ref) == 5, "five records written");
+        CHECK(word(468, 0x18) == 0x1234, "another machine's record stays");
+        CHECK(word(344, 0x18) == cc_word(3) && word(340, 0x18) == cc_word(7), "D has CC 19, H CC 23");
+
+        /* a record on two knobs takes the first position's */
+        midi_by_index(300, 8);
+        entry(ids, 300, (const int[8]){ 10, 10, 12, 13, 14, 15, 16, 9 }, 0);
+        core_knob_order(ids, records, 40);
+        core_knob_midi(ids, records, 40, (const int32_t (*)[2])ref);
+        CHECK(word(301, 0x18) == cc_word(0), "the repeated record keeps A's CC");
+    }
 
     printf(fails ? "%d failed\n" : "ok\n", fails);
     return fails != 0;

@@ -139,6 +139,26 @@ static uint8_t *ref_record(int32_t k)
     return 0;
 }
 
+/* (0.42) Slot 35's CC and NRPN words for sound index 9 + k, read once
+ * before any entry is written: an entry in 35 itself that sets
+ * CORE_MACHINE_ORDER moves its records' words to their knobs, and the
+ * TEST slots and later (+Drive) entries copy stock's. -1 where 35 has no
+ * record at that index. */
+static int32_t ref_midi[8][2];
+static int ref_midi_taken;
+
+static void take_ref_midi(void)
+{
+    if (ref_midi_taken)
+        return;
+    ref_midi_taken = 1;
+    for (int k = 0; k < 8; k++) {
+        uint8_t *q = ref_record(k);
+        ref_midi[k][0] = q ? L(q, 0x18) : -1;
+        ref_midi[k][1] = q ? L(q, 0x1c) : -1;
+    }
+}
+
 void core_store_boot_init(void);    /* store.c (0.14) */
 
 /* (0.40) machfns.c: the machine filling the slot of stock record id, and
@@ -194,10 +214,27 @@ const struct core_knob_face *core_machine_face(int32_t id, void *sound)
  * getting the entry's own empty value. The sound's words, the CCs and
  * NRPNs follow the index, not the knob, so they do not move. */
 int core_knob_order(int32_t *ids, const uint8_t *records, int32_t s);  /* knoborder.c */
+int core_knob_midi(const int32_t *ids, uint8_t *records, int32_t s, const int32_t ref[8][2]);
 
 static void place_knobs(int32_t s)
 {
     core_knob_order((int32_t *)(SRC_PAGES + SRC_PAGE_SIZE * s + 4), RECORDS, s);
+}
+
+/* (0.42) For an entry that sets CORE_MACHINE_ORDER (hidden or TEST slot),
+ * the CCs and NRPNs follow the knob, not the sound index: the record on
+ * knob A..H gets CC 16..23 and NRPN 1:0..7 (so LEV, index 9, on H takes
+ * CC 23), as 0.5.3-era machines that showed index 9 on A had them on
+ * MIDI. Stock's CC and NRPN in (its MIDI-in maps, one record id per CC
+ * 16..23 and NRPN 1:0..7, filed from each record's +0x18 and +0x1c) and
+ * its PARAM OUTPUT send read the record, so the words are all that moves;
+ * the sound's words and p-locks stay at their indices. A record with no
+ * MIDI (a TEST record no mod knob uses) keeps none. Without the flag the
+ * CCs follow the index, as before. */
+static void place_midi(int32_t s)
+{
+    core_knob_midi((const int32_t *)(SRC_PAGES + SRC_PAGE_SIZE * s + 4), RECORDS, s,
+                   (const int32_t (*)[2])ref_midi);
 }
 
 /* (0.15) Stock engines for any machine. The default machine of
@@ -304,6 +341,7 @@ static int machine_setup(const struct core_machine *m)
         NAMES[2 * s] = m->name;
     if (m->label)
         NAMES[2 * s + 1] = m->label;
+    take_ref_midi();
     if (m->engine && (s >= SLOT_TEST || (m->flags & CORE_MACHINE_ORDER)))
         place_knobs(s);                 /* a mod's own machine; a stock one keeps its order */
     for (int id = 0; id < RECORD_COUNT; id++) {
@@ -325,13 +363,15 @@ static int machine_setup(const struct core_machine *m)
         if (s >= SLOT_TEST) {
             uint8_t *q = ref_record(k);
             if (q) {
-                L(r, 0x18) = L(q, 0x18);       /* CC 16 + k */
-                L(r, 0x1c) = L(q, 0x1c);       /* NRPN 1:k */
+                L(r, 0x18) = ref_midi[k][0];   /* CC 16 + k */
+                L(r, 0x1c) = ref_midi[k][1];   /* NRPN 1:k */
                 if (m->flags & CORE_MACHINE_DESTS)
                     L(r, 0x24) = L(q, 0x24);   /* LFO, velocity, aftertouch */
             }
         }
     }
+    if (m->engine && (m->flags & CORE_MACHINE_ORDER))
+        place_midi(s);                  /* (0.42) CC 16 + p on knob p */
     return 1;
 }
 

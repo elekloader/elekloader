@@ -3087,6 +3087,23 @@ def test_core_ar2_0_39_orders_a_hidden_slots_knobs():
     assert test_core_ar2_knoborder.main() == 0
 
 
+def test_core_ar2_0_42_order_ccs_follow_the_knob():
+    """core-ar2 0.42: an entry that sets CORE_MACHINE_ORDER gets CC 16..23 and NRPN 1:0..7 by knob A..H (LEV on
+    H: CC 23), as the Sidecar 0.5.3 machines had them; slot 35's words are read once before any entry is written,
+    and the TEST slots copy those. Unflagged entries keep CCs by sound index. knoborder.c's core_knob_midi is built
+    for the computer and run by tests/test_core_ar2_knoborder.py."""
+    src = open(os.path.join(HERE, '..', 'mods', 'core-ar2', 'machines.c')).read()
+    setup = src[src.index('static int machine_setup('):]
+    setup = setup[:setup.index('\n}\n')]
+    assert setup.index('take_ref_midi();') < setup.index('place_knobs(s)')
+    assert 'if (m->engine && (m->flags & CORE_MACHINE_ORDER))\n        place_midi(s);' in setup
+    assert setup.index('place_midi(s)') > setup.index('L(r, 0x1c) = ref_midi[k][1];')
+    assert 'L(q, 0x18)' not in setup
+    import json
+    mod = json.load(open(os.path.join(HERE, '..', 'mods', 'core-ar2', 'mod.json')))
+    assert mod['version'] == '0.42'
+
+
 def test_core_ar2_0_40_machine_texts_and_faces():
     """core-ar2 0.40: an entry with CORE_MACHINE_FNS answers its knobs' value texts and faces by knob, after the
     mods' core_params and core_knob_faces entries, at param_value_text's last word (core_lock_text), in a number

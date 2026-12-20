@@ -45,6 +45,13 @@
  * flags gets the public order too, knobs[1..7] on A..G and LEV on H (ask
  * for "core": "0.39"). Without it the page is as in 0.38.
  *
+ * A machine's records take CC 16 + k and NRPN 1:k for sound index 9 + k
+ * (LEV, knobs[0], CC 16), whichever knob shows them. From core 0.42 an
+ * entry that sets CORE_MACHINE_ORDER (hidden or TEST slot) gets them by
+ * knob instead: A..H CC 16..23 and NRPN 1:0..7, so knobs[1..7] take CC
+ * 16..22 and LEV on H CC 23, in and out (PARAM OUTPUT). Ask for
+ * "core": "0.42"; on 0.39..0.41 the CCs follow the index.
+ *
  * Mods that used these records as spare parameters (fx-sends, duck,
  * voice-dac) move off them for 0.13; one that still uses a slot's records
  * declares "machine:<n>" in its resources, so the linker refuses it next to
@@ -121,7 +128,9 @@ struct core_machine {
 #define CORE_MACHINE_LOOKS 0x0002   /* looks follows knobs[] */
 /* flags (core 0.39) */
 #define CORE_MACHINE_ORDER 0x0004   /* slots 34..43: knobs[1..7] on A..G, LEV on H,
-                                       as a filled TEST slot shows them */
+                                       as a filled TEST slot shows them; from
+                                       core 0.42, any slot: CC 16..23 and NRPN
+                                       1:0..7 on A..H (LEV CC 23) */
 /* flags (core 0.40) */
 #define CORE_MACHINE_FNS 0x0008     /* fns follows looks */
 
