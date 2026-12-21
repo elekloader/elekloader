@@ -275,4 +275,26 @@ int core_param_set(int32_t track, int32_t index, int32_t value, int32_t out);
 /* core 0.15 */
 int core_voice_released(int32_t voice);
 
+/* core 0.39: the machine list's categories. The list (FUNC + SRC) files
+ * machines in categories, a dotted line and the category's icon at each
+ * change, and sorts each track group by category. Stock knows machines
+ * 0..33 only. A mod names its slot's category in a table of 4-byte records
+ * ending in slot 0, and contributes a pointer to the table:
+ *
+ *     const struct core_machine_section my_sections[] = {{41, 11}, {0}};
+ *     "contribute": [{"to": "core_machine_sections", "order": 50, "data": "00000000",
+ *                     "relocs": [[0, "abs32", "sym:my_sections", 0]]}]
+ *
+ * section: BD 1, SD 2, CP 4, BT 5, RS 6, HH 7, CY 8, CB 9, UT 10, SY 11 (an SY
+ * machine sorts after stock's three). The first record for a slot decides;
+ * one naming any other number counts as none. A slot 34..52 with none is
+ * filed by its home: -1 (no track) in a category of its own just before
+ * DISABLE, any other at the top of the list, as stock. Flashed and +Drive
+ * tables alike (the Drive Loader fills the spare entries). */
+struct core_machine_section {
+    uint8_t slot;           /* 34..52; 0 ends the table */
+    uint8_t section;
+    uint8_t pad[2];
+};
+
 #endif
