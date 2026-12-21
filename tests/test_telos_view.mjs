@@ -324,8 +324,9 @@ try {
   const idleU = () => up.waitForFunction(() => !document.getElementById('view-telos').dataset.busy);
   const cell = n => up.$eval(`#tm-list tr[data-name="${n}"] td:nth-child(3)`, e => e.textContent);
   let box = await up.$eval('#tm-updates', e => e.textContent);
-  check('the shop\'s newer versions are offered, on (by CRC) and off (by name)', /2 updates/.test(box) && /DAC 1\.1 to 1\.2/.test(box) &&
-    /KIT 1\.0 to 1\.1/.test(box) && /Update all \(2\)/.test(box), box);
+  const allTitle = await up.$eval('#tm-update-all', e => e.title);
+  check('the shop\'s newer versions are offered, on (by CRC) and off (by name), counted, not named', /2 updates from the Mod Shop: Update all \(2\)/.test(box) &&
+    !/DAC 1\.1 to 1\.2/.test(box) && /DAC 1\.1 to 1\.2/.test(allTitle) && /KIT 1\.0 to 1\.1/.test(allTitle), `${box} | ${allTitle}`);
   check('a row gives its version and its update', /v1\.1 Update to v1\.2/.test(await cell(F['dac-1.1'][0])), await cell(F['dac-1.1'][0]));
   const lfo = await cell(F['lfo-1.0'][0]);
   check('a newer version that needs a new flash is named, with no button', /v1\.0 \(v1\.1: it needs a new flash\)/.test(lfo) &&
