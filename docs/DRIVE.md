@@ -486,7 +486,10 @@ a blob or `"inline": false` is a `store` refusal (`extension`). The
 allocator places the extension fields as the linker does: each extension
 scope from its used bits, a field kept while its mod declares it alike, a
 parked one keeping its place, a scope repacked (new generation) when it runs
-out. A field that is not one plain field of at most 32 bits in an extension
+out. A new field goes above the scope's low mark, past every bit a field
+holds or held, so a forgotten field's bits stay unused until a repack (saved
+projects still hold its values there); a new field's `"offset"` below the
+mark repacks the scope. A field that is not one plain field of at most 32 bits in an extension
 scope (an array, a blob, a wider one) takes an entry in `core_ext_fields`
 after the flashed build's, parked ones too; past the table's spare entries
 the oldest parked ones are dropped, with a note, and a live set that still

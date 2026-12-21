@@ -1664,9 +1664,13 @@ static void x_taken(const struct ds_state *st, const struct ds_base *b, struct w
     T->n = 0;
     T->a = W->sa;
     T->e = W->se;
-    span_add(T, 0, far_used(b, DS_SCOPES + s + 1));
-    if (!held)
+    if (!held) {
+        span_add(T, 0, far_used(b, DS_SCOPES + s + 1));
         return;
+    }
+    /* up to the low mark: the bits any field holds or held (a forgotten field's stay unused until a repack) */
+    span_add(T, 0, st->low[DS_SCOPES + s] > far_used(b, DS_SCOPES + s + 1) ? st->low[DS_SCOPES + s]
+                                                                         : far_used(b, DS_SCOPES + s + 1));
     for (i = 0; i < nf; i++)
         if (W->fl[i].scope == DS_SCOPES + s + 1 && W->fl[i].placed)
             span_add(T, W->fl[i].off, W->fl[i].off + fspan(&W->fl[i]));

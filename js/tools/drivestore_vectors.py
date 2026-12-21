@@ -113,6 +113,10 @@ M = {'duck': T.DUCK, 'lfo': T.LFO, 'fx': T.FX, 'vdac': T.VDAC, 'a': T.A4, 'b': T
      'pclash': T.mod('pz', T.f('pz_i', 'kit', 4, inline=True, offset=20)),
      'ptop': T.mod('pt', T.f('pt_i', 'kit', 8, inline=True, offset=T.ROOM['kit'] - 8)),
      'ppage': T.mod('pp', T.f('pp_x', 'sound', 8, inline=False, offset=8 * store.EXT_PAYLOAD - 2)),
+     # FORGET DATA of an extension field: the next field goes above its bits, a pinned one on them repacks
+     'xtold': T.mod('xt', T.f('xt_t', 'project', 16, inline=False)),
+     'xtnew': T.mod('xn', T.f('xn_n', 'project', 8, inline=False)),
+     'xtpin': T.mod('xp', T.f('xp_n', 'project', 8, inline=False, offset=4)),
      'pcold': T.mod('pc', {'sym': 'pc_b', 'scope': 'project', 'bytes': 100, 'cold': True, 'offset': 8 * 4000},
                     {'sym': 'pc_x', 'scope': 'project', 'bytes': 12, 'offset': 8 * 2000})}
 LFO_CODES = [(1 << 28 | 3 << 22, 42 | store.LFO_FLAG)]
@@ -209,6 +213,10 @@ RUNS = [
                                      (xbase_json(), ['place', ['pwide']]),
                                      (xbase_json(xused={'xproject': 70008}), ['place', ['duck']])]),
     ('offset without the extension', [(base_json(), ['place', ['ptop', 'duck']]), (base_json(), ['fit', ['pwide']])]),
+    ('ext forget leaves the bits unused', [(xbase_json(), ['place', ['xtold', 'duck']]),
+                                           (xbase_json(), ['place', ['duck']]), (xbase_json(), ['forget', 'xt']),
+                                           (xbase_json(), ['place', ['duck', 'xtnew']]),
+                                           (xbase_json(), ['place', ['duck', 'xtnew', 'xtpin']])]),
     ('offset of a cold blob', [(cbase_json(), ['place', ['pcold', 'cpj']]),
                                (cbase_json(cused={'cproject': 8 * 4050}), ['fit', ['pcold', 'cpj']])]),
 ]
@@ -264,6 +272,10 @@ A4M = {'dist': T.mod('dist', T.f('dist_dig', 'sound', 1, lock=True), T.f('dist_c
                      T.f('pn_q', 'kit', 6), T.f('pn_far', 'sound', 4, offset=600)),
        'pclash': T.mod('pz', T.f('pz_i', 'kit', 4, inline=True, offset=20)),
        'ppage': T.mod('pp', T.f('pp_x', 'sound', 8, inline=False, offset=8 * store.EXT_PAYLOAD - 2)),
+       # FORGET DATA of an extension field: the next field goes above its bits, a pinned one on them repacks
+       'xtold': T.mod('xt', T.f('xt_t', 'project', 16, inline=False)),
+       'xtnew': T.mod('xn', T.f('xn_n', 'project', 8, inline=False)),
+       'xtpin': T.mod('xp', T.f('xp_n', 'project', 8, inline=False, offset=4)),
        'pcold': T.mod('pc', {'sym': 'pc_b', 'scope': 'project', 'bytes': 100, 'cold': True, 'offset': 8 * 4000},
                       {'sym': 'pc_x', 'scope': 'project', 'bytes': 12, 'offset': 8 * 2000}),
        'pcv': T.mod('pv', T.f('pv_c', 'kit', 8, lock=True, cc=True, track='cv', inline=True, offset=48),
@@ -322,6 +334,9 @@ A4_RUNS = [
                             (a4(), ['fit', ['pwide']])]),
     ('a4 offset on held bits repacks', [(xa4(), ['place', ['reslim', 'kfx']]), (xa4(), ['place', ['reslim', 'kfx', 'pin']]),
                                         (xa4(xused={'xproject': 70008}), ['place', ['kfx']])]),
+    ('a4 ext forget leaves the bits unused', [(xa4(), ['place', ['xtold', 'kcv']]), (xa4(), ['place', ['kcv']]),
+                                              (xa4(), ['forget', 'xt']), (xa4(), ['place', ['kcv', 'xtnew']]),
+                                              (xa4(), ['place', ['kcv', 'xtnew', 'xtpin']])]),
     ('a4 offset of a cold blob', [(ca4(), ['place', ['pcold', 'ca4']]),
                                   (ca4(cused={'cproject': 8 * 4050}), ['fit', ['pcold', 'ca4']])]),
 ]

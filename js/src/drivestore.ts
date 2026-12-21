@@ -359,13 +359,14 @@ function isWide(f: { scope: string | null; offset: number | null; count?: number
   return CSCOPES.includes(f.scope!) || XSCOPES.includes(f.scope!) && (f.offset! >= store.WIDE || !!f.count || !!f.bytes)
 }
 
-/** Place fields of an extension scope above the flashed build's used bits, clear of held: first the pinned ones at
+/** Place fields of an extension scope above the flashed build's used bits and the low mark low (bits any field
+ * holds or held: a forgotten field's stay unused until a repack), clear of held: first the pinned ones at
  * their offsets, then the others in order. -> the end bit, or null where a pinned field's bits are taken.
  * drive_store._xpack. */
 function xpack(base: Base, xs: string, fs: NewField[], held: Field[] = [], pins: Map<string, number> = new Map(),
-  room: number = base.info(xs)[0]): number | null {
+  room: number = base.info(xs)[0], low = 0): number | null {
   const used = base.info(xs)[1]
-  const taken: [number, number][] = [[0, used], ...spans(held)]
+  const taken: [number, number][] = [[0, Math.max(used, low)], ...spans(held)]
   let end = Math.max(used, ...taken.map(([, b]) => b))
   for (const f of [...fs.filter(f => pins.has(keyOf(f))), ...fs.filter(f => !pins.has(keyOf(f)))]) {
     let at: number | null
@@ -1248,9 +1249,9 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
       if (genTo.has(xs)) { xrepack(xs, genTo.get(xs)!); continue }
       const pend = fields.filter(f => f.scope === xs && f.offset === null).sort(byKey)
       const held = [...fields, ...st.parked].filter(f => f.scope === xs && f.offset !== null) as Field[]
-      const end = xpack(base, xs, pend, held, pins)
+      const end = xpack(base, xs, pend, held, pins, undefined, sc.low)
       if (end === null) {                       // a pinned field on bits another holds or held
-        why.set(xs, 'a field\'s "offset" is on bits another holds')
+        why.set(xs, 'a field\'s "offset" is on bits another holds or held')
         xrepack(xs, bump(sc.gen))
         continue
       }
