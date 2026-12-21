@@ -192,3 +192,30 @@ export const encodeAsciiReplace = (s: string): Uint8Array => Uint8Array.from(Arr
 })
 
 export const isAscii = (s: string): boolean => /^[\x00-\x7f]*$/.test(s)
+
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+const B64_REV = new Int8Array(128).fill(-1)
+for (let i = 0; i < B64.length; i++) B64_REV[B64.charCodeAt(i)] = i
+
+/** Strict RFC 4648 base64 decoder; null on invalid input. */
+export function fromBase64(s: string): Uint8Array | null {
+  if (!s.length || s.length % 4 !== 0) return null
+  const pad = s.endsWith('==') ? 2 : s.endsWith('=') ? 1 : 0
+  const out = new Uint8Array((s.length / 4) * 3 - pad)
+  let o = 0
+  for (let i = 0; i < s.length; i += 4) {
+    const a = s.charCodeAt(i), b = s.charCodeAt(i + 1)
+    const c = s.charCodeAt(i + 2), d = s.charCodeAt(i + 3)
+    const last = i + 4 === s.length
+    const v0 = a < 128 ? B64_REV[a] : -1
+    const v1 = b < 128 ? B64_REV[b] : -1
+    const v2 = (last && pad >= 2 && c === 61) ? 0 : (c < 128 ? B64_REV[c] : -1)
+    const v3 = (last && pad >= 1 && d === 61) ? 0 : (d < 128 ? B64_REV[d] : -1)
+    if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0) return null
+    const n = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3
+    out[o++] = (n >>> 16) & 0xff
+    if (!last || pad < 2) out[o++] = (n >>> 8) & 0xff
+    if (!last || pad < 1) out[o++] = n & 0xff
+  }
+  return out
+}

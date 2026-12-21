@@ -181,3 +181,56 @@ core_stack_pop_site:
         lea     -0x14(%sp),%sp
         movem.l %d2/%a2-%a3,(%sp)
         jmp     0x400796f4
+
+| (0.37) ev_clip's further routines: each body is the routine's first
+| two instructions, then a jump to its third; ui.c's wrapper sits at the
+| routine's entry (mod.json, op jmp) and calls it like stock.
+        .globl  core_ed_pundo_body, core_ed_tundo_body, core_ed_gcopy_body, core_ed_gpaste_body, core_ed_gclear_body, core_ed_gundo_body, core_ed_rcopy_body, core_ed_rpaste_body, core_ed_preload_body, core_ed_psave_body, core_ed_treload_body, core_ed_tsave_body
+core_ed_pundo_body:                    | 0x400abf2c
+        link.w  %a6,#-28
+        movem.l %d2/%a2-%a3,(%sp)
+        jmp     0x400abf34
+core_ed_tundo_body:                    | 0x400c3874
+        link.w  %a6,#-48
+        movem.l %d2-%d5/%a2-%a5,(%sp)
+        jmp     0x400c387c
+core_ed_gcopy_body:                    | 0x400c468c
+        link.w  %a6,#-40
+        movem.l %d2-%d3/%a2-%a5,(%sp)
+        jmp     0x400c4694
+core_ed_gpaste_body:                    | 0x400c33ae
+        link.w  %a6,#-72
+        movem.l %d2-%d7/%a2-%a5,(%sp)
+        jmp     0x400c33b6
+core_ed_gclear_body:                    | 0x400c44ba
+        link.w  %a6,#-56
+        movem.l %d2-%d7/%a2-%a5,(%sp)
+        jmp     0x400c44c2
+core_ed_gundo_body:                    | 0x400c3666
+        link.w  %a6,#-56
+        movem.l %d2-%d7/%a2-%a5,(%sp)
+        jmp     0x400c366e
+core_ed_rcopy_body:                    | 0x400c4b38
+        link.w  %a6,#-124
+        movem.l %d2-%d7/%a2-%a5,(%sp)
+        jmp     0x400c4b40
+core_ed_rpaste_body:                    | 0x400c39d6
+        link.w  %a6,#-112
+        lea     -72(%a6),%a0
+        jmp     0x400c39de
+core_ed_preload_body:                    | 0x400af64c
+        lea     -12(%sp),%sp
+        movem.l %d2/%a2-%a3,(%sp)
+        jmp     0x400af654
+core_ed_psave_body:                    | 0x400ae5f4
+        lea     -12(%sp),%sp
+        movem.l %d2-%d3/%a2,(%sp)
+        jmp     0x400ae5fc
+core_ed_treload_body:                    | 0x400af6b6
+        lea     -24(%sp),%sp
+        movem.l %d2-%d3/%a2-%a5,(%sp)
+        jmp     0x400af6be
+core_ed_tsave_body:                    | 0x400ae680
+        lea     -24(%sp),%sp
+        movem.l %d2-%d3/%a2-%a5,(%sp)
+        jmp     0x400ae688
