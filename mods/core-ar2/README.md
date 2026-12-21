@@ -390,6 +390,20 @@ takes the category routine (0x400df664) and gives a hidden-slot machine with
 home -1 category 15, which no stock machine has: a line above it and one
 between it and DISABLE. Category 15 has no icon.
 
+**Categories for every mod (machcat.c).** Core holds the category routine
+and the track groups' two sort comparators (0x400bdc5e, 0x400bde1c), so
+mods no longer patch them themselves (voices-ar2 did until its 0.2). A mod
+names its slot's category in a table of `struct core_machine_section`
+records (`{slot, section, 0, 0}`, ending in slot 0) and contributes a
+pointer to it to `core_machine_sections` (analog-rytm-mk2/machines.h;
++Drive tables fill the spare entries). The first record for a slot decides,
+and only the categories stock files machines under count (BD 1, SD 2, CP 4,
+BT 5, RS 6, HH 7, CY 8, CB 9, UT 10, SY 11). A slot with none gets 15 when
+its home is -1, else 0. Stock's comparators order two SY machines by a map
+that knows SY DUAL VCO, SY CHIP and SY RAW only and throws for any other;
+core's keep stock's order for those and put a mod's SY machine after them
+(`tests/test_core_ar2_machcat_host.py`).
+
 ## Machine slots 44..52 and the trig getters (0.13)
 
 **The slots.** A mod may take any of 34..52 (`SLOT_LAST`). The TEST

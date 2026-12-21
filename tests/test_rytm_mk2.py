@@ -341,6 +341,14 @@ def test_core_ar2_sites():
     x = [x for x in mod['sites'] if x.get('target') == 'core_machine_category'][0]
     assert (x['addr'], x['op'], x['stock']) == ('0x400df664', 'jmp', '7221202f0004'), x
     assert img[0x400df664 - DEV.main_load:0x400df66a - DEV.main_load].hex() == x['stock'], x
+    # (0.39) both track-group comparators, taken whole (machcat.c)
+    xs = sorted(x['addr'] for x in mod['sites'] if x.get('target') == 'core_machine_before')
+    assert xs == ['0x400bdc5e', '0x400bde1c'], xs
+    for x in mod['sites']:
+        if x.get('target') == 'core_machine_before':
+            a = int(x['addr'], 16)
+            assert (x['op'], x['stock']) == ('jmp', '4e56ffdc48d70c04'), x
+            assert img[a - DEV.main_load:a + 8 - DEV.main_load].hex() == x['stock'], x
     for x in mod['sites']:                  # a knob label site calls stock's label
         if x.get('target') == 'core_knob_label':
             a = int(x['addr'], 16)
@@ -830,12 +838,11 @@ def test_modwerk_companions():
             js[m] = json.load(fh)
     want = {('sendbus-ar2', '0x4010ee66'): ('jmp', 'a93c00000020'),
             ('voices-ar2', '0x4011f654'): ('jsr', '41f98000ea0c'),
-            ('voices-ar2', '0x400df664'): ('jmp', '7221202f0004'),
-            ('voices-ar2', '0x400bdc5e'): ('jmp', '4e56ffdc48d70c04'),
-            ('voices-ar2', '0x400bde1c'): ('jmp', '4e56ffdc48d70c04'),
             ('amp-ar2', '0x40109c24'): ('jmp', '274000ac274000ec7008274200a8274200e8')}
     got = {(m, x['addr']): (x['op'], x['stock']) for m in MW_COMPANIONS for x in js[m]['sites']}
     assert got == want, got
+    # voices-ar2 0.2 hands its section table to core's core_machine_sections (core 0.39 holds the sites)
+    assert any(c['to'] == 'core_machine_sections' for c in js['voices-ar2']['contribute'])
     # A-H are lockable kit fields (the FX track's parameters), 62 of the kit's 64 bits with the effect's id
     kit = [x for x in js['sendbus-ar2']['storage'] if x['scope'] == 'kit']
     assert sum(x['bits'] for x in kit) == 62 and sum(1 for x in kit if x.get('lock')) == 8, kit
