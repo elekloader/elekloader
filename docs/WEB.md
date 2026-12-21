@@ -444,9 +444,8 @@ builder's Build) points here; its × hides it in this browser.
 
 Its `telos.js` (loaded when the view first opens) talks to TELOS's store
 over Web MIDI SysEx, as `telos unit ...` does, on the devices whose TELOS
-takes the store over USB: the Digitone mk1 and Keys, the Digitakt mk1 and
-II, the Digitone II, the Models, the Analog Rytm MKII and the Analog Four
-MKII (the Octatrack's reads the CF card). `#drive`, the old +Drive mods
+takes the store over USB (all but the Octatrack's, which reads the CF
+card). `#drive`, the old +Drive mods
 view's address, opens this view. It writes nothing but the store, through
 TELOS's own requests (`js/src/telos.ts`, a port of `tools/telos.py`'s
 `Unit`):
@@ -459,7 +458,7 @@ TELOS's own requests (`js/src/telos.ts`, a port of `tools/telos.py`'s
 - **The list** gives each mod's file, title and size, what the last boot
   did with it (loaded, refused with the boot linker's code `E<n>` and its
   text, or dropped), and an ON/off button for the next boot. Remove takes
-  it out of the store (one press). A change loads at the next boot.
+  it out of the store. A change loads at the next boot.
 - **Sending**, dropped or chosen: each file must be a `.elemod` (or
   `.modwerk`) for the chosen device. It goes under its store name
   (`telos.storeName`, as `store_name`): `.elemod`, and past the store's 31
@@ -474,28 +473,9 @@ TELOS's own requests (`js/src/telos.ts`, a port of `tools/telos.py`'s
   refused with its code before anything is sent. Without the `.syx`, the
   unit's boot checks it and the list shows the code. The stock bytes'
   check (code 24) is always the unit's.
-- **Updates from the Mod Shop** (the shop's page only: the builder has no
-  shop list). The unit lists each file's name, size and CRC-32, not its
-  mod's id or version, so a file is known as a shop file by its bytes:
-  `shop/index.json` gives each file's `size` and `crc32`
-  (`build_web.py`). The same size, and the same CRC-32 where the unit gives
-  one (a TELOS store always, the Drive Loaders only for a file in
-  `/mods/active`, else 0), or else the same store name. The list's Shop
-  column gives the version it is, and the shop's newest file of the same mod
-  (id and repository) for the same device and OS, if newer, gets **Update to
-  v<n>**; several get **Update all**. One the shop's TELOS check refuses or
-  says needs a new flash is named, with why, and no button. Opt-in groups
-  count whether ticked or not. An update fetches the file from the site
-  (checked against its sha256), switches the old file off if it is on (two
-  copies on would not load together), sends the new one on or off as the
-  old one was, then removes the old one. A send that fails, or that the
-  build would not load with (left off), puts the old one back on. The old
-  file stays only when the Drive Loader refuses its DELETE with `S_IN_USE`:
-  once it is off, that is a file whose payload ran this boot (a file that ran
-  with no payload is removed at once). It stays, off, and **Remove old
-  copies** takes it out after a restart. Gap: the kept-copy case is covered
-  by `tests/test_telos_view.mjs` (mock) only, not on a unit, because the
-  test mods have no payload.
+- **Shop updates** ([TELOS.md](TELOS.md#sending-mods)): files match by
+  `shop/index.json`'s `size` and `crc32` (`build_web.py`), else (no CRC
+  from the unit) by store name.
 - **Restart the unit** sends RESTART: the unit answers, then restarts into
   the mods that are on. **Format the store** asks first, then empties the
   store's directory.
@@ -524,16 +504,15 @@ TELOS's own requests (`js/src/telos.ts`, a port of `tools/telos.py`'s
   (`telos.NoRoom`).
 
 Each request waits for its reply: 5 s on the Digitone mk1 and II, 30 s on
-the stores that are a file on the +Drive (their block write). A unit that
+the stores that are a file on the +Drive. A unit that
 is busy (its MODS page writing the store) answers BUSY, and the request is
 sent again. `js/test/telos.test.ts` replays what `tools/telos.py` sent and
 read against its tests' fake unit (`js/tools/telos_vectors.py --telos
 <telos checkout>` writes `js/test/telos-vectors.json`): the same requests,
-byte for byte, and the same results and messages, the Rytm's against its
-`FakeRytm` and the A4's against its `FakeA4`. `tests/test_telos_view.mjs`
+byte for byte, and the same results and messages (the Rytm's against
+`FakeRytm`, the A4's against `FakeA4`). `tests/test_telos_view.mjs`
 runs the view in Chromium (Playwright) against a mocked MIDI port answering
-as the Rytm's handler, then as the A4's, then the Rytm's again with shop
-files on it and newer ones in a mocked `shop/index.json`.
+as the Rytm's handler, then as the A4's.
 
 ## What stays private, and how
 

@@ -130,8 +130,14 @@ store.
 
 On the Mod Shop's page the list also says which shop version each file is.
 When the shop has a newer version for the same OS that TELOS takes, its row
-gets **Update to v<n>**, and **Update all** does every one. The new file
-goes on or off as the old one was, and the old one is removed. On the A4 and
+gets **Update to v<n>**, and **Update all** does every one (the newest
+file of the same mod for the same device and OS; one the shop's TELOS check
+refuses or says needs a new flash is named, with why, and no button;
+opt-in groups count, ticked or not). The
+file is fetched from the site and checked against its sha256. The old file
+is switched off, the new one goes on or off as the old one was, and the old
+one is removed; a send that fails, or that the build would not load with,
+puts the old one back on. On the A4 and
 Rytm the old file stays only when its DELETE is refused with `S_IN_USE`:
 the view has switched it off first, so that is a file whose payload ran
 this boot. It stays, off, until the unit restarts: then connect again and
