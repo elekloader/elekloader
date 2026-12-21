@@ -97,7 +97,7 @@ names offsets into its string pool (UTF-8, NUL-terminated):
 | record | bytes | fields |
 |---|---|---|
 | module | 16 | name, version, u8 kind (0 core, 1 flashed mod, 2 a mod that imports `core_desc`), u8 flags (bit 0: has sites), u16 index, u16 first export, u16 export count. Index 0 is the core, then the mods by id |
-| export | 8 | name, u32 address. Grouped by module in module order, by name within a module |
+| export | 8 | name, u32 address. Grouped by module in module order, by name within a module. A module's `storage_requests` are exports too, each `?mod:sym` with address 0 (no mod's export can have that name): the Drive Loader places a +Drive mod's `"on_request"` field they name (DRIVE.md, "+Drive storage") |
 | table | 24 | name, u32 address, u16 entry size, u16 count, u16 capacity (count + spare), u16 flags (bit 0: more entries may be added; bit 1: a render table, the collection's `"render": true`; bit 2: a DSP table; bit 3: the loader may add entries of its own, a mod's may not), u32 offset of its keys, u32 offset of its orders (0 in ABI 1.0) |
 | keys | 4 an entry | `order << 16 \| module index`, in table order, the order held to 0..65,534 (the linker's own entries 65,535) for an ABI 1.0 reader |
 | claim | 8 | u16 kind (1: a resource name; 2: a region, `"<lo> <hi> <name>"` in hex; 3, with `F_STD_MAP`: the core's `std` map, `"<event> <table>"`, one a standard event, by the core, in event order; 4, with `F_KNOBS`: the knob ids a module's entries take, `"<first> <last>"` in hex; 5, with `F_POOLS`: an id pool a module declares, `"<name> <first> <last>"` in hex; 6, with `F_POOLS`: ids a module holds in a pool, the same form, one per run), u16 module index, u32 the name |

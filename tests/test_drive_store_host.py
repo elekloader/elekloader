@@ -53,12 +53,13 @@ def caps(src):
             'cold_flag': int(m.group(1)) if m else 0}
 
 
-def want_words(mods, cap):
+def want_words(mods, cap, requests=()):
     """The chosen mods' fields as the loader gives them: by mod id (bytes), each mod's in its order; with
     extension storage each one's "inline", count and bytes, and with keyed fields its key (dlink.c expands a
-    keyed field into its array)."""
+    keyed field into its array). An "on_request" field nothing asks for is not given (dlink.c wanted())."""
     sys.path.insert(0, ROOT)
-    from elekloader import store
+    from elekloader import drive_store as ds, store
+    kept = {(d[0], d[1]) for d in ds.Want(mods, [tuple(r) for r in requests]).decls}
     out = []
     for m in sorted(mods, key=lambda m: m['id'].encode('utf-8')):
         m, smp = store.expand_samples(m)
@@ -66,6 +67,8 @@ def want_words(mods, cap):
         m, sc = store.expand_scenes(m)
         keys.update(sc)
         for f in m['storage']:
+            if (m['id'], f['sym']) not in kept:
+                continue
             flags = sum(v for k, v in FLAGS if f.get(k) is True) | (8 if f.get('smooth') is False else 0) \
                 | (64 if f.get('track') == 'cv' else 0) | (cap['cold_flag'] if f.get('cold') is True else 0)
             w = '%s %s %d %d %d %d' % (m['id'].encode('utf-8').hex(), f['sym'].encode('utf-8').hex(),
@@ -106,7 +109,7 @@ def step_input(bj, mods, prev, op, arg, cap):
                 fk = bj.get('flashed_keys') or {}
                 words += [str(sum(1 << KEY_NUM[k] for k in bj.get('keeps', ())))]
                 words += [str(fk.get(k, 0)) for k in KEYS]
-    w = want_words(mods, cap)
+    w = want_words(mods, cap, bj.get('requests', ()))
     words += [str(len(w))] + w
     words += [prev.hex() if prev else '-', op]
     if op == 'forget':

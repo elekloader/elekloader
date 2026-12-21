@@ -128,6 +128,8 @@ OFFSETS = 'drive_offsets'        # a loader's export: nonzero sets F_OFFSETS
 F_OFFSETS = 256                  # flags bit 8: the boot allocator places a storage field's "offset"
 POOLS = 'drive_id_pools'         # a loader's export: sets F_POOLS and writes the claims of kinds 5 and 6
 F_POOLS = 512                    # flags bit 9: +Drive mods' "id_pools" and "pool_ids" (claims of kinds 5, 6)
+REQUEST = '?'                    # a flashed module's export '?mod:sym' (address 0): it asks for that "on_request"
+                                 # storage field (store.parse_requests), so the +Drive places it for a loaded mod
 MODULE, EXPORT, TABLE, CLAIM, AREA, SCOPE, RANGE, EXT = 16, 8, 24, 8, 20, 16, 12, 16
 # a site map range's kind (ABI 1.2)
 SITE_SITE, SITE_COPIED, SITE_DEVICE, SITE_BOOT, SITE_RUN, SITE_TRAILER, SITE_CLAIM = 1, 2, 3, 4, 5, 6, 7

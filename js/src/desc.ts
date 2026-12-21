@@ -46,6 +46,8 @@ export const OFFSETS = 'drive_offsets'       // a loader's export: nonzero sets 
 export const F_OFFSETS = 256                 // flags bit 8: the boot allocator places a storage field's "offset"
 export const POOLS = 'drive_id_pools'        // a loader's export: sets F_POOLS and writes the claims of kinds 5 and 6
 export const F_POOLS = 512                   // flags bit 9: +Drive mods' "id_pools" and "pool_ids" (claims of kinds 5, 6)
+export const REQUEST = '?'                   // a flashed module's export '?mod:sym' (address 0): it asks for that "on_request"
+                                             // storage field (store.parse_requests), so the +Drive places it for a loaded mod
 const MODULE = 16, EXPORT = 8, TABLE = 24, CLAIM = 8, AREA = 20, SCOPE = 16, RANGE = 12, EXT = 16
 // a site map range's kind (ABI 1.2)
 export const SITE_SITE = 1, SITE_COPIED = 2, SITE_DEVICE = 3, SITE_BOOT = 4, SITE_RUN = 5, SITE_TRAILER = 6, SITE_CLAIM = 7

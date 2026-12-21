@@ -42,7 +42,10 @@ mod.json:
      "storage": [{"sym", "scope", "bits"}],          mod storage (core-ar2 0.2): fields the
                                                      linker places from the lockfile; "lock":
                                                      true on a sound field gives it a lock
-                                                     code (core-ar2 0.8)
+                                                     code (core-ar2 0.8); "on_request": true
+                                                     places it only while a mod asks for it
+     "storage_requests": ["smpl:smpl_tempo"],        "on_request" fields of other mods this
+                                                     mod asks the linker to place
      "knobs": 4,                                      knob ids (core-ar2 0.13): the linker gives
                                                      the mod 4 ids from 555 up; __knobs is the
                                                      first (`.short __knobs + 2` in a const
@@ -768,6 +771,8 @@ def build(mdir, stock_path, out_dir=None, extra=None):
         doc['machine_knobs'] = mod['machine_knobs']
     if mod.get('pages'):                    # page ids the linker gives out (link.py)
         doc['pages'] = mod['pages']
+    if mod.get('storage_requests'):         # "on_request" fields of other mods it asks for (store.parse_requests)
+        doc['storage_requests'] = mod['storage_requests']
     for k in ('id_pools', 'pool_ids'):      # id pools: a mod's to hand out, a mod's ids from one (link.py)
         if mod.get(k):
             doc[k] = mod[k]

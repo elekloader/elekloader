@@ -15,6 +15,7 @@ import * as store from './store.ts'
 import type { Build } from './drive.ts'
 import { crc32 } from './zip.ts'
 import { repr } from './py.ts'
+import * as desc from './desc.ts'
 
 export const MAGIC = 'DLST'
 export const FORMAT = 1
@@ -112,13 +113,17 @@ export class Base {
   cold: Cold | null                             // core-ar2 0.29: the descriptor's cold rows
   keeps: Set<string>                            // the keyed scopes the core keeps for loaded mods too (KEEP_SYMS)
   flashedKeys: Record<string, number> | null    // flashed core_ext_fields entries of each key; null where not known
+  /** the flashed modules' storage requests (their '?mod:sym' exports): a +Drive mod's "on_request" field they name is
+   *  placed as if a +Drive mod asked for it */
+  requests: [string, string][]
 
   constructor(device: string, scopes: Record<string, [number, number, number]>, flashedId: number | null,
     ancestors: number[] = [], codes: [number, number][] | null = [], ccs: [number, number][] | null = [], inits = 0,
     room: Record<string, number | null> | null = null, ncodes = 0, liveDst = false, core = 'core',
     ext: Ext | null = null, nfields = 0, cold: Cold | null = null, keeps: Iterable<string> = [],
-    flashedKeys: Record<string, number> | null = null) {
+    flashedKeys: Record<string, number> | null = null, requests: Iterable<[string, string]> = []) {
     this.device = device
+    this.requests = [...requests].map(([a, b]) => [a, b] as [string, string])
     this.keeps = new Set(ext === null ? [] : keeps)
     this.flashedKeys = flashedKeys === null ? null : { ...flashedKeys }
     this.ext = ext === null ? null : { used: { ...ext.used }, gen: { ...ext.gen }, ram: ext.ram ?? 0, bytes: ext.bytes ?? 0,
@@ -219,7 +224,11 @@ export class Base {
       ccs === null && tab(store.CCS_TABLE) === undefined ? [] : ccs, inits, room, ct?.count ?? 0,
       ex.has(LFO_DSTS), build.modules[0]?.name ?? 'core',
       ext, tab(store.FIELDS_TABLE)?.count ?? 0, cold, KEYS.filter(k => (KEEP_SYMS[k] ?? []).some(x => ex.has(x))),
-      fe === null ? null : Object.fromEntries(KEYS.map(k => [k, 0])))
+      fe === null ? null : Object.fromEntries(KEYS.map(k => [k, 0])),
+      [...ex].filter(x => x.startsWith(desc.REQUEST) && x.includes(':')).map(x => {
+        const i = x.indexOf(':')
+        return [x.slice(desc.REQUEST.length, i), x.slice(i + 1)] as [string, string]
+      }))
   }
 }
 
@@ -236,10 +245,17 @@ export class Want {
   cold = new Set<string>()                      // core-ar2 0.29: the cold blobs ("cold": true)
   keys = new Map<string, string>()              // the keyed fields: 'scene', 'perf', 'sample' or 'step'
   pins = new Map<string, number>()              // the fields with an "offset": their first bit
+  flashedRequests: [string, string][] = []      // the flashed build's storage requests (Base.requests)
+  onRequest = new Set<string>()                 // the "on_request" fields
+  asks = new Map<string, Set<string>>()         // each mod's requests
 
-  constructor(mods: Record<string, any>[] = []) {
+  /** mods: mod documents ("id", "storage" and "storage_requests"), any order; requests: the flashed build's storage
+   *  requests (Base.requests). An "on_request" field no mod of the set and no flashed module asks for is left out, as
+   *  if not declared (so a placed one parks). */
+  constructor(mods: Record<string, any>[] = [], requests: Iterable<[string, string]> = []) {
     const sorted = [...mods].sort((a, b) => cmpStr(a.id, b.id))
     this.mods = sorted.map(m => m.id)
+    this.flashedRequests = [...requests].map(([a, b]) => [a, b] as [string, string])
     for (let m of sorted) {
       const mid = m.id as string
       // sample, scene, perf and step fields, as the arrays and blobs the flashed linker lays them out as
@@ -262,14 +278,34 @@ export class Want {
       for (const [s, v] of store.parseInline(m)) this.inline.set(K(mid, s), v)
       for (const [s, v] of store.parseCounts(m)) this.counts.set(K(mid, s), v)
       for (const [s, v] of store.parseBlobs(m)) this.blobs.set(K(mid, s), v)
+      for (const s of store.parseOnRequest(m)) this.onRequest.add(K(mid, s))
+      this.asks.set(mid, new Set(store.parseRequests(m).map(([a, b]) => K(a, b))))
     }
+    this.dropUnrequested()
+  }
+
+  /** Leave out the "on_request" fields of this set that nothing asks for (store.unrequested). */
+  dropUnrequested(): void {
+    const asked = new Set(this.flashedRequests.map(([a, b]) => K(a, b)))
+    for (const v of this.asks.values()) for (const k of v) asked.add(k)
+    const off = new Set([...this.onRequest].filter(k => !asked.has(k)))
+    if (!off.size) return
+    const on = (k: string) => !off.has(k)
+    this.decls = this.decls.filter(d => on(K(d[0], d[1])))
+    for (const name of ['locks', 'ccs', 'lfos', 'rough', 'routes', 'handles', 'cvs', 'cold'] as const)
+      this[name] = new Set([...this[name]].filter(on))
+    for (const name of ['inits', 'inline', 'counts', 'blobs', 'keys', 'pins'] as const)
+      (this as any)[name] = new Map([...(this as any)[name]].filter(([k]: [string]) => on(k)))
+    for (const k of off) this.onRequest.delete(k)
   }
 
   /** The same declarations, of the given mods only. */
   of(mods: string[]): Want {
-    const w = new Want(), keep = new Set(mods)
+    const w = new Want([], this.flashedRequests), keep = new Set(mods)
     const mine = (k: string) => keep.has(unK(k)[0])
     w.mods = this.mods.filter(m => keep.has(m))
+    w.onRequest = new Set([...this.onRequest].filter(mine))
+    w.asks = new Map([...this.asks].filter(([m]) => keep.has(m)).map(([m, v]) => [m, new Set(v)]))
     w.decls = this.decls.filter(d => keep.has(d[0]))
     for (const name of ['locks', 'ccs', 'lfos', 'rough', 'routes', 'handles', 'cvs', 'cold'] as const)
       w[name] = new Set([...this[name]].filter(mine))
@@ -279,6 +315,7 @@ export class Want {
     w.blobs = new Map([...this.blobs].filter(([k]) => mine(k)))
     w.keys = new Map([...this.keys].filter(([k]) => mine(k)))
     w.pins = new Map([...this.pins].filter(([k]) => mine(k)))
+    w.dropUnrequested()                         // a requester left out takes its requests with it
     return w
   }
 

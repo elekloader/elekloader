@@ -192,7 +192,7 @@ class Mod2:
         extra = set(doc) - COMMON - {'sections', 'symbols', 'exports', 'imports', 'weak',
                                      'relocs', 'collections', 'contribute', 'copied', 'storage', 'sharc',
                                      'sharc_raw', 'knobs', 'machine_knobs', 'pages', 'id_pools', 'pool_ids',
-                                     'events', 'std', 'ext_payload'}
+                                     'events', 'std', 'ext_payload', 'storage_requests'}
         if extra:
             raise ModError('%s: unknown fields %s' % (name, sorted(extra)))
         for k in ('id', 'version', 'target', 'sections'):
@@ -377,6 +377,8 @@ class Mod2:
             self.counts = store.parse_counts(doc)
             self.blobs = store.parse_blobs(doc)
             self.cold = store.parse_cold(doc)
+            self.on_request = store.parse_on_request(doc)
+            self.requests = store.parse_requests(doc)
         except ModError as e:
             raise ModError('%s: %s' % (name, e))
         self.copied = [(_int(c['lo'], name), _int(c['hi'], name), _int(c['to'], name))
@@ -1128,11 +1130,17 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     # core-ar2 0.28: a core that imports __ext_ram keeps a field in its item's spare bits or its extension
     # record: "inline" true, false, or "prefer" (the default; store.place)
     ext = keeps and store.EXT_SYM in core.imports and store.ext_spec(dev.key, core.version) is not None
-    where = {(m.id, sym): w for m in order for sym, w in (getattr(m, 'inline', None) or {}).items()}
-    counts = {(m.id, sym): n for m in order for sym, n in (getattr(m, 'counts', None) or {}).items()}
-    blobs = {(m.id, sym): n for m in order for sym, n in (getattr(m, 'blobs', None) or {}).items()}
+    # "on_request" fields no mod of the set asks for ("storage_requests"): not placed, their symbols 0
+    off = store.unrequested([(m.id, getattr(m, 'on_request', None) or (), getattr(m, 'requests', None) or ())
+                             for m in order])
+    where = {(m.id, sym): w for m in order for sym, w in (getattr(m, 'inline', None) or {}).items()
+             if (m.id, sym) not in off}
+    counts = {(m.id, sym): n for m in order for sym, n in (getattr(m, 'counts', None) or {}).items()
+              if (m.id, sym) not in off}
+    blobs = {(m.id, sym): n for m in order for sym, n in (getattr(m, 'blobs', None) or {}).items()
+             if (m.id, sym) not in off}
     where.update({k: False for k in list(counts) + list(blobs)})    # arrays and blobs live in the extension
-    cold = [(m.id, sym) for m in order for sym in (getattr(m, 'cold', None) or ())]
+    cold = [(m.id, sym) for m in order for sym in (getattr(m, 'cold', None) or ()) if (m.id, sym) not in off]
     if cold and (store.COLD_GEO_SYMS[0] not in core.imports or store.cold_spec(dev.key, core.version) is None):
         users = sorted({k[0] for k in cold})
         spec = store.cold_spec(dev.key)
@@ -1144,8 +1152,8 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
         if users and not ext:
             raise ModError('%s declare%s %s storage fields, which %s does not keep (no extension storage)'
                            % (', '.join(users), 's' if len(users) == 1 else '', what, core.label()))
-    decls = [(m.id, sym, scope, bits) for m in order for sym, scope, bits in m.storage]
-    samples = [(m.id, sym) for m in order for sym in (getattr(m, 'samples', None) or ())]
+    decls = [(m.id, sym, scope, bits) for m in order for sym, scope, bits in m.storage if (m.id, sym) not in off]
+    samples = [(m.id, sym) for m in order for sym in (getattr(m, 'samples', None) or ()) if (m.id, sym) not in off]
     if samples:                                 # core-ar2 0.30: the core keeps each slot's identity in a blob
         if store.SAMPLE_IDS not in core.imports or store.ext_spec(dev.key, core.version) is None:
             users = sorted({k[0] for k in samples})
@@ -1154,7 +1162,8 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
         decls.append((core.id, store.SAMPLE_IDS, 'project', 8))
         blobs[(core.id, store.SAMPLE_IDS)] = store.SAMPLE_IDS_BYTES
         where[(core.id, store.SAMPLE_IDS)] = False
-    scenes = {(m.id, sym): per for m in order for sym, per in (getattr(m, 'scenes', None) or {}).items()}
+    scenes = {(m.id, sym): per for m in order for sym, per in (getattr(m, 'scenes', None) or {}).items()
+              if (m.id, sym) not in off}
     if scenes:                                  # core-ar2 0.28: the core moves their elements with stock's
         per = set(scenes.values())                # core-a4mk2 0.14 keeps perf (core_perf_moved) and step, no scenes
         kept = ('scene' not in per or store.SCENE_SYM in core.exports) and \
@@ -1207,17 +1216,17 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
             raise ModError('%s give%s lockable parameters CCs, which %s does not keep (no table %s)'
                            % (', '.join(sorted({k[0] for k in ccs})), 's' if len({k[0] for k in ccs}) == 1
                               else '', core.label(), store.CCS_TABLE))
-        inits = {(m.id, sym): v for m in order for sym, v in m.inits.items()}
+        inits = {(m.id, sym): v for m in order for sym, v in m.inits.items() if (m.id, sym) not in off}
         if inits and store.INITS_TABLE not in tables:
             users = sorted({k[0] for k in inits})
             raise ModError('%s give%s storage fields an init, which %s does not keep (no table %s)'
                            % (', '.join(users), 's' if len(users) == 1 else '', core.label(), store.INITS_TABLE))
-        handles = [(m.id, sym) for m in order for sym in m.handles]
+        handles = [(m.id, sym) for m in order for sym in m.handles if (m.id, sym) not in off]
         if handles and store.HANDLES_TABLE not in tables:
             users = sorted({k[0] for k in handles})
             raise ModError('%s mark%s storage fields as handles, which %s does not keep (no table %s)'
                            % (', '.join(users), 's' if len(users) == 1 else '', core.label(), store.HANDLES_TABLE))
-        pins = {(m.id, sym): v for m in order for sym, v in m.offsets.items()}
+        pins = {(m.id, sym): v for m in order for sym, v in m.offsets.items() if (m.id, sym) not in off}
         place_notes = []
         if ext:                                     # each field inline or in its extension record (store.place)
             decls, place_notes = store.place(lock, decls, where, dev.key, core.id, core.version, locks=locks,
@@ -1255,6 +1264,15 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
                 raise ModError('the storage field %s has the name of a symbol a mod exports' % nm)
         for i, data in enumerate(ids):
             entries[store.IDS_TABLE].append((-1, '', i, core, {'data': data, 'relocs': [], 'linker': True}))
+    for _mid, sym in sorted(off):                   # "on_request" and no mod asks for it: not placed, 0
+        store_syms[sym] = 0
+    declared = {(m.id, sym) for m in order for sym, _scope, _bits in m.storage}
+    ids_in = {m.id for m in order}
+    for m in order:                                 # a request for a field the set's mod does not declare
+        for k in getattr(m, 'requests', None) or ():
+            if k[0] in ids_in and k not in declared:
+                store_notes.append('%s asks for the storage field %s:%s, which %s does not declare'
+                                   % (m.id, k[0], k[1], k[0]))
     # knob ids: each "knobs" mod's run, past the ids mods' entries name themselves
     knob_base, knob_notes = {}, []
     if dev.param_ids and (any(m.knobs for m in order) or (new_lock or {}).get('knobs')
@@ -1413,7 +1431,10 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
         mods = [{'name': m.id, 'version': m.version, 'flags': 1 if m.sites else 0,
                  'kind': desc.KIND_CORE if m is core else desc.KIND_LOADER if desc.SYM in m.imports
                  else desc.KIND_FLASHED,
-                 'exports': sorted((nm, w('sym', m, nm)) for nm in m.exports)} for m in order]
+                 'exports': sorted([(nm, w('sym', m, nm)) for nm in m.exports]
+                                   # its storage requests, for the +Drive's "on_request" fields (address 0)
+                                   + [(desc.REQUEST + '%s:%s' % k, 0) for k in getattr(m, 'requests', None) or ()])}
+                for m in order]
         tabs = []
         for c in sorted(tables):
             keys = []

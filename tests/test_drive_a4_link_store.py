@@ -217,6 +217,51 @@ def main():
                                                                [c.id for c in r.live],
                                                                [(c.id, drive.CODES[c.code][0], c.detail) for c in r.choices]))
             prev = st
+    # "on_request" fields on the A4's loader as on the Rytm's: placed only while a living mod or the flashed build
+    # asks, parked when the requester leaves, back in their place; a lockable one is a format refusal
+    with Bench('analog-four-mk2') as B:
+        smpl = storage_mod(B, {'id': 'smpl', 'storage': [{'sym': 'sm_own', 'scope': 'global', 'bits': 5},
+                                                         {'sym': 'sm_tempo', 'scope': 'project', 'bits': 16,
+                                                          'on_request': True}]})
+        client = storage_mod(B, {'id': 'client', 'storage': [{'sym': 'cl_x', 'scope': 'global', 'bits': 1}],
+                                 'storage_requests': ['smpl:sm_tempo']})
+        for flashed in (False, True):
+            F = Built(B) if not flashed else None
+            if flashed:                         # a flashed module asks ('?smpl:sm_tempo' in the descriptor)
+                mods = TD.flashed(B, store=True, stage_top=True, payload_skip=True, abs16=True, collections=True,
+                                  ext=True, offsets=True) + [B.other('flreq', storage_requests=['smpl:sm_tempo'])]
+                F = Built.__new__(Built)
+                out = link.link([link.Mod2(d, d['id']) for d in mods], B.img)
+                F.B, F.out, F.build = B, out, drive.load_build(out.image)
+                ddr_base, run_end = out.layout['ddr']
+                o = out.layout['run_load'] - B.dev.main_load
+                F.ram_base, F.ram, F.desc_at = ddr_base, bytes(out.image[o:o + run_end - ddr_base]), out.map['core_desc']
+            steps = ((('flashed requester: placed', [smpl], True),) if flashed else
+                     (('alone: not placed', [smpl], False), ('with a requester: placed', [smpl, client], True),
+                      ('requester out: parked', [smpl], False), ('requester back', [smpl, client], True)))
+            prev, seen = None, None
+            for name, chosen, placed in steps:
+                sm, ram, st = boot(exe, F, chosen, prev, work)
+                r = twin(F, chosen, prev)
+                bad = compare(F, sm, ram, st, r)
+                d = r.placed.descriptors.get(('smpl', 'sm_tempo'))
+                check('A4 on_request, %s: C and twin agree' % name, not bad and all(x['code'] == 0 for x in sm['status']),
+                      '; '.join(bad) or sm['status'])
+                check('A4 on_request, %s: %s' % (name, 'placed' if placed else 'not placed'),
+                      (d is not None) == placed and (seen is None or not placed or d == seen), d and hex(d))
+                if name.startswith('requester out'):
+                    check('A4 on_request, requester out: the field parks',
+                          'sm_tempo' in [f['sym'] for f in r.placed.state['parked']], r.placed.state['parked'])
+                seen = d if placed and seen is None else seen
+                prev = st
+        lk = storage_mod(B, {'id': 'lk', 'storage': [{'sym': 'lk_a', 'scope': 'sound', 'bits': 4, 'lock': True,
+                                                      'on_request': True}]})
+        F = Built(B)
+        sm, ram, st = boot(exe, F, [lk, smpl], None, work)
+        r = twin(F, [lk, smpl], None)
+        check('A4: a lockable on_request field is a format refusal, in C and twin',
+              (sm['status'][0]['code'], r.choices[0].code) == (drive.CODE['format'],) * 2
+              and not compare(F, sm, ram, st, r), sm['status'])
     if fails:
         print('%d failed' % len(fails))
         return 1

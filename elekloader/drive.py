@@ -102,7 +102,7 @@ STORE_GENS = 'core_store_gens'
 EXT_LAYOUT = 'core_ext_layout'  # core-ar2 0.28: the extension's six layout words
 EXT_COLD = 'core_ext_cold'      # core-ar2 0.29: the cold layout's two words
 MAX_FIELDS = 512                # dstore.h DS_MAX_FIELDS: the fields of every file pass 1 reads
-FIELD_KEYS = ('sym', 'scope', 'bits', 'init', 'lock', 'cc', 'lfo', 'smooth', 'mod', 'handle')
+FIELD_KEYS = ('sym', 'scope', 'bits', 'init', 'lock', 'cc', 'lfo', 'smooth', 'mod', 'handle', 'on_request')
 FIELD_FLAGS = (('lock', 1), ('cc', 2), ('lfo', 4), ('mod', 16), ('handle', 32))
 
 SITE_FIELDS = ('sites', 'copied')     # ... except these on a build with a site map (ABI 1.2)
@@ -477,6 +477,7 @@ class Choice:
         self.exports = []
         self.tables = []                        # the tables it declares (+Drive collections): [(name, entry)]
         self.fields = []                        # its +Drive storage fields (drive_store's documents)
+        self.requests = []                      # its "storage_requests" ("mod:sym" each, once, in order)
         self.sites, self.regions = [], []        # TELOS: [lo, hi) each
         self.drive_sites = []                   # [(lo, hi, is_site)]: its sites, then its copied blocks
         self.drive_claims = []                  # [(lo, hi)]: its contributions' claims (F_CLAIMS)
@@ -679,7 +680,7 @@ def _storage(v, fields, exports, state, build, keep):
         # on a device with kinds (the Analog Four MKII, store.check_flags): no "lfo" (its LFOs take "mod"
         # fields), a kit field can be "mod" (the FX and CV tracks have routes), "track": "cv" a lockable kit field's
         if ((on.get('cc') or on.get('lfo') or on.get('mod') or has_smooth) and not lock) \
-                or (on.get('handle') and (lock or init)) or (lock and scope > 2) \
+                or (on.get('handle') and (lock or init)) or (on.get('on_request') and lock) or (lock and scope > 2) \
                 or (on.get('mod') and scope == 2 and not kinded) or (kinded and on.get('lfo')) \
                 or (cv and not (lock and scope == 2)) or (has_init and bits < 32 and init >> bits):
             return 'format', 'storage'
@@ -703,6 +704,8 @@ def _storage(v, fields, exports, state, build, keep):
                 doc[k] = True
         if on.get('smooth') is False:
             doc['smooth'] = False
+        if on.get('on_request'):
+            doc['on_request'] = True
         if cv:
             doc['track'] = 'cv'
         if init:
@@ -711,6 +714,32 @@ def _storage(v, fields, exports, state, build, keep):
             doc['offset'] = pin
         fields.append(doc)
         exports.append(sym)
+    return None
+
+
+MAX_REQS = 64                           # "storage_requests" entries of all the files pass 1 reads (dlink.c MAX_REQS)
+
+
+def _requests(v, out, state, keep):
+    """A mod's "storage_requests", as the boot linker reads them (dlink.c requests()): "mod:sym" each
+    (store.parse_requests), each once. -> None, or (code, detail)."""
+    if _empty(v):
+        return None
+    if not isinstance(v, list):
+        return 'format', 'storage_requests'
+    for x in v:
+        if not isinstance(x, str):
+            return 'format', 'storage_requests'
+        if not keep(x):
+            return 'limit', 'storage_requests'
+        g = mstore.REQUEST.fullmatch(x)
+        if g is None or len(g[1].encode('utf-8')) > ds.NAME_MAX or len(g[2]) > ds.NAME_MAX:
+            return 'format', 'storage_requests'
+        if x in out:
+            continue
+        if state['reqs'] + len(out) >= MAX_REQS:
+            return 'limit', 'storage_requests'
+        out.append(x)
     return None
 
 
@@ -959,9 +988,12 @@ def pass1(build, c, state):
         if state['syms'] + len(exports) >= build.pools['syms'] or not keep(x):
             return c.refuse('limit', note='symbols')
         exports.append(x)
-    fields = []
+    fields, requests = [], []
     if build.store:
         why = _storage(doc.get('storage'), fields, exports, state, build, keep)
+        if why:
+            return c.refuse(why[0], note=why[1])
+        why = _requests(doc.get('storage_requests'), requests, state, keep)
         if why:
             return c.refuse(why[0], note=why[1])
     tables = []
@@ -1002,6 +1034,7 @@ def pass1(build, c, state):
         if 'event' in x and build.std_map:
             x['to'] = build.std[x['event']]
     c.mod, c.exports, c.fields, c.drive_sites, c.drive_claims = m, exports, fields, sites, claims
+    c.requests = requests
     c.tables = tables
     c.pools, c.asks = pools, asks
     state['idpools'] += len(pools) + len(asks)
@@ -1009,6 +1042,7 @@ def pass1(build, c, state):
     state['syms'] += len(exports) + 2 * len(tables)
     state['colls'] += len(tables)
     state['fields'] += len(fields)
+    state['reqs'] += len(requests)
     state['contribs'] += contribs
     state['sites'] += len(sites) + len(claims)
     state['sdata'] += sum(hi - lo for lo, hi, is_site in sites if is_site)
@@ -1390,9 +1424,10 @@ def _round(build, order):
     return refused
 
 
-def _want(order):
-    """The living mods' storage, as drive_store takes it."""
-    return ds.Want([{'id': c.id, 'storage': c.fields} for c in order if c.alive])
+def _want(build, order):
+    """The living mods' storage and storage requests, and the flashed build's requests, as drive_store takes them."""
+    return ds.Want([{'id': c.id, 'storage': c.fields, 'storage_requests': c.requests} for c in order if c.alive],
+                   build.base.requests)
 
 
 def _fit(build, order):
@@ -1400,7 +1435,7 @@ def _fit(build, order):
     and the last living mod in id order that uses it. -> 1 when it refused one."""
     if not build.store:
         return 0
-    w = _want(order)
+    w = _want(build, order)
     if not w.decls:
         return 0
     b = build.base                              # dstore.c ds_fit_one, first: an array or a blob without extension
@@ -1446,7 +1481,7 @@ def _place(build, order, prev, sizing=False):
     is placed without its tables (drive_store.Base.sizing): the fields' places and the extension's RAM, not the
     codes, CCs or .store bytes."""
     st = ds.decode(prev) if prev is not None else None
-    return ds.allocate(build.base.sizing() if sizing else build.base, st, _want(order))
+    return ds.allocate(build.base.sizing() if sizing else build.base, st, _want(build, order))
 
 
 def _floor(build, p):
@@ -1790,7 +1825,7 @@ def check(build, files, deep=False, store=None):
         for c in r.choices:
             c.refuse('count', state=NONE)
         return r
-    state = {'syms': build.nsyms, 'contribs': 0, 'arena': 1, 'lists': 0, 'fields': 0, 'colls': 0,   # the arena's 0 is ""
+    state = {'syms': build.nsyms, 'contribs': 0, 'arena': 1, 'lists': 0, 'fields': 0, 'reqs': 0, 'colls': 0,   # the arena's 0 is ""
              'sites': 0, 'sdata': 0, 'idpools': 0, 'poolids': 0}
     for c in choices:
         if c.raw is None:
@@ -1820,7 +1855,8 @@ def check(build, files, deep=False, store=None):
             for c in order:
                 if c.alive:
                     for f in c.fields:
-                        glob[f['sym']] = (lambda v=r.placed.descriptors[(c.id, f['sym'])]: v)
+                        # an "on_request" field nothing asks for is not placed: 0
+                        glob[f['sym']] = (lambda v=r.placed.descriptors.get((c.id, f['sym']), 0): v)
         placed, edata, again = {}, [0, 0], False   # entry bytes, entry relocations
         for c in placement(build, order):          # in address order, as the boot reads them
             got, why = _pass2(build, c, lay[0], glob, edata, kn['base'].get(c.id),

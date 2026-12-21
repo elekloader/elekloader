@@ -90,6 +90,13 @@ symbol is 0) and the mods have the whole room. The core reads the flag from
 core_lock_codes: an `"lfo"` field's code has LFO_FLAG set. The flag is not
 stored data, so it is not part of the layout ID.
 
+Fields placed on request. A field declared `"on_request": true` is placed only in a build where a mod names it
+in its top-level `"storage_requests"` (["mod-id:sym", ...]; parse_requests); otherwise the linker leaves it
+out of the declarations (unrequested), as if no mod declared it, and its symbol is 0, like core_lfo_dst's.
+Placed, it is a field like any: left out again, it is freed and comes back in its place. It cannot be lockable.
+The flashed linker also writes each request into the build descriptor, as an export '?mod:sym' of its module,
+so the Drive Loader places a loaded mod's field a flashed module asks for (drive_store.Want).
+
 The smoothed value (core-ar2 0.9). The core smooths a lockable parameter's
 value as stock smooths its own; a lockable field declared `"smooth": false`
 jumps (a type, a mode). Its code has SMOOTH_OFF set in core_lock_codes. Like
@@ -616,6 +623,40 @@ def parse_cold(m):
     return [f['sym'] for f in m.get('storage', []) if isinstance(f, dict) and f.get('cold') is True]
 
 
+def parse_on_request(m):
+    """A mod document's "storage" -> the syms of its fields placed only on request ("on_request": true), in order."""
+    return [f['sym'] for f in m.get('storage', []) if isinstance(f, dict) and f.get('on_request') is True]
+
+
+REQUEST = re.compile(r'([A-Za-z0-9][A-Za-z0-9_.-]*):([A-Za-z_][A-Za-z0-9_]*)')
+
+
+def parse_requests(m):
+    """A mod document's "storage_requests" -> [(mod id, sym)] of the "on_request" fields it asks for, each once, in
+    order: "mod-id:sym" each. Raises ModError."""
+    rq = m.get('storage_requests', [])
+    if not isinstance(rq, list):
+        raise ModError('"storage_requests" is a list of "mod-id:sym"')
+    out = []
+    for r in rq:
+        g = REQUEST.fullmatch(r) if isinstance(r, str) else None
+        if g is None:
+            raise ModError('storage request %r: a request is "mod-id:sym", a mod\'s id and its field\'s C name' % (r,))
+        if (g[1], g[2]) not in out:
+            out.append((g[1], g[2]))
+    return out
+
+
+def unrequested(mods, flashed=()):
+    """The "on_request" fields no mod asks for: mods [(mod id, [on_request syms], [(mod id, sym) requests])];
+    flashed: more requests, the flashed build's (a +Drive set). -> {(mod id, sym)}. A request for a field that is
+    not there, or not "on_request", asks for nothing."""
+    asked = set(flashed)
+    for _mid, _on, rq in mods:
+        asked.update(rq)
+    return {(mid, sym) for mid, on, _rq in mods for sym in on if (mid, sym) not in asked}
+
+
 def expand_samples(m):
     """A mod document -> (a copy whose "storage" has each sample-scope field ("scope": "sample", core-ar2 0.30)
     as the project-scope field it is laid out as: "bits" an array of 127 ("count"), "bytes" a blob of 127 times
@@ -697,9 +738,9 @@ def parse_decls(m):
         raise ModError('"storage" is a list of fields')
     for f in st:
         if not isinstance(f, dict) or set(f) - {'sym', 'scope', 'bits', 'lock', 'cc', 'lfo', 'smooth', 'mod', 'track', 'init',
-                                                'handle', 'offset', 'inline', 'count', 'bytes', 'cold'}:
+                                                'handle', 'offset', 'inline', 'count', 'bytes', 'cold', 'on_request'}:
             raise ModError('a storage field is {"sym", "scope", "bits"}, and "lock" for a lockable one')
-        for k in ('lock', 'cc', 'lfo', 'smooth', 'mod', 'handle', 'inline', 'cold'):
+        for k in ('lock', 'cc', 'lfo', 'smooth', 'mod', 'handle', 'inline', 'cold', 'on_request'):
             if k in f and not isinstance(f[k], bool) and not (k == 'inline' and f[k] == PREFER):
                 raise ModError('storage field %r: "%s" is true or false%s'
                                % (f.get('sym'), k, ', or "prefer"' if k == 'inline' else ''))
@@ -714,6 +755,9 @@ def parse_decls(m):
                            'destination' % (f.get('sym'),))
         if 'smooth' in f and not f.get('lock'):
             raise ModError('storage field %r: only a lockable field ("lock": true) is smoothed'
+                           % (f.get('sym'),))
+        if f.get('on_request') and f.get('lock'):
+            raise ModError('storage field %r: a field placed on request ("on_request": true) is not lockable'
                            % (f.get('sym'),))
         if f.get('handle') and f.get('lock'):
             raise ModError('storage field %r: a handle ("handle": true) is not a parameter: it cannot be lockable'
