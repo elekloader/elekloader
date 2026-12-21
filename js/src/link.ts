@@ -180,6 +180,8 @@ export class Mod2 implements AnyMod {
   scenes = new Map<string, string>()
   blobs = new Map<string, number>()
   cold: string[] = []
+  onRequest: string[] = []                    // its "on_request" fields' syms (store.parse_on_request)
+  requests: [string, string][] = []           // its "storage_requests" (store.parse_requests)
   samples: string[] = []
   regions: Region[]
   names: string[]
@@ -196,7 +198,7 @@ export class Mod2 implements AnyMod {
     this.sha256 = raw ? sha(raw) : null
     if (!pyEq(formatOf(doc), FORMAT2)) throw new ModError(`${name}: not a format-2 .elemod file`)
     const more = new Set(['sections', 'symbols', 'exports', 'imports', 'weak', 'relocs', 'collections', 'contribute', 'copied', 'storage', 'sharc',
-      'sharc_raw', 'knobs', 'machine_knobs', 'pages', 'id_pools', 'pool_ids', 'events', 'std', 'ext_payload'])
+      'sharc_raw', 'knobs', 'machine_knobs', 'pages', 'id_pools', 'pool_ids', 'events', 'std', 'ext_payload', 'storage_requests'])
     const extra = Object.keys(doc).filter(k => !COMMON.has(k) && !more.has(k)).sort()
     if (extra.length) throw new ModError(`${name}: unknown fields ${repr(extra)}`)
     for (const k of ['id', 'version', 'target', 'sections']) if (!(k in doc)) throw new ModError(`${name}: no "${k}"`)
@@ -368,6 +370,8 @@ export class Mod2 implements AnyMod {
       this.counts = store.parseCounts(doc)
       this.blobs = store.parseBlobs(doc)
       this.cold = store.parseCold(doc)
+      this.onRequest = store.parseOnRequest(doc)
+      this.requests = store.parseRequests(doc)
     } catch (e) {
       if (e instanceof ModError) throw new ModError(`${name}: ${e.message}`)
       throw e
@@ -1096,11 +1100,14 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
   // core-ar2 0.28: a core that imports __ext_ram keeps a field in its item's spare bits or its extension record:
   // "inline" true, false, or "prefer" (the default; store.place)
   const ext = keeps && core.imports.includes(store.EXT_SYM) && store.extSpec(dev.key, core.version) !== null
-  const where = new Map(order.flatMap(m => [...m.inline].map(([sym, w]) => [m.id + '\0' + sym, w] as [string, store.Where])))
-  const counts = order.flatMap(m => [...m.counts].map(([sym, n]) => [m.id, sym, n] as [string, string, number]))
-  const blobs = order.flatMap(m => [...m.blobs].map(([sym, n]) => [m.id, sym, n] as [string, string, number]))
+  // "on_request" fields no mod of the set asks for ("storage_requests"): not placed, their symbols 0
+  const off = store.unrequested(order.map(m => [m.id, m.onRequest, m.requests] as [string, string[], [string, string][]]))
+  const on = (mid: string, sym: string) => !off.has(mid + ' ' + sym)
+  const where = new Map(order.flatMap(m => [...m.inline].filter(([sym]) => on(m.id, sym)).map(([sym, w]) => [m.id + '\0' + sym, w] as [string, store.Where])))
+  const counts = order.flatMap(m => [...m.counts].filter(([sym]) => on(m.id, sym)).map(([sym, n]) => [m.id, sym, n] as [string, string, number]))
+  const blobs = order.flatMap(m => [...m.blobs].filter(([sym]) => on(m.id, sym)).map(([sym, n]) => [m.id, sym, n] as [string, string, number]))
   for (const [mid, sym] of [...counts, ...blobs]) where.set(mid + '\0' + sym, false)   // arrays and blobs live in the extension
-  const cold = order.flatMap(m => m.cold.map(sym => [m.id, sym] as [string, string]))
+  const cold = order.flatMap(m => m.cold.filter(sym => on(m.id, sym)).map(sym => [m.id, sym] as [string, string]))
   if (cold.length && (!core.imports.includes(store.COLD_GEO_SYMS[0]) || store.coldSpec(dev.key, core.version) === null)) {
     const users = [...new Set(cold.map(k => k[0]))].sort(cmp)
     const spec = store.coldSpec(dev.key)
@@ -1111,8 +1118,8 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     if (users.length && !ext)
       throw new ModError(`${users.join(', ')} declare${users.length === 1 ? 's' : ''} ${what} storage fields, which ${core.label()} does not keep (no extension storage)`)
   }
-  let decls: store.Decl[] = order.flatMap(m => m.storage.map(([sym, scope, bits]) => [m.id, sym, scope, bits] as store.Decl))
-  const samples = order.flatMap(m => m.samples.map(sym => [m.id, sym] as [string, string]))
+  let decls: store.Decl[] = order.flatMap(m => m.storage.filter(([sym]) => on(m.id, sym)).map(([sym, scope, bits]) => [m.id, sym, scope, bits] as store.Decl))
+  const samples = order.flatMap(m => m.samples.filter(sym => on(m.id, sym)).map(sym => [m.id, sym] as [string, string]))
   if (samples.length) {                         // core-ar2 0.30: the core keeps each slot's identity in a blob
     if (!core.imports.includes(store.SAMPLE_IDS) || store.extSpec(dev.key, core.version) === null) {
       const users = [...new Set(samples.map(k => k[0]))].sort(cmp)
@@ -1122,7 +1129,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     blobs.push([core.id, store.SAMPLE_IDS, store.SAMPLE_IDS_BYTES])
     where.set(core.id + ' ' + store.SAMPLE_IDS, false)
   }
-  const scenes = new Map(order.flatMap(m => [...m.scenes].map(([sym, per]) => [m.id + '\0' + sym, per] as [string, string])))
+  const scenes = new Map(order.flatMap(m => [...m.scenes].filter(([sym]) => on(m.id, sym)).map(([sym, per]) => [m.id + '\0' + sym, per] as [string, string])))
   if (scenes.size) {                            // core-ar2 0.28: the core moves their elements with stock's
     const per = new Set(scenes.values())       // core-a4mk2 0.14 keeps perf (core_perf_moved) and step, no scenes
     const kept = (!per.has('scene') || core.exports.includes(store.SCENE_SYM))
@@ -1171,17 +1178,17 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
       const users = [...new Set(ccs.map(k => k[0]))].sort(cmp)
       throw new ModError(`${users.join(', ')} give${users.length === 1 ? 's' : ''} lockable parameters CCs, which ${core.label()} does not keep (no table ${store.CCS_TABLE})`)
     }
-    const inits = order.flatMap(m => [...m.inits].map(([sym, v]) => [m.id, sym, v] as [string, string, number]))
+    const inits = order.flatMap(m => [...m.inits].filter(([sym]) => on(m.id, sym)).map(([sym, v]) => [m.id, sym, v] as [string, string, number]))
     if (inits.length && !tables.has(store.INITS_TABLE)) {
       const users = [...new Set(inits.map(k => k[0]))].sort(cmp)
       throw new ModError(`${users.join(', ')} give${users.length === 1 ? 's' : ''} storage fields an init, which ${core.label()} does not keep (no table ${store.INITS_TABLE})`)
     }
-    const handles = order.flatMap(m => m.handles.map(sym => [m.id, sym] as [string, string]))
+    const handles = order.flatMap(m => m.handles.filter(sym => on(m.id, sym)).map(sym => [m.id, sym] as [string, string]))
     if (handles.length && !tables.has(store.HANDLES_TABLE)) {
       const users = [...new Set(handles.map(k => k[0]))].sort(cmp)
       throw new ModError(`${users.join(', ')} mark${users.length === 1 ? 's' : ''} storage fields as handles, which ${core.label()} does not keep (no table ${store.HANDLES_TABLE})`)
     }
-    let pins = order.flatMap(m => [...m.offsets].map(([sym, v]) => [m.id, sym, v] as [string, string, number]))
+    let pins = order.flatMap(m => [...m.offsets].filter(([sym]) => on(m.id, sym)).map(([sym, v]) => [m.id, sym, v] as [string, string, number]))
     let placeNotes: string[] = []
     if (ext) {                                   // each field inline or in its extension record (store.place)
       ;[decls, placeNotes] = store.place(lock, decls, where, dev.key, core.id, core.version,
@@ -1207,6 +1214,15 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     for (const nm of storeSyms.keys())
       if (taken.has(nm) || LINKER_SYMS.has(nm) || EXT_PAYLOAD_SYMS.has(nm)) throw new ModError(`the storage field ${nm} has the name of a symbol a mod exports`)
     ids.forEach((data, i) => entries.get(store.IDS_TABLE)!.push([-1, '', i, core, { to: store.IDS_TABLE, order: -1, data, relocs: [], claims: [], i, linker: true }]))
+  }
+  for (const k of [...off].sort(cmp)) storeSyms.set(k.split(' ')[1], 0)   // "on_request" and no mod asks for it: 0
+  {
+    const declared = new Set(order.flatMap(m => m.storage.map(([sym]) => m.id + ' ' + sym)))
+    const idsIn = new Set(order.map(m => m.id))
+    for (const m of order)                       // a request for a field the set's mod does not declare
+      for (const [a, b] of m.requests)
+        if (idsIn.has(a) && !declared.has(a + ' ' + b))
+          storeNotes.push(`${m.id} asks for the storage field ${a}:${b}, which ${a} does not declare`)
   }
   // knob ids: each "knobs" mod's run, past the ids mods' entries name themselves
   let knobBase = new Map<string, number>(), knobNotes: string[] = []
@@ -1396,7 +1412,9 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     const modules = order.map(m => ({
       name: m.id, version: m.version, flags: m.sites.length ? 1 : 0,
       kind: m === core ? desc.KIND_CORE : m.imports.includes(desc.SYM) ? desc.KIND_LOADER : desc.KIND_FLASHED,
-      exports: [...m.exports].sort(cmp).map(nm => [nm, w('sym', m, nm)] as [string, number]),
+      // its storage requests too, for the +Drive's "on_request" fields (address 0)
+      exports: [...m.exports.map(nm => [nm, w('sym', m, nm)] as [string, number]),
+        ...m.requests.map(([a, b]) => [desc.REQUEST + a + ':' + b, 0] as [string, number])].sort((x, y) => cmp(x[0], y[0])),
     }))
     const tabs = [...tables.keys()].sort(cmp).map(c => {
       const e = tables.get(c)![1], keys: [number, number][] = []

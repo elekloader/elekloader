@@ -24,7 +24,7 @@ A4 = 'analog-four-mk2'
 A4_ROOM = {'sound': 32, 'kit': 128, 'global': 64, 'track': 16, 'pattern': 32, 'project': 18224}
 
 
-def base_json(used=None, gen=None, codes=(), ccs=(), inits=0, spare=32, fid=T.FID, live=False, dev=T.DEV):
+def base_json(used=None, gen=None, codes=(), ccs=(), inits=0, spare=32, fid=T.FID, live=False, dev=T.DEV, requests=()):
     used, gen = used or {}, gen or {}
     room = A4_ROOM if dev == A4 else T.ROOM
     out = {'device': dev, 'scopes': {s: [room[s], used.get(s, 0), gen.get(s, 1)] for s in store.SCOPES},
@@ -32,6 +32,8 @@ def base_json(used=None, gen=None, codes=(), ccs=(), inits=0, spare=32, fid=T.FI
            'ccs': [list(c) for c in ccs], 'inits': inits, 'room': {t: spare for t in ds.TABLES}}
     if live:                                    # a core with its LFO destinations' fields live (core_lfo_dsts)
         out['live_dst'] = True
+    if requests:                                # the flashed modules' storage requests ('?mod:sym' exports)
+        out['requests'] = [list(r) for r in requests]
     return out
 
 
@@ -69,7 +71,8 @@ def kbase_json(keeps=('scene', 'perf', 'sample', 'step'), fkeys=None, **kw):
 def make_base(j):
     return ds.Base(j['device'], j['scopes'], j['flashed_id'], j['ancestors'], j['codes'], j['ccs'], j['inits'],
                    j['room'], live_dst=j.get('live_dst', False), ext=j.get('ext'), nfields=j.get('nfields', 0),
-                   cold=j.get('cold'), keeps=j.get('keeps', ()), flashed_keys=j.get('flashed_keys'))
+                   cold=j.get('cold'), keeps=j.get('keeps', ()), flashed_keys=j.get('flashed_keys'),
+                   requests=[tuple(r) for r in j.get('requests', ())])
 
 
 M = {'duck': T.DUCK, 'lfo': T.LFO, 'fx': T.FX, 'vdac': T.VDAC, 'a': T.A4, 'b': T.B4,
@@ -114,7 +117,11 @@ M = {'duck': T.DUCK, 'lfo': T.LFO, 'fx': T.FX, 'vdac': T.VDAC, 'a': T.A4, 'b': T
      'ptop': T.mod('pt', T.f('pt_i', 'kit', 8, inline=True, offset=T.ROOM['kit'] - 8)),
      'ppage': T.mod('pp', T.f('pp_x', 'sound', 8, inline=False, offset=8 * store.EXT_PAYLOAD - 2)),
      'pcold': T.mod('pc', {'sym': 'pc_b', 'scope': 'project', 'bytes': 100, 'cold': True, 'offset': 8 * 4000},
-                    {'sym': 'pc_x', 'scope': 'project', 'bytes': 12, 'offset': 8 * 2000})}
+                    {'sym': 'pc_x', 'scope': 'project', 'bytes': 12, 'offset': 8 * 2000}),
+     # "on_request" fields: placed only while a mod of the set (or the flashed build) asks for them
+     'smpl': T.mod('smpl', T.f('sm_own', 'global', 5), T.f('sm_tempo', 'project', 16, on_request=True)),
+     'client': dict(T.mod('client', T.f('cl_x', 'global', 1)), storage_requests=['smpl:sm_tempo', 'smpl:nope']),
+     'zreq': dict(T.mod('zreq', T.f('zr_a', 'project', 8)), storage_requests=['smpl:sm_tempo'])}
 LFO_CODES = [(1 << 28 | 3 << 22, 42 | store.LFO_FLAG)]
 MANY = [(1 << 28, c) for c in range(42, 126)]
 TAKEN = [(0, cc) for cc in store.DEVICES[T.DEV]['ccs'] if cc not in (84, 85)]
@@ -123,6 +130,12 @@ TAKEN = [(0, cc) for cc in store.DEVICES[T.DEV]['ccs'] if cc not in (84, 85)]
 # each place goes on from the state before it
 RUNS = [
     ('fresh, nothing', [(base_json(), ['place', []])]),
+    ('on_request: asked for, parked, back, forgotten, flashed requester, a requester refused for room',
+     [(base_json(), ['place', ['smpl']]), (base_json(), ['place', ['smpl', 'client']]), (base_json(), ['place', ['smpl']]),
+      (base_json(), ['place', ['client', 'smpl']]), (base_json(), ['place', ['smpl']]), (base_json(), ['forget', 'smpl']),
+      (base_json(), ['place', ['smpl', 'client']]), (base_json(requests=[('smpl', 'sm_tempo')]), ['place', ['smpl']]),
+      (base_json(used={'project': 3760}), ['fit', ['smpl', 'zreq']]),
+      (base_json(used={'project': 3760}), ['fit', ['smpl', 'client', 'zreq']])]),
     ('fresh, two mods', [(base_json(used={'sound': 20, 'kit': 8}), ['place', ['duck', 'lfo']])]),
     ('park and return', [(base_json(), ['place', ['duck', 'lfo']]), (base_json(), ['place', ['lfo']]),
                          (base_json(), ['place', ['lfo', 'small']]), (base_json(), ['place', ['duck', 'lfo', 'small']])]),
@@ -332,13 +345,13 @@ def run(steps, mods=M):
     for bj, (op, arg) in steps:
         b = make_base(bj)
         if op == 'fit':
-            out.append({'fit': [list(r) for r in ds.fit(b, ds.Want([mods[k] for k in arg]))]})
+            out.append({'fit': [list(r) for r in ds.fit(b, ds.Want([mods[k] for k in arg], b.requests))]})
         elif op == 'forget':
             st, changed = ds.forget(st, arg)
             out.append({'store': ds.encode(st).hex(), 'changed': changed})
         else:
             try:
-                p = ds.allocate(b, st, ds.Want([mods[k] for k in arg]))
+                p = ds.allocate(b, st, ds.Want([mods[k] for k in arg], b.requests))
             except ModError as e:
                 out.append({'error': str(e)})
                 continue

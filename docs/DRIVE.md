@@ -434,6 +434,17 @@ destination field too and so a little more RAM.
   parks and comes back like a mod's field. The A4 has none of this: its
   LFOs take `"mod"` fields, so the link refuses `"lfo"`, and a kit field
   may be `"mod"`.
+- **On request**: an `"on_request"` field (FORMAT.md, "Mod storage") is
+  placed only while a living mod names it in `"storage_requests"`, or a
+  flashed module does (its `?mod:sym` export in the descriptor:
+  DRIVE-BYTES.md); otherwise it is not in the set (its symbol 0), so a
+  placed one parks when its last requester leaves and comes back in its
+  place, and FORGET DATA drops it as any parked field. The boot linker
+  (`dlink.c` `wanted()`, `drive_store.Want`) leaves it out before the
+  allocator runs, so `.store` is unchanged. A flashed `"on_request"` field
+  is the flashed link's: a +Drive requester does not place it. A lockable
+  `"on_request"` field and a request that is not `mod-id:sym` are `format`
+  refusals; past 64 requests in a set, `limit`.
 - **Offset** (`F_OFFSETS`): a field's `"offset"` is placed as flashed, and
   refused only for bits that are not there: [DRIVE-OFFSETS.md](DRIVE-OFFSETS.md).
 - **Room**: `fit` refuses the last mod in id order while a scope, the free

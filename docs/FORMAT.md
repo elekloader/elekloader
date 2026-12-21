@@ -434,7 +434,10 @@ no `init`, otherwise); it is refused with a core that has no table
 lockable one or one with an `init` can take `"handle": true` (core-ar2
 0.11): it holds a mod's handle on something kept elsewhere, 0 for none;
 the mark is not in the lockfile or the layout ID, and it is refused with
-a core that has no table `core_handles`. Any field can take `"offset": N`,
+a core that has no table `core_handles`. Any field but a lockable one can
+take `"on_request": true`: it is placed only in a build where a mod asks
+for it, by naming it in its top-level `"storage_requests"`
+(`["smpl-machines:smpl_tempo"]`, each `mod-id:sym`; below). Any field can take `"offset": N`,
 its first bit in the scope: the allocator places it there and nowhere else
 (below). `"inline"`, `"count"`, `"bytes"`, `"cold"` and the sample, scene,
 perf and step scopes: ADAPTING.md's sections. Only a core that imports
@@ -497,7 +500,13 @@ with a sound `"lfo"` field, a core that imports `core_lfo_dst` gets it as a soun
 field of its own (`mod` its id, the device's bits: 7 on the Analog Rytm
 MKII), placed like a mod's, and in a build with a kit `"lfo"` field one that
 imports `core_fx_lfo_dst` gets that as a kit field (7 bits); in a build
-without one the symbol is 0 and the field is not placed. docs/ADAPTING.md's
+without one the symbol is 0 and the field is not placed. An `"on_request"`
+field is the same: placed while a mod of the build names it in
+`"storage_requests"`, else not placed and its symbol 0 (`store.unrequested`);
+once placed it is kept, freed and back like any field, so a build without
+the requester frees it and one with the requester again gets its old place.
+A request for a field the build's mod does not declare is a note, and one for
+a mod not in the build asks for nothing. docs/ADAPTING.md's
 two "Mod storage" sections have the rest.
 
 ### DSP code

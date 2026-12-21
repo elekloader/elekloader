@@ -42,6 +42,9 @@ The rules mirror elekloader/store.py's, turned to face the flashed build:
   core's id, placed only while a chosen mod has an "lfo" field of that scope, the flashed build places
   none and its core keeps them live (core_lfo_dsts, core-ar2 0.14): it counts in the room and parks like
   a mod's, and the loader writes its descriptor into core_lfo_dsts;
+- an "on_request" field (store.py "Fields placed on request") is in the set only while a chosen mod or a
+  flashed module (Base.requests, its '?mod:sym' exports) asks for it (Want leaves it out otherwise), so
+  without a requester it is not placed, and a placed one parks;
 - the live layout ID is the flashed layout's ID while the .store holds nothing and no generation moved;
   otherwise the first 4 bytes of a SHA-256 of the flashed ID, each scope's generation and every field
   (parked ones too) and lock code (layout_id). A park or a return changes no bit, so it keeps the ID. The
@@ -103,7 +106,7 @@ import hashlib
 import struct
 import zlib
 
-from . import store
+from . import desc, store
 from .elemod import ModError
 
 MAGIC = b'DLST'
@@ -163,8 +166,12 @@ class Base:
     one at boot; core: the core's id, whose fields those are."""
 
     def __init__(self, device, scopes, flashed_id, ancestors=(), codes=(), ccs=(), inits=0, room=None, ncodes=0,
-                 live_dst=False, core='core', ext=None, nfields=0, cold=None, keeps=(), flashed_keys=None):
+                 live_dst=False, core='core', ext=None, nfields=0, cold=None, keeps=(), flashed_keys=None,
+                 requests=()):
         self.device = device
+        # the flashed modules' storage requests ({(mod id, sym)}, their '?mod:sym' exports): a +Drive mod's
+        # "on_request" field they name is placed as if a +Drive mod asked for it
+        self.requests = frozenset(requests)
         # the keyed scopes (KEYS) whose fields the core keeps for loaded mods too, from its exports (core_scene_moved,
         # core_perf_moved, core_step_moved, core_sample_field), and how many flashed core_ext_fields entries carry
         # each key's flag ({key: n}; None where the build's entries are not known, a descriptor alone)
@@ -298,11 +305,13 @@ class Base:
         flashed_keys = None if fe is None else {k: sum(1 for (e,) in fe if _entry_key(e) == k) for k in KEYS}
         ex = build.flashed_exports
         keeps = {k for k, syms in KEEP_SYMS.items() if any(x in ex for x in syms)}
+        requests = {tuple(x[len(desc.REQUEST):].split(':', 1)) for x in ex
+                    if x.startswith(desc.REQUEST) and ':' in x}
         return cls(build.device_key, sc, fid, [a[0] for a in (ids or [])[1:]],
                    [] if codes is None and i is None else codes,
                    [] if ccs is None and build.table.get(store.CCS_TABLE) is None else ccs, inits, room, ncodes,
                    live_dst=LFO_DSTS in ex, core=core, ext=ext, nfields=nfields, cold=cold, keeps=keeps,
-                   flashed_keys=flashed_keys)
+                   flashed_keys=flashed_keys, requests=requests)
 
     def sizing(self):
         """The base for sizing a placement where the build's tables are not known (a descriptor alone, as
@@ -350,9 +359,13 @@ TABLES = (store.CODES_TABLE, store.CCS_TABLE, store.INITS_TABLE, store.HANDLES_T
 class Want:
     """The storage the chosen +Drive mods declare, in id order (UTF-8 bytes)."""
 
-    def __init__(self, mods):
-        """mods: [mod document (a dict with "id" and "storage")], any order."""
+    def __init__(self, mods, requests=()):
+        """mods: [mod document (a dict with "id", "storage" and "storage_requests")], any order; requests: the
+        flashed build's storage requests (Base.requests). An "on_request" field no mod of the set and no flashed
+        module asks for is left out, as if not declared (so a placed one parks)."""
         self.mods = sorted((m['id'] for m in mods), key=_b)
+        self.flashed_requests = frozenset(requests)
+        self.on_request, self.asks = set(), {}  # the "on_request" fields; each mod's requests
         self.decls, self.locks, self.ccs, self.inits = [], set(), set(), {}
         self.lfos, self.rough, self.routes, self.handles, self.cvs = set(), set(), set(), set(), set()
         # core-ar2 0.28: each field's "inline" (True, False or store.PREFER), and arrays' counts and blobs' bytes
@@ -379,18 +392,37 @@ class Want:
             self.inits.update({(mid, s): v for s, v in store.parse_inits(m).items()})
             self.cvs.update((mid, s) for s in store.parse_cvs(m))
             self.pins.update({(mid, s): v for s, v in store.parse_offsets(m).items()})
+            self.on_request.update((mid, s) for s in store.parse_on_request(m))
+            self.asks[mid] = set(store.parse_requests(m))
+        self._drop_unrequested()
+
+    def _drop_unrequested(self):
+        """Leave out the "on_request" fields of this set that nothing asks for (store.unrequested)."""
+        asked = set(self.flashed_requests).union(*self.asks.values())
+        off = {k for k in self.on_request if k not in asked}
+        if not off:
+            return
+        self.decls = [d for d in self.decls if (d[0], d[1]) not in off]
+        for name in ('locks', 'ccs', 'lfos', 'rough', 'routes', 'handles', 'cvs', 'cold'):
+            setattr(self, name, {k for k in getattr(self, name) if k not in off})
+        for name in ('inits', 'inline', 'counts', 'blobs', 'keys', 'pins'):
+            setattr(self, name, {k: v for k, v in getattr(self, name).items() if k not in off})
+        self.on_request -= off
 
     def of(self, mods):
         """The same declarations, of the given mods only."""
-        w = Want([])
+        w = Want([], self.flashed_requests)
         keep = set(mods)
         w.mods = [m for m in self.mods if m in keep]
+        w.on_request = {k for k in self.on_request if k[0] in keep}
+        w.asks = {m: set(v) for m, v in self.asks.items() if m in keep}
         w.decls = [d for d in self.decls if d[0] in keep]
         for name in ('locks', 'ccs', 'lfos', 'rough', 'routes', 'handles', 'cvs', 'cold'):
             setattr(w, name, {k for k in getattr(self, name) if k[0] in keep})
         w.inits = {k: v for k, v in self.inits.items() if k[0] in keep}
         for name in ('inline', 'counts', 'blobs', 'keys', 'pins'):
             setattr(w, name, {k: v for k, v in getattr(self, name).items() if k[0] in keep})
+        w._drop_unrequested()                   # a requester left out takes its requests with it
         return w
 
     def mode(self, k, ext=True):
