@@ -332,11 +332,15 @@ def test_core_ar2_sites():
                     0x40037c1a: ('jsr', 'core_knob_label'), 0x40037d42: ('jsr', 'core_knob_label'),
                     0x400d37fa: ('jsr', 'core_knob_label'),
                     0x4003a1c6: ('jsr', 'core_knob_name'), 0x4003a8d6: ('jsr', 'core_knob_name')}, lock
-    # (0.38) the SRC machine list builder's end: DISABLE moved last; the site replays both stock
+    # (0.39) the SRC machine list builder's end: DISABLE moved last; the site replays both stock
     # instructions (the free's argument, the pc-relative call to 0x400bc4cc)
     x = [x for x in mod['sites'] if x.get('target') == 'core_machine_list_site'][0]
     assert (x['addr'], x['op'], x['stock']) == ('0x400bed90', 'jmp', '2f2f002c4ebad736'), x
     assert img[0x400bed90 - DEV.main_load:0x400bed98 - DEV.main_load].hex() == x['stock'], x
+    # (0.39) the machine category routine, taken whole: home -1 hidden-slot machines get category 15
+    x = [x for x in mod['sites'] if x.get('target') == 'core_machine_category'][0]
+    assert (x['addr'], x['op'], x['stock']) == ('0x400df664', 'jmp', '7221202f0004'), x
+    assert img[0x400df664 - DEV.main_load:0x400df66a - DEV.main_load].hex() == x['stock'], x
     for x in mod['sites']:                  # a knob label site calls stock's label
         if x.get('target') == 'core_knob_label':
             a = int(x['addr'], 16)

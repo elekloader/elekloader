@@ -383,6 +383,13 @@ end, so such a machine, flashed or from the +Drive, comes just before it.
 With none, DISABLE is already last and nothing moves. It runs only when the
 list is built.
 
+The list menu draws a dotted line between categories (a byte per stock
+machine at 0x40257d70, 0 for the hidden slots) where the category changes
+from one that is not 0, so such a machine shared DISABLE's category. Core
+takes the category routine (0x400df664) and gives a hidden-slot machine with
+home -1 category 15, which no stock machine has: a line above it and one
+between it and DISABLE. Category 15 has no icon.
+
 ## Machine slots 44..52 and the trig getters (0.13)
 
 **The slots.** A mod may take any of 34..52 (`SLOT_LAST`). The TEST

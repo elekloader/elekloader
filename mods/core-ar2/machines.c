@@ -444,3 +444,26 @@ void core_machine_list_order(int32_t *const *vec)
         p[0] = p[1];
     p[0] = MACHINE_DISABLE;
 }
+
+/* (0.39) the machine list's categories. The list menu draws a dotted line
+ * between categories and a category's icon beside its first row; the
+ * category is FUN_400df664's (a byte per machine 0..33 at 0x40257d70, 0 for
+ * every other number), and a line goes in only where the category changes
+ * from one that is not 0. So a hidden-slot machine with home -1 (category 0)
+ * just before DISABLE (14) shared DISABLE's category. Core takes the routine
+ * (0x400df664) and gives such a machine a category of its own, 15, which no
+ * stock machine has: a line above it and one between it and DISABLE, and no
+ * icon (the icon switch has none for 15). Its other callers sort the track
+ * groups (0x400bdc5e, 0x400bde1c), which never hold a home -1 machine, and
+ * draw the rows (0x400dec98, 0x400de6d8). */
+#define CATEGORIES ((const uint8_t *)0x40257d70)
+#define CATEGORY_HOMELESS 15
+
+int core_machine_category(uint32_t m)
+{
+    if (m < 34)
+        return CATEGORIES[m];
+    if (m <= SLOT_LAST && (int8_t)AVAIL[2 * m] == -1)
+        return CATEGORY_HOMELESS;
+    return 0;
+}
