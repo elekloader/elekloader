@@ -275,7 +275,7 @@ int core_param_set(int32_t track, int32_t index, int32_t value, int32_t out);
 /* core 0.15 */
 int core_voice_released(int32_t voice);
 
-/* core 0.39: the machine list's categories. The list (FUNC + SRC) files
+/* core 0.40: the machine list's categories. The list (FUNC + SRC) files
  * machines in categories, a dotted line and the category's icon at each
  * change, and sorts each track group by category. Stock knows machines
  * 0..33 only. A mod names its slot's category in a table of 4-byte records
