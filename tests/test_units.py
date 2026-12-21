@@ -3101,7 +3101,7 @@ def test_core_ar2_0_38_order_ccs_follow_the_knob():
     assert 'L(q, 0x18)' not in setup
     import json
     mod = json.load(open(os.path.join(HERE, '..', 'mods', 'core-ar2', 'mod.json')))
-    assert mod['version'] == '0.38'
+    assert tuple(map(int, mod['version'].split('.'))) >= (0, 38)
 
 
 def test_core_ar2_0_38_machine_texts_and_faces():
