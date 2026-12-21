@@ -136,10 +136,10 @@ core_slot_copy_body:                    | 0x4003502c (store, slot), 0.24
         jmp     0x40035034
 
 | (0.39) 0x400bed90, the SRC machine list builder's end (the list's vector
-| in %a2): `move.l 0x2c(%sp),-(%sp); jsr (pc)` to 0x400bc4cc, which frees
-| the second group's vector. DISABLE moves to the list's end (machines.c),
-| then both stock instructions, the argument left pushed as stock leaves it,
-| and back to 0x400bed98. %d0, %d1, %a0, %a1 are free here.
+| in %a2), where stock calls 0x400bc4cc to free the second group's vector.
+| DISABLE moves to the list's end (machines.c), then that call is made with
+| the same argument, left pushed as stock leaves it, and back to
+| 0x400bed98. %d0, %d1, %a0, %a1 are free here.
 core_machine_list_site:
         move.l  %a2,-(%sp)
         jsr     core_machine_list_order

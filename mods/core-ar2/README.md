@@ -373,37 +373,6 @@ as stock does for a machine its voice may not run (checked on a unit, below).
 `examples/machine-ar2` is the smallest machine: BD COPY in slot 36, which
 runs BD CLASSIC with BD CLASSIC's knobs.
 
-(0.39) DISABLE is the machine list's last entry. The SRC machine list's
-builder (0x400bebce; the list menu and the SRC knob's step both use it)
-puts the track's own machines first, then the other tracks' (each group
-sorted), then the machines with home -1 in number order: 8, 15, 16 and
-DISABLE (27). A mod machine with home -1 sits in a slot above 27, so it came
-after DISABLE. At the builder's end (0x400bed90) core moves DISABLE to the
-end, so such a machine, flashed or from the +Drive, comes just before it.
-With none, DISABLE is already last and nothing moves. It runs only when the
-list is built.
-
-The list menu draws a dotted line between categories (a byte per stock
-machine at 0x40257d70, 0 for the hidden slots) where the category changes
-from one that is not 0, so such a machine shared DISABLE's category. Core
-takes the category routine (0x400df664) and gives a hidden-slot machine with
-home -1 category 15, which no stock machine has: a line above it and one
-between it and DISABLE. Category 15 has no icon.
-
-**Categories for every mod (machcat.c).** Core holds the category routine
-and the track groups' two sort comparators (0x400bdc5e, 0x400bde1c), so
-mods no longer patch them themselves (voices-ar2 did until its 0.2). A mod
-names its slot's category in a table of `struct core_machine_section`
-records (`{slot, section, 0, 0}`, ending in slot 0) and contributes a
-pointer to it to `core_machine_sections` (analog-rytm-mk2/machines.h;
-+Drive tables fill the spare entries). The first record for a slot decides,
-and only the categories stock files machines under count (BD 1, SD 2, CP 4,
-BT 5, RS 6, HH 7, CY 8, CB 9, UT 10, SY 11). A slot with none gets 15 when
-its home is -1, else 0. Stock's comparators order two SY machines by a map
-that knows SY DUAL VCO, SY CHIP and SY RAW only and throws for any other;
-core's keep stock's order for those and put a mod's SY machine after them
-(`tests/test_core_ar2_machcat_host.py`).
-
 ## Machine slots 44..52 and the trig getters (0.13)
 
 **The slots.** A mod may take any of 34..52 (`SLOT_LAST`). The TEST
