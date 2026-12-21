@@ -418,3 +418,29 @@ int core_boot_drive_machines(void)
         MIDI_MAPS_BUILD();
     return n;
 }
+
+/* (0.39) DISABLE last in the machine list. The SRC machine list's builder
+ * (0x400bebce; its users: the list menu 0x400def76 and the SRC knob's step
+ * 0x400bedce) fills a vector of machine numbers in three groups: the
+ * track's own machines, the other tracks' machines (each group sorted),
+ * then the machines with home -1 in number order (8, 15, 16, then DISABLE,
+ * 27). Every hidden slot is above 27, so a mod's machine with home -1 came
+ * after DISABLE. At the builder's end (0x400bed90, before its call freeing
+ * the second group's vector) core moves DISABLE to the vector's end, so it is
+ * the list's last entry whatever mods add, flashed or +Drive; with no such
+ * machine it is already there and nothing moves. Runs when the list is
+ * built (a menu opened, a knob step), never in audio. */
+#define MACHINE_DISABLE 27
+
+void core_machine_list_order(int32_t *const *vec)
+{
+    int32_t *p = vec[0], *end = vec[1];
+    for (; p < end; p++)
+        if (*p == MACHINE_DISABLE)
+            break;
+    if (p == end || p + 1 == end)
+        return;                         /* none, or already last */
+    for (; p < end - 1; p++)
+        p[0] = p[1];
+    p[0] = MACHINE_DISABLE;
+}

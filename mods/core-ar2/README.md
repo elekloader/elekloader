@@ -373,6 +373,16 @@ as stock does for a machine its voice may not run (checked on a unit, below).
 `examples/machine-ar2` is the smallest machine: BD COPY in slot 36, which
 runs BD CLASSIC with BD CLASSIC's knobs.
 
+(0.39) DISABLE is the machine list's last entry. The SRC machine list's
+builder (0x400bebce; the list menu and the SRC knob's step both use it)
+puts the track's own machines first, then the other tracks' (each group
+sorted), then the machines with home -1 in number order: 8, 15, 16 and
+DISABLE (27). A mod machine with home -1 sits in a slot above 27, so it came
+after DISABLE. At the builder's end (0x400bed90) core moves DISABLE to the
+end, so such a machine, flashed or from the +Drive, comes just before it.
+With none, DISABLE is already last and nothing moves. It runs only when the
+list is built.
+
 ## Machine slots 44..52 and the trig getters (0.13)
 
 **The slots.** A mod may take any of 34..52 (`SLOT_LAST`). The TEST
