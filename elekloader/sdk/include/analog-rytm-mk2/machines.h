@@ -39,6 +39,19 @@
  * rest in each test's own order), and CORE_MACHINE_LOOKS (below) gives a
  * knob a stock knob's look in place of the test machine's.
  *
+ * The hidden slots 34..43 keep their stock machine's knob order: LEV on H,
+ * but the rest on A..G in that machine's own order (40, 41 and 42 shuffle
+ * them). From core 0.38 an entry there that sets CORE_MACHINE_ORDER in
+ * flags gets the public order too, knobs[1..7] on A..G and LEV on H (ask
+ * for "core": "0.38"). Without the flag the page keeps the stock order.
+ *
+ * A machine's records take CC 16 + k and NRPN 1:k for sound index 9 + k
+ * (LEV, knobs[0], CC 16), whichever knob shows them. From core 0.38 an
+ * entry that sets CORE_MACHINE_ORDER (hidden or TEST slot) gets them by
+ * knob instead: A..H CC 16..23 and NRPN 1:0..7, so knobs[1..7] take CC
+ * 16..22 and LEV on H CC 23, in and out (PARAM OUTPUT). Ask for
+ * "core": "0.38".
+ *
  * Mods that used these records as spare parameters (fx-sends, duck,
  * voice-dac) move off them for 0.13; one that still uses a slot's records
  * declares "machine:<n>" in its resources, so the linker refuses it next to
@@ -108,10 +121,18 @@ struct core_machine {
     const char *label;      /* four letters: "BDT9"; 0: the slot's stock label */
     struct core_machine_knob knobs[8];  /* sound indices 9..16: LEV, then A..H's order */
     const struct core_machine_look *looks;  /* CORE_MACHINE_LOOKS: 8, knobs[]' order */
+    const struct core_machine_fns *fns;     /* CORE_MACHINE_FNS (core 0.38) */
 };
 
 /* flags (core 0.15) */
 #define CORE_MACHINE_LOOKS 0x0002   /* looks follows knobs[] */
+/* flags (core 0.38) */
+#define CORE_MACHINE_ORDER 0x0004   /* slots 34..43: knobs[1..7] on A..G, LEV on H,
+                                       as a filled TEST slot shows them; in
+                                       any slot: CC 16..23 and NRPN
+                                       1:0..7 on A..H (LEV CC 23) */
+/* flags (core 0.38) */
+#define CORE_MACHINE_FNS 0x0008     /* fns follows looks */
 
 /* core 0.15: a knob's look (docs/ADAPTING.md, "Machines (core-ar2 0.5,
  * Analog Rytm MKII)"). A slot's records keep the UI record stock built for
@@ -133,6 +154,32 @@ struct core_machine {
 struct core_machine_look {
     int32_t look;
     const void *(*ui)(int32_t id);
+};
+
+/* core 0.38: a knob's value text and face of the machine's own. With
+ * CORE_MACHINE_FNS set, fns answers for the slot's records while the mod
+ * fills it, by knob (k, knobs[]' index: 0 is LEV), so a machine needs no
+ * stock record ids:
+ *
+ *     text  writes knobs[k]'s value text for value (8.8, the sound's word)
+ *           into buf (up to 11 characters and the 0) and answers 1, or 0
+ *           for the look's own text. Asked wherever stock asks the value's
+ *           text (the header as the knob turns, the bottom bar) and by a
+ *           number look (look 41, SMP's: the text drawn in place of the
+ *           graphic, centred on the knob but kept on the screen), after
+ *           the mods' core_params entries.
+ *     face  knobs[k]'s face for sound (pages.h, core_knob_faces' rules: a
+ *           live sound item, or 0 for the current track's), or 0 for the
+ *           record's: a label and name that follow the sound (a knob whose
+ *           meaning changes with another knob's value), after the mods'
+ *           core_knob_faces entries. A face with no look and no ui keeps
+ *           the knob's CORE_MACHINE_LOOKS look.
+ *
+ * Either may be 0. Called in the UI task, often: answer from RAM. */
+struct core_knob_face;
+struct core_machine_fns {
+    int (*text)(int32_t k, int32_t value, char *buf);
+    const struct core_knob_face *(*face)(int32_t k, void *sound);
 };
 
 /* flags (core 0.15) */

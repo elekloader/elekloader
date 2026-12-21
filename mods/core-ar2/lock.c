@@ -661,19 +661,26 @@ unsigned core_knob_label(void *set, int id)
  * passed): a mod parameter's value, with a trig held its lock's, as a
  * number. Stock would check the id against the set (vtable +36) and, for the
  * id a mod page borrows (an Error record, another machine's parameter),
- * write ERR. Where stock takes the id for the set's sound, it is stock's. */
+ * write ERR. Where stock takes the id for the set's sound, it is stock's.
+ * (0.38) A stock id whose slot a machine fills shows that machine's text
+ * first (machines.h, CORE_MACHINE_FNS). */
 int core_param_lock_owns(int id);              /* rows.c (0.11) */
 int core_scale_has(const struct core_lock_param *p);           /* scale.c (0.11) */
 int core_scale_unshow(const struct core_lock_param *p, int dial);
 int core_held_depth_now(int id);                               /* scenes.c (0.11) */
 
+int core_machine_text(int32_t id, int32_t value, char *buf);    /* machines.c (0.38) */
+
 int core_lock_text(void *set, int id, int value, char *buf)
 {
     unsigned code;
     unsigned char *s;
-    const struct core_lock_param *p = core_lock_knob_param(set, id, &code, &s);
+    const struct core_lock_param *p;
     unsigned v, d;
     int n = 0, digits = 0;
+    if (id > 0 && id < 469 && core_machine_text(id, value, buf))   /* (0.38) CORE_MACHINE_FNS */
+        return 1;
+    p = core_lock_knob_param(set, id, &code, &s);
     if (!p && !core_param_lock_owns(id))      /* (0.11) a mod-kept lock's id: its number too */
         return 0;
     if (p && core_scale_has(p) && !core_held_depth_now(id))  /* (0.11) the field's value */

@@ -139,67 +139,102 @@ static uint8_t *ref_record(int32_t k)
     return 0;
 }
 
+/* (0.38) Slot 35's CC and NRPN words for sound index 9 + k, read once
+ * before any entry is written: an entry in 35 itself that sets
+ * CORE_MACHINE_ORDER moves its records' words to their knobs, and the
+ * TEST slots and later (+Drive) entries copy stock's. -1 where 35 has no
+ * record at that index. */
+static int32_t ref_midi[8][2];
+static int ref_midi_taken;
+
+static void take_ref_midi(void)
+{
+    if (ref_midi_taken)
+        return;
+    ref_midi_taken = 1;
+    for (int k = 0; k < 8; k++) {
+        uint8_t *q = ref_record(k);
+        ref_midi[k][0] = q ? L(q, 0x18) : -1;
+        ref_midi[k][1] = q ? L(q, 0x1c) : -1;
+    }
+}
+
 void core_store_boot_init(void);    /* store.c (0.14) */
+
+/* (0.38) machfns.c: the machine filling the slot of stock record id, and
+ * the knob (knobs[]' index) the record is, else 0 */
+const struct core_machine *core_machine_knob_at(const uint8_t *records, int32_t id,
+                                                const struct core_machine *const *slots, int32_t *k);
+int core_machine_text_at(const struct core_machine *m, int32_t k, int32_t value, char *buf);
+const struct core_knob_face *core_machine_face_at(const struct core_machine *m, int32_t k, void *sound);
 
 /* (0.15) looks.c: the look core_machines gives stock record id, while a
  * mod fills its slot (CORE_MACHINE_LOOKS; machines.h), else 0 */
 const struct core_machine_look *core_machine_look_of(int32_t id)
 {
-    const uint8_t *r;
     const struct core_machine *m;
     const struct core_machine_look *l;
-    int32_t s, k;
-    if ((uint32_t)id >= RECORD_COUNT)
+    int32_t k;
+    if (!(m = core_machine_knob_at(RECORDS, id, slot_machine, &k)))
         return 0;
-    r = RECORDS + RECORD_SIZE * id;
-    s = L(r, 0x00);
-    k = L(r, 0x04) - 9;
-    if (s < SLOT_FIRST || s > SLOT_LAST || k < 0 || k > 7)
-        return 0;
-    m = slot_machine[s - SLOT_FIRST];
-    if (!m || !(m->flags & CORE_MACHINE_LOOKS) || !m->looks || !m->knobs[k].name)
+    if (!(m->flags & CORE_MACHINE_LOOKS) || !m->looks)
         return 0;
     l = &m->looks[k];
     return l->look || l->ui ? l : 0;
+}
+
+/* (0.38) lock.c and looks.c: the value text and the face the machine
+ * filling the slot of stock record id gives (CORE_MACHINE_FNS; machines.h):
+ * 1 when buf is written, 0 for the look's own; the face, or 0 */
+int core_machine_text(int32_t id, int32_t value, char *buf)
+{
+    int32_t k;
+    const struct core_machine *m = core_machine_knob_at(RECORDS, id, slot_machine, &k);
+    return m ? core_machine_text_at(m, k, value, buf) : 0;
+}
+
+const struct core_knob_face *core_machine_face(int32_t id, void *sound)
+{
+    int32_t k;
+    const struct core_machine *m = core_machine_knob_at(RECORDS, id, slot_machine, &k);
+    return m ? core_machine_face_at(m, k, sound) : 0;
 }
 
 /* (0.15) Which knob of the SRC page shows a record is not in the record:
  * the machine's entry in the SRC page table (0x40288028 + 0x24m: the
  * page's name, then the ids on A..H; read through 0x400ff606, for the
  * knobs' draw and turn, 0x400d35b0) lists them. Every public machine and
- * the hidden 34..42 put sound index 9 (LEV) on H; the TEST machines put
- * it on A and the rest in an order of each test's own (44 and 46: 15 and
- * 16 on E and F). For a TEST slot a mod fills, core writes the public
- * order: index 10..16 on A..G, 9 on H, a position whose index has no
- * record getting the entry's own empty value. The sound's words, the CCs
- * and NRPNs follow the index, not the knob, so they do not move. */
+ * the hidden 34..42 put sound index 9 (LEV) on H, but a hidden machine
+ * puts 10..16 on A..G in an order of its own (0.38: 40, 41 and 42 do, seen
+ * on the knobs of a mod's machine in each); the TEST machines put LEV on
+ * A and the rest in an order of each test's own (44 and 46: 15 and 16 on
+ * E and F). For a TEST slot a mod fills, and (0.38) for a hidden slot
+ * whose entry sets CORE_MACHINE_ORDER, core writes the public order:
+ * index 10..16 on A..G, 9 on H, a position whose index has no record
+ * getting the entry's own empty value. The sound's words, the CCs and
+ * NRPNs follow the index, not the knob, so they do not move. */
+int core_knob_order(int32_t *ids, const uint8_t *records, int32_t s);  /* knoborder.c */
+int core_knob_midi(const int32_t *ids, uint8_t *records, int32_t s, const int32_t ref[8][2]);
+
 static void place_knobs(int32_t s)
 {
-    int32_t *ids = (int32_t *)(SRC_PAGES + SRC_PAGE_SIZE * s + 4);
-    int32_t at[8], none = 0;
-    int have_none = 0, k;
-    for (k = 0; k < 8; k++)
-        at[k] = -1;
-    for (k = 0; k < 8; k++) {
-        int32_t id = ids[k], i;
-        uint8_t *r = RECORDS + RECORD_SIZE * id;
-        if ((uint32_t)id < RECORD_COUNT && L(r, 0x00) == s
-                && (i = L(r, 0x04) - 9) >= 0 && i < 8 && at[i] < 0) {
-            at[i] = id;
-        } else {
-            none = id;
-            have_none = 1;
-        }
-    }
-    for (k = 0; k < 8; k++)
-        if (at[k] < 0) {
-            if (!have_none)
-                return;                     /* not a layout core knows: leave it */
-            at[k] = none;
-        }
-    for (k = 0; k < 7; k++)
-        ids[k] = at[k + 1];
-    ids[7] = at[0];
+    core_knob_order((int32_t *)(SRC_PAGES + SRC_PAGE_SIZE * s + 4), RECORDS, s);
+}
+
+/* (0.38) For an entry that sets CORE_MACHINE_ORDER (hidden or TEST slot),
+ * the CCs and NRPNs follow the knob, not the sound index: the record on
+ * knob A..H gets CC 16..23 and NRPN 1:0..7 (so LEV, index 9, on H takes
+ * CC 23), as 0.5.3-era machines that showed index 9 on A had them on
+ * MIDI. Stock's CC and NRPN in (its MIDI-in maps, one record id per CC
+ * 16..23 and NRPN 1:0..7, filed from each record's +0x18 and +0x1c) and
+ * its PARAM OUTPUT send read the record, so the words are all that moves;
+ * the sound's words and p-locks stay at their indices. A record with no
+ * MIDI (a TEST record no mod knob uses) keeps none. Without the flag the
+ * CCs follow the index, as before. */
+static void place_midi(int32_t s)
+{
+    core_knob_midi((const int32_t *)(SRC_PAGES + SRC_PAGE_SIZE * s + 4), RECORDS, s,
+                   (const int32_t (*)[2])ref_midi);
 }
 
 /* (0.15) Stock engines for any machine. The default machine of
@@ -306,8 +341,9 @@ static int machine_setup(const struct core_machine *m)
         NAMES[2 * s] = m->name;
     if (m->label)
         NAMES[2 * s + 1] = m->label;
-    if (s >= SLOT_TEST && m->engine)   /* a mod's own machine; a stock one keeps its order */
-        place_knobs(s);
+    take_ref_midi();
+    if (m->engine && (s >= SLOT_TEST || (m->flags & CORE_MACHINE_ORDER)))
+        place_knobs(s);                 /* a mod's own machine; a stock one keeps its order */
     for (int id = 0; id < RECORD_COUNT; id++) {
         uint8_t *r = RECORDS + RECORD_SIZE * id;
         int32_t k = L(r, 0x04) - 9;
@@ -327,13 +363,15 @@ static int machine_setup(const struct core_machine *m)
         if (s >= SLOT_TEST) {
             uint8_t *q = ref_record(k);
             if (q) {
-                L(r, 0x18) = L(q, 0x18);       /* CC 16 + k */
-                L(r, 0x1c) = L(q, 0x1c);       /* NRPN 1:k */
+                L(r, 0x18) = ref_midi[k][0];   /* CC 16 + k */
+                L(r, 0x1c) = ref_midi[k][1];   /* NRPN 1:k */
                 if (m->flags & CORE_MACHINE_DESTS)
                     L(r, 0x24) = L(q, 0x24);   /* LFO, velocity, aftertouch */
             }
         }
     }
+    if (m->engine && (m->flags & CORE_MACHINE_ORDER))
+        place_midi(s);                  /* (0.38) CC 16 + p on knob p */
     return 1;
 }
 
@@ -347,13 +385,26 @@ void core_boot_init(void)
     core_std_boot();
 }
 
+/* (0.38) Stock's MIDI-in maps: one pass over the records
+ * (FUN_40006cd8, no arguments; its only call is in main()'s setup, at
+ * 0x40100966, between .boot and ev_boot_drive) files each record's +0x18
+ * and +0x1c into the tables a CC or NRPN in reads (per machine, CC 16..23
+ * at 0x413dd3b4 + 32m and NRPN 1:0..7 at 0x413dcd14 + 32m; per track and
+ * for the FX track), with the knob-to-record map. Nothing builds them
+ * again, so a TEST slot written at ev_boot_drive had no machine rows and
+ * its CCs and NRPNs did nothing. The pass clears what it rebuilds and only
+ * writes the rest, allocates nothing, and at ev_boot_drive no task runs. */
+#define MIDI_MAPS_BUILD ((void (*)(void))0x40006cd8)
+
 /* (0.22) The +Drive mods' machines. The Drive Loader merges their
  * core_machines entries into the table's spare entries at ev_boot_drive,
  * after .boot has walked it, so core walks it again there (store.c,
  * core_boot_drive), before the boot's project load is finished: the
  * flashed entries are done and skipped, a +Drive entry for a free slot is
  * written as a flashed one is at .boot. rec_of follows the records' owner
- * and index, which no entry changes, so it stays as filed. Returns how
+ * and index, which no entry changes, so it stays as filed. (0.38) When it
+ * wrote one, stock's MIDI-in maps are built again from the records, so
+ * the slot's CCs and NRPNs reach it as a flashed one's do. Returns how
  * many it wrote: the boot's load of the working project ran before them,
  * with those slots still hidden (voice mask 0), so it set a track playing
  * one to DISABLE, and core_boot_drive loads the project again. */
@@ -363,5 +414,7 @@ int core_boot_drive_machines(void)
     int n = 0;
     for (e = core_machines; *e; e++)
         n += machine_setup(*e);
+    if (n)
+        MIDI_MAPS_BUILD();
     return n;
 }
