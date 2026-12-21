@@ -489,9 +489,13 @@ TELOS's own requests (`js/src/telos.ts`, a port of `tools/telos.py`'s
   (checked against its sha256), switches the old file off if it is on (two
   copies on would not load together), sends the new one on or off as the
   old one was, then removes the old one. A send that fails, or that the
-  build would not load with (left off), puts the old one back on. The Drive
-  Loaders keep a file that ran this boot until a restart (`S_IN_USE`): it
-  stays, off, and **Remove old copies** takes it out after a restart.
+  build would not load with (left off), puts the old one back on. The old
+  file stays only when the Drive Loader refuses its DELETE with `S_IN_USE`:
+  once it is off, that is a file whose payload ran this boot (a file that ran
+  with no payload is removed at once). It stays, off, and **Remove old
+  copies** takes it out after a restart. Gap: the kept-copy case is covered
+  by `tests/test_telos_view.mjs` (mock) only, not on a unit, because the
+  test mods have no payload.
 - **Restart the unit** sends RESTART: the unit answers, then restarts into
   the mods that are on. **Format the store** asks first, then empties the
   store's directory.

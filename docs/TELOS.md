@@ -132,9 +132,12 @@ On the Mod Shop's page the list also says which shop version each file is.
 When the shop has a newer version for the same OS that TELOS takes, its row
 gets **Update to v<n>**, and **Update all** does every one. The new file
 goes on or off as the old one was, and the old one is removed. On the A4 and
-Rytm a file that ran this boot stays, off, until the unit restarts: then
-connect again and press **Remove old copies**. Restart the unit to use the
-new versions.
+Rytm the old file stays only when its DELETE is refused with `S_IN_USE`:
+the view has switched it off first, so that is a file whose payload ran
+this boot. It stays, off, until the unit restarts: then connect again and
+press **Remove old copies**. A file that ran this boot with no payload is
+removed at once. The kept-copy case has not been tested on a unit (the test
+mods have no payload). Restart the unit to use the new versions.
 
 **From the command line.** The `telos` command does the same. It is one
 file, `tools/telos.py` in the TELOS repo, and needs Python 3.8 or newer but
