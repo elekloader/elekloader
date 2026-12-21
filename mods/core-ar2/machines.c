@@ -419,7 +419,7 @@ int core_boot_drive_machines(void)
     return n;
 }
 
-/* (0.39) DISABLE last in the machine list. The SRC machine list's builder
+/* (0.40) DISABLE last in the machine list. The SRC machine list's builder
  * (0x400bebce; its users: the list menu 0x400def76 and the SRC knob's step
  * 0x400bedce) fills a vector of machine numbers in three groups: the
  * track's own machines, the other tracks' machines (each group sorted),

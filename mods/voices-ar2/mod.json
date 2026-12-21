@@ -5,11 +5,11 @@
  "category": "Framework",
  "license": "GPL-2.0-or-later",
  "author": "repeat98, npp1993, irpina",
- "description": "Digital voices for the Analog Rytm MKII, with Modwerk's Rytm base's names, so Modwerk's voice machines (analog-bd, mono-synth, rave-stab) link on core-ar2. A machine in a hidden slot (core_machines) that makes its sound in software declares a record in mw_voices (modwerk/voice.h) and calls mw_voice_run from its engine; this mod does the rest on every physical voice: the trig, the knobs, the stream into the voice's own filter, amp and overdrive, the end of a hit, up to eight types stepped by a tap of one encoder, the SYNTH page's dials and a CPU meter. It also gives ev_sound_applied (each sound applied to a track) and mw_machine_sections (the section a hidden slot's machine sorts under in the machine list, SY machines after stock's), a table it hands to core-ar2's core_machine_sections (0.2; core 0.39 holds the list's sites). On its own it changes nothing the unit does.",
+ "description": "Digital voices for the Analog Rytm MKII, with Modwerk's Rytm base's names, so Modwerk's voice machines (analog-bd, mono-synth, rave-stab) link on core-ar2. A machine in a hidden slot (core_machines) that makes its sound in software declares a record in mw_voices (modwerk/voice.h) and calls mw_voice_run from its engine; this mod does the rest on every physical voice: the trig, the knobs, the stream into the voice's own filter, amp and overdrive, the end of a hit, up to eight types stepped by a tap of one encoder, the SYNTH page's dials and a CPU meter. It also gives ev_sound_applied (each sound applied to a track) and mw_machine_sections (the section a hidden slot's machine sorts under in the machine list, SY machines after stock's), a table it hands to core-ar2's core_machine_sections (0.2; core 0.40 holds the list's sites). On its own it changes nothing the unit does.",
  "device": "analog-rytm-mk2",
  "os": "1.74",
  "requires": ["core"],
- "resources": {"core": "0.39"},
+ "resources": {"core": "0.40"},
  "sources": ["voice.c", "voice.s"],
  "cflags": [
   "-DIS_KEY_HELD_AT=0x40081c28",

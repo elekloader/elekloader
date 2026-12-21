@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors. */
 /* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
-/* core-ar2 0.39: the machine list's categories (OS 1.74), one place for every
+/* core-ar2 0.40: the machine list's categories (OS 1.74), one place for every
  * mod (analog-rytm-mk2/machines.h, core_machine_sections). The rules for a
  * mod's entry are those of voices-ar2's sections.c (from Modwerk's Rytm base),
- * which held these three sites itself before 0.39.
+ * which held these three sites itself before 0.40.
  *
  * The list menu (0x400def76) and the row draw (0x400dec98) put a dotted line
  * where the category changes from a nonzero one, the icon (0x400de6d8, a

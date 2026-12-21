@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 irpina, Iced-Cream and the elekloader contributors.
 # Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE).
-"""core-ar2's machine list categories (mods/core-ar2/machcat.c, 0.39), built for the computer with
+"""core-ar2's machine list categories (mods/core-ar2/machcat.c, 0.40), built for the computer with
 stand-ins for stock's category table and the machine table's home bytes
 (tests/core_ar2_machcat_host.c): a hidden slot's category from core_machine_sections' tables, the first
 entry for a slot, an unoffered entry and a slot with none by the home rule (-1: category 15), and the SY

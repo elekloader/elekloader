@@ -135,7 +135,7 @@ core_slot_copy_body:                    | 0x4003502c (store, slot), 0.24
         movem.l %d2-%d3/%a2,(%sp)
         jmp     0x40035034
 
-| (0.39) 0x400bed90, the SRC machine list builder's end (the list's vector
+| (0.40) 0x400bed90, the SRC machine list builder's end (the list's vector
 | in %a2), where stock calls 0x400bc4cc to free the second group's vector.
 | DISABLE moves to the list's end (machines.c), then that call is made with
 | the same argument, left pushed as stock leaves it, and back to
