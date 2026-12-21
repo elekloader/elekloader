@@ -2285,7 +2285,8 @@ destination's is, so the owner tests `STORE(sym) == 0` before it reads or
 writes the field. Placed, it is any field: a build without the requester
 frees it (the +Drive parks it) and one with the requester again finds it,
 values and all, in its old place. A request never changes the field's mod
-or shape. It cannot be lockable. FORMAT.md, "Mod storage", has the rules.
+or shape. It cannot be lockable. A request for a field its mod does not
+declare is a note; one for a mod not in the build asks for nothing.
 
 **The sound library (core-ar2 0.30).** A sound's inline fields go into the
 +Drive sound library with it, and so does its extension record: the core
