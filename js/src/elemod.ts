@@ -171,6 +171,13 @@ export function parseNeedsCore(doc: Record<string, any>, name: string): string |
   return v
 }
 
+export function parseConverter(doc: Record<string, any>, name: string): string | null {
+  const v = get(doc, 'converter')
+  if (v === null) return null
+  if (typeof v !== 'string' || !v.trim()) throw new ModError(`${name}: "converter" is a non-empty string`)
+  return v
+}
+
 type VersionPart = [number, bigint, string]
 
 /** A version as it sorts: its runs of digits as numbers (2.10 after 2.9), the rest as text, digits first (2.0
@@ -219,7 +226,7 @@ export function coreTakes(core: Record<string, any>, mods: readonly Record<strin
 }
 
 export const COMMON = new Set(['elemod', 'dtmod', 'id', 'version', 'title', 'description', 'category', 'author',
-  'license', 'target', 'sites', 'resources', 'requires', 'conflicts', 'build', 'signature', 'notes'])
+  'license', 'target', 'converter', 'sites', 'resources', 'requires', 'conflicts', 'build', 'signature', 'notes'])
 
 /** What both formats share: the loader treats a format-1 Mod and a format-2 Mod2 alike for these. */
 export type AnyMod = {
@@ -231,6 +238,7 @@ export type AnyMod = {
   version: string
   dev: Device
   rel: Release
+  converter: string | null
   sites: Site[]
   blob: Blob | null
   regions: Region[]
@@ -254,6 +262,7 @@ export class Mod implements AnyMod {
   version: string
   dev: Device
   rel: Release
+  converter: string | null
   sites: Site[]
   blob: Blob | null
   regions: Region[]
@@ -272,6 +281,7 @@ export class Mod implements AnyMod {
     this.id = str(doc.id)
     this.version = str(doc.version)
     ;[this.dev, this.rel] = resolveTarget(doc, name)
+    this.converter = parseConverter(doc, name)
     const ev = get(doc, 'ele3_version')              // the version the unit shows (any device)
     if (ev !== null) {
       const n = typeof ev === 'string' ? encodeAsciiReplace(ev).length : -1
@@ -384,6 +394,11 @@ export function commonChecks(mods: AnyMod[], image: Uint8Array, spans: Span<AnyM
   }
   if (bad.length && bad[0].startsWith('the mods are for different firmware')) return bad
   const dev = mods[0].dev
+  const devConv = dev.converter ? (typeof dev.converter === 'string' ? dev.converter : dev.converter.key) : null
+  for (const m of mods) {
+    if (m.converter && m.converter !== devConv)
+      bad.push(`${m.label()}: requires converter ${repr(m.converter)} (target is ${devConv ?? 'stock'})`)
+  }
   for (const m of mods) {
     for (const s of m.sites) {
       for (const [lo, hi, why] of dev.protected) {
