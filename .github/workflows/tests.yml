@@ -2,7 +2,7 @@
 #
 # What pages.yml runs on a push to main, run before the merge instead: a pull request that breaks
 # the engine, the linker or the TypeScript port shows red here, and main can require this check
-# (Settings > Rules > Rulesets, or Branches: require status checks, "python" and "node").
+# (Settings > Rules > Rulesets, or Branches: require status checks, "python", "node" and "pyodide").
 #
 # A test whose input files are not given is skipped, not passed (docs/TESTS.md): the suites that
 # need stock files (test_link, test_sdk, test_patcher, ...) do not run here, so say in the pull
@@ -77,3 +77,37 @@ jobs:
           package-manager-cache: false
       - name: The TypeScript engine
         run: node --test "js/test/*.test.ts"
+
+  # pages.yml's last step before it deploys: the unit tests and the page's bridge under Pyodide, where
+  # tests/test_web.mjs copies in only the files it names, so a test that reads another one fails here
+  # and not on main. The site has the latest release's cores and none of the shop's mod files, which
+  # change without this repository.
+  pyodide:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: The page and the shop's list (elekloader/shop, or the repository variable SHOP_REPO's)
+        env:
+          SHOP_REPO: ${{ vars.SHOP_REPO || 'elekloader/shop' }}
+        run: |
+          git clone -q --depth 1 "https://github.com/$SHOP_REPO" build/shop-list
+          echo "ELEKLOADER_CATALOG=$PWD/build/shop-list/catalog.json" >> "$GITHUB_ENV"
+      - name: The core mods, from the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download --repo "$GITHUB_REPOSITORY" --pattern "core-*.elemod" --dir build/core
+      - name: Pyodide, the pinned release
+        run: curl -fsSL --retry 3 --create-dirs -o build/pyodide-core.tar.bz2 "$(python packaging/build_web.py --pyodide-url)"
+      - name: Assemble the site
+        run: python packaging/build_web.py --pyodide build/pyodide-core.tar.bz2 --core build/core/core-*.elemod --page builder --no-thumbs --out build/site
+      - name: The engine under Pyodide, from the assembled site
+        run: node tests/test_web.mjs build/site
