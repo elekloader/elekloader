@@ -106,6 +106,7 @@ int core_store_field_in(unsigned field, void *item, unsigned a, unsigned n);
 #define SC_XPATTERN 11
 #define SC_XPROJECT 12
 #define SC_TABLE 13                             /* (wide fields) bits 0..15 index core_ext_fields */
+#define EXT_STEP_FLAG (1u << 20)                /* (0.39) store.py's STEP_FLAG: a step-scope field's entry */
 
 static struct ext X;
 static struct cold C;
@@ -145,10 +146,20 @@ void core_store_stage_replay(int keep);                       /* store.c: a load
 int core_store_stage_get(unsigned field, void *item, int index, unsigned *raw);
 extern unsigned core_store_stage_dropped;
 
-/* core_ext_follow from ready, live and loading, after each changes */
+/* (0.39) per-step fields' data gate (stepxio.c): the track records may
+ * have changed wholesale, or a record's step data was written or rewritten */
+void core_stepx_stale(void);
+void core_stepx_mark(const unsigned char *rec);
+void core_stepx_check(const unsigned char *rec);
+void core_stepx_handle(unsigned h);
+void core_stepx_tick(void);
+
+/* core_ext_follow from ready, live and loading, after each changes; (0.39)
+ * the step fields' map is built again before the gate trusts it */
 static void follow(void)
 {
     core_ext_follow = ready && live && !loading;
+    core_stepx_stale();
 }
 
 #ifndef CORE_HOST                              /* tests/core_*_extio_host.c: no interrupts there */
@@ -1056,15 +1067,22 @@ void core_ext_tick(void *ctrl)
     }
     lock();
     irq_restore(sr);
-    if (phase == 0)
-        ext_scan_begin(&X);
-    if (phase < 128 / KITS_A_TICK)
-        scan_kits(phase * KITS_A_TICK, (phase + 1) * KITS_A_TICK);
-    else {
-        scan_rest();
-        scan_end();
+    core_stepx_tick();                   /* (0.39) the step fields' map, after a load: under the lock, as the scan */
+    /* (0.39) a cycle only while a handle may have changed since the last one
+     * began (X.scan_due: a record given, a copy, a clear): with none, the
+     * last scan still holds. It only makes the shared marks exact again and
+     * counts junk; a save scans everything itself first */
+    if (phase || X.scan_due) {
+        if (phase == 0)
+            ext_scan_begin(&X);
+        if (phase < 128 / KITS_A_TICK)
+            scan_kits(phase * KITS_A_TICK, (phase + 1) * KITS_A_TICK);
+        else {
+            scan_rest();
+            scan_end();
+        }
+        phase = phase < 128 / KITS_A_TICK ? phase + 1 : 0;
     }
-    phase = phase < 128 / KITS_A_TICK ? phase + 1 : 0;
     if (!drain_on)
         ext_tick(&X, &io, work_sector());
     else if (ext_due(&X))
@@ -1137,9 +1155,11 @@ int core_track_paste(void *track, int undo)
     sr = irq_mask();
     rec = record(SC_XTRACK, p, t, any);
     if (rec) {
+        core_stepx_mark(rec);            /* (0.39) before the data, then the truth */
         for (i = 0; i < n; i++)
             rec[i] = track_kept[i];
         ext_touch(&X, rec, n);
+        core_stepx_check(rec);
     }
     irq_restore(sr);
     return r;
@@ -1212,6 +1232,8 @@ static unsigned char *record(unsigned scope, unsigned char *item, int index, int
         if (!n)
             return 0;                    /* none left: the write is dropped (X.dropped) */
         core_store_set(hf, item, 0, n);
+        if (xs == XS_PATTERN)
+            core_stepx_handle(n);        /* (0.39) its tracks' step data, copied or at defaults */
         ev_handle(h ? EXT_EV_SPLIT : EXT_EV_GIVEN, xs, h, n);   /* (0.37) */
         h = n;
     }
@@ -1254,6 +1276,34 @@ unsigned core_ext_handle(unsigned scope, void *item, int make)
     }
     irq_restore(sr);
     return h;
+}
+
+/* (0.39) the track records by index (0..core_ext_track_count() - 1), for
+ * the step fields' map (stepxio.c): a record's index, -1 for none */
+unsigned core_ext_track_count(void)
+{
+    return ready && live && X.g.rec[XS_TRACK] ? X.g.count[XS_TRACK] : 0;
+}
+
+int core_ext_track_index(const unsigned char *rec)
+{
+    const unsigned char *b = ext_rec(&X, XS_TRACK, 1);
+    unsigned i, n = core_ext_track_count();
+    if (!rec || !b || !n || rec < b)
+        return -1;
+    i = (unsigned)(rec - b) / X.g.rec[XS_TRACK];
+    return i < n ? (int)i : -1;
+}
+
+const unsigned char *core_ext_track_at(unsigned i)
+{
+    return i < core_ext_track_count() ? ext_rec(&X, XS_TRACK, i + 1) : 0;
+}
+
+/* (0.39) pattern handle h's track records: their index from */
+int core_ext_track_first(unsigned h)
+{
+    return h && h <= ext_handles(&X, XS_PATTERN) ? core_ext_track_index(ext_track(&X, h, 0)) : -1;
 }
 
 /* per-step fields (stepxio.c): track t's record of the live pattern object
@@ -1351,10 +1401,16 @@ static void put_field(unsigned field, void *item, int index, unsigned elem, unsi
 {
     unsigned o, w = field >> 22 & 63;
     unsigned char *r = record(where(field, elem, &o), item, index, !!value);   /* a zero into no record: nothing to keep */
+    int step;
     if (!r)
         return;
+    step = field >> 28 == SC_TABLE && core_ext_fields[3 * (field & 0xffff)] & EXT_STEP_FLAG;
+    if (step && value)
+        core_stepx_mark(r);              /* (0.39) the gate opens before the data is there */
     ext_put(r, o, w, value);
     ext_touch(&X, r + (o >> 3), ((o & 7) + w + 7) >> 3);
+    if (step && !value)
+        core_stepx_check(r);             /* (0.39) maybe the record's last step data */
 }
 
 /* st_proj_load, before stock's load (any task; the boot's too) */

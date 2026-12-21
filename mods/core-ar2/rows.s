@@ -392,3 +392,16 @@ core_rows_lo:
 core_rows_hi:
         .long   0
         .long   0
+| (0.39) the per-step fields' data gate's map (stepxio.c): a bit per live
+| track record that may hold step data, read by the follower's take and
+| give, on lines of its own after the gate line
+        .globl  core_stepx_map, core_stepx_dirty, core_stepx_state
+        .hidden core_stepx_dirty, core_stepx_state
+        .balign 16
+core_stepx_map:
+        .space  256
+core_stepx_dirty:
+        .space  256
+core_stepx_state:                       | stale (1 until the first rescan), building
+        .byte   1, 0
+        .balign 4
