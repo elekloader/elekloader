@@ -162,6 +162,37 @@ struct smpl_group {
  */
 uint32_t smpl_slot_tempo(int32_t slot);
 
+/* (0.8) the slots' kept tempos. smpl-machines declares a sample-scope
+ * field, smpl_tempo (16 bits, 1/120 BPM, 0 none; one value per project
+ * sample slot, reset by the core when the slot gets another sample or is
+ * cleared), marked "on_request": the linker and the Drive Loader place it
+ * only when a mod in the build or set asks for it in its own mod.json:
+ *
+ *     "storage_requests": ["smpl-machines:smpl_tempo"]
+ *
+ * Unrequested, nothing is placed and the project's bytes stay as without
+ * it. Once placed, smpl_slot_tempo gives the kept tempo first, and the
+ * smpl_tempo_srcs walk only for a slot with none.
+ *
+ * smpl_tempo_kept: 1 when the field is placed in this build, else 0, so a
+ * client can say the tempo is not kept rather than fail silently.
+ *
+ * smpl_slot_tempo_set: keep tempo (3600..36000, 30.0..300.0 BPM; 0
+ * clears) for slot (1..127). 0 done; -1 not kept (the field not placed, or
+ * the project's mod data guarded: core_store_guarded) or out of range. It
+ * only writes: the caller marks the project edited (core_project_edited)
+ * when the change is a user's edit. UI task only. After each write it calls
+ * the table smpl_tempo_watch, entries void f(int32_t slot), in the UI task,
+ * so a mod caching something worked out from a slot's tempo works it out
+ * again (slot changes come through ev_sample_slot, loads through
+ * ev_project). A watcher must not call smpl_slot_tempo_set. In mod.json:
+ *
+ *     {"to": "smpl_tempo_watch", "order": 50, "data": "00000000",
+ *      "relocs": [[0, "abs32", "sym:my_tempo_changed", 0]]}
+ */
+int smpl_tempo_kept(void);
+int smpl_slot_tempo_set(int32_t slot, uint32_t tempo);
+
 /* (0.5) a group's icon, as stock's machine menu draws its groups'
  * (BD, SD, SY, ...): beside the first row of the group's run, left of the
  * names, centred on the row's middle, never inverted by the highlight.

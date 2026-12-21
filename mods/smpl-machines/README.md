@@ -16,14 +16,14 @@ list TRK + SMPL opens.
 
 | | |
 |---|---|
-| needs | core-ar2 0.37 or later (0.7; 0.6 needs 0.34): `ev_machine_set`, knob faces (`core_knob_faces`), `core_param_set`, `ev_sample_intake`, the sound setup rows (`core_sound_rows`) and the sample services |
+| needs | core-ar2 0.37 or later (0.7; 0.6 needs 0.34), and from 0.8 an elekloader that knows `"on_request"` fields: `ev_machine_set`, knob faces (`core_knob_faces`), `core_param_set`, `ev_sample_intake`, the sound setup rows (`core_sound_rows`) and the sample services |
 | sites | 1: the entry of the audio side's routine that puts a sound on a track, 0x4011f60a (the kit's sound, or a sound lock's pool sound) |
 | events | `ev_sample_intake` (order 50), where it calls each machine's engine and holds back the trigs of voices a machine runs; `ev_tick` and `ev_key` (order 40); `ev_machine_set` (order 50) |
 | contributes | the SMPL MACH row to `core_sound_rows` (core adds it after the MACHINE row, at the sound setup menu's build) |
-| exports | `smpl_track_machine`, `smpl_trig_drop`, `smpl_sample_restart`, `smpl_trig_join`; `smpl_face`, `smpl_text`, `smpl_c_get` and `smpl_c_delta` for smpl-knob-c |
+| exports | `smpl_track_machine`, `smpl_trig_drop`, `smpl_sample_restart`, `smpl_trig_join`; `smpl_slot_tempo`, and from 0.8 `smpl_slot_tempo_set` and `smpl_tempo_kept` (below); `smpl_face`, `smpl_text`, `smpl_c_get` and `smpl_c_delta` for smpl-knob-c |
 | imports | `smpl_knob_c`, weakly: smpl-knob-c's record (below) |
-| declares | `smpl_machines`, the machines, and `smpl_groups`, the groups they are listed in (`elekloader/sdk/include/analog-rytm-mk2/smpl.h`); the id pool `smpl_machines`, ids 0..29; `smpl_machines` caps at 30 entries, flashed and +Drive |
-| storage | `smpl_choice`, 5 bits a sound: 0 DEFAULT (stock's sample layer), 1 + id a machine |
+| declares | `smpl_machines`, the machines, and `smpl_groups`, the groups they are listed in (`elekloader/sdk/include/analog-rytm-mk2/smpl.h`); the id pool `smpl_machines`, ids 0..29; `smpl_machines` caps at 30 entries, flashed and +Drive; `smpl_tempo_srcs`, slot tempo lookups; `smpl_tempo_watch` (0.8), told after each tempo set |
+| storage | `smpl_choice`, 5 bits a sound: 0 DEFAULT (stock's sample layer), 1 + id a machine; `smpl_tempo` (0.8), 16 bits a project sample slot, placed only on request (below) |
 | RAM | 2.6 KB code, 7.8 KB data |
 
 ## What a machine is
@@ -128,6 +128,34 @@ look or range of its own) shows stock's text and stock's dial (TUN's
 stops short of both ends, with a dotted needle at 0, as on stock's page).
 A turn of a knob whose stored value lies outside its machine's range for
 the sound snaps it to the nearer end.
+
+## Slot tempos
+
+A machine that places things in beats asks `smpl_slot_tempo(slot)` for a
+project sample slot's tempo (stock's 1/120 BPM, 14400 = 120.0; 0 none).
+From 0.8 smpl-machines can keep one tempo a slot itself, in `smpl_tempo`, a
+sample-scope field (core-ar2 0.30: the core resets a slot's value when the
+slot gets another sample or is cleared). The field is marked
+`"on_request": true`, so it is placed only in a build or +Drive set where
+some mod asks for it in its own mod.json:
+
+    "storage_requests": ["smpl-machines:smpl_tempo"]
+
+Without a requester nothing is placed (254 bytes a project, plus the core's
+`core_sample_ids` when nothing else has a sample-scope field, are saved),
+`smpl_tempo_kept()` is 0 and `smpl_slot_tempo_set` returns -1. With one:
+
+- `smpl_slot_tempo(slot)` gives the kept tempo; for a slot with none, the
+  first non-zero answer of the lookups in `smpl_tempo_srcs`, as before.
+- `smpl_slot_tempo_set(slot, tempo)` keeps 3600..36000 (30.0..300.0 BPM),
+  or clears with 0, for slot 1..127: 0 done, -1 not kept (out of range, or
+  the project's mod data guarded). It does not mark the project edited: the
+  caller does, for a user's edit. UI task only.
+- after each set, every entry of `smpl_tempo_watch` (`void f(int32_t
+  slot)`) is called in the UI task, so a mod that caches something worked
+  out from the tempo works it out again.
+
+Details and the mod.json entries: `analog-rytm-mk2/smpl.h`.
 
 ## How it works
 

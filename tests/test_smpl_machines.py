@@ -31,6 +31,36 @@ class Groups(unittest.TestCase):
             self.assertEqual((r.returncode, r.stdout.strip()), (0, 'ok'), r.stdout)
 
 
+class Tempo(unittest.TestCase):
+    """smpl-machines 0.8: the slot tempo table (tests/smpl_tempo_host.c), placed and not placed."""
+
+    def _run(self, *flags):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = os.path.join(tmp, 'smpl_tempo_host')
+            subprocess.run(['cc', '-w', '-O2', *flags, '-I', os.path.join(ROOT, 'elekloader', 'sdk', 'include'),
+                            os.path.join(HERE, 'smpl_tempo_host.c'), '-Wl,--unresolved-symbols=ignore-all',
+                            '-o', exe], check=True, capture_output=True)
+            r = subprocess.run([exe], capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout.strip()), (0, 'ok'), r.stdout)
+
+    @unittest.skipUnless(shutil.which('cc'), 'needs a host C compiler')
+    def test_placed(self):
+        self._run('-DPLACED')
+
+    @unittest.skipUnless(shutil.which('cc') and sys.platform.startswith('linux'), 'needs a host C compiler and GNU ld')
+    def test_not_placed(self):
+        self._run('-no-pie', '-Wl,--defsym=smpl_tempo=0')
+
+    def test_mod_json(self):
+        import json
+        with open(os.path.join(ROOT, 'mods', 'smpl-machines', 'mod.json')) as f:
+            m = json.load(f)
+        field = [f for f in m['storage'] if f['sym'] == 'smpl_tempo']
+        self.assertEqual(field, [{'sym': 'smpl_tempo', 'scope': 'sample', 'bits': 16, 'on_request': True}])
+        self.assertTrue({'smpl_slot_tempo', 'smpl_slot_tempo_set', 'smpl_tempo_kept'} <= set(m['exports']))
+        self.assertEqual(m['collections']['smpl_tempo_watch'], 4)
+
+
 @unittest.skipUnless(SYX and os.path.exists(SYX) and shutil.which(CROSS + 'gcc'),
                      'needs ELEKLOADER_AR2_SYX (OS 1.74) and the m68k-linux-gnu toolchain')
 class Stack(unittest.TestCase):
