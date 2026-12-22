@@ -431,6 +431,22 @@ def test_extension_fields_go_above_the_flashed_builds_and_a_build_that_grows_int
     assert any('xkit storage repacked' in n for n in q.notes)
 
 
+def test_forget_data_leaves_an_extension_fields_bits_unused_until_a_repack():
+    """A forgotten parked field's extension bits stay below the low mark: the next field placed goes above them
+    (it would read the old values in every saved project), and a pinned field on them repacks the scope."""
+    b = xbase()
+    old = mod('old', f('t', 'project', 16, inline=False))
+    p = place(b, None, old)
+    assert where(p)['old/t'] == (store.SCOPE_NUM['xproject'], 16, 0)
+    st, changed = ds.forget(place(b, p.state).state, 'old')
+    assert changed and st['parked'] == [] and st['scopes']['xproject']['low'] == 16
+    new = place(b, st, mod('new', f('n', 'project', 8, inline=False)))
+    assert where(new)['new/n'] == (store.SCOPE_NUM['xproject'], 8, 16) and new.generations['xproject'] == 1
+    pin = place(b, st, mod('pin', f('n', 'project', 8, inline=False, offset=4)))
+    assert where(pin)['pin/n'] == (store.SCOPE_NUM['xproject'], 8, 4) and pin.generations['xproject'] == 2
+    assert any('xproject storage repacked' in n and 'holds or held' in n for n in pin.notes)
+
+
 def test_a_field_that_leaves_is_parked_in_the_extension_and_comes_back_with_its_values():
     b = xbase()
     m = mod('xm', f('k', 'kit', 8, inline=False))

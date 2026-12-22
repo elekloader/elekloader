@@ -507,8 +507,9 @@ def _wide(f):
         f['scope'] in XSCOPES and (f['offset'] >= store.WIDE or bool(f.get('count')) or bool(f.get('bytes')))
 
 
-def _xpack(base, xs, fs, held=(), pins=None, room=None):
-    """Place fields of an extension scope above the flashed build's used bits, clear of held (placed fields), each
+def _xpack(base, xs, fs, held=(), pins=None, room=None, low=0):
+    """Place fields of an extension scope above the flashed build's used bits and the low mark low (the scope's
+    bits any field holds or held: a forgotten field's stay unused until a repack), clear of held (placed fields), each
     at the lowest bits that take it inside a sector's payload (store._fit), in the order given; first the pinned
     ones (pins {(mod, sym): offset}, a mod.json "offset") at their offsets. Changes each f's offset; -> the scope's
     end bit, or None where a pinned field's bits are taken. A cold scope's (core-ar2 0.29) likewise, its blobs on
@@ -516,7 +517,7 @@ def _xpack(base, xs, fs, held=(), pins=None, room=None):
     pins = pins or {}
     room = base.info(xs)[0] if room is None else room
     used = base.info(xs)[1]
-    taken = [(0, used)] + store._spans(held)
+    taken = [(0, max(used, low))] + store._spans(held)
     end = max([used] + [b for _a, b in taken])
     for f in [f for f in fs if (f['mod'], f['sym']) in pins] + [f for f in fs if (f['mod'], f['sym']) not in pins]:
         at = pins.get((f['mod'], f['sym']))
@@ -1548,9 +1549,9 @@ def allocate(base, prev, want):
                 continue
             pend = sorted((f for f in fields if f['scope'] == xs and f['offset'] is None), key=_key)
             held = [f for f in fields + st['parked'] if f['scope'] == xs and f['offset'] is not None]
-            end = _xpack(base, xs, pend, held, pins)
+            end = _xpack(base, xs, pend, held, pins, low=sc['low'])
             if end is None:                     # a pinned field on bits another holds or held
-                why[xs] = 'a field\'s "offset" is on bits another holds'
+                why[xs] = 'a field\'s "offset" is on bits another holds or held'
                 xrepack(xs, _bump(sc['gen']))
                 continue
             sc['low'] = max(sc['low'], end)
