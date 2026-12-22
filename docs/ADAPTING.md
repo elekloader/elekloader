@@ -4170,6 +4170,13 @@ const struct smpl_machine my_smpl = {
   `smpl_slot_tempo(slot)` (smpl-machines 0.5) gives a project sample slot's tempo
   in 1/120 BPM, 0 unknown, from the lookups mods add to the table
   `smpl_tempo_srcs` (the first non-zero answer; `analog-rytm-mk2/smpl.h`).
+  From smpl-machines 0.8 it first gives the tempo kept in `smpl_tempo`, a
+  sample-scope field placed only when a mod lists
+  `"storage_requests": ["smpl-machines:smpl_tempo"]`;
+  `smpl_slot_tempo_set(slot, tempo)` keeps one (-1 when not placed),
+  `smpl_tempo_kept()` says whether it is placed, and the table
+  `smpl_tempo_watch` is told each slot set (mods/smpl-machines/README.md,
+  "Slot tempos").
   `SMPL_STOCK_ORDER` (smpl-machines 0.5) swaps where the page draws knobs C and
   D, as stock's page does: BR on C, SMP on D; `knobs` stays in record
   order. 0 otherwise.
