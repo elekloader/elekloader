@@ -83,10 +83,10 @@ tables the link rewrites.
   the heap has no room the boot skips (`memory`, `NO MEMORY`).
 - **The area** is what the flashed build leaves of core 0.11's: from the build's RAM end (this
   loader's own `.bss`, the 64 KB floor, included) rounded up to 4 KB, to 0x47FFF000.
-  The descriptor's area record names it; the loader reads it from there.
+  The descriptor's area record names it.
 - **Lookups.** Global names (the build's exports, the tables, `NAME_n` and the mods' exports)
-  are found through hash buckets built after pass 1, each chain in the order the names were
-  added: a lookup finds what an in-order scan would, in near-linear time.
+  are found through hash buckets built after pass 1, each chain in insertion order: a lookup
+  finds what an in-order scan would.
 - **The cache.** `dl_flush` pushes the used area's data-cache lines by address (set-and-way
   pushes nothing here), then sets CACR to `0xA40CE100`: stock's value without DCINVA.
 - **The crash guard.** With a set chosen, it writes `/mods/.armed` before the link, so a link
@@ -97,7 +97,7 @@ tables the link rewrites.
   clock) as it starts, after the checks, after the link and the flush, and as it ends. `/mods/.status` shows it as `boot: N us (checks N, link N, inits N)`
   (the skip key's query alone is 20 ms of the checks); a part the boot didn't reach is 0.
 
-- **std1**: as [drive-loader-a4mk2](../drive-loader-a4mk2/README.md#std1). **Id pools** (0.20): [DRIVE-POOLS.md](../../docs/DRIVE-POOLS.md).
+- **std1**: as [drive-loader-a4mk2](../drive-loader-a4mk2/README.md#std1). **Id pools**, **machine slots**: [DRIVE-POOLS.md](../../docs/DRIVE-POOLS.md), [DRIVE-MACHINES.md](../../docs/DRIVE-MACHINES.md).
 
 `tests/test_drive_link.py` checks the linker, built for the computer (`tests/drive_link_host.c`), on
 a made-up Rytm build, and the MODS page's `dl_check`.
@@ -141,5 +141,5 @@ background checks and firmware calls are in [PAGE.md](PAGE.md).
 ```bash
 python -m elekloader.sdk.build mods/core-ar2 --stock Analog-Rytm_MKII_OS1.74.syx
 python -m elekloader.sdk.build mods/drive-loader-ar2 --stock Analog-Rytm_MKII_OS1.74.syx
-python -m elekloader.patch --stock Analog-Rytm_MKII_OS1.74.syx --mod core-0.24.elemod --mod drive-loader-0.23.elemod --out dl.syx --version 1.74
+python -m elekloader.patch --stock Analog-Rytm_MKII_OS1.74.syx --mod core-0.24.elemod --mod drive-loader-0.24.elemod --out dl.syx --version 1.74
 ```

@@ -87,8 +87,12 @@ Flags (the header's u16 at +6, 0 before), bit 0 (FLAG_POOLS): the +Drive mods' i
 knob runs (docs/DRIVE-POOLS.md; set only when the state holds any, in format 3, 4 or
 later, the knob runs' part then always there): u16 ids, u16 freed ids, then each id (by pool, then id), then
 each freed id (freed longest ago first): u16 id, u16 the mod's index of it, u8 the pool's name's length, u8 the
-mod id's length, u16 0, the two names' bytes, zeros to 4. Not part of the layout ID. Another bit set, or bit 0
-in format 1 or 2, reads as no file.
+mod id's length, u16 0, the two names' bytes, zeros to 4. Bit 1 (FLAG_MACHINES; the Rytm's, docs/DRIVE-MACHINES.md;
+likewise only when it holds any, in format 4 or later): the +Drive mods' machine slots follow the pool ids (or the
+knob runs, without bit 0): u16 machines, u16 freed machines, then each machine (by slot), then each freed one (as
+store.machines leaves them): u8 slot, u8 the mod's index of it, u8 the knobs it asked for, u8 the mod id's length,
+the mod id's bytes, zeros to 4. Not part of the layout ID. Another bit set, or bit 0 or 1 in format 1 or 2, reads
+as no file.
 
 A file that is missing, cut short, of another format (or of the other one of 1 and 2 than the device
 takes) or with a wrong CRC reads as none: a fresh placement, and the items then load those scopes at
@@ -121,6 +125,8 @@ SCOPE_OF = {n: s for s, n in store.SCOPE_NUM.items()}   # a .store record's scop
 MAX_KNOB_RUNS = 512                             # knob runs, and again freed runs, a .store keeps (dstore.h)
 FLAG_POOLS = 1                                  # the header's flags bit 0: the +Drive mods' pool ids
 MAX_POOL_IDS = 512                              # pool ids, and again freed ones, a .store keeps (dstore.h)
+FLAG_MACHINES = 2                               # the header's flags bit 1: the +Drive mods' machine slots
+MAX_MACHINES = 64                               # machine slots, and again freed ones, a .store keeps (dstore.h)
 KINDS = ('synth', 'fx', 'cv')                   # format 2's kind numbers 1..3
 HEAD = 0x28
 SCOPE_REC = 8
@@ -803,6 +809,10 @@ def _has_pools(st):
     return bool(st.get('pool_ids') or st.get('freed_pool_ids'))
 
 
+def _has_machines(st):
+    return bool(st.get('machines') or st.get('freed_machines'))
+
+
 def encode(st):
     """The state -> /mods/.store's bytes (format 2 for a state with codes per track kind)."""
     kinded = _kinded(st)
@@ -831,7 +841,8 @@ def encode(st):
             kn = KINDS.index(c['kind']) + 1 if kinded and v == 'code' else 0
             body += _pad(struct.pack('>BBBB', c[v], len(m), len(s), kn) + m + s)
     pooled = _has_pools(st)
-    knobbed = _has_knobs(st) or ext or pooled
+    machined = _has_machines(st)
+    knobbed = _has_knobs(st) or ext or pooled or machined
     if knobbed:
         body += struct.pack('>HHI', len(st.get('knobs', [])), len(st.get('freed_knobs', [])), st.get('next_knob', 0))
         for r in st.get('knobs', []) + st.get('freed_knobs', []):
@@ -844,11 +855,19 @@ def encode(st):
         for r in st.get('pool_ids', []) + st.get('freed_pool_ids', []):
             pn, m = _names(r['pool'], r['mod'])
             body += _pad(struct.pack('>HHBBH', r['id'], r['index'], len(pn), len(m), 0) + pn + m)
+    if machined:
+        body += struct.pack('>HH', len(st.get('machines', [])), len(st.get('freed_machines', [])))
+        for r in st.get('machines', []) + st.get('freed_machines', []):
+            m = _b(r['mod'])
+            if not m or len(m) > NAME_MAX:
+                raise ModError('.store: a name of 1 to %d bytes' % NAME_MAX)
+            body += _pad(struct.pack('>BBBB', r['slot'], r['index'], r['knobs'], len(m)) + m)
     nc = st['next_code']
     fmt = (FORMAT_COLD_KINDS if kinded else FORMAT_COLD) if cold else (FORMAT_EXT_KINDS if kinded else FORMAT_EXT) if ext \
         else (FORMAT_KNOBS if kinded else FORMAT_ONE_KNOBS) if knobbed \
         else FORMAT_KINDS if kinded else FORMAT
-    head = struct.pack('>4sHHII II BB 6H BB', MAGIC, fmt, FLAG_POOLS if pooled else 0, HEAD + len(body), 0,
+    head = struct.pack('>4sHHII II BB 6H BB', MAGIC, fmt,
+                       (FLAG_POOLS if pooled else 0) | (FLAG_MACHINES if machined else 0), HEAD + len(body), 0,
                        st['flashed_id'], st['id'], nc['synth'] if kinded else nc, len(st['ids']),
                        len(st['fields']), len(st['parked']), len(st['codes']), len(st['freed_codes']),
                        len(st['ccs']), len(st['freed_ccs']), nc['fx'] if kinded else 0, nc['cv'] if kinded else 0)
@@ -865,7 +884,7 @@ def decode(raw):
     raw = bytes(raw)
     try:
         magic, fmt, flags, size, crc = struct.unpack_from('>4sHHII', raw, 0)
-        if flags & ~FLAG_POOLS or flags & FLAG_POOLS and fmt in (FORMAT, FORMAT_KINDS):
+        if flags & ~(FLAG_POOLS | FLAG_MACHINES) or flags and fmt in (FORMAT, FORMAT_KINDS):
             return None
         if magic != MAGIC or fmt not in (FORMAT, FORMAT_KINDS, FORMAT_KNOBS, FORMAT_ONE_KNOBS, FORMAT_EXT, FORMAT_COLD,
                                          FORMAT_EXT_KINDS, FORMAT_COLD_KINDS) \
@@ -969,6 +988,20 @@ def decode(raw):
                     v, idx, lp, lm, _z6 = struct.unpack_from('>HHBBH', raw, at)
                     pool, mod, at = names(at + 8, lp, lm)
                     st[k].append({'pool': pool, 'mod': mod, 'index': idx, 'id': v})
+        if flags & FLAG_MACHINES:
+            nh, nfr = struct.unpack_from('>HH', raw, at)
+            at += 4
+            if nh > MAX_MACHINES or nfr > MAX_MACHINES:
+                return None
+            for k, n in (('machines', nh), ('freed_machines', nfr)):
+                st[k] = []
+                for _i in range(n):
+                    slot, idx, kn, lm = struct.unpack_from('>BBBB', raw, at)
+                    m = raw[at + 4:at + 4 + lm]
+                    if len(m) != lm or not lm:
+                        return None
+                    st[k].append({'mod': m.decode('utf-8'), 'index': idx, 'slot': slot, 'knobs': kn})
+                    at += 4 + -(-lm // 4) * 4
         if at != size:
             return None
     except (struct.error, ValueError, UnicodeDecodeError):
@@ -980,7 +1013,8 @@ def reserve(st):
     """The state (decode()'s) -> what the +Drive keeps, as a build's lockfile keeps it (store.py, "drive"):
     the live layout ID, each scope's low mark, and the codes and CCs its fields and parked fields hold; the
     codes by track kind ({kind: [code]}) for a state with codes per track kind (format 2); and where it holds
-    any, the ids its mods hold and freed in each id pool ({pool: [id]}, with FLAG_POOLS)."""
+    any, the ids its mods hold and freed in each id pool ({pool: [id]}, with FLAG_POOLS) and the machine slots
+    they hold and freed ([slot], with FLAG_MACHINES)."""
     held = st['codes'] + st['freed_codes']
     if _kinded(st):
         codes = {k: sorted({c['code'] for c in held if c['kind'] == k}) for k in KINDS}
@@ -993,6 +1027,9 @@ def reserve(st):
         pools.setdefault(r['pool'], set()).add(r['id'])
     if pools:
         out['pool_ids'] = {p: sorted(v) for p, v in sorted(pools.items())}
+    slots = {r['slot'] for r in st.get('machines', []) + st.get('freed_machines', [])}
+    if slots:
+        out['machines'] = sorted(slots)
     return out
 
 

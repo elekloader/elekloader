@@ -129,7 +129,8 @@ export type Move = { mod: string; sym: string; scope: string; offset: number; bi
 export type PoolId = { pool: string; mod: string; index: number; id: number }
 /** What the unit's +Drive keeps (store.py, "drive"; drivestore.reserve): its live layout ID, each scope's low mark,
  * and the codes and CCs its fields and parked fields hold. Not stored data: not part of the layout ID. */
-export type Drive = { id: string; low: Record<string, number>; codes: number[] | Record<string, number[]>; ccs: number[]; pool_ids?: Record<string, number[]> }
+export type Drive = { id: string; low: Record<string, number>; codes: number[] | Record<string, number[]>; ccs: number[]; pool_ids?: Record<string, number[]>
+  machines?: number[] }
 export const DRIVE_KEY = 'drive'
 export type Knob = { mod: string; first: number; count: number }
 export type Machine = { mod: string; index: number; slot: number; knobs: number }
@@ -799,14 +800,24 @@ function checkMachines(lock: Record<string, any>): void {
   }
 }
 
+/** store.machines's refusal: mod's machine with knobs knobs got no slot. */
+export class MachineError extends ModError {
+  readonly mod: string; readonly knobs: number
+  constructor(message: string, mod: string, knobs: number) { super(message); this.mod = mod; this.knobs = knobs }
+}
+
 /** Give each machine a mod asks for (want: mod id -> [knobs, ...]) a slot of slots (slot -> the knobs it has records
  * for) in lock (changed in place; {} for a build without a lockfile), never one of direct (slots mods claim by
- * number). -> [mod id -> [slot, ...], notes]. Throws ModError. store.machines. */
+ * number). A new machine skips the slots in avoid (the unit's +Drive's, for a flashed build) until no other is
+ * left. -> [mod id -> [slot, ...], notes]. Throws MachineError, with .mod the mod whose machine got none.
+ * store.machines. */
 export function machines(lock: Partial<Lock>, want: Map<string, number[]>, slots: Map<number, number>,
-  direct0: Iterable<number> = []): [Map<string, number[]>, string[]] {
+  direct0: Iterable<number> = [], avoid0: Iterable<number> = []): [Map<string, number[]>, string[]] {
   const had = lock.machines ?? [], freed0 = lock.freed_machines ?? []
   if (!want.size && !had.length && !freed0.length) return [new Map(), []]
   const direct = new Set(direct0)
+  const avoid = new Set([...avoid0].filter(s => !direct.has(s)))
+  const hint = ', which the +Drive holds: the Drive Loader gives its machine another'
   const notes: string[] = [], held: Machine[] = []
   let freed: Machine[] = []
   const asked = (r: Machine) => r.index < (want.get(r.mod) ?? []).length
@@ -837,7 +848,7 @@ export function machines(lock: Partial<Lock>, want: Map<string, number[]>, slots
       let at: number | null = null
       if (back.length) {
         at = back[back.length - 1].slot
-        notes.push(`${mod}: machine ${i} back in slot ${at}`)
+        notes.push(`${mod}: machine ${i} back in slot ${at}${avoid.has(at) ? hint : ''}`)
       } else {
         for (const again of [false, true]) {
           if (again) {
@@ -845,12 +856,21 @@ export function machines(lock: Partial<Lock>, want: Map<string, number[]>, slots
             notes.push(`machine slots freed by ${[...new Set(freed.map(r => r.mod))].sort(cmpStr).join(', ')} given out again`)
             freed = []
           }
-          const busy = new Set([...taken, ...freed.map(r => r.slot)])
+          const busy = new Set([...taken, ...avoid, ...freed.map(r => r.slot)])
           const fit = [...slots].filter(([s, n]) => !busy.has(s) && n >= k).sort((a, b) => a[1] - b[1] || a[0] - b[0])
           if (fit.length) { at = fit[0][0]; break }
         }
-        if (at === null) throw new ModError(`${mod} asks for a machine with ${k} knobs, and no machine slot with that many is free`)
-        notes.push(`${mod}: machine ${i} in slot ${at}`)
+        if (at === null && avoid.size) {      // only the +Drive's are left
+          const busy = new Set([...taken, ...freed.map(r => r.slot)])
+          const fit = [...slots].filter(([s, n]) => !busy.has(s) && n >= k).sort((a, b) => a[1] - b[1] || a[0] - b[0])
+          if (fit.length) {
+            at = fit[0][0]
+            notes.push(`${mod}: machine ${i} in slot ${at}${hint}; no other is left`)
+          }
+        }
+        if (at === null)        // the +Drive linker refuses that mod (drive.ts)
+          throw new MachineError(`${mod} asks for a machine with ${k} knobs, and no machine slot with that many is free`, mod, k)
+        if (!avoid.has(at)) notes.push(`${mod}: machine ${i} in slot ${at}`)
       }
       held.push({ mod, index: i, slot: at, knobs: k })
     })
@@ -869,8 +889,9 @@ export function machines(lock: Partial<Lock>, want: Map<string, number[]>, slots
 export function checkDrive(d: unknown, devKey: string): asserts d is Drive {
   const [first, last] = supports(devKey) ? codeRange(devKey) : [0, -1]
   const pool = spec(devKey).ccs ?? []
-  if (!isDict(d) || !sameKeys(Object.fromEntries(Object.entries(d).filter(([k]) => k !== 'pool_ids')), ['id', 'low', 'codes', 'ccs']))
-    throw new ModError('lockfile: "drive" gives id, low, codes and ccs (and pool_ids)')
+  if (!isDict(d) || !sameKeys(Object.fromEntries(Object.entries(d).filter(([k]) => k !== 'pool_ids' && k !== 'machines')),
+    ['id', 'low', 'codes', 'ccs']))
+    throw new ModError('lockfile: "drive" gives id, low, codes and ccs (and pool_ids, machines)')
   idVal(d.id, 'drive id')
   const low = d.low
   if (!isDict(low) || !sameKeys(low, SCOPES) || !SCOPES.every(s => whole(low[s]) && low[s] >= 0 && low[s] <= 0xFFFF))
@@ -888,6 +909,8 @@ export function checkDrive(d: unknown, devKey: string): asserts d is Drive {
   if (Object.hasOwn(d, 'pool_ids') && (!isDict(d.pool_ids)
       || !Object.values(d.pool_ids as Record<string, unknown>).every(v => sortedIn(v, c => c >= 0 && c <= 0xFFFF))))
     throw new ModError('lockfile: "drive" "pool_ids" maps a pool\'s name to a sorted list of ids')
+  if (Object.hasOwn(d, 'machines') && !sortedIn(d.machines, c => c >= 0 && c <= 255))
+    throw new ModError('lockfile: "drive" "machines" is a sorted list of machine slots')
 }
 
 /** What the +Drive keeps (the lockfile's "drive") -> how many lock codes it holds, of every kind. store.drive_codes. */

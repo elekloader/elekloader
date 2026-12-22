@@ -2862,6 +2862,11 @@ its slot while the slot has its knobs; one that leaves keeps its slot in
 out again only when no never-used slot fits. A claim by number on a slot
 the lockfile gives a machine of the same build is refused, not moved. The
 manifest carries them as `machines` (`{mod: [slot, ...]}`).
+On a build with the Drive Loader (drive-loader-ar2 0.24), +Drive mods declare
+`"machine_knobs"` too: the loader gives them the slots the flashed build
+leaves, by the same rules, and keeps them in `/mods/.store`
+([DRIVE-MACHINES.md](DRIVE-MACHINES.md)). Given that `.store`
+(`--drive-store`), a build's new machines skip the +Drive's slots.
 
 On a device whose profile gives mods page ids (`page_ids`: the Analog
 Rytm MKII's start at 12, past stock's 0..11), a mod declares `"pages": n`

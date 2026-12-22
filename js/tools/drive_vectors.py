@@ -309,6 +309,7 @@ def main():
     extra['telosAreas'] = _telos_areas()
     extra['knobs'] = _knobs()
     extra['pools'] = _pools()
+    extra['machines'] = _machines()
     path = os.path.join(ROOT, 'js', 'test', 'drive-vectors.json')
     with open(path, 'w') as fh:
         json.dump({'release': release, **extra, 'cases': rows}, fh, indent=None, separators=(',', ':'))
@@ -480,6 +481,53 @@ def _pools():
     stores = [[x.hex(), {k: ds.decode(x)[k] for k in keys}, ds.reserve(ds.decode(x))] for x in xs]
     return {'release': rel, 'build': blk.hex(), 'claims': [list(c) for c in desc.decode(blk)['claims']], 'cases': rows,
             'stores': stores}
+
+
+def _machines():
+    """+Drive machine slots (tests/test_drive_machines.py) on a made-up Analog Rytm MKII build whose loader exports
+    drive_machines (F_MACHINES), as the checker sees it (no .store), and one whose loader does not; and .stores with
+    slots (flags bit 1), as the twin writes them."""
+    from elekloader import drive_store as ds
+    from test_drive_machines import Built, mm
+    with Bench('analog-rytm-mk2') as B:
+        F, N = Built(B), Built(B, machines=False)
+
+        def block(out):
+            blk = out.image[desc.find(out.image)[0]:]
+            return blk[:desc.decode(blk)['size']]
+        blk, nblk = block(F.out), block(N.out)
+        bad_add = mm(B, 'f1', [1], refs=[['.run', 12, 'abs32', 'sym:__machines', 1]])
+        bad_pc = mm(B, 'f2', [1], refs=[['.run', 12, 'pc16', 'sym:__machines', 0]])
+        own_sym = mm(B, 'f3', [1])
+        own_sym['symbols']['__machines'] = ['abs', 40]
+        bad_k = mm(B, 'f4', [1])
+        bad_k['machine_knobs'] = [17]
+        sets = [
+            ('machines: refused', T.files(mm(B, 'r1', [16]), mm(B, 'r2', [8] * 10), mm(B, 'r3', [8]))),
+            ('machines: loads', T.files(mm(B, 'ma', [1, 1]), mm(B, 'mb', [8]), mm(B, 'md', names=['machine:45']))),
+            ('machines: form', T.files(bad_add, bad_pc, own_sym, bad_k)),
+            ('machines: too many in all', T.files(*[mm(B, 'z%d' % i, [0] * 16) for i in range(5)])),
+        ]
+        rows = []
+        for name, files, b in [(n, f, blk) for n, f in sets] + [('machines: no drive_machines',
+                                                                  T.files(mm(B, 'ma', [1])), nblk)]:
+            r = drive.check(drive.load_build(b), files)
+            rows.append({'name': name, 'nomachines': b is nblk, 'files': [[n, _enc(raw)] for n, raw in files],
+                         'summary': drive.summary(r), 'status': drive.status_text(r), 'lines': _lines(r)})
+        assert [c['reason'] for c in rows[0]['summary']['choices']] == ['machines', 'ok', 'machines'], rows[0]
+        assert all(c['state'] == 'loaded' for c in rows[1]['summary']['choices']), rows[1]
+        assert [c['reason'] for c in rows[2]['summary']['choices']] == ['format'] * 4, rows[2]
+        assert rows[3]['summary']['choices'][-1]['reason'] == 'limit', rows[3]
+        assert rows[4]['summary']['choices'][0]['reason'] == 'import', rows[4]
+        st1 = drive.link(F.build, T.files(mm(B, 'ma', [1, 1]), mm(B, 'mb', [8]))).placed.bytes
+        st2 = drive.link(F.build, T.files(mm(B, 'mb', [8]), mm(B, 'mc', [4])), st1).placed.bytes
+        assert st1[6:8] == st2[6:8] == ds.FLAG_MACHINES.to_bytes(2, 'big')
+        rel = {'version': B.rel.version, 'syxSha256': B.rel.syx_sha256, 'mainSha256': B.rel.main_sha256,
+               'mainLen': B.rel.main_len}
+    keys = ('machines', 'freed_machines')
+    stores = [[x.hex(), {k: ds.decode(x)[k] for k in keys}, ds.reserve(ds.decode(x))] for x in (st1, st2)]
+    return {'release': rel, 'build': blk.hex(), 'noMachines': nblk.hex(),
+            'claims': [list(c) for c in desc.decode(blk)['claims']], 'cases': rows, 'stores': stores}
 
 
 class Recorder:

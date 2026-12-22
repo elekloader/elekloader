@@ -1034,15 +1034,18 @@ def pool_ids(lock, pool, want, span, taken=(), avoid=(), down=False):
     return out, notes
 
 
-def machines(lock, want, slots, direct=()):
+def machines(lock, want, slots, direct=(), avoid=()):
     """Give each machine a mod asks for (want: {mod id: [knobs, ...]}) a slot of slots
     ({slot: the knobs it has records for}) in lock (changed in place; {} for a build without a
-    lockfile), never one of direct (slots mods claim by number). -> ({mod id: [slot, ...]},
-    [notes]). Raises ModError."""
+    lockfile), never one of direct (slots mods claim by number). A new machine skips the slots in
+    avoid (the unit's +Drive's, for a flashed build) until no other is left. -> ({mod id: [slot,
+    ...]}, [notes]). Raises ModError, with .mod the mod whose machine got none."""
     had, freed0 = lock.get('machines', []), lock.get('freed_machines', [])
     if not want and not had and not freed0:
         return {}, []
     direct = set(direct)
+    avoid = set(avoid) - direct
+    hint = ', which the +Drive holds: the Drive Loader gives its machine another'
     notes, held, freed = [], [], []
 
     def asked(r):
@@ -1083,7 +1086,7 @@ def machines(lock, want, slots, direct=()):
             freed = [r for r in freed if (r['mod'], r['index']) != (mod, i)]
             if back:
                 at = back[-1]['slot']
-                notes.append('%s: machine %d back in slot %d' % (mod, i, at))
+                notes.append('%s: machine %d back in slot %d%s' % (mod, i, at, hint if at in avoid else ''))
             else:
                 at = None
                 for again in (False, True):
@@ -1093,15 +1096,24 @@ def machines(lock, want, slots, direct=()):
                         notes.append('machine slots freed by %s given out again'
                                      % ', '.join(sorted({r['mod'] for r in freed})))
                         freed = []
-                    busy = taken | {r['slot'] for r in freed}
+                    busy = taken | avoid | {r['slot'] for r in freed}
                     fit = sorted((slots[s], s) for s in slots if s not in busy and slots[s] >= k)
                     if fit:
                         at = fit[0][1]
                         break
+                if at is None and avoid:        # only the +Drive's are left
+                    busy = taken | {r['slot'] for r in freed}
+                    fit = sorted((slots[s], s) for s in slots if s not in busy and slots[s] >= k)
+                    if fit:
+                        at = fit[0][1]
+                        notes.append('%s: machine %d in slot %d%s; no other is left' % (mod, i, at, hint))
                 if at is None:
-                    raise ModError('%s asks for a machine with %d knobs, and no machine slot with that many is free'
-                                   % (mod, k))
-                notes.append('%s: machine %d in slot %d' % (mod, i, at))
+                    e = ModError('%s asks for a machine with %d knobs, and no machine slot with that many is free'
+                                 % (mod, k))
+                    e.mod, e.knobs = mod, k     # the +Drive linker refuses that mod (drive.py)
+                    raise e
+                if at not in avoid:
+                    notes.append('%s: machine %d in slot %d' % (mod, i, at))
             held.append({'mod': mod, 'index': i, 'slot': at, 'knobs': k})
     lock['machines'] = sorted(held, key=lambda r: r['slot'])
     lock['freed_machines'] = freed
@@ -1115,8 +1127,8 @@ def check_drive(d, dev_key):
     """Validate what the +Drive keeps (the lockfile's "drive"). Raises ModError."""
     first, last = code_range(dev_key) if supports(dev_key) else (0, -1)
     pool = _spec(dev_key).get('ccs', ())
-    if not isinstance(d, dict) or set(d) - {'pool_ids'} != {'id', 'low', 'codes', 'ccs'}:
-        raise ModError('lockfile: "drive" gives id, low, codes and ccs (and pool_ids)')
+    if not isinstance(d, dict) or set(d) - {'pool_ids', 'machines'} != {'id', 'low', 'codes', 'ccs'}:
+        raise ModError('lockfile: "drive" gives id, low, codes and ccs (and pool_ids, machines)')
     _idval(d['id'], 'drive id')
     low = d['low']
     if not isinstance(low, dict) or set(low) != set(SCOPES) or \
@@ -1139,6 +1151,8 @@ def check_drive(d, dev_key):
     if 'pool_ids' in d and (not isinstance(d['pool_ids'], dict) or not all(
             isinstance(k, str) and sorted_in(v, lambda c: 0 <= c <= 0xFFFF) for k, v in d['pool_ids'].items())):
         raise ModError('lockfile: "drive" "pool_ids" maps a pool\'s name to a sorted list of ids')
+    if 'machines' in d and not sorted_in(d['machines'], lambda c: 0 <= c <= 255):
+        raise ModError('lockfile: "drive" "machines" is a sorted list of machine slots')
 
 
 def drive_codes(d):
