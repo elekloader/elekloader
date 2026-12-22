@@ -668,6 +668,11 @@ struct ot_menu_row {
  * 2 advance (sequencer interrupt), 3 end/chain. int ev_track_play(trk, slot, flags, mode): a live trig (slot
  * -1 = the Part's); nonzero refuses it. ev_scene_knob also fires for SCENE B and gains a third argument,
  * scene (0 A, 1 B). */
+/* 0.43 (stdev.s): void ev_crash(const void *frame): the CPU took an exception the OS has no handler of
+ * its own for; every interrupt masked, before stock writes the frame (the format/vector word, then the
+ * PC) to UART1 and halts. void ev_seq_tick(void): each tick of the sequencer's timer interrupt, playing
+ * or not, at level 2. 0.43 also serves the standard events (std1.h; keys.h, leds.h, params.h, ports.h,
+ * ui.h here). */
 #define OT_DSP_FEED1_MAX    256u
 int ot_dsp_feed1(const volatile void *block, unsigned words, unsigned at);
 extern volatile uint32_t ot_dsp1_fed;
