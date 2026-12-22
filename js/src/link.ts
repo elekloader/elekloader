@@ -839,7 +839,16 @@ export function check(mods: Mod2[], image: Uint8Array): string[] {
       bad.push(`${t} holds at most ${most} entries on ${dev.key} ${mods[0].rel.version}; ${who} add${adds.length > 1 ? '' : 's'} ${n}`)
     }
   }
-  const regs: Span<AnyMod>[] = mods.flatMap(m => m.regions.map(g => [g.lo, g.hi, m, 'region ' + g.name] as Span<AnyMod>))
+  const regs: Span<AnyMod>[] = mods.flatMap(m => m.regions.filter(g => !(g.area in dev.lentAreas))
+    .map(g => [g.lo, g.hi, m, 'region ' + g.name] as Span<AnyMod>))
+  for (const m of mods) {                       // memory the core lends one owner at a time
+    for (const g of m.regions) {
+      const need = dev.lentAreas[g.area]
+      if (need && cores.length === 1 && cmpVersions(cores[0].version, need) < 0)
+        bad.push(`${m.label()} region ${g.name} is in the ${g.area} area, which core ${need} or newer lends; this build `
+          + `has core ${cores[0].version}`)
+    }
+  }
   if (dev.sramCode[1] > dev.sramCode[0]) regs.push([dev.sramCode[0], dev.sramCode[1], null, 'the .fast area'])
   const boot = mods.find(m => m.sections.has('.boot'))
   if (boot && dev.driveAlign) {    // the mods' code, tables and .bss, and above them the +Drive area
