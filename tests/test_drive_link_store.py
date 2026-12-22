@@ -38,14 +38,17 @@ def storage_mod(B, doc, version='1'):
     return {'elemod': 2, 'id': doc['id'], 'version': version, 'target': B.target, 'requires': ['core'],
             'sections': {'.run': {'align': 4, 'len': n, 'parts': [['hex', '00' * n]]}},
             'symbols': {}, 'exports': [], 'imports': syms, 'storage': doc['storage'],
-            'relocs': [['.run', 4 * i, 'abs32', 'sym:' + s, 0] for i, s in enumerate(syms)]}
+            'relocs': [['.run', 4 * i, 'abs32', 'sym:' + s, 0] for i, s in enumerate(syms)],
+            **({'storage_requests': doc['storage_requests']} if 'storage_requests' in doc else {})}
 
 
 class Built:
-    def __init__(self, B, ext=False, stage_top=False, cold=False, keyed=False, offsets=True):
-        # offsets: the loader places a field's "offset" (drive_offsets, F_OFFSETS), as drive-loader-ar2 does
+    def __init__(self, B, ext=False, stage_top=False, cold=False, keyed=False, offsets=True, more=()):
+        # offsets: the loader places a field's "offset" (drive_offsets, F_OFFSETS), as drive-loader-ar2 does;
+        # more: further flashed mods' documents
         out = link.link([link.Mod2(d, d['id']) for d in TD.flashed(B, store=True, ext=ext, stage_top=stage_top,
-                                                                    cold=cold, keyed=keyed, offsets=offsets)], B.img)
+                                                                    cold=cold, keyed=keyed, offsets=offsets)
+                         + list(more)], B.img)
         self.B, self.out = B, out
         self.build = drive.load_build(out.image)
         ddr_base, run_end = out.layout['ddr']
@@ -454,6 +457,65 @@ def main():
         check('no extension storage: an array is refused, the others load',
               (sm['status'][0]['code'], sm['status'][0]['detail']) == (drive.CODE['store'], 'extension 1 0')
               and not compare(F, sm, ram, st, r), sm['status'])
+    # "on_request" fields (storage_requests): placed only while a living mod or the flashed build asks for them
+    with Bench('analog-rytm-mk2') as B:
+        F = Built(B)
+        smpl = storage_mod(B, {'id': 'smpl', 'storage': [{'sym': 'sm_own', 'scope': 'global', 'bits': 5},
+                                                         {'sym': 'sm_tempo', 'scope': 'project', 'bits': 16,
+                                                          'on_request': True}]})
+        client = storage_mod(B, {'id': 'client', 'storage': [{'sym': 'cl_x', 'scope': 'global', 'bits': 1}],
+                                 'storage_requests': ['smpl:sm_tempo', 'smpl:sm_tempo']})
+        lo = F.build.lo - F.ram_base
+
+        def word(ram, i):                       # smpl's i-th relocated word (its .run is first: the longest file)
+            return int.from_bytes(ram[lo + 4 * i:lo + 4 * i + 4], 'big')
+        prev, seen = None, {}
+        for name, chosen in (('alone, not asked for', [smpl]), ('with a requester', [smpl, client]),
+                             ('requester out: parked', [smpl]), ('requester back', [smpl, client])):
+            sm, ram, st = boot(exe, F, chosen, prev, work)
+            r = twin(F, chosen, prev)
+            bad = compare(F, sm, ram, st, r)
+            d = r.placed.descriptors.get(('smpl', 'sm_tempo'))
+            parked = [f['sym'] for f in r.placed.state['parked']]
+            check('on_request, %s: C and twin agree' % name, not bad and all(x['code'] == 0 for x in sm['status']),
+                  '; '.join(bad) or sm['status'])
+            # smpl's file is the longer one with a requester's only when the layout puts it first: find it by value
+            words = [word(ram, i) for i in range(4)]
+            if name.startswith('alone'):
+                check('on_request alone: not placed, its symbol 0', d is None and words[1] == 0
+                      and words[0] == r.placed.descriptors[('smpl', 'sm_own')], [hex(w) for w in words])
+            elif name.startswith('with'):
+                check('on_request with a requester: placed, its symbol its descriptor',
+                      d is not None and d >> 28 == 6 and d in words, (d and hex(d), [hex(w) for w in words]))
+                seen['d'] = d
+            elif name.startswith('requester out'):
+                check('on_request, requester out: parked, values kept, its symbol 0',
+                      d is None and 'sm_tempo' in parked and words[1] == 0, (parked, [hex(w) for w in words]))
+            else:
+                check('on_request, requester back: the same place', d == seen.get('d'), d and hex(d))
+            prev = st
+        # a flashed requester ('?smpl:sm_tempo' in the descriptor): a loaded smpl places the field alone
+        req = B.other('flreq', storage_requests=['smpl:sm_tempo'])
+        F2 = Built(B, more=[req])
+        check('a flashed request is a "?mod:sym" export of its module in the descriptor',
+              ('smpl', 'sm_tempo') in F2.build.base.requests, sorted(F2.build.base.requests))
+        sm, ram, st = boot(exe, F2, [smpl], None, work)
+        r = twin(F2, [smpl], None)
+        bad = compare(F2, sm, ram, st, r)
+        d = r.placed.descriptors.get(('smpl', 'sm_tempo'))
+        check('on_request with a flashed requester: placed, in C and twin', not bad and d is not None,
+              '; '.join(bad) or (d and hex(d)))
+        # "on_request" on a lockable field, or a bad request: format refusals in C and twin
+        for what, doc in (('a lockable on_request field', {'id': 'lk', 'storage': [
+                              {'sym': 'lk_a', 'scope': 'sound', 'bits': 4, 'lock': True, 'on_request': True}]}),
+                          ('a request that is not "mod:sym"', {'id': 'lk', 'storage': [
+                              {'sym': 'lk_a', 'scope': 'global', 'bits': 1}], 'storage_requests': ['smpl-sm_tempo']})):
+            bad = storage_mod(B, doc)
+            sm, ram, st = boot(exe, F, [bad, smpl], None, work)
+            r = twin(F, [bad, smpl], None)
+            check('%s: a format refusal, in C and twin' % what,
+                  (sm['status'][0]['code'], r.choices[0].code) == (drive.CODE['format'],) * 2
+                  and not compare(F, sm, ram, st, r), sm['status'])
     # a build without +Drive storage still refuses it as a feature
     with Bench('analog-rytm-mk2') as B:
         out = link.link([link.Mod2(d, d['id']) for d in TD.flashed(B)], B.img)

@@ -31,6 +31,20 @@
     }
    ]
   },
+  "client": {
+   "id": "client",
+   "storage": [
+    {
+     "bits": 1,
+     "scope": "global",
+     "sym": "cl_x"
+    }
+   ],
+   "storage_requests": [
+    "smpl:sm_tempo",
+    "smpl:nope"
+   ]
+  },
   "cpj": {
    "id": "cm",
    "storage": [
@@ -439,6 +453,22 @@
     }
    ]
   },
+  "smpl": {
+   "id": "smpl",
+   "storage": [
+    {
+     "bits": 5,
+     "scope": "global",
+     "sym": "sm_own"
+    },
+    {
+     "bits": 16,
+     "on_request": true,
+     "scope": "project",
+     "sym": "sm_tempo"
+    }
+   ]
+  },
   "two": {
    "id": "two",
    "storage": [
@@ -588,6 +618,19 @@
      "sym": "zz"
     }
    ]
+  },
+  "zreq": {
+   "id": "zreq",
+   "storage": [
+    {
+     "bits": 8,
+     "scope": "project",
+     "sym": "zr_a"
+    }
+   ],
+   "storage_requests": [
+    "smpl:sm_tempo"
+   ]
   }
  },
  "runs": [
@@ -672,6 +715,842 @@
      [
       "place",
       []
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "on_request: asked for, parked, back, forgotten, flashed requester, a requester refused for room",
+   "results": [
+    {
+     "ancestors": [
+      "0x5a17c0de",
+      "0x00001234"
+     ],
+     "ccs": [],
+     "codes": [],
+     "fields": {
+      "smpl/sm_own": "0x31400023"
+     },
+     "generations": {
+      "global": 1,
+      "kit": 1,
+      "pattern": 1,
+      "project": 1,
+      "sound": 1,
+      "track": 1
+     },
+     "handles": [],
+     "id": "0xc8bf0118",
+     "inits": [],
+     "lfo_dsts": {},
+     "notes": [
+      "smpl sm_own: 5 bits of global storage at bit 35",
+      "layout ID 0xc8bf0118 (from 0x5a17c0de, whose projects it still reads)"
+     ],
+     "parked": [],
+     "store": "444c53540001000000000074eabe88c35a17c0dec8bf01187f010001000000000000000000000000010100000000003801010000000000400101000000000023010100000000001001010000000000200101000000000ec05a17c0de030500230000000004060000736d706c736d5f6f776e0000"
+    },
+    {
+     "ancestors": [
+      "0xc8bf0118",
+      "0x5a17c0de",
+      "0x00001234"
+     ],
+     "ccs": [],
+     "codes": [],
+     "fields": {
+      "client/cl_x": "0x30400022",
+      "smpl/sm_own": "0x31400023",
+      "smpl/sm_tempo": "0x64000eb0"
+     },
+     "generations": {
+      "global": 1,
+      "kit": 1,
+      "pattern": 1,
+      "project": 1,
+      "sound": 1,
+      "track": 1
+     },
+     "handles": [],
+     "id": "0x527070d5",
+     "inits": [],
+     "lfo_dsts": {},
+     "notes": [
+      "client cl_x: 1 bits of global storage at bit 34",
+      "smpl sm_tempo: 16 bits of project storage at bit 3760",
+      "layout ID 0x527070d5 (from 0xc8bf0118, whose projects it still reads)"
+     ],
+     "parked": [],
+     "store": "444c535400010000000000a8ead06e755a17c0de527070d57f020003000000000000000000000000010100000000003801010000000000400101000000000022010100000000001001010000000000200101000000000eb0c8bf01185a17c0de030100220000000006040000636c69656e74636c5f780000030500230000000004060000736d706c736d5f6f776e000006100eb00000000004080000736d706c736d5f74656d706f"
+    },
+    {
+     "ancestors": [
+      "0xc8bf0118",
+      "0x5a17c0de",
+      "0x00001234"
+     ],
+     "ccs": [],
+     "codes": [],
+     "fields": {
+      "smpl/sm_own": "0x31400023"
+     },
+     "generations": {
+      "global": 1,
+      "kit": 1,
+      "pattern": 1,
+      "project": 1,
+      "sound": 1,
+      "track": 1
+     },
+     "handles": [],
+     "id": "0x527070d5",
+     "inits": [],
+     "lfo_dsts": {},
+     "notes": [
+      "client cl_x (global): parked; its bits and values are kept for when it comes back",
+      "smpl sm_tempo (project): parked; its bits and values are kept for when it comes back"
+     ],
+     "parked": [
+      "client/cl_x 0x30400022",
+      "smpl/sm_tempo 0x64000eb0"
+     ],
+     "store": "444c535400010000000000a86f6b11395a17c0de527070d57f020001000200000000000000000000010100000000003801010000000000400101000000000022010100000000001001010000000000200101000000000eb0c8bf01185a17c0de030500230000000004060000736d706c736d5f6f776e0000030100220000000006040000636c69656e74636c5f78000006100eb00000000004080000736d706c736d5f74656d706f"
+    },
+    {
+     "ancestors": [
+      "0xc8bf0118",
+      "0x5a17c0de",
+      "0x00001234"
+     ],
+     "ccs": [],
+     "codes": [],
+     "fields": {
+      "client/cl_x": "0x30400022",
+      "smpl/sm_own": "0x31400023",
+      "smpl/sm_tempo": "0x64000eb0"
+     },
+     "generations": {
+      "global": 1,
+      "kit": 1,
+      "pattern": 1,
+      "project": 1,
+      "sound": 1,
+      "track": 1
+     },
+     "handles": [],
+     "id": "0x527070d5",
+     "inits": [],
+     "lfo_dsts": {},
+     "notes": [
+      "client cl_x: back at bit 34 of global storage, with the values it had",
+      "smpl sm_tempo: back at bit 3760 of project storage, with the values it had"
+     ],
+     "parked": [],
+     "store": "444c535400010000000000a8ead06e755a17c0de527070d57f020003000000000000000000000000010100000000003801010000000000400101000000000022010100000000001001010000000000200101000000000eb0c8bf01185a17c0de030100220000000006040000636c69656e74636c5f780000030500230000000004060000736d706c736d5f6f776e000006100eb00000000004080000736d706c736d5f74656d706f"
+    },
+    {
+     "ancestors": [
+      "0xc8bf0118",
+      "0x5a17c0de",
+      "0x00001234"
+     ],
+     "ccs": [],
+     "codes": [],
+     "fields": {
+      "smpl/sm_own": "0x31400023"
+     },
+     "generations": {
+      "global": 1,
+      "kit": 1,
+      "pattern": 1,
+      "project": 1,
+      "sound": 1,
+      "track": 1
+     },
+     "handles": [],
+     "id": "0x527070d5",
+     "inits": [],
+     "lfo_dsts": {},
+     "notes": [
+      "client cl_x (global): parked; its bits and values are kept for when it comes back",
+      "smpl sm_tempo (project): parked; its bits and values are kept for when it comes back"
+     ],
+     "parked": [
+      "client/cl_x 0x30400022",
+      "smpl/sm_tempo 0x64000eb0"
+     ],
+     "store": "444c535400010000000000a86f6b11395a17c0de527070d57f020001000200000000000000000000010100000000003801010000000000400101000000000022010100000000001001010000000000200101000000000eb0c8bf01185a17c0de030500230000000004060000736d706c736d5f6f776e0000030100220000000006040000636c69656e74636c5f78000006100eb00000000004080000736d706c736d5f74656d706f"
+    },
+    {
+     "changed": true,
+     "store": "444c535400010000000000900f40618c5a17c0de527070d57f020001000100000000000000000000010100000000003801010000000000400101000000000022010100000000001001010000000000200101000000000eb0c8bf01185a17c0de030500230000000004060000736d706c736d5f6f776e0000030100220000000006040000636c69656e74636c5f780000"
+    },
+    {
+     "ancestors": [
+      "0x527070d5",
+      "0xc8bf0118",
+      "0x5a17c0de",
+      "0x00001234"
+     ],
+     "ccs": [],
+     "codes": [],
+     "fields": {
+      "client/cl_x": "0x30400022",
+      "smpl/sm_own": "0x31400023",
+      "smpl/sm_tempo": "0x64000ea0"
+     },
+     "generations": {
+      "global": 1,
+      "kit": 1,
+      "pattern": 1,
+      "project": 1,
+      "sound": 1,
+      "track": 1
+     },
+     "handles": [],
+     "id": "0x035cc09e",
+     "inits": [],
+     "lfo_dsts": {},
+     "notes": [
+      "client cl_x: back at bit 34 of global storage, with the values it had",
+      "smpl sm_tempo: 16 bits of project storage at bit 3744",
+      "layout ID 0x035cc09e (from 0x527070d5, whose projects it still reads)"
+     ],
+     "parked": [],
+     "store": "444c535400010000000000ac6fc8db255a17c0de035cc09e7f030003000000000000000000000000010100000000003801010000000000400101000000000022010100000000001001010000000000200101000000000ea0527070d5c8bf01185a17c0de030100220000000006040000636c69656e74636c5f780000030500230000000004060000736d706c736d5f6f776e000006100ea00000000004080000736d706c736d5f74656d706f"
+    },
+    {
+     "ancestors": [
+      "0x527070d5",
+      "0xc8bf0118",
+      "0x5a17c0de",
+      "0x00001234"
+     ],
+     "ccs": [],
+     "codes": [],
+     "fields": {
+      "smpl/sm_own": "0x31400023",
+      "smpl/sm_tempo": "0x64000ea0"
+     },
+     "generations": {
+      "global": 1,
+      "kit": 1,
+      "pattern": 1,
+      "project": 1,
+      "sound": 1,
+      "track": 1
+     },
+     "handles": [],
+     "id": "0x035cc09e",
+     "inits": [],
+     "lfo_dsts": {},
+     "notes": [
+      "client cl_x (global): parked; its bits and values are kept for when it comes back"
+     ],
+     "parked": [
+      "client/cl_x 0x30400022"
+     ],
+     "store": "444c535400010000000000ac29c634015a17c0de035cc09e7f030002000100000000000000000000010100000000003801010000000000400101000000000022010100000000001001010000000000200101000000000ea0527070d5c8bf01185a17c0de030500230000000004060000736d706c736d5f6f776e000006100ea00000000004080000736d706c736d5f74656d706f030100220000000006040000636c69656e74636c5f780000"
+    },
+    {
+     "fit": [
+      [
+       "zreq",
+       "project",
+       8
+      ]
+     ]
+    },
+    {
+     "fit": [
+      [
+       "zreq",
+       "project",
+       8
+      ]
+     ]
+    }
+   ],
+   "steps": [
+    [
+     {
+      "ancestors": [
+       4660
+      ],
+      "ccs": [],
+      "codes": [],
+      "device": "analog-rytm-mk2",
+      "flashed_id": 1511506142,
+      "inits": 0,
+      "room": {
+       "core_ext_fields": 32,
+       "core_field_inits": 32,
+       "core_handles": 32,
+       "core_lock_ccs": 32,
+       "core_lock_codes": 32
+      },
+      "scopes": {
+       "global": [
+        40,
+        0,
+        1
+       ],
+       "kit": [
+        64,
+        0,
+        1
+       ],
+       "pattern": [
+        32,
+        0,
+        1
+       ],
+       "project": [
+        3776,
+        0,
+        1
+       ],
+       "sound": [
+        56,
+        0,
+        1
+       ],
+       "track": [
+        16,
+        0,
+        1
+       ]
+      }
+     },
+     [
+      "place",
+      [
+       "smpl"
+      ]
+     ]
+    ],
+    [
+     {
+      "ancestors": [
+       4660
+      ],
+      "ccs": [],
+      "codes": [],
+      "device": "analog-rytm-mk2",
+      "flashed_id": 1511506142,
+      "inits": 0,
+      "room": {
+       "core_ext_fields": 32,
+       "core_field_inits": 32,
+       "core_handles": 32,
+       "core_lock_ccs": 32,
+       "core_lock_codes": 32
+      },
+      "scopes": {
+       "global": [
+        40,
+        0,
+        1
+       ],
+       "kit": [
+        64,
+        0,
+        1
+       ],
+       "pattern": [
+        32,
+        0,
+        1
+       ],
+       "project": [
+        3776,
+        0,
+        1
+       ],
+       "sound": [
+        56,
+        0,
+        1
+       ],
+       "track": [
+        16,
+        0,
+        1
+       ]
+      }
+     },
+     [
+      "place",
+      [
+       "smpl",
+       "client"
+      ]
+     ]
+    ],
+    [
+     {
+      "ancestors": [
+       4660
+      ],
+      "ccs": [],
+      "codes": [],
+      "device": "analog-rytm-mk2",
+      "flashed_id": 1511506142,
+      "inits": 0,
+      "room": {
+       "core_ext_fields": 32,
+       "core_field_inits": 32,
+       "core_handles": 32,
+       "core_lock_ccs": 32,
+       "core_lock_codes": 32
+      },
+      "scopes": {
+       "global": [
+        40,
+        0,
+        1
+       ],
+       "kit": [
+        64,
+        0,
+        1
+       ],
+       "pattern": [
+        32,
+        0,
+        1
+       ],
+       "project": [
+        3776,
+        0,
+        1
+       ],
+       "sound": [
+        56,
+        0,
+        1
+       ],
+       "track": [
+        16,
+        0,
+        1
+       ]
+      }
+     },
+     [
+      "place",
+      [
+       "smpl"
+      ]
+     ]
+    ],
+    [
+     {
+      "ancestors": [
+       4660
+      ],
+      "ccs": [],
+      "codes": [],
+      "device": "analog-rytm-mk2",
+      "flashed_id": 1511506142,
+      "inits": 0,
+      "room": {
+       "core_ext_fields": 32,
+       "core_field_inits": 32,
+       "core_handles": 32,
+       "core_lock_ccs": 32,
+       "core_lock_codes": 32
+      },
+      "scopes": {
+       "global": [
+        40,
+        0,
+        1
+       ],
+       "kit": [
+        64,
+        0,
+        1
+       ],
+       "pattern": [
+        32,
+        0,
+        1
+       ],
+       "project": [
+        3776,
+        0,
+        1
+       ],
+       "sound": [
+        56,
+        0,
+        1
+       ],
+       "track": [
+        16,
+        0,
+        1
+       ]
+      }
+     },
+     [
+      "place",
+      [
+       "client",
+       "smpl"
+      ]
+     ]
+    ],
+    [
+     {
+      "ancestors": [
+       4660
+      ],
+      "ccs": [],
+      "codes": [],
+      "device": "analog-rytm-mk2",
+      "flashed_id": 1511506142,
+      "inits": 0,
+      "room": {
+       "core_ext_fields": 32,
+       "core_field_inits": 32,
+       "core_handles": 32,
+       "core_lock_ccs": 32,
+       "core_lock_codes": 32
+      },
+      "scopes": {
+       "global": [
+        40,
+        0,
+        1
+       ],
+       "kit": [
+        64,
+        0,
+        1
+       ],
+       "pattern": [
+        32,
+        0,
+        1
+       ],
+       "project": [
+        3776,
+        0,
+        1
+       ],
+       "sound": [
+        56,
+        0,
+        1
+       ],
+       "track": [
+        16,
+        0,
+        1
+       ]
+      }
+     },
+     [
+      "place",
+      [
+       "smpl"
+      ]
+     ]
+    ],
+    [
+     {
+      "ancestors": [
+       4660
+      ],
+      "ccs": [],
+      "codes": [],
+      "device": "analog-rytm-mk2",
+      "flashed_id": 1511506142,
+      "inits": 0,
+      "room": {
+       "core_ext_fields": 32,
+       "core_field_inits": 32,
+       "core_handles": 32,
+       "core_lock_ccs": 32,
+       "core_lock_codes": 32
+      },
+      "scopes": {
+       "global": [
+        40,
+        0,
+        1
+       ],
+       "kit": [
+        64,
+        0,
+        1
+       ],
+       "pattern": [
+        32,
+        0,
+        1
+       ],
+       "project": [
+        3776,
+        0,
+        1
+       ],
+       "sound": [
+        56,
+        0,
+        1
+       ],
+       "track": [
+        16,
+        0,
+        1
+       ]
+      }
+     },
+     [
+      "forget",
+      "smpl"
+     ]
+    ],
+    [
+     {
+      "ancestors": [
+       4660
+      ],
+      "ccs": [],
+      "codes": [],
+      "device": "analog-rytm-mk2",
+      "flashed_id": 1511506142,
+      "inits": 0,
+      "room": {
+       "core_ext_fields": 32,
+       "core_field_inits": 32,
+       "core_handles": 32,
+       "core_lock_ccs": 32,
+       "core_lock_codes": 32
+      },
+      "scopes": {
+       "global": [
+        40,
+        0,
+        1
+       ],
+       "kit": [
+        64,
+        0,
+        1
+       ],
+       "pattern": [
+        32,
+        0,
+        1
+       ],
+       "project": [
+        3776,
+        0,
+        1
+       ],
+       "sound": [
+        56,
+        0,
+        1
+       ],
+       "track": [
+        16,
+        0,
+        1
+       ]
+      }
+     },
+     [
+      "place",
+      [
+       "smpl",
+       "client"
+      ]
+     ]
+    ],
+    [
+     {
+      "ancestors": [
+       4660
+      ],
+      "ccs": [],
+      "codes": [],
+      "device": "analog-rytm-mk2",
+      "flashed_id": 1511506142,
+      "inits": 0,
+      "requests": [
+       [
+        "smpl",
+        "sm_tempo"
+       ]
+      ],
+      "room": {
+       "core_ext_fields": 32,
+       "core_field_inits": 32,
+       "core_handles": 32,
+       "core_lock_ccs": 32,
+       "core_lock_codes": 32
+      },
+      "scopes": {
+       "global": [
+        40,
+        0,
+        1
+       ],
+       "kit": [
+        64,
+        0,
+        1
+       ],
+       "pattern": [
+        32,
+        0,
+        1
+       ],
+       "project": [
+        3776,
+        0,
+        1
+       ],
+       "sound": [
+        56,
+        0,
+        1
+       ],
+       "track": [
+        16,
+        0,
+        1
+       ]
+      }
+     },
+     [
+      "place",
+      [
+       "smpl"
+      ]
+     ]
+    ],
+    [
+     {
+      "ancestors": [
+       4660
+      ],
+      "ccs": [],
+      "codes": [],
+      "device": "analog-rytm-mk2",
+      "flashed_id": 1511506142,
+      "inits": 0,
+      "room": {
+       "core_ext_fields": 32,
+       "core_field_inits": 32,
+       "core_handles": 32,
+       "core_lock_ccs": 32,
+       "core_lock_codes": 32
+      },
+      "scopes": {
+       "global": [
+        40,
+        0,
+        1
+       ],
+       "kit": [
+        64,
+        0,
+        1
+       ],
+       "pattern": [
+        32,
+        0,
+        1
+       ],
+       "project": [
+        3776,
+        3760,
+        1
+       ],
+       "sound": [
+        56,
+        0,
+        1
+       ],
+       "track": [
+        16,
+        0,
+        1
+       ]
+      }
+     },
+     [
+      "fit",
+      [
+       "smpl",
+       "zreq"
+      ]
+     ]
+    ],
+    [
+     {
+      "ancestors": [
+       4660
+      ],
+      "ccs": [],
+      "codes": [],
+      "device": "analog-rytm-mk2",
+      "flashed_id": 1511506142,
+      "inits": 0,
+      "room": {
+       "core_ext_fields": 32,
+       "core_field_inits": 32,
+       "core_handles": 32,
+       "core_lock_ccs": 32,
+       "core_lock_codes": 32
+      },
+      "scopes": {
+       "global": [
+        40,
+        0,
+        1
+       ],
+       "kit": [
+        64,
+        0,
+        1
+       ],
+       "pattern": [
+        32,
+        0,
+        1
+       ],
+       "project": [
+        3776,
+        3760,
+        1
+       ],
+       "sound": [
+        56,
+        0,
+        1
+       ],
+       "track": [
+        16,
+        0,
+        1
+       ]
+      }
+     },
+     [
+      "fit",
+      [
+       "smpl",
+       "client",
+       "zreq"
+      ]
      ]
     ]
    ]

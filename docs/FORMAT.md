@@ -434,7 +434,9 @@ no `init`, otherwise); it is refused with a core that has no table
 lockable one or one with an `init` can take `"handle": true` (core-ar2
 0.11): it holds a mod's handle on something kept elsewhere, 0 for none;
 the mark is not in the lockfile or the layout ID, and it is refused with
-a core that has no table `core_handles`. Any field can take `"offset": N`,
+a core that has no table `core_handles`. A field that is not lockable can
+take `"on_request": true`, placed where a mod's `"storage_requests"`
+names it (`mod-id:sym`; ADAPTING.md). Any field can take `"offset": N`,
 its first bit in the scope: the allocator places it there and nowhere else
 (below). `"inline"`, `"count"`, `"bytes"`, `"cold"` and the sample, scene,
 perf and step scopes: ADAPTING.md's sections. Only a core that imports
@@ -482,9 +484,8 @@ used, and a new field may take them), `fields` (`mod`, `sym`, `scope`, `offset`,
 `init` when it is not 0) and
 `freed` (fields a build dropped: no other field is given their bits until
 the scope's generation is bumped, and a field back with the same `mod`,
-`sym`, `scope`, `bits` and `init` takes its old place again). A field keeps its
-place while its mod, `sym`, `scope`, `bits` and `init` stay the same: a
-field whose `init` changes is a new field, as its old bits mean other values. A pin is not in
+`sym`, `scope`, `bits` and `init` takes its old place again). A
+field whose `init` changes is a new field. A pin is not in
 the lockfile: a field keeps its place while its place is its `offset`. `id` is the
 first 4 bytes of a SHA-256 of the layout (`store.layout_id`: the format, the
 device, `split`, `generation`, `next`, `fields` and `freed`, each field's

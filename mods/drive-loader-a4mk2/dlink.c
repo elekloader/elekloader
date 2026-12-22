@@ -75,6 +75,7 @@ struct dmod {
     u16 claim_n;                         /* its contributions' claims, in L.site after them */
     u32 sdata_first;                     /* where its sites' bytes start in sdata */
     u16 fld_first, fld_n;                /* its storage fields */
+    u16 req_first, req_n;                /* its "storage_requests", in L.req */
 #ifdef DL_COLLECTIONS
     u16 coll_first, coll_n;              /* the tables it declares, in L.coll */
 #endif
@@ -133,7 +134,10 @@ struct fld {                             /* a +Drive storage field a mod declare
     u8 key;                              /* DS_KEY_*: declared in a keyed scope (perf, step), expanded */
     u8 pinned;                           /* an "offset": its first bit, pin (dstore places it there) */
     u32 pin;
+    u8 onreq;                            /* "on_request": placed only while a mod or the flashed build asks */
 };
+
+#define MAX_REQS 64                      /* "storage_requests" entries of all the files pass 1 read */
 
 struct dsite {                           /* a site, or a copied block or a claim (data NONE32) */
     u32 lo, hi;
@@ -238,6 +242,8 @@ static struct {
     struct fld *fld;
     u32 nfld;
     u32 *fdesc;                          /* each field's descriptor, once placed */
+    u16 req[MAX_REQS];                   /* the mods' storage requests, "mod:sym" each in the arena */
+    u32 nreq;
 #ifdef DL_COLLECTIONS
     struct coll *coll;                   /* the +Drive tables of every file pass 1 read */
     u32 ncoll, COLLS;
@@ -644,11 +650,11 @@ static int version_cmp(const char *a, const char *b)
 /* The top-level values pass 1 and pass 2 read, found once per file. */
 enum { K_ELEMOD, K_ID, K_VERSION, K_TARGET, K_SECTIONS, K_SYMBOLS, K_EXPORTS, K_IMPORTS, K_WEAK,
        K_RELOCS, K_SITES, K_COLLECTIONS, K_CONTRIBUTE, K_COPIED, K_STORAGE, K_SHARC,
-       K_RESOURCES, K_REQUIRES, K_CONFLICTS, K_EVENTS, K_KNOBS, K_ID_POOLS, K_POOL_IDS, K_N };
+       K_RESOURCES, K_REQUIRES, K_CONFLICTS, K_EVENTS, K_KNOBS, K_ID_POOLS, K_POOL_IDS, K_STORAGE_REQUESTS, K_N };
 static const char *const KEYS[K_N] = {
     "elemod", "id", "version", "target", "sections", "symbols", "exports", "imports", "weak",
     "relocs", "sites", "collections", "contribute", "copied", "storage", "sharc",
-    "resources", "requires", "conflicts", "events", "knobs", "id_pools", "pool_ids",
+    "resources", "requires", "conflicts", "events", "knobs", "id_pools", "pool_ids", "storage_requests",
 };
 
 static int top(const u8 *buf, u32 len, const char **at)
@@ -1027,7 +1033,7 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
         u32 init = 0, where = DS_PREFER, pin = 0;
         int pinned = 0;
         u16 sym = NONE;
-        u8 flags = 0, lock = 0, cc = 0, lfo = 0, route = 0, handle = 0, cv = 0, has_track = 0;
+        u8 flags = 0, lock = 0, cc = 0, lfo = 0, route = 0, handle = 0, cv = 0, has_track = 0, onreq = 0;
         struct fld *f;
         if (!js_open(&j, '{'))
             return DL_R_FORMAT;
@@ -1077,6 +1083,10 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
             } else if (js_eq(s, n, "cold")) {       /* core-a4mk2 0.15: a byte blob in the cold area */
                 if (!js_bool(&j, &cold))
                     return DL_R_FORMAT;
+            } else if (js_eq(s, n, "on_request")) { /* placed only on request (store.parse_on_request) */
+                if (!js_bool(&j, &v))
+                    return DL_R_FORMAT;
+                onreq = (u8)v;
             } else if (js_eq(s, n, "init")) {
                 if (!js_u32(&j, &init))
                     return DL_R_FORMAT;
@@ -1133,7 +1143,7 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
         /* store.parse_decls and check_flags for the Analog Four MKII: its LFOs take "mod" fields (no
          * "lfo"), a kit field can be "mod" (the FX and CV tracks have routes), and "track": "cv" is a
          * lockable kit field's */
-        if (((cc || lfo || route || has_smooth) && !lock) || (handle && (lock || init))
+        if (((cc || lfo || route || has_smooth) && !lock) || (handle && (lock || init)) || (onreq && lock)
             || (lock && scope > 1) || lfo || (has_track && !(lock && scope == 1))
             || (has_init && bits < 32 && init >> bits))
             return DL_R_FORMAT;
@@ -1154,6 +1164,7 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
         f->key = (u8)key;
         f->pinned = (u8)pinned;
         f->pin = pin;
+        f->onreq = onreq;
         f->flags = flags | (lock ? DS_LOCK : 0) | (cc ? DS_CC : 0) | (route ? DS_ROUTE : 0)
                    | (handle ? DS_HANDLE : 0) | (cv ? DS_CV : 0) | (cold ? DS_COLD : 0);
         add_sym(dl_hash(L.arena + sym, dl_strlen(L.arena + sym)), (u16)(m - L.mods), SEC_STORE, L.nfld);
@@ -1161,6 +1172,56 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
         L.nfld++;
         m->fld_n++;
         m->exp_n++;                      /* a global name, as an export is */
+    }
+    return j.err ? DL_R_FORMAT : 0;
+}
+
+/* A mod's "storage_requests" -> its requests, each "mod:sym" (store.parse_requests: a mod id of
+ * [A-Za-z0-9][A-Za-z0-9_.-]*, a C name; each once). -> 0, or DL_R_FORMAT, DL_R_LIMIT. */
+static int is_req(const char *r)
+{
+    const char *p = r;
+    if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9')))
+        return 0;
+    for (p++; *p && *p != ':'; p++)
+        if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9')
+              || *p == '_' || *p == '.' || *p == '-'))
+            return 0;
+    if (*p != ':' || p - r > DS_NAME_MAX || dl_strlen(p + 1) > DS_NAME_MAX)
+        return 0;
+    return c_name(p + 1);
+}
+
+static int requests(struct dmod *m, const char *p, const u8 *buf, u32 len)
+{
+    js_t j;
+    const char *s;
+    u32 n, q;
+    int first = 1;
+    m->req_first = (u16)L.nreq;
+    m->req_n = 0;
+    if (empty(p, buf, len))
+        return 0;
+    at(&j, p, buf, len);
+    if (!js_open(&j, '['))
+        return DL_R_FORMAT;
+    while (js_next(&j, ']', &first)) {
+        u16 r;
+        if (!js_str(&j, &s, &n))
+            return DL_R_FORMAT;
+        if ((r = keep(s, n)) == NONE)
+            return DL_R_LIMIT;
+        if (!is_req(L.arena + r))
+            return DL_R_FORMAT;
+        for (q = 0; q < m->req_n; q++)
+            if (!dl_strcmp(L.arena + L.req[m->req_first + q], L.arena + r))
+                break;
+        if (q < m->req_n)
+            continue;                    /* asked twice: once */
+        if (L.nreq >= MAX_REQS)
+            return DL_R_LIMIT;
+        L.req[L.nreq++] = r;
+        m->req_n++;
     }
     return j.err ? DL_R_FORMAT : 0;
 }
@@ -2192,6 +2253,8 @@ static int scan(struct dmod *m, const u8 *buf, u32 len, const char **what)
             return DL_R_FORMAT;
     }
     if (L.store && (i = (u32)storage(m, k[K_STORAGE], buf, len)) != 0)
+        return (int)i;
+    if (L.store && (i = (u32)requests(m, k[K_STORAGE_REQUESTS], buf, len)) != 0)
         return (int)i;
 #ifdef DL_COLLECTIONS
     if ((i = (u32)collections(m, k[K_COLLECTIONS], buf, len, what)) != 0)
@@ -4602,7 +4665,31 @@ static void store_ext(void)
     }
 }
 
-/* The living mods' fields in id order, each mod's in its order (dstore.h). -> how many. */
+/* Does a living mod, or the flashed build (an export "?mod:sym"), ask for the field sym of mod? */
+static int requested(const char *mod, const char *sym)
+{
+    char t[2 * DS_NAME_MAX + 3];
+    u32 a = dl_strlen(mod), b = dl_strlen(sym), q;
+    int i;
+    t[0] = '?';
+    dl_memcpy(t + 1, mod, a);
+    t[a + 1] = ':';
+    dl_memcpy(t + a + 2, sym, b + 1);
+    for (i = 0; i < L.nmods; i++) {
+        const struct dmod *m = &L.mods[L.order[i]];
+        if (m->alive)
+            for (q = 0; q < m->req_n; q++)
+                if (!dl_strcmp(L.arena + L.req[m->req_first + q], t + 1))
+                    return 1;
+    }
+    {
+        const struct sym *g = global(dl_hash(t, a + b + 2));
+        return g && g->owner == FLASHED;
+    }
+}
+
+/* The living mods' fields in id order, each mod's in its order (dstore.h), less the "on_request"
+ * fields nothing asks for (store.unrequested: not placed, their symbols 0). -> how many. */
 static u32 wanted(void)
 {
     u32 n = 0, q;
@@ -4614,6 +4701,8 @@ static u32 wanted(void)
         for (q = 0; q < m->fld_n; q++) {
             const struct fld *f = &L.fld[m->fld_first + q];
             struct ds_want *w = &L.want[n];
+            if (f->onreq && !requested(astr(m->id), L.arena + f->sym))
+                continue;
             w->mod = astr(m->id);
             w->sym = L.arena + f->sym;
             w->scope = f->scope;
@@ -4691,6 +4780,8 @@ static int place_store(void)
     n = wanted();
     if (ds_allocate(&L.sb, dl_store_prev, dl_store_prev_n, L.want, n, &dl_store_out))
         return 0;
+    for (i = 0; i < L.nfld; i++)         /* a field not placed (not asked for) is 0 */
+        L.fdesc[i] = 0;
     for (i = 0; i < n; i++)
         L.fdesc[L.want_fld[i]] = dl_store_out.desc[i];
     return 1;
@@ -4853,6 +4944,9 @@ static void begin_line(const struct dl_choice *ch, int i, s32 have, int why)
             L.nsyms = m->exp_first;
         if (m->fld_n)
             L.nfld = m->fld_first;
+        if (m->req_n)
+            L.nreq = m->req_first;
+        m->req_n = 0;
         if (m->ctr_n)
             L.nctr = m->ctr_first;
 #ifdef DL_KNOBS

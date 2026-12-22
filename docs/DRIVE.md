@@ -431,9 +431,13 @@ destination field too and so a little more RAM.
   core's field as one more field of the core's id, only while a chosen mod
   has an `"lfo"` field of that scope and the build places none, and the
   loader writes its descriptor into `core_lfo_dsts`. It counts in the room,
-  parks and comes back like a mod's field. The A4 has none of this: its
-  LFOs take `"mod"` fields, so the link refuses `"lfo"`, and a kit field
-  may be `"mod"`.
+  parks and comes back like a mod's field. The A4 has none: its LFOs take
+  `"mod"` fields (a kit field's too), so `"lfo"` is refused.
+- **On request**: an `"on_request"` field (ADAPTING.md) is in the set
+  only while a living mod or a flashed module (its `?mod:sym` export:
+  DRIVE-BYTES.md) requests it, so it parks when its last requester leaves;
+  a flashed one stays the flashed link's. A lockable one or a request not
+  `mod-id:sym` is `format`; past 64, `limit`.
 - **Offset** (`F_OFFSETS`): a field's `"offset"` is placed as flashed, and
   refused only for bits that are not there: [DRIVE-OFFSETS.md](DRIVE-OFFSETS.md).
 - **Room**: `fit` refuses the last mod in id order while a scope, the free

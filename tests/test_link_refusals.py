@@ -1563,6 +1563,54 @@ def test_the_lfo_destination_field_is_placed_only_with_an_lfo_field():
             raise AssertionError('"lfo" without "lock" was accepted')
 
 
+def test_an_on_request_field_is_placed_only_while_a_mod_asks_for_it():
+    """An "on_request" field (smpl-machines' sample tempo): not placed and its symbol 0 in a build where no
+    mod's "storage_requests" names it, placed in one where one does; freed when the requester leaves (so it
+    comes back in the same place), and a request for a field its mod does not declare is a note. On a
+    lockable field "on_request" is refused, and so is a request that is not "mod-id:sym"."""
+    with Bench('analog-rytm-mk2') as B:
+        core = keeper(B)
+        smpl = B.other('smpl', storage=[{'sym': 'sm_own', 'scope': 'project', 'bits': 4},
+                                        {'sym': 'sm_tempo', 'scope': 'project', 'bits': 16, 'on_request': True}],
+                       imports=['core_fn', 'sm_tempo'])
+        smpl['relocs'] = [['.run', 0, 'abs32', 'sym:sm_tempo', 0]]
+        client = B.other('client', storage_requests=['smpl:sm_tempo', 'smpl:sm_tempo', 'smpl:nope'])
+
+        def build(*docs, lock=None):
+            return link.link([link.Mod2(copy.deepcopy(d), d['id']) for d in (core,) + docs], B.img, lock)
+
+        def word(out):                          # smpl's relocated word: the field's descriptor, or 0
+            at = out.layout['run_load'] - B.dev.main_load + out.layout['sections']['smpl .run'] - out.layout['ddr'][0]
+            return int.from_bytes(out.image[at:at + 4], 'big')
+        alone = build(smpl)
+        assert alone.map['sm_tempo'] == 0 and word(alone) == 0
+        assert [f['sym'] for f in alone.store['fields']] == ['sm_own'], alone.store['fields']
+        asked = build(smpl, client, lock=alone.store)
+        d = asked.map['sm_tempo']
+        assert d != 0 and word(asked) == d and d >> 28 == 6, hex(d)
+        assert 'client asks for the storage field smpl:nope, which smpl does not declare' in asked.store_notes
+        out = build(smpl, lock=asked.store)
+        assert out.map['sm_tempo'] == 0 and [f['sym'] for f in out.store['freed']] == ['sm_tempo']
+        back = build(smpl, client, lock=out.store)
+        assert back.map['sm_tempo'] == d and back.store['id'] == asked.store['id']
+        for doc, text in (({'sym': 'x', 'scope': 'sound', 'bits': 4, 'lock': True, 'on_request': True},
+                           'a field placed on request ("on_request": true) is not lockable'),
+                          ({'sym': 'x', 'scope': 'sound', 'bits': 4, 'on_request': 1}, '"on_request" is true or false')):
+            try:
+                link.Mod2(B.other('bad', storage=[doc]), 'bad')
+            except ModError as e:
+                assert text in str(e), e
+            else:
+                raise AssertionError('accepted %r' % doc)
+        for rq in (['smpl-sm_tempo'], 'smpl:sm_tempo', ['smpl:9x']):
+            try:
+                link.Mod2(B.other('bad', storage_requests=rq), 'bad')
+            except ModError as e:
+                assert 'storage request' in str(e) or '"storage_requests" is a list' in str(e), e
+            else:
+                raise AssertionError('accepted %r' % (rq,))
+
+
 def test_a_field_declared_smooth_false_gets_smooth_off_in_its_code():
     """"smooth": false (core-ar2 0.9): the field's code carries SMOOTH_OFF in core_lock_codes, beside
     LFO_FLAG; "smooth": true and no "smooth" leave it out. The flag is not stored data, so the layout is

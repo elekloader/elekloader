@@ -414,6 +414,53 @@ test('id pools: stable ids from a pool another mod declares, kept by the lockfil
   }
 })
 
+test('an "on_request" field is placed only while a mod asks for it, as tests/test_link_refusals.py', () => {
+  const ar = ANALOG_RYTM_MK2, real = ar.releases.find(x => x.version === '1.74')!
+  const image = new Uint8Array(real.mainLen)
+  for (let i = 0; i < image.length; i += 2) image.set([0x4e, 0x71], i)
+  const rel = { version: 'SYN', syxSha256: sha(new TextEncoder().encode('synthetic requests')), mainSha256: sha(image), mainLen: image.length, binSha256: '' }
+  ar.releases.push(rel)
+  try {
+    const target = targetOf(ar, rel)
+    const core = { elemod: 2, id: 'core', version: '1', target,
+      sections: { '.boot': { align: 4, len: 2, parts: [['hex', '4e75']] } }, symbols: { core_fn: ['.boot', 0] }, exports: ['core_fn'],
+      collections: { ev_x: { entry: 4 }, core_store_ids: { entry: 4 } }, imports: ['__store_gen', '__store_gen2'] }
+    const other = (id: string, extra: Record<string, unknown> = {}) => ({ elemod: 2, id, version: '1', target, requires: ['core'],
+      imports: ['core_fn'], sections: { '.run': { align: 4, len: 4, parts: [['hex', '00000000']] } }, ...extra })
+    const smpl = other('smpl', { imports: ['core_fn', 'sm_tempo'], relocs: [['.run', 0, 'abs32', 'sym:sm_tempo', 0]],
+      storage: [{ sym: 'sm_own', scope: 'project', bits: 4 }, { sym: 'sm_tempo', scope: 'project', bits: 16, on_request: true }] })
+    const client = other('client', { storage_requests: ['smpl:sm_tempo', 'smpl:sm_tempo', 'smpl:nope'] })
+    const build = (docs: Record<string, any>[], lock: any = null) =>
+      link([core, ...docs].map(d => new Mod2(structuredClone(d), d.id)), image, lock)
+    const word = (out: ReturnType<typeof link>) => {
+      const at = out.layout.run_load - ar.mainLoad + out.layout.sections['smpl .run'] - out.layout.ddr[0]
+      return new DataView(out.image.buffer, out.image.byteOffset + at, 4).getUint32(0)
+    }
+    const alone = build([smpl])
+    assert.equal(alone.map.get('sm_tempo'), 0)
+    assert.equal(word(alone), 0)
+    assert.deepEqual(alone.store!.fields.map(f => f.sym), ['sm_own'])
+    const asked = build([smpl, client], alone.store)
+    const d = asked.map.get('sm_tempo')!
+    assert.ok(d !== 0 && word(asked) === d && d >>> 28 === 6)
+    assert.ok(asked.storeNotes.includes('client asks for the storage field smpl:nope, which smpl does not declare'))
+    const out = build([smpl], asked.store)
+    assert.equal(out.map.get('sm_tempo'), 0)
+    assert.deepEqual(out.store!.freed.map(f => f.sym), ['sm_tempo'])
+    const back = build([smpl, client], out.store)
+    assert.equal(back.map.get('sm_tempo'), d)
+    assert.equal(back.store!.id, asked.store!.id)
+    assert.throws(() => new Mod2(other('bad', { storage: [{ sym: 'x', scope: 'sound', bits: 4, lock: true, on_request: true }] }), 'bad'),
+      { message: `bad: storage field 'x': a field placed on request ("on_request": true) is not lockable` })
+    assert.throws(() => new Mod2(other('bad', { storage_requests: ['smpl-sm_tempo'] }), 'bad'),
+      { message: `bad: storage request 'smpl-sm_tempo': a request is "mod-id:sym", a mod's id and its field's C name` })
+    assert.throws(() => new Mod2(other('bad', { storage_requests: 'smpl:sm_tempo' }), 'bad'),
+      { message: 'bad: "storage_requests" is a list of "mod-id:sym"' })
+  } finally {
+    ar.releases.splice(ar.releases.indexOf(rel), 1)
+  }
+})
+
 test('a std1 mod subscribes through the core\'s std map (tests/test_link_refusals.py\'s std rows)', () => {
   const a4 = ANALOG_FOUR_MK2, r = a4.releases[0]
   const image = new Uint8Array(r.mainLen)

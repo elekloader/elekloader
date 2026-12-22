@@ -2271,6 +2271,23 @@ fields is refused with a core that does not import `core_sample_ids`. A
 loaded mod's sample-scope fields go where they would go flashed (DRIVE.md,
 "Scene, perf, step and sample fields on the +Drive").
 
+**Fields placed on request.** A field one mod keeps for others, which only
+costs room when a client uses it (smpl-machines' per-slot tempo), takes
+`"on_request": true`; a client asks for it in its own mod.json:
+
+```json
+"storage_requests": ["smpl-machines:smpl_tempo"]
+```
+
+The linker places it only in a build where a mod asks (the Drive Loader:
+a living mod, or a flashed module); elsewhere its symbol is 0, as the LFO
+destination's is, so the owner tests `STORE(sym) == 0` before it reads or
+writes the field. Placed, it is any field: a build without the requester
+frees it (the +Drive parks it) and one with the requester again finds it,
+values and all, in its old place. A request never changes the field's mod
+or shape. It cannot be lockable. A request for a field its mod does not
+declare is a note; one for a mod not in the build asks for nothing.
+
 **The sound library (core-ar2 0.30).** A sound's inline fields go into the
 +Drive sound library with it, and so does its extension record: the core
 keeps a copy for each of the library's 4,096 slots in a device store in raw
