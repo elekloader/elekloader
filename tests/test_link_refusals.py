@@ -403,6 +403,13 @@ def _(B):
                   edit_region('r', 0x1000, 0x1010), edit_region('r', lo, lo + 16))
 
 
+@row('parse_variant', '<>: resources.variant is {"id", "name"}, and "default"')
+def _(B):
+    return B.pair('resources.variant is',
+                  lambda d: d[1].update(resources={'variant': 'lite'}),
+                  lambda d: d[1].update(resources={'variant': {'id': 'lite', 'name': 'Lite'}}))
+
+
 @row('parse_needs_core', '<>: resources.core is the version of core it needs, such as "3.0"')
 def _(B):
     return B.pair('resources.core is the version of core it needs',
@@ -1778,7 +1785,7 @@ def test_the_image_check_refuses_a_protected_or_kept_byte_the_other_checks_let_t
 # ---- the list -----------------------------------------------------------------------------------------------
 
 LOADER = {'_int', '_hex', 'resolve_target', 'parse_parts', 'parse_sites', 'parse_resources',
-          'parse_needs_core', 'parse_converter', 'read_json', 'common_checks'}
+          'parse_needs_core', 'parse_variant', 'parse_converter', 'read_json', 'common_checks'}
 FORMAT1 = {'Mod.__init__', 'check', 'blob_bytes', 'apply'}   # whole builds (format 1): test_patcher, test_octatrack
 
 

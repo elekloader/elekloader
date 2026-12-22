@@ -61,7 +61,7 @@ import struct
 
 from . import desc, dsp, sharc, store, syx
 from .elemod import (ModError, sha, _int, _hex, common_checks, insn_check, overlaps, summarize,
-                    parse_converter, parse_needs_core, parse_parts, parse_resources, parse_sites,
+                    parse_converter, parse_needs_core, parse_parts, parse_resources, parse_sites, parse_variant,
                     parts_bytes, resolve_target, format_of, version_key,
                     COMMON, sharc_site)
 
@@ -386,6 +386,7 @@ class Mod2:
                        for c in doc.get('copied', [])]
         self.regions, self.names = parse_resources(doc, name, self.dev)
         self.needs_core = parse_needs_core(doc, name)
+        self.variant = parse_variant(doc, name)
         self.requires = [str(x) for x in doc.get('requires', [])]
         self.conflicts = [str(x) for x in doc.get('conflicts', [])]
         self.blob = None                       # (format 1 only)

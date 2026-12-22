@@ -6,7 +6,7 @@
 // it, such as the site's cores), describe(), the live check, build(), with_requirements and suggested_name.
 import { sha } from './bytes.ts'
 import { type Device, type Release, UnknownFirmware, forConverter } from './devices.ts'
-import { type AnyMod, EXTS, ModError, cmpVersions, coreTakes, get, pickCore, withDevice } from './elemod.ts'
+import { type AnyMod, EXTS, ModError, buildOf, cmpVersions, coreTakes, get, pickCore, withDevice } from './elemod.ts'
 import * as formats from './formats.ts'
 import { type Mod2, ddrFor, link } from './link.ts'
 import { apply, type Mod } from './elemod.ts'
@@ -65,16 +65,22 @@ function candidates(descs: Map<string, Desc>, id: string): string[] {
  * with the version it was made for. A required mod that is enabled and does not take the selection gives way to a
  * version that does. gui.with_requirements. */
 export function withRequirements(descs: Map<string, Desc>, enabled: Iterable<string>, path: string): Set<string> {
-  let out = new Set([...enabled, path])
+  const id = descs.get(path)?.id                 // a build holds one file of an id: another version or build gives way
+  let out = new Set([...[...enabled].filter(p => id === undefined || descs.get(p)?.id !== id), path])
   const todo = [path]
   let core = false
   const spans = (p: string): number[][] => {
     const x = descs.get(p) ?? {}
     return x.format === 1 ? [] : ((x.sites ?? []) as number[][]).map(s => [s[0], s[0] + s[1]])
   }
-  /** The listed files with the id, made for the stock firmware, oldest first. */
-  const versions = (rid: string) => [...descs].filter(([, x]) => x.id === rid && x.fits && !('error' in x)).map(([p]) => p)
-    .sort((a, b) => cmpVersions(descs.get(a)!.version ?? '', descs.get(b)!.version ?? '') || (basename(a) < basename(b) ? -1 : basename(a) > basename(b) ? 1 : 0))
+  /** The listed files with the id, made for the stock firmware, oldest first: of the build `like` is, else of the
+   * default one (any, when it has none). */
+  const versions = (rid: string, like?: string) => {
+    const all = [...descs].filter(([, x]) => x.id === rid && x.fits && !('error' in x)).map(([p]) => p)
+    const want = like === undefined ? '' : buildOf(descs.get(like)?.variant)
+    const same = all.filter(p => buildOf(descs.get(p)!.variant) === want)
+    return (same.length ? same : all).sort((a, b) => cmpVersions(descs.get(a)!.version ?? '', descs.get(b)!.version ?? '') || (basename(a) < basename(b) ? -1 : basename(a) > basename(b) ? 1 : 0))
+  }
   /** `p` patches no byte a mod of the selection patches (its other versions and the core apart). */
   const takes = (p: string, rid: string) => {
     const mine = spans(p)
@@ -104,7 +110,7 @@ export function withRequirements(descs: Map<string, Desc>, enabled: Iterable<str
   for (const rid of required) {
     const on = [...out].filter(p => descs.get(p)?.id === rid)
     if (on.length === 1 && !takes(on[0], rid)) {
-      const ok = versions(rid).filter(p => takes(p, rid))
+      const ok = versions(rid, on[0]).filter(p => takes(p, rid))
       if (ok.length) out = new Set([...[...out].filter(p => p !== on[0]), ok.at(-1)!])
     }
   }
@@ -256,6 +262,7 @@ export class LoaderModel {
       category: truthy(cat) ? cat : (m.format !== 2 ? 'Whole build' : ''),
       author: get(m.doc, 'author', ''), license: get(m.doc, 'license', ''), sha256: m.sha256,
       requires: [...m.requires], conflicts: [...m.conflicts], names: [...m.names], needs_core: m.needsCore ?? null,
+      variant: m.variant,
     }
     d.sites = m.sites.map(s => {
       let tgt = ''

@@ -262,6 +262,43 @@ Tested on a unit: What ran on hardware, and what not yet.
 A pre-release replaces a file that came from a pre-release. To replace a full
 release with a pre-release, or to move a commit pin, use the form.
 
+To give text to one mod of a pack, put its id in brackets
+(`Shop summary [my-mod]: ...`).
+
+### Several builds of one mod
+
+A mod can come in several builds, such as Full and Lite, on one card with a
+picker. They share the mod's `id`, and each names itself in `mod.json`:
+
+```json
+"resources": {"variant": {"id": "lite", "name": "Lite"}}
+```
+
+- `id` is lowercase letters, digits and `-`, up to 32. The shop matches on
+  it, so keep it from release to release. `name` is what the picker shows, up
+  to 32 characters.
+- One build also has `"default": true`. It counts as the same build as a file
+  with no `variant`, so a mod the shop already lists keeps its entry. Keep
+  the same build as the default.
+- Give each file its own name, such as `my-mod-1.2.elemod` and
+  `my-mod-1.2-lite.elemod`.
+- A build the shop doesn't list yet goes in through the form. After that it
+  updates by itself, apart from the others.
+
+A build that saves data with the project ([ADAPTING.md](ADAPTING.md), "Mod
+storage") shares it with the others: a field keeps its values across builds
+while its `sym`, `scope`, `bits` and `init` are the same in each. Give a field
+that means something else another `sym`.
+
+Text in the release's notes can name one build:
+
+```
+Shop summary [my-mod/lite]: One sentence for the Lite build.
+Tested on a unit [my-mod/lite]: What ran on hardware with it.
+```
+
+A "Tested on a unit" text that names no build is the default build's.
+
 ### Opting out
 
 If you'd rather decide yourself which of your releases go in, opt out. Any one
