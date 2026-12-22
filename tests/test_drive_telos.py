@@ -109,7 +109,7 @@ class TelosTest(unittest.TestCase):
         cmd, seq, st, body = out[0]
         self.assertEqual((cmd, seq, st), (INFO, 1, OK))
         proto, store, n, most, secs, free, largest = struct.unpack_from('>BBHHIII', body)
-        self.assertEqual((proto, store, n, most), (3, 1, 4, 256))   # protocol 3 (0.24); ENTRY's: the short names
+        self.assertEqual((proto, store, n, most), (3, 1, 4, 256))   # protocol 3 (0.25); ENTRY's: the short names
         self.assertEqual(struct.unpack_from('>H', body, 26)[0], 5)  # every entry, the long one too (ENTRY2's)
         self.assertEqual((secs, free, largest), (8, 8, 8))          # the 4 KB stage, in sectors
         self.assertEqual(body[18:21], b'0.5')
@@ -318,7 +318,7 @@ class TelosTest(unittest.TestCase):
         out = self.run_(*self.TREE, 'sendfail 2', req(INFO, 1), 'tick 30')
         self.assertEqual(len([o for o in out if o.startswith('OUT')]), 1)
 
-    # ---- protocol 3 (0.24): the folder layout, long names, .store back ----
+    # ---- protocol 3 (0.25): the folder layout, long names, .store back ----
 
     LONG = 'q' * 40 + '.elemod'
 

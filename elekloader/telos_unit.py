@@ -11,7 +11,7 @@ active and any listed mod, up to 384 bytes a reply (the loop goes by each reply'
 The unit shows the computer a flat list of mods (the hidden library's entries, by file name): moves
 are the MODS page's, so `elekloader mods mv` is refused here.
 
-Protocol 3 (drive-loader-ar2 0.24, -a4mk2 0.11) adds the MODS page's folders and the rest a backup
+Protocol 3 (drive-loader-ar2 0.25, -a4mk2 0.11) adds the MODS page's folders and the rest a backup
 needs: READ .tree (the folders, pointers and other files below /mods), LINK, UNLINK and MKDIR, names
 to 63 bytes (64-byte name fields, ENTRY2), and .store and .units sent back (each waits as
 <name>.new until the next boot). backup() and restore() use them: restore() puts the mods, the
@@ -93,7 +93,7 @@ class Unit:
         if self.protocol is None:
             self.info()
         if self.protocol < TREE_PROTOCOL:
-            raise ModError('%s needs TELOS protocol 3 (drive-loader-ar2 0.24, -a4mk2 0.11); the unit has %d'
+            raise ModError('%s needs TELOS protocol 3 (drive-loader-ar2 0.25, -a4mk2 0.11); the unit has %d'
                            % (what, self.protocol))
 
     def call(self, cmd, body=b''):

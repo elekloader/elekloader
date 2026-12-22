@@ -20,7 +20,7 @@ export const C_INFO = 1, C_ENTRY = 2, C_BEGIN = 3, C_DATA = 4, C_END = 5, C_SET 
  * is the only way in) */
 export const READ_PROTOCOL = 2
 /** INFO's protocol from which a Drive Loader answers READ .tree, LINK, UNLINK, MKDIR, ENTRY2, 64-byte names and takes
- * .store and .units back (drive-loader-ar2 0.24, -a4mk2 0.11; telos_unit.TREE_PROTOCOL) */
+ * .store and .units back (drive-loader-ar2 0.25, -a4mk2 0.11; telos_unit.TREE_PROTOCOL) */
 export const TREE_PROTOCOL = 3
 export const LONG = 64                   // protocol 3's name field: 63 bytes and a NUL
 export const PATH = 128                  // LINK, UNLINK, MKDIR's path field
@@ -272,7 +272,7 @@ export class Unit {
 
   private need3(what: string): void {
     if (this.protocol < TREE_PROTOCOL)
-      throw new ModError(`${what} needs TELOS protocol 3 (drive-loader-ar2 0.24, -a4mk2 0.11); the unit has ${this.protocol}`)
+      throw new ModError(`${what} needs TELOS protocol 3 (drive-loader-ar2 0.25, -a4mk2 0.11); the unit has ${this.protocol}`)
   }
 
   /** The store's entries, with their boot state (STATE) and code (the boot linker's, drive.CODES). From protocol 3 by

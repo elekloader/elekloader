@@ -331,7 +331,7 @@ class TelosTest(unittest.TestCase):
         self.assertEqual(len([o for o in out if o.startswith('OUT')]), 1)
 
 
-    # ---- protocol 3 (0.24): the folder layout, long names, .store back ----
+    # ---- protocol 3 (0.25): the folder layout, long names, .store back ----
 
     LONG = 'q' * 40 + '.elemod'
 

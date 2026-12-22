@@ -180,7 +180,7 @@ test('READ (protocol 2): readFile goes by the length of each reply (384 from the
   assert.deepEqual(asked, [0, 384, 768, 1152])
 })
 
-/** A protocol-3 Drive Loader (drive-loader-ar2 0.24, -a4mk2 0.11), as tests/test_drive_telos.py's harness answers:
+/** A protocol-3 Drive Loader (drive-loader-ar2 0.25, -a4mk2 0.11), as tests/test_drive_telos.py's harness answers:
  * INFO with every entry at +26, ENTRY2's 64-byte names, READ .tree, LINK, UNLINK, MKDIR, .store sent back. */
 class Proto3 {
   sent: { cmd: number; body: Uint8Array }[] = []

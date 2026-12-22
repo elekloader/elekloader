@@ -40,7 +40,7 @@
  *               .store, .units, active, or a listed entry's name. With no /mods route (0.21), the
  *               computer's only way to read them; S_NOT_FOUND for a name that isn't there
  *
- * Protocol 3 (0.24: folder backup, long names, .store and .units back; TELOS.md):
+ * Protocol 3 (0.25: folder backup, long names, .store and .units back; TELOS.md):
  *   - a name field (BEGIN, SET, DELETE, READ) is 32 bytes or 64 (TL_LONG), told by the body's
  *     length, so a name to DL_SEG_MAX bytes can be named; INFO's body gains u16 all entries (+26)
  *   - the list holds names to DL_SEG_MAX bytes: ENTRY's indexes are the short names' (INFO +2),
@@ -92,7 +92,7 @@ int core_midi_din_try_send(int len, const unsigned char *msg);
 #define TL_TRANSFERS "transfers"         /* decision 1: at the top of /mods, made when missing */
 #endif
 
-#define PROTO 3                          /* 0.21: READ; 0.24: folders, long names, .store back */
+#define PROTO 3                          /* 0.21: READ; 0.25: folders, long names, .store back */
 #define CHUNK 512
 #define READ_MAX 384                     /* READ's bytes a reply: packed to 7 bits, a reply of 8 +
                                             * 384 stays under core_midi_try_send's 512 bytes (464) */

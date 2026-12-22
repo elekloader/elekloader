@@ -33,8 +33,8 @@ Every mod is stored once, in the hidden flat folder `/mods/.lib` (`DL_LIB`). The
 | MODS page DELETE | the open folder's ticked ones | as a route Clear |
 | TELOS upload | a new entry gets one in `/mods/transfers` (`-2` to `-99` when the name is taken there); a re-upload adds none | `.lib/<name>` |
 | TELOS DELETE | every one naming it | deleted with its `.new`; refused while in `active` or in use |
-| TELOS LINK (0.24) | one written, its folders made | unchanged |
-| TELOS UNLINK (0.24) | that one deleted | kept, even with no pointer left: the next boot drops it then |
+| TELOS LINK (0.25) | one written, its folders made | unchanged |
+| TELOS UNLINK (0.25) | that one deleted | kept, even with no pointer left: the next boot drops it then |
 | TELOS FORMAT | all | all (everything under `/mods`) |
 
 A route read or size of a pointer gives its entry's, so a client sees the mod in each folder.
