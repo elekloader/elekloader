@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 irpina and the elekloader contributors. */
 /* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
-/* core-dn1 3.0 to 5.1 for the Digitone mk1, in C: the firmware locations core exports, and core-dn1's
+/* core-dn1 3.0 to 5.6 for the Digitone mk1, in C: the firmware locations core exports, and core-dn1's
  * own tables and calls (docs/ADAPTING.md, "Firmware locations", "Parameter slots", "Mod pages", "Project
  * data", "The Mod Menu" and "Machines and stock parameters"). The SDK puts this folder on the include
  * path:
@@ -10,7 +10,7 @@
  *
  * Every fw_ name here is resolved by the linker against the core in the build, so a mod that uses only
  * these rebuilds for another OS version without a change (its port in mod.json is empty). Declaring one
- * makes the mod need core-dn1 3.0, or 3.1, 3.2, 3.3, 4.0, 4.1 or 4.2 for the names marked so: say so with
+ * makes the mod need core-dn1 3.0, or 3.1, 3.2, 3.3, 4.0, 4.1 or 4.2 for the names marked so (5.6: std1, below): say so with
  * "resources": {"core": "3.0"} (or "3.1", "3.2", "3.3", "4.0", "4.1", "4.2"). From 4.0 the mods' code, tables and variables
  * have 1.25 MB (from 0x43EC0000) in place of 128 KB: a build that needs more than 128 KB needs core 4.0. digitone-mk1/core3.inc has the same for assembly. Functions that return a pointer
  * are declared to return uint32_t: the firmware returns it in d0, where gcc for m68k looks in a0. */
@@ -563,5 +563,11 @@ typedef int32_t (*ev_live_note_fn)(int32_t track, int32_t note, int32_t vel, int
  * KEYBOARD mode passes sound -1. Each counts the key held on its track, so pair them. */
 extern void fw_note_on(int32_t track, int32_t note, int32_t vel, int32_t source, int32_t skip, int32_t sound);
 extern void fw_note_off(int32_t track, int32_t note, int32_t source);
+
+/* ---- 5.6: the standard events (std1) ------------------------------------------------------------------ */
+/* A mod with "events": "std1" in its mod.json links with core-dn1 5.6 through its std map: 27 of std1's 29
+ * events (all but ev_project and ev_clip; mods/core-dn1/README.md, "Standard events (5.6)"), with
+ * <std1.h>'s helpers and the Digitone's numbers in digitone-mk1/keys.h, leds.h, params.h, ports.h and
+ * ui.h. Say "resources": {"core": "5.6"}. Nothing above changes: a native mod builds and links as before. */
 
 #endif
