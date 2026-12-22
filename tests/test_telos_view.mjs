@@ -14,7 +14,9 @@
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, copyFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, copyFileSync, existsSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { crc32 } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -64,7 +66,10 @@ function mock(cfg) {
   const u32 = (d, o) => ((d[o] << 24) | (d[o + 1] << 16) | (d[o + 2] << 8) | d[o + 3]) >>> 0;
   const cstr = (d, o, n) => { let e = o; while (e < o + n && d[e]) e++; return new TextDecoder().decode(d.slice(o, e)); };
   const field = (s, n) => { const b = [...new TextEncoder().encode(s)].slice(0, n - 1); return [...b, ...new Array(n - b.length).fill(0)]; };
-  const U = { files: {}, active: [], running: new Set(), misfit: {}, largest: 200, up: null, log: [], sectors: cfg.sectors };
+  // cfg.files, cfg.active, cfg.running: what the unit holds when the page opens
+  const U = { files: { ...(cfg.files || {}) }, active: [...(cfg.active || [])], running: new Set(cfg.running || []), misfit: {}, largest: 200,
+    up: null, log: [], sectors: cfg.sectors };
+  const crcOf = d => { let c = ~0; for (const b of d) { c ^= b; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
   const secs = n => Math.ceil(n / 512);
   const free = () => U.sectors - Object.values(U.files).reduce((t, d) => t + secs(d.length), 0) - (U.up ? secs(U.up.size) : 0);
   window.__unit = U;
@@ -84,7 +89,8 @@ function mock(cfg) {
       const n = names[b[0]];
       if (!n) return [10, []];
       const on = U.active.includes(n);
-      return [0, [on ? 1 : 0, U.running.has(n) ? 1 : 0, 0, 0, ...be(U.files[n].length, 4), ...be(0, 4), ...field(n, 32), ...field(n.slice(0, -7).toUpperCase(), 16)]];
+      // the CRC is /mods/active's for a file in it, else 0 (drive-loader-ar2's TELOS.md)
+      return [0, [on ? 1 : 0, U.running.has(n) ? 1 : 0, 0, 0, ...be(U.files[n].length, 4), ...be(on ? crcOf(U.files[n]) : 0, 4), ...field(n, 32), ...field(n.slice(0, -7).toUpperCase(), 16)]];
     }
     if (cmd === 3) {
       const size = u32(b, 0);
@@ -294,6 +300,80 @@ try {
   await a4.click('#tm-list tr[data-name="small.elemod"] button[aria-label^="Remove"]');
   await idle4();
   check('an A4 mod switched off, then removed', await a4.evaluate(() => !('small.elemod' in window.__unit.files)));
+
+  // ---- updates from the shop: files on the unit known by size and CRC-32 (or, off, by store name), newer versions offered
+  const shopFile = (id, version, telosState = 'loads') => {
+    const file = `${id}-${version}-os1.74.elemod`, b = elemod(file, { id, version, title: id.toUpperCase() }).buffer;
+    writeFileSync(join(site, 'shop', file), b);
+    return [file, b, { file, id, version, repo: 'o/r', device: 'analog-rytm-mk2', os: '1.74', available: true, title: id.toUpperCase(),
+      size: b.length, crc32: crc32(b), sha256: createHash('sha256').update(b).digest('hex'), telos: { state: telosState, tag: '', note: '' } }];
+  };
+  mkdirSync(join(site, 'shop'), { recursive: true });
+  const F = Object.fromEntries([['dac', '1.1'], ['dac', '1.2'], ['kit', '1.0'], ['kit', '1.1'], ['lfo', '1.0'], ['lfo', '1.1', 'needs-flashed']]
+    .map(a => { const r = shopFile(...a); return [`${a[0]}-${a[1]}`, r]; }));
+  writeFileSync(join(site, 'shop', 'index.json'), JSON.stringify(Object.values(F).map(r => r[2])));
+  const up = await browser.newPage();
+  up.on('pageerror', e => check('no page error (updates)', false, e.message));
+  const onUnit = ['dac-1.1', 'kit-1.0', 'lfo-1.0'];
+  await up.addInitScript(mock, { port: 'Elektron Analog Rytm MKII', files: Object.fromEntries(onUnit.map(k => [F[k][0], [...F[k][1]]])),
+    active: [F['dac-1.1'][0]], running: [F['dac-1.1'][0]] });
+  await up.goto(base + '#telos');
+  await up.waitForFunction(() => document.getElementById('tm-port').options.length > 0);
+  await up.click('#tm-connect-btn');
+  await up.waitForFunction(() => /Connected/.test(document.getElementById('tm-conn').textContent) && !document.getElementById('tm-updates').hidden);
+  const idleU = () => up.waitForFunction(() => !document.getElementById('view-telos').dataset.busy);
+  const cell = n => up.$eval(`#tm-list tr[data-name="${n}"] td:nth-child(3)`, e => e.textContent);
+  let box = await up.$eval('#tm-updates', e => e.textContent);
+  const allTitle = await up.$eval('#tm-update-all', e => e.title);
+  check('the shop\'s newer versions are offered, on (by CRC) and off (by name), counted, not named', /2 updates from the Mod Shop: Update all \(2\)/.test(box) &&
+    !/DAC 1\.1 to 1\.2/.test(box) && /DAC 1\.1 to 1\.2/.test(allTitle) && /KIT 1\.0 to 1\.1/.test(allTitle), `${box} | ${allTitle}`);
+  check('a row gives its version and its update', /v1\.1 Update to v1\.2/.test(await cell(F['dac-1.1'][0])), await cell(F['dac-1.1'][0]));
+  const lfo = await cell(F['lfo-1.0'][0]);
+  check('a newer version that needs a new flash is named, with no button', /v1\.0 \(v1\.1: it needs a new flash\)/.test(lfo) &&
+    !(await up.$(`#tm-list tr[data-name="${F['lfo-1.0'][0]}"] button[aria-label^="Update"]`)), lfo);
+
+  await up.evaluate(() => { window.__unit.log = []; });
+  await up.click('#tm-update-all');
+  await idleU();
+  let V = await up.evaluate(() => ({ files: Object.keys(window.__unit.files).sort(), active: window.__unit.active, log: window.__unit.log }));
+  const um = await up.$eval('#tm-msg', e => e.textContent);
+  check('Update all sends each new file, on or off as the old one was', V.files.includes(F['dac-1.2'][0]) && V.active.includes(F['dac-1.2'][0]) &&
+    V.files.includes(F['kit-1.1'][0]) && !V.active.includes(F['kit-1.1'][0]), JSON.stringify(V));
+  check('the old copy that was on goes off first, and the one off is removed', V.log.indexOf(6) < V.log.indexOf(3) && !V.active.includes(F['dac-1.1'][0]) &&
+    !V.files.includes(F['kit-1.0'][0]), JSON.stringify(V));
+  check('one that ran this boot is kept until a restart, and said so', V.files.includes(F['dac-1.1'][0]) && /Updated DAC 1\.1 to 1\.2, KIT 1\.0 to 1\.1\. Restart the unit to use the new versions\./.test(um) &&
+    /keeps dac-1\.1-os1\.74\.elemod \(off\) until it restarts/.test(um), um);
+  box = await up.$eval('#tm-updates', e => e.textContent);
+  check('then no more updates, and the old copy is offered for removal', /no newer versions/.test(box) && /Remove old copies/.test(box), box);
+
+  await up.click('#tm-restart-btn');
+  await idleU();
+  await up.click('#tm-connect-btn');
+  await up.waitForFunction(() => /Connected/.test(document.getElementById('tm-conn').textContent));
+  await up.click('#tm-remove-old');
+  await idleU();
+  V = await up.evaluate(() => Object.keys(window.__unit.files).sort());
+  check('after a restart, Remove old copies removes it', !V.includes(F['dac-1.1'][0]) && V.includes(F['dac-1.2'][0]) &&
+    !(await up.$('#tm-remove-old')), JSON.stringify(V));
+
+  await up.close();
+
+  // an update the build would not load with: the new file is left off and the old one is on again
+  const mis = await browser.newPage();
+  mis.on('pageerror', e => check('no page error (update left off)', false, e.message));
+  await mis.addInitScript(mock, { port: 'Elektron Analog Rytm MKII', files: { [F['dac-1.1'][0]]: [...F['dac-1.1'][1]] }, active: [F['dac-1.1'][0]] });
+  await mis.goto(base + '#telos');
+  await mis.waitForFunction(() => document.getElementById('tm-port').options.length > 0);
+  await mis.evaluate(n => { window.__unit.misfit[n] = [33, 64, '']; }, F['dac-1.2'][0]);
+  await mis.click('#tm-connect-btn');
+  await mis.waitForFunction(n => document.querySelector(`#tm-list tr[data-name="${n}"] button[aria-label^="Update"]`), F['dac-1.1'][0]);
+  await mis.click(`#tm-list tr[data-name="${F['dac-1.1'][0]}"] button[aria-label^="Update"]`);
+  await mis.waitForFunction(() => !document.getElementById('view-telos').dataset.busy && /left off/.test(document.getElementById('tm-msg').textContent));
+  V = await mis.evaluate(() => ({ files: Object.keys(window.__unit.files).sort(), active: window.__unit.active }));
+  const mm = await mis.$eval('#tm-msg', e => e.textContent);
+  check('an update the build would not load with leaves the new file off and the old one on', V.active.join() === F['dac-1.1'][0] &&
+    V.files.includes(F['dac-1.2'][0]) && /E33 payloads 64/.test(mm) && /dac-1\.1-os1\.74\.elemod is on again/.test(mm), JSON.stringify(V) + ' ' + mm);
+  await mis.close();
 } finally {
   await browser.close();
   server.close();

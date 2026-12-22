@@ -22,7 +22,8 @@ The site holds:
     author's release or from their repository at a commit (the workflow
     downloads them into --catalog-dir), checked against the sha256 the
     catalog pins, and listed in shop/index.json with what its file says
-    about it. A mod goes in only under a licence that allows passing it on
+    about it, and its size and CRC-32 (what TELOS's store lists for a file
+    on a unit, so the TELOS view can offer its newer version). A mod goes in only under a licence that allows passing it on
     (SHOP_LICENCES); one whose file is not there (a draft release) is listed
     as not available. An item's thumbnail ("thumb", pinned on its own and
     downloaded to --catalog-dir's thumbs/<sha256>.png) is checked again
@@ -63,6 +64,7 @@ import subprocess
 import sys
 import tarfile
 import zipfile
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import thumbs  # noqa: E402
@@ -369,7 +371,9 @@ def shop(path, folder, with_thumbs=True):
                         'from': source(it)}, raw))
             continue
         v2 = isinstance(m, link.Mod2)
-        out.append((dict(base, available=True, id=m.id, version=m.version,
+        # size and crc32: what TELOS's store lists for each file on a unit (telos.js), so the TELOS view knows a
+        # shop file on the unit by its bytes and offers its newer version
+        out.append((dict(base, available=True, id=m.id, version=m.version, size=len(raw), crc32=zlib.crc32(raw),
                          title=m.doc.get('title', m.id), description=m.doc.get('description', ''),
                          category=m.doc.get('category', ''), author=m.doc.get('author', ''),
                          license=lic, license_from='mod' if m.doc.get('license') else 'catalog',
