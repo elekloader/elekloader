@@ -311,6 +311,24 @@ static void remove_file(const char *name)
     dl_fs_delete(path);
 }
 
+/* TELOS protocol 3 (telos.c STORE PUT): a .store or .units sent from a computer waits as
+ * <name>.new, checked by ds_decode when it came; here, before anything reads either file, it
+ * takes the place of the one there (the running core held that one's live fields in RAM until
+ * now, so the swap waits for a boot). */
+static void take_pending(const char *name)
+{
+    char path[DL_PATH_MAX], fresh[DL_PATH_MAX];
+    u32 k;
+    path_of(path, name);
+    dl_memcpy(fresh, path, sizeof path);
+    k = dl_strlen(fresh);
+    dl_memcpy(fresh + k, ".new", 5);
+    if (dl_fs_file_size(fresh) < 0)
+        return;
+    dl_fs_delete(path);
+    dl_fs_rename(fresh, path);
+}
+
 static void write_armed(void)
 {
     char path[DL_PATH_MAX];
@@ -532,6 +550,8 @@ static void boot(void)
         dl_skip_reason = DL_SKIP_DRIVE;
         return;
     }
+    take_pending(DL_STORE);              /* TELOS protocol 3: a .store or .units sent to replace them */
+    take_pending(DL_UNITS);
     if (skip_key()) {
         dl_skip_reason = DL_SKIP_KEY;
         if (!exists(".armed")) {         /* no mods, but the +Drive fields keep their layout */

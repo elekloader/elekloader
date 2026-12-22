@@ -350,6 +350,11 @@ int dl_payload_held(const char *path, int dir)
     return 0;
 }
 volatile unsigned dl_fs_gen;
+/* dstore.c's ds_decode: the harness takes a .store whose bytes start DLST (protocol 3's STORE PUT) */
+struct ds_state { int x; };
+static struct ds_state ds_one;
+struct ds_state *ds_decode(const u8 *p, u32 n) { return n >= 4 && !memcmp(p, "DLST", 4) ? &ds_one : 0; }
+void ds_state_free(struct ds_state *st) { (void)st; }
 int dl_commit_file(const char *rel, const unsigned char *src, unsigned n, int *pending)
 {
     char r[DL_NAME_MAX + 8], path[DL_PATH_MAX + 8];
