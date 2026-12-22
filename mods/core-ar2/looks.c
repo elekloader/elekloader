@@ -80,6 +80,8 @@ extern const struct core_knob_faces *const core_knob_faces[];   /* zero-terminat
  * id (555 up) takes a face too: a framework mod's knob whose value it keeps
  * itself shows the machine's label, name, look and
  * range, as a stock id under a face does. */
+const struct core_knob_face *core_machine_face(int32_t id, void *sound);   /* machines.c (0.38) */
+
 const struct core_knob_face *core_knob_face(int32_t id, void *sound)
 {
     const struct core_knob_faces *const *e;
@@ -89,6 +91,8 @@ const struct core_knob_face *core_knob_face(int32_t id, void *sound)
     for (e = core_knob_faces; *e; e++)
         if (id >= (*e)->first && id <= (*e)->last && (*e)->face && (f = (*e)->face(id, sound)) != 0)
             return f;
+    if (id < STOCK_IDS)                 /* (0.38) the machine filling the slot (CORE_MACHINE_FNS) */
+        return core_machine_face(id, sound);
     return 0;
 }
 
@@ -118,12 +122,14 @@ uint32_t core_uirec(int32_t id)
     const struct core_knob_face *f;
     const void *p;
     const struct core_machine_look *ml;
-    if ((f = core_knob_face(id, 0)) != 0 && ((uint32_t)id < STOCK_IDS || f->ui || f->look)) {
+    if ((f = core_knob_face(id, 0)) != 0 && (f->ui || f->look)) {
         if (f->ui)
             return (uint32_t)f->ui;
-        return (uint32_t)core_knob_stock_ui(f->look ? f->look : id);
+        return (uint32_t)core_knob_stock_ui(f->look);
     }
-    if ((uint32_t)id < STOCK_IDS) {     /* (0.15) a machine knob's look, under a face */
+    /* (0.15) a machine knob's look; (0.38) also under a face with no look
+     * or ui of its own, which before drew the record's own */
+    if ((uint32_t)id < STOCK_IDS) {
         if (!(ml = core_machine_look_of(id)))
             return (uint32_t)core_knob_stock_ui(id);
         if (ml->ui && (p = ml->ui(id)) != 0)
@@ -173,7 +179,8 @@ int32_t core_knob_dial(int32_t id, int32_t value)
 {
     const struct core_knob_look *l = (uint32_t)id < STOCK_IDS ? 0 : look_of(id);
     const struct core_knob_face *f = core_knob_face(id, 0);
-    const struct core_machine_look *ml = (uint32_t)id < STOCK_IDS && !f ? core_machine_look_of(id) : 0;
+    const struct core_machine_look *ml =      /* (0.38) also under a face that draws nothing of its own */
+        (uint32_t)id < STOCK_IDS && !(f && (f->look || f->ui || f->min < f->max)) ? core_machine_look_of(id) : 0;
     const int32_t *r;
     int32_t lo, hi, min, max, look;
     uint32_t span, off, out;
@@ -228,7 +235,9 @@ int32_t core_knob_dial(int32_t id, int32_t value)
  * value >> 8, centred in font 16 at x, y - 2) and never asks the value
  * text. A knob whose UI record carries that graphic (SMP, or a face or own
  * id that takes look 41) shows the mod's core_params text there instead,
- * when an entry answers 1 for the id and value; otherwise stock draws.
+ * when an entry answers 1 for the id and value (0.38: or the machine
+ * filling a stock id's slot gives a text, CORE_MACHINE_FNS); otherwise
+ * stock draws.
  * looks.s calls it first at 0x400a85e8, with the graphic's own arguments
  * (id, value before core_knob_dial, bitmap, x, y): 1 when it drew. */
 #define UIREC(id) ((const uint8_t *)((uint32_t (*)(int32_t))0x400ff5c2)(id))   /* answers in %d0 */
@@ -245,6 +254,22 @@ struct core_param {                     /* pages.h */
     int (*text)(struct core_text *t);
 };
 extern const struct core_param *const core_params[];   /* zero-terminated */
+
+int core_machine_text(int32_t id, int32_t value, char *buf);    /* machines.c (0.38) */
+
+int32_t core_number_left(int32_t x, int32_t w);                    /* machfns.c (0.38) */
+
+/* (0.38) a number look's text, centred on the knob as stock's, unless
+ * that would run off the screen: then it is kept on it */
+static void number_text(void *bmp, int32_t x, int32_t y, const char *buf)
+{
+    int32_t w = core_text_width(CORE_FONT_MAIN, buf);
+    int32_t left = core_number_left(x, w);
+    if (left == x - w / 2)
+        core_text_draw(bmp, CORE_FONT_MAIN, x, y - 2, CORE_ALIGN_CENTRE, buf);
+    else
+        core_text_draw(bmp, CORE_FONT_MAIN, left, y - 2, CORE_ALIGN_LEFT, buf);
+}
 
 int core_number_look(int32_t id, int32_t value, void *bmp, int32_t x, int32_t y)
 {
@@ -269,7 +294,11 @@ int core_number_look(int32_t id, int32_t value, void *bmp, int32_t x, int32_t y)
         if (r != 1)
             return 0;                   /* 2: stock goes on with its own number */
         buf[sizeof buf - 1] = 0;
-        core_text_draw(bmp, CORE_FONT_MAIN, x, y - 2, CORE_ALIGN_CENTRE, buf);
+        number_text(bmp, x, y, buf);
+        return 1;
+    }
+    if ((uint32_t)id < STOCK_IDS && core_machine_text(id, value, buf)) {   /* (0.38) the machine's text */
+        number_text(bmp, x, y, buf);
         return 1;
     }
     return 0;

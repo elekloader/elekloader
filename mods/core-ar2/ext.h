@@ -75,6 +75,8 @@ struct ext {
     unsigned char sshared[EXT_HMAX / 8];
     unsigned char keep[EXT_HMAX / 8];   /* named by a stored copy the scan does not see (named) */
     unsigned char scanning;             /* a scan is between its begin and its end */
+    unsigned char scan_due;             /* (core-ar2 0.39) a handle may have changed since the last scan began:
+                                           a record given, a handle marked shared (a copy), a clear */
     unsigned char pending;              /* ext_restage: the header waits until every sector is written */
     unsigned pend_id, pend_count;       /* the stamp it will carry */
     unsigned char wvalid;               /* the working header on the device is ours, under (wid, wcount) */
@@ -103,6 +105,9 @@ struct ext {
     /* a full scope's retry: marks with ext_keep each record a copy outside the
      * scan names (the stored project a recall restores), or 0 */
     void (*named)(struct ext *x);
+    /* (0.37) a record no item names was zeroed or made free to give again
+     * (ext_cleanup, ext_settle, a full scope's retry), or 0 */
+    void (*freed)(struct ext *x, unsigned scope, unsigned h);
 };
 
 /* ext_load's answers */
@@ -112,6 +117,7 @@ struct ext {
 
 void ext_geo_from(struct ext_geo *g, unsigned xsz1, unsigned xszg, unsigned xszp, unsigned xsz3, unsigned xgen1,
                   unsigned xgen2);
+void ext_geo_handles(struct ext_geo *g);
 void ext_setup(struct ext *x, unsigned char *ram, const struct ext_geo *g);
 unsigned ext_ram_bytes(const struct ext_geo *g);
 unsigned char *ext_rec(struct ext *x, unsigned scope, unsigned h);

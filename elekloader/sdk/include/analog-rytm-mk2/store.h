@@ -103,6 +103,36 @@
  * same bytes, so a handler should give the same result each time. */
 typedef void (*ev_store_adopt_fn)(unsigned scope, void *live, const unsigned char *src, unsigned id);
 
+/* core-ar2 0.38: patterns through ev_store_adopt. After a project load
+ * whose image carries a layout ID this build does not read (id 0: stock,
+ * or a build from before the mod used core storage), once the whole
+ * project is in (its kits load after its patterns), each of its 129
+ * patterns comes with scope STORE_PATTERN: live the live pattern (the
+ * working pattern first, then core_pattern_item(0..127)), src its stored
+ * pattern (13,101 B) in the loaded image, read only, id the layout ID its
+ * kit carried at that kit's load (the image's for a pattern with no kit:
+ * a project no core with storage saved may hold anything in its store
+ * bytes). Only from a whole project's load (the boot's too, after the +Drive
+ * mods are linked), before ev_project: a single pattern's SysEx dump is
+ * not handed over, since one without mod rows carries no layout ID.
+ * Pattern and track fields set here reach storage with the next save, as
+ * a sound's do; stock p-locks a handler moves are written into the stored
+ * project at once, so the pattern is adopted once.
+ *
+ * core_pattern_sound: the sound the pattern's kit gives track (0..11), the
+ * live sound as edited, as core_store_get takes it (+104 its machine); 0
+ * for a pattern with no kit, track 12 or a bad argument. Any task.
+ *
+ * core_pattern_locks_map: only inside a STORE_PATTERN handler's call, for
+ * the pattern it was handed: every stock p-lock of track (0..12) of code c
+ * (the sound index it locks, 0..41: 9..16 are the SYN page's eight knobs)
+ * moves to code map[c], with its fine part. map is 42 bytes, a permutation
+ * of 0..41, so the pattern's rows keep their count. 1 when a lock moved, 0
+ * when none did, -1 for a bad argument. A mod's own lock codes (42..127)
+ * are not touched. */
+void *core_pattern_sound(void *pattern, int track);
+int core_pattern_locks_map(void *pattern, int track, const unsigned char *map);
+
 /* core-ar2 0.24: per-project layouts (mods/core-ar2/store.c, its "per-project
  * state" comment), for a Drive Loader that gives each project slot its own
  * +Drive layout.
@@ -181,5 +211,60 @@ int core_ext_cold_clear(unsigned a);
  * UI tick. Core calls it itself for a mod page's knob, a lockable
  * parameter's CC or NRPN, and RANDOMIZE and RELOAD PAGE. */
 void core_project_edited(void);
+
+/* core-ar2 0.37: ev_ext, what happens to the extension's records
+ * (mods/core-ar2/extio.c; docs/ADAPTING.md, "Record events (core-ar2
+ * 0.37)"), for a mod that keeps something of its own per item elsewhere,
+ * keyed on the project's core_x_id, a scope and the item's record handle
+ * (core_xh_sound, core_xh_kit, core_xh_pattern). Handlers
+ * void f(uint32_t what, uint32_t a, uint32_t b, uint32_t c), subscribed in
+ * mod.json ({"event": "ev_ext", "fn": ...}), in the UI task at its tick: the
+ * events queued since the last tick in order, then the records freed.
+ * CORE_EXT_WHAT(what) is the kind:
+ *   CORE_EXT_ID     the stamp changed, or a project loaded (told after every
+ *                   load, the stamp changed or not): a the id, b the count,
+ *                   c the id before; CORE_EXT_WHY(what) CORE_EXT_NEW (CREATE
+ *                   NEW, the reset, a load of a project with no stamp),
+ *                   CORE_EXT_LOAD (a LOAD PROJECT: the records as saved in
+ *                   its slot, so edits since its last save are gone),
+ *                   CORE_EXT_KEEP (the boot's load of the working state, or a
+ *                   recall of the project in hand: the records as they were),
+ *                   CORE_EXT_BARE (a load without records: another source,
+ *                   no extension, or a layout this build can't read),
+ *                   CORE_EXT_SAVE_AS (a save into a slot not the records'
+ *                   home: a new id) or CORE_EXT_SAVE (into its home: count+1)
+ *   CORE_EXT_SPLIT  an item about to write a record it shared got a copy:
+ *                   a the scope, b the handle copied, c the copy's
+ *   CORE_EXT_GIVEN  an item got a record: a the scope, b the handle (at
+ *                   defaults, or from the clipboard or the sound library)
+ *   CORE_EXT_FREED  a record no item names was zeroed or may be given again:
+ *                   a the scope, b the handle
+ *   CORE_EXT_LOST   the queue was full and events were lost: read again
+ * The scope is STORE_SOUND, STORE_KIT or STORE_PATTERN. A SPLIT or GIVEN of
+ * a handle drops its FREED not yet told. A build with an ev_ext handler
+ * (flashed, or a +Drive mod's) has the stamp and every sound, kit and
+ * pattern a handle with no storage field declared: a scope with no field
+ * has records of 0 bytes, and with no field at all the extension on the
+ * card is its header sector alone. */
+#define CORE_EXT_WHAT(w) ((w) & 255)
+#define CORE_EXT_WHY(w) ((w) >> 8 & 255)
+#define CORE_EXT_ID 1
+#define CORE_EXT_SPLIT 2
+#define CORE_EXT_GIVEN 3
+#define CORE_EXT_FREED 4
+#define CORE_EXT_LOST 5
+#define CORE_EXT_NEW 1
+#define CORE_EXT_LOAD 2
+#define CORE_EXT_SAVE_AS 3
+#define CORE_EXT_SAVE 4
+#define CORE_EXT_KEEP 5
+#define CORE_EXT_BARE 6
+
+/* core-ar2 0.37: item's record handle in scope (STORE_SOUND, STORE_KIT,
+ * STORE_PATTERN), 0 for none; with make, the item first gets a record of
+ * its own as a field's set does (a GIVEN or SPLIT told), so it has a handle
+ * to key on. 0 also when the scope has none left. Any context. With no
+ * ev_ext handler in the build, a scope without a field has no handles. */
+unsigned core_ext_handle(unsigned scope, void *item, int make);
 
 #endif

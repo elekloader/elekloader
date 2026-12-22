@@ -373,6 +373,8 @@ __attribute__((noipa)) static uint32_t clip_op(clipfn_t fn, unsigned kind, unsig
     k.op = (uint8_t)op;
     k.track = (uint8_t)track;
     k.slot = (uint8_t)slot;
+    k.undo = CLIP_NONE;
+    k.spare = 0;
     if (clip_pre(&k))
         return 0;
     r = fn(a, b, c);
@@ -430,6 +432,115 @@ uint32_t core_clip_kpaste(uint32_t a, uint32_t b, uint32_t c)
 uint32_t core_clip_kclear(uint32_t a, uint32_t b, uint32_t c)
 {
     return clip_op(KIT_CLEAR, CLIP_KIT, CLIP_CLEAR, CLIP_NONE, clip_kit(b), a, b, c);
+}
+
+/* (0.37) The rest of the pattern and track edits, each at its routine's
+ * entry (ui.s's bodies), so every caller is reported: pattern undo
+ * 0x400abf2c(pattern, kind), track undo 0x400c3874(tp, kind), page copy
+ * 0x400c468c(tp), paste 0x400c33ae(tp, flag), clear 0x400c44ba(tp, flag),
+ * undo 0x400c3666(tp, kind), trigs copy 0x400c4b38(tp, list), paste
+ * 0x400c39d6(tp, flag) (the held trigs), and the menus' RELOAD PATTERN
+ * 0x400af64c(app), SAVE PATTERN 0x400ae5f4(app, a), RELOAD TRACK
+ * 0x400af6b6(app, a), SAVE TRACK 0x400ae680(app, a, b). An undo's kind is
+ * what it undoes (1 a clear, 2 a paste). Copy, paste, clear and undo report
+ * after when the routine's result says it acted (the trig routines' whole
+ * result, the others' low byte); a save or reload always does. */
+uint32_t core_ed_pundo_body(uint32_t, uint32_t, uint32_t);
+uint32_t core_ed_tundo_body(uint32_t, uint32_t, uint32_t);
+uint32_t core_ed_gcopy_body(uint32_t, uint32_t, uint32_t);
+uint32_t core_ed_gpaste_body(uint32_t, uint32_t, uint32_t);
+uint32_t core_ed_gclear_body(uint32_t, uint32_t, uint32_t);
+uint32_t core_ed_gundo_body(uint32_t, uint32_t, uint32_t);
+uint32_t core_ed_rcopy_body(uint32_t, uint32_t, uint32_t);
+uint32_t core_ed_rpaste_body(uint32_t, uint32_t, uint32_t);
+uint32_t core_ed_preload_body(uint32_t, uint32_t, uint32_t);
+uint32_t core_ed_psave_body(uint32_t, uint32_t, uint32_t);
+uint32_t core_ed_treload_body(uint32_t, uint32_t, uint32_t);
+uint32_t core_ed_tsave_body(uint32_t, uint32_t, uint32_t);
+
+#define ED_BYTE 0                       /* acted: the result's low byte */
+#define ED_WORD 1                       /* acted: the whole result */
+#define ED_ALWAYS 2
+
+__attribute__((noipa)) static uint32_t ed_op(clipfn_t fn, unsigned kind, unsigned op, unsigned undo,
+                                             unsigned acted, uint32_t a, uint32_t b, uint32_t c)
+{
+    struct core_clip k;
+    uint32_t r;
+    if (!std_clip[0])
+        return fn(a, b, c);
+    k.kind = (uint8_t)kind;
+    k.op = (uint8_t)op;
+    k.track = (uint8_t)(kind == CLIP_PATTERN ? CLIP_NONE : clip_track());
+    k.slot = CLIP_NONE;
+    k.undo = (uint8_t)(op != CLIP_UNDO ? CLIP_NONE : (undo & 3) == 1 ? CLIP_CLEAR : (undo & 3) == 2 ? CLIP_PASTE : CLIP_NONE);
+    k.spare = 0;
+    if (clip_pre(&k))
+        return 0;
+    r = fn(a, b, c);
+    if (acted == ED_ALWAYS || (acted == ED_WORD ? r != 0 : (r & 0xffu) != 0))
+        clip_post(&k);
+    return r;
+}
+
+uint32_t core_ed_pundo(uint32_t a, uint32_t b, uint32_t c)
+{
+    return ed_op(core_ed_pundo_body, CLIP_PATTERN, CLIP_UNDO, b, ED_BYTE, a, b, c);
+}
+
+uint32_t core_ed_tundo(uint32_t a, uint32_t b, uint32_t c)
+{
+    return ed_op(core_ed_tundo_body, CLIP_TRACK, CLIP_UNDO, b, ED_BYTE, a, b, c);
+}
+
+uint32_t core_ed_gcopy(uint32_t a, uint32_t b, uint32_t c)
+{
+    return ed_op(core_ed_gcopy_body, CLIP_PAGE, CLIP_COPY, 0, ED_BYTE, a, b, c);
+}
+
+uint32_t core_ed_gpaste(uint32_t a, uint32_t b, uint32_t c)
+{
+    return ed_op(core_ed_gpaste_body, CLIP_PAGE, CLIP_PASTE, 0, ED_BYTE, a, b, c);
+}
+
+uint32_t core_ed_gclear(uint32_t a, uint32_t b, uint32_t c)
+{
+    return ed_op(core_ed_gclear_body, CLIP_PAGE, CLIP_CLEAR, 0, ED_BYTE, a, b, c);
+}
+
+uint32_t core_ed_gundo(uint32_t a, uint32_t b, uint32_t c)
+{
+    return ed_op(core_ed_gundo_body, CLIP_PAGE, CLIP_UNDO, b, ED_BYTE, a, b, c);
+}
+
+uint32_t core_ed_rcopy(uint32_t a, uint32_t b, uint32_t c)
+{
+    return ed_op(core_ed_rcopy_body, CLIP_TRIGS, CLIP_COPY, 0, ED_WORD, a, b, c);
+}
+
+uint32_t core_ed_rpaste(uint32_t a, uint32_t b, uint32_t c)
+{
+    return ed_op(core_ed_rpaste_body, CLIP_TRIGS, CLIP_PASTE, 0, ED_WORD, a, b, c);
+}
+
+uint32_t core_ed_preload(uint32_t a, uint32_t b, uint32_t c)
+{
+    return ed_op(core_ed_preload_body, CLIP_PATTERN, CLIP_RELOAD, 0, ED_ALWAYS, a, b, c);
+}
+
+uint32_t core_ed_psave(uint32_t a, uint32_t b, uint32_t c)
+{
+    return ed_op(core_ed_psave_body, CLIP_PATTERN, CLIP_SAVE, 0, ED_ALWAYS, a, b, c);
+}
+
+uint32_t core_ed_treload(uint32_t a, uint32_t b, uint32_t c)
+{
+    return ed_op(core_ed_treload_body, CLIP_TRACK, CLIP_RELOAD, 0, ED_ALWAYS, a, b, c);
+}
+
+uint32_t core_ed_tsave(uint32_t a, uint32_t b, uint32_t c)
+{
+    return ed_op(core_ed_tsave_body, CLIP_TRACK, CLIP_SAVE, 0, ED_ALWAYS, a, b, c);
 }
 
 /* =============================== ev_pattern ================================ */
