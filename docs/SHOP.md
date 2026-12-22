@@ -351,6 +351,8 @@ The shop lists files; you know your code.
 **What waits for a maintainer rather than going straight in?**
 
 - a mod that's new to the shop;
+- a new build of a mod the shop already has ("Several builds of one mod",
+  above);
 - a file of a mod the shop already takes from *another* repository;
 - an issue opened by someone other than the repository's owner;
 - a mod the shop *holds* (`"hold"` in its entry), because other mods build on
