@@ -123,4 +123,35 @@ struct core_task { unsigned long tcb, stack, size; };
 struct core_tasks { unsigned long n, init, sp_at; struct core_task t[16]; };
 extern const struct core_tasks core_tasks;
 
+/* ---- 0.5: the firmware's moments as events (core-mc and core-ms; mods/core-mc/events.s; docs/ADAPTING.md,
+ * "Events and std1 (core-mc and core-ms 0.5, Models)"). Each handler gets the routine's own arguments; one that
+ * "may take" returns nonzero to stop the stock. Tracks are 0-5. */
+typedef void (*ev_boot_ui_fn)(void);                    /* init task: the end of the boot, before the UI task */
+typedef void (*ev_idle_fn)(void);                       /* init task, over and over: never block */
+typedef void (*ev_usb_fn)(int32_t configured);          /* the USB stack's callbacks (maybe an interrupt) */
+typedef void (*ev_seq_tick_fn)(void);                   /* the sequencer's tick: interrupt */
+typedef void (*ev_pattern_switch_fn)(void *seq);        /* the pattern: *(uint32_t *)(seq + 0x77f2) & 0x7f */
+typedef int32_t (*ev_midi_in_fn)(const uint8_t *msg, int32_t len, int32_t source);   /* MIDI task, may take */
+typedef int32_t (*ev_midi_cc_fn)(int32_t track, int32_t cc, int32_t value, int32_t flags); /* MIDI, may take */
+typedef int32_t (*ev_midi_pc_fn)(int32_t channel, int32_t program, int32_t flags);  /* MIDI task, may take */
+/* each send: (len, buf, port) as the sender takes them (port 1 the settings' output, 2 USB, 3 DIN, 4 both), or
+ * a real-time byte as (buf, 1, -1); may take: not sent */
+typedef int32_t (*ev_midi_out_fn)(int32_t a, int32_t b, int32_t port);
+typedef void (*ev_view_fn)(int32_t op, void *container, void *a, void *b);  /* UI: 0 push, 1 replace, 2 pop */
+typedef void (*ev_mute_fn)(void *self, int32_t track, int32_t muted);  /* before; muted: the low byte */
+/* UI: each LED frame, before the views'; mgr is the LED manager (fw_leds()), container the views' */
+typedef void (*ev_key_leds_fn)(void *mgr, void *container);
+typedef void (*ev_voice_on_fn)(int32_t voice, int32_t track, void *event);  /* the render: interrupt */
+typedef void (*ev_render_in_fn)(void);                  /* the audio render's entry: interrupt */
+typedef void (*ev_render_out_fn)(void);                 /* its exit */
+/* a parameter page's knob, before the edit: id the parameter table's index, delta the stock's step (8.8), knob
+ * the knob's control code less 1 (keys.h's encoder numbers: PITCH 1 .. DELAY TIME 14); may take */
+typedef int32_t (*ev_param_turn_fn)(void *view, int32_t id, int32_t delta, int32_t knob);
+/* a sound parameter set (knobs, CCs): value 8.8; send nonzero (its low byte) when the stock sends it as MIDI */
+typedef void (*ev_param_set_fn)(void *self, int32_t id, int32_t value, int32_t track, int32_t send);
+typedef void (*ev_project_new_fn)(void *project);       /* the working project made a new one */
+extern uint32_t fw_leds(void);                          /* the LED object the frame clears and applies */
+/* led 1..53 (model-cycles/leds.h), state 1 dark (claimed) or 2 lit; colour is not read */
+extern void fw_led_set(uint32_t leds, int32_t led, int32_t state, int32_t colour);
+
 #endif
