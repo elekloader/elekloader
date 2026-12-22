@@ -49,7 +49,13 @@ function facts(path: string, source: Source, license?: string): Pin & { doc: Rec
 }
 
 function feed() {
-  const list = json(flag('list') ?? die('feed: --list <catalog.json>')).items as Record<string, any>[]
+  const doc = json(flag('list') ?? die('feed: --list <catalog.json>'))
+  // the list is elekloader's OSMOS feed: a "platform" it or an item names must be elekloader (packaging/build_web.py PLATFORM)
+  const platform = doc.platform ?? 'elekloader'
+  if (platform !== 'elekloader') die(`feed: the list is the feed of platform ${JSON.stringify(platform)}, not elekloader`)
+  const list = doc.items as Record<string, any>[]
+  for (const it of list) if ((it.platform ?? platform) !== 'elekloader')
+    die(`feed: ${it.file ?? it.path ?? it.repo} is for platform ${JSON.stringify(it.platform)}, not elekloader`)
   const files = flag('files') ?? die('feed: --files <the folder the listed files were downloaded to>')
   const revision = flag('revision') ?? die('feed: --revision <the commit of the list>')
   const out = flag('out') ?? die('feed: --out <catalog.json>')
