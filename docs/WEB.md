@@ -60,16 +60,14 @@ Its two main views:
 Around them:
 - **The sidebar**: the views and your profiles.
 - **Profiles**: a profile is one stock OS (its device, OS version and file)
-  and the mods you tick for it. Each shows its stock OS under its name and
-  how many mods it has ticked. Picking one switches both: its stock file
-  comes back from this visit or from this browser (if you keep files here),
-  or the page asks for it by name. **+** makes a new profile: a name, then
-  the stock OS that is in now (empty, or with the mods ticked now) or
-  another file you drop in next. Your first stock file makes the first
-  profile, "Default". A stock file for another OS goes to the profile that
-  has it, or makes a new one: each profile keeps its own. The Build view's
-  Profile menu switches too, and Delete deletes the profile in use (its mods
-  stay added).
+  and the mods you tick for it. Each shows its stock OS and how many mods it
+  has ticked. Picking one switches both: its stock file comes back from this
+  visit or this browser (if you keep files here), or the page asks for it by
+  name. **+** makes a new profile: a name, then the stock OS that is in now
+  (empty, or with the mods ticked now) or another file you drop in next. Your
+  first stock file makes "Default". A stock file for another OS goes to the
+  profile that has it, or makes a new one. The Build view's Profile menu
+  switches too, and Delete deletes the profile in use (its mods stay added).
 - **Its foot** shows the build engine, and opens About (licences, how to
   recover).
 - **On a phone** the page is one column (the profiles at its end), and a tab
@@ -533,13 +531,14 @@ as the Rytm's handler, then as the A4's.
   with `indexURL` and `packageBaseUrl` both set to `./pyodide/`, so it has no
   CDN to fall back on. Nothing asks it for a package, and only Pyodide's core
   files are on the site.
-- **Kept in this browser:** your profiles (each one's name, stock OS by
-  sha256, and mod file names), the last version field per device, and your
-  display choices are kept in `localStorage`. Only if you tick "Keep my stock
-  file and mods in this browser" are the stock files (one per profile's OS)
-  and the mods you added kept, in IndexedDB. "Forget them" deletes them.
-  Neither leaves the browser. Profiles from before (sets of mods per device,
-  with no stock OS) become profiles that take the next stock file for their
+- **Kept in this browser:** `localStorage` has your profiles (name, stock OS
+  by sha256, mod file names), each one's lockfiles, the last version field per
+  device and display choices. A lockfile (ADAPTING.md, "Mod storage") is the
+  last build's, one per unit built for; a new profile for another OS version of
+  the device can start from a copy. Only if you tick "Keep my stock file and
+  mods in this browser" are the stock files (one per profile's OS) and added
+  mods kept, in IndexedDB; "Forget them" deletes them. None of it leaves the
+  browser. Older profiles, with no stock OS, take the next stock file for their
   device.
 
 ## What is on the site
