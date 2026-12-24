@@ -11,7 +11,8 @@ It reads the release from GitHub's API (GH_TOKEN or GITHUB_TOKEN, if set, raises
 api.github.com only), downloads each .elemod, checks it against the sha256 GitHub lists, and reads it with elekloader:
 its id, version, device, OS, licence and requirements. A published release or a pre-release; not a draft. With
 --files-dir (the shop's files, downloaded as pages.yml does) it also knows what each listed file is, so it can tell:
-- an update: the same mod, device and OS from the same repository, which replaces the old entry;
+- an update: the same mod, device, OS and build (resources.variant: a mod may come in several) from the same
+  repository, which replaces the old entry;
 - a clash: another repository's file for a mod the shop lists (a release can bundle someone else's mod), which is
   flagged and left out unless the submitter names the file in "Only these files".
 
@@ -25,7 +26,8 @@ What a mod requires must be there for it to build:
   the core its release carries.
 
 An update keeps its card's text: the summary, and the hardware note marked "As of <the old version>", unless the
-form or the release's notes give new ones ("Shop summary: ..." and "Tested on a unit: ..." lines). A file older than
+form or the release's notes give new ones ("Shop summary: ..." and "Tested on a unit: ..." lines, for one mod or
+build with its id in brackets; a hardware note that names none is the default build's). A file older than
 the one the shop lists is left out. With --update (packaging/shop_updates.py) only newer files of mods this
 repository already has go in, and a pre-release replaces only what came from a pre-release.
 
@@ -139,7 +141,8 @@ def facts(path, license=''):
     return {'id': m.id, 'version': str(m.version), 'device': m.dev.key, 'os': m.rel.version,
             'license': m.doc.get('license') or license, 'named_license': bool(m.doc.get('license')),
             'title': m.doc.get('title', m.id), 'core': m.id == 'core', 'requires': list(m.requires),
-            'needs_core': getattr(m, 'needs_core', None), 'description': ' '.join(str(m.doc.get('description', '')).split()),
+            'needs_core': getattr(m, 'needs_core', None), 'variant': m.variant,
+            'description': ' '.join(str(m.doc.get('description', '')).split()),
             'footprint': dict(footprint(m), id=m.id),
             'ram': (m.size('.run') + m.size('.bss')) if v2 else (m.blob['len'] if m.blob else 0)}
 
@@ -180,6 +183,11 @@ def heads_up(f, known, site_cores, core_prints=None):
     return out
 
 
+def build_of(f):
+    """Which build of its mod a file is: '' for the default one, or one that names no variant (resources.variant)."""
+    return elemod.build_of(f.get('variant'))
+
+
 def same_repo(name):
     """A repository's name as compared: lower case, under its new name if it moved."""
     return MOVED.get(name.lower(), name.lower())
@@ -191,13 +199,17 @@ def newest(versions):
 
 def release_text(body):
     """What a release's notes may tell the shop: 'Shop summary: ...' and 'Tested on a unit: ...' lines (the card's
-    text), and 'Shop auto-update: on' or 'off' (whether the shop takes this author's newer releases by itself)."""
-    out = {}
+    text), and 'Shop auto-update: on' or 'off' (whether the shop takes this author's newer releases by itself). A text line
+    may name whose it is: 'Shop summary [<mod id>]: ...', or [<mod id>/<variant id>] for one build of the mod."""
+    out = {}                                   # 'own': {(mod id, variant id or ''): the text for that mod or build}
     for line in (body or '').replace('\r\n', '\n').split('\n'):
-        m = re.match(r'^[\s>*_-]*(shop summary|tested on a unit|shop auto-?updates?)[*_]*\s*:[*_]*\s*(.+)$', line, re.I)
+        m = re.match(r'^[\s>*_-]*(shop summary|tested on a unit|shop auto-?updates?)(?:\s*\[([\w.-]+)(?:/([a-z0-9-]+))?\])?'
+                     r'[*_]*\s*:[*_]*\s*(.+)$', line, re.I)
         if not m:
             continue
-        what, value = m.group(1).lower(), ' '.join(m.group(2).split())
+        what, value = m.group(1).lower(), ' '.join(m.group(4).split())
+        if what.startswith('shop auto') and m.group(2):
+            continue                               # the setting is the repository's
         if what.startswith('shop auto'):
             word = value.strip('*_. ').lower()
             if word in ('on', 'yes', 'true'):
@@ -205,7 +217,8 @@ def release_text(body):
             elif word in ('off', 'no', 'false'):
                 out['auto_update'] = False
         else:
-            out['summary' if what == 'shop summary' else 'on_unit'] = value
+            to = out.setdefault('own', {}).setdefault((m.group(2), m.group(3) or ''), {}) if m.group(2) else out
+            to['summary' if what == 'shop summary' else 'on_unit'] = value
     return out
 
 
@@ -364,7 +377,7 @@ def submit(fields, catalog=CATALOG, files_dir=None, cores_dir=None, update=False
     for it in items:
         k = known.get(name(it))
         if k and not k['core'] and same_repo(it['repo']) == same_repo(repo):
-            own_entries.setdefault((k['id'], k['device']), []).append(it)
+            own_entries.setdefault((k['id'], k['device'], build_of(k)), []).append(it)
     pre_tags = {}
 
     def from_prerelease(it):
@@ -477,7 +490,7 @@ def submit(fields, catalog=CATALOG, files_dir=None, cores_dir=None, update=False
             files.append(row)
         cores = {(f['device'], f['os']): f for f in files + listed_cores if f['core']}
         ours = same_repo(repo) in CORE_REPOS
-        release_mods = {key(f): f for f in files + aside if not f['core']}
+        release_mods = {key(f): f for f in sorted(files + aside, key=lambda f: not build_of(f)) if not f['core']}
 
         # the mods: each decided on its own, then what each requires (each file once)
         queue, taken = [f for f in files if not f['core']], []
@@ -492,7 +505,8 @@ def submit(fields, catalog=CATALOG, files_dir=None, cores_dir=None, update=False
             same = [(it, known[name(it)]) for it in items if name(it) in known and not known[name(it)]['core']
                     and (known[name(it)]['id'], known[name(it)]['device']) == (f['id'], f['device'])]
             f['clash'] = [it for it, k in same if same_repo(it['repo']) != same_repo(repo)]
-            f['older'] = [it for it, k in same if same_repo(it['repo']) == same_repo(repo) and k['os'] == f['os']]
+            f['older'] = [it for it, k in same if same_repo(it['repo']) == same_repo(repo) and k['os'] == f['os']
+                          and build_of(k) == build_of(f)]
             if f['clash'] and update:
                 f['result'] = 'left out: the shop takes %s from %s' % (f['id'], f['clash'][0]['repo'])
                 continue
@@ -501,7 +515,7 @@ def submit(fields, catalog=CATALOG, files_dir=None, cores_dir=None, update=False
                                'to add a second build anyway' % (f['id'], f['clash'][0]['repo'], f['device']))
                 continue
             # what it updates: the entry for the same OS, or else this repository's entry for another OS
-            mine = own_entries.get((f['id'], f['device']), [])
+            mine = own_entries.get((f['id'], f['device'], build_of(f)), [])
             f['update_of'] = (f['older'] or mine or [None])[0]
             if update and f['update_of'] is None:
                 f['result'] = 'left out: not in the shop yet; submit it with the Submit a mod form'
@@ -602,9 +616,13 @@ def submit(fields, catalog=CATALOG, files_dir=None, cores_dir=None, update=False
             own = f.get('brought_by') and f['file'] not in only and only
             old = f['update_of'] or {}                 # an update keeps its card's text unless it is given anew
             was = ((known.get(name(old)) or {}).get('version') or old.get('tag', '')) if old else ''
-            text = summary or old.get('summary') or f['description'][:300]
+            v = (f.get('variant') or {}).get('id', '')     # the notes' text for this build, then for this mod, then for all
+            said = dict(notes.get('own', {}).get((f['id'], ''), {}), **notes.get('own', {}).get((f['id'], v), {}))
+            text = said.get('summary', '')[:300] or summary or old.get('summary') or f['description'][:300]
             entry.update({'sha256': f['sha256'], 'summary': (f['description'][:300] or text) if own else text})
-            note = on_unit or as_of(old.get('on_unit', ''), was)
+            # what ran on a unit is one build's: text that names none is the default build's
+            note = (said.get('on_unit', '')[:600] or (on_unit if not build_of(f) else '')
+                    or as_of(old.get('on_unit', ''), was))
             if note:
                 entry['on_unit'] = note
             thumb_for(entry, old, f['title'], f['id'])
@@ -799,7 +817,8 @@ def report_md(status, r):
             needs = ', '.join(('core %s+' % row['need'] if q == 'core' and row.get('need') else q)
                               for q in row.get('requires', []))
             lines.append('| `%s` | %s | %s | %s | %s | %s |' % (
-                row['file'], (row.get('title', '') + ' ' + row.get('version', '')).strip(),
+                row['file'], ' '.join(filter(None, (row.get('title'), row.get('version'),
+                                                    '(%s)' % row['variant']['name'] if row.get('variant') else ''))),
                 ('%s %s' % (row.get('device', ''), row.get('os', ''))).strip(), needs, row.get('license', ''), row['result']))
     if r.get('thumbs'):
         lines += ['', '**Thumbnails.**', '']

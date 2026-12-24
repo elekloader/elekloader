@@ -17,8 +17,9 @@ import { concat, equal, fromBase64, sha } from './bytes.ts'
 import { type Device, type Range, type Release, imageEnd, linkable } from './devices.ts'
 import { pSpan } from './dsp.ts'
 import {
-  type AnyMod, type Part, type Region, type Site, type Span, COMMON, ModError, RSIZE, cmpVersions, commonChecks, formatOf, get,
-  hexBytes, insnCheck, int, isDict, iter, overlaps, parseConverter, parseNeedsCore, parseParts, parseResources, parseSites, partsBytes, partsLen,
+  type AnyMod, type Part, type Region, type Site, type Span, type Variant, COMMON, ModError, RSIZE, cmpVersions, commonChecks, formatOf, get,
+  hexBytes, insnCheck, int, isDict, iter, overlaps, parseConverter, parseNeedsCore, parseParts, parseResources, parseSites, parseVariant,
+  partsBytes, partsLen,
   pyEq, resolveTarget, sharcSite, summarize, unpack,
 } from './elemod.ts'
 import { PCREL, decodeColdFire, readerAt } from './isa/coldfire.ts'
@@ -188,6 +189,7 @@ export class Mod2 implements AnyMod {
   converter: string | null
   extPayload: Uint8Array | null = null
   needsCore: string | null
+  variant: Variant | null
   requires: string[]
   conflicts: string[]
   blob = null
@@ -382,6 +384,7 @@ export class Mod2 implements AnyMod {
     })
     ;[this.regions, this.names] = parseResources(doc, name, this.dev)
     this.needsCore = parseNeedsCore(doc, name)
+    this.variant = parseVariant(doc, name)
     this.requires = iter(get(doc, 'requires', [])).map(x => str(x))
     this.conflicts = iter(get(doc, 'conflicts', [])).map(x => str(x))
   }

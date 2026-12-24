@@ -16,7 +16,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, sep } from 'node:path'
 import { sha } from '../src/bytes.ts'
-import { cmpVersions } from '../src/elemod.ts'
+import { buildOf, cmpVersions, parseVariant } from '../src/elemod.ts'
 import { loadAny } from '../src/patch.ts'
 import { VERSION } from '../src/version.ts'
 import { parseCatalog, sourceUrl, type Catalog, type CatalogMod, type Pin, type Source } from '../src/kit/catalog.ts'
@@ -71,6 +71,7 @@ function feed() {
     if (f.device !== it.device) die(`${file} is made for ${f.device}, not the list's ${it.device}`)
     const { doc, requires, conflicts, needs, ...pin } = f
     if (it.kind === 'core') { cores.push(pin); continue }
+    if (buildOf(parseVariant(doc, file))) continue     // a kit offers one build of a mod: the default (resources.variant)
     // a file's resources.core is the least it needs: the list may ask for more, never less
     if (needs && it.needs_core && cmpVersions(it.needs_core, needs) < 0) die(`${file} needs core ${needs} (its resources.core), not the list's ${it.needs_core}`)
     const mod: CatalogMod = { ...pin, title: it.title ?? doc.title ?? f.id, requires, conflicts }

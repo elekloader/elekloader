@@ -172,6 +172,27 @@ def parse_needs_core(doc, name):
     return v
 
 
+VARIANT_ID = re.compile(r'[a-z0-9][a-z0-9-]{0,31}')
+
+
+def parse_variant(doc, name):
+    """-> resources.variant, which build of its mod a file is ({"id", "name"}, and "default"), or None."""
+    v = (doc.get('resources') or {}).get('variant')
+    if v is None:
+        return None
+    if (not isinstance(v, dict) or set(v) - {'id', 'name', 'default'}
+            or not isinstance(v.get('id'), str) or not VARIANT_ID.fullmatch(v['id'])
+            or not isinstance(v.get('name'), str) or not 0 < len(v['name'].strip()) <= 32
+            or not isinstance(v.get('default', False), bool)):
+        raise ModError('%s: resources.variant is {"id", "name"}, and "default"' % name)
+    return dict(v)
+
+
+def build_of(variant):
+    """Which build of its mod a file is: '' for the default one, and for a file that names no variant."""
+    return '' if not variant or variant.get('default') else variant['id']
+
+
 def parse_converter(doc, name):
     """-> the converter key a mod is restricted to (e.g. 'taktone'), or None."""
     v = doc.get('converter')
@@ -272,6 +293,7 @@ class Mod:
             self.blob = {'load': load, 'len': n, 'sha256': str(b.get('sha256', '')).lower(),
                          'parts': parts}
         self.regions, self.names = parse_resources(doc, name, self.dev)
+        self.variant = parse_variant(doc, name)
         self.requires = [str(x) for x in doc.get('requires', [])]
         self.conflicts = [str(x) for x in doc.get('conflicts', [])]
 

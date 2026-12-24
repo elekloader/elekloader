@@ -171,6 +171,23 @@ export function parseNeedsCore(doc: Record<string, any>, name: string): string |
   return v
 }
 
+export type Variant = { id: string; name: string; default?: boolean }
+const VARIANT_ID = /^[a-z0-9][a-z0-9-]{0,31}$/
+
+/** resources.variant, which build of its mod a file is ({"id", "name"}, and "default"), or null. */
+export function parseVariant(doc: Record<string, any>, name: string): Variant | null {
+  const r0 = get(doc, 'resources'), v = get(truthy(r0) ? r0 : {}, 'variant')
+  if (v === null) return null
+  if (typeof v !== 'object' || Array.isArray(v) || Object.keys(v).some(k => k !== 'id' && k !== 'name' && k !== 'default')
+    || typeof v.id !== 'string' || !VARIANT_ID.test(v.id) || typeof v.name !== 'string' || !v.name.trim()
+    || [...v.name.trim()].length > 32 || ('default' in v && typeof v.default !== 'boolean'))
+    throw new ModError(`${name}: resources.variant is {"id", "name"}, and "default"`)
+  return { ...v }
+}
+
+/** Which build of its mod a file is: '' for the default one, and for a file that names no variant. */
+export const buildOf = (v: Variant | null | undefined): string => (!v || v.default ? '' : v.id)
+
 export function parseConverter(doc: Record<string, any>, name: string): string | null {
   const v = get(doc, 'converter')
   if (v === null) return null
@@ -247,6 +264,7 @@ export type AnyMod = {
   conflicts: string[]
   sections?: Map<string, unknown>         // format 2 only
   needsCore?: string | null               // format 2 only: resources.core
+  variant: Variant | null
   label(): string
 }
 
@@ -269,6 +287,7 @@ export class Mod implements AnyMod {
   names: string[]
   requires: string[]
   conflicts: string[]
+  variant: Variant | null
 
   constructor(doc: Record<string, any>, name = '<mod>', raw: Uint8Array | null = null) {
     this.doc = doc
@@ -302,6 +321,7 @@ export class Mod implements AnyMod {
       this.blob = { load, len: n, sha256: str(get(b, 'sha256', '')).toLowerCase(), parts }
     }
     ;[this.regions, this.names] = parseResources(doc, name, this.dev)
+    this.variant = parseVariant(doc, name)
     this.requires = iter(get(doc, 'requires', [])).map(x => str(x))
     this.conflicts = iter(get(doc, 'conflicts', [])).map(x => str(x))
   }

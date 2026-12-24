@@ -67,17 +67,20 @@ def with_requirements(descs, enabled, path):
     it requires, which patches a place the newer version has since taken,
     builds with the version it was made for. A required mod that is enabled
     and does not take the selection gives way to a version that does."""
-    out = set(enabled) | {path}
+    mine = descs.get(path, {}).get('id')       # a build holds one file of an id: another version or build gives way
+    out = {p for p in enabled if mine is None or descs.get(p, {}).get('id') != mine} | {path}
     todo, core = [path], False
 
     def spans(p):
         x = descs.get(p, {})
         return [] if x.get('format') == 1 else [(s[0], s[0] + s[1]) for s in x.get('sites', ())]
 
-    def versions(rid):
-        """The listed files with the id, made for the stock firmware, oldest first."""
-        return sorted((p for p, x in descs.items()
-                       if x.get('id') == rid and x.get('fits') and 'error' not in x),
+    def versions(rid, like=None):
+        """The listed files with the id, made for the stock firmware, oldest first: of the build `like` is, else
+        of the default one (any, when it has none)."""
+        ps = [p for p, x in descs.items() if x.get('id') == rid and x.get('fits') and 'error' not in x]
+        want = elemod.build_of(descs[like].get('variant')) if like else ''
+        return sorted([p for p in ps if elemod.build_of(descs[p].get('variant')) == want] or ps,
                       key=lambda p: (elemod.version_key(descs[p].get('version', '')), os.path.basename(p)))
 
     def takes(p, rid):
@@ -105,7 +108,7 @@ def with_requirements(descs, enabled, path):
     for rid in sorted({r for p in out for r in descs.get(p, {}).get('requires', []) if r != 'core'}):
         on = [p for p in out if descs.get(p, {}).get('id') == rid]
         if len(on) == 1 and not takes(on[0], rid):
-            ok = [p for p in versions(rid) if takes(p, rid)]
+            ok = [p for p in versions(rid, on[0]) if takes(p, rid)]
             if ok:
                 out = (out - set(on)) | {ok[-1]}
     return with_core(descs, out) if core else out
@@ -262,7 +265,7 @@ class LoaderModel:
                  author=m.doc.get('author', ''), license=m.doc.get('license', ''),
                  sha256=m.sha256,
                  requires=list(m.requires), conflicts=list(m.conflicts), names=list(m.names),
-                 needs_core=getattr(m, 'needs_core', None))
+                 needs_core=getattr(m, 'needs_core', None), variant=m.variant)
         sites = []
         for s in m.sites:
             tgt = ''
