@@ -17,9 +17,11 @@ import { sha } from './bytes.ts'
 import { SYX_FAMILIES, UnknownFirmware, forConverter } from './devices.ts'
 import { type AnyMod, Mod, ModError, apply, formatOf, get, pyEq, readJson, withDevice } from './elemod.ts'
 import * as formats from './formats.ts'
+import * as container from './container.ts'
+import * as driveStore from './drivestore.ts'
 import { Mod2, link, type Linked } from './link.ts'
 import { dumps, hex8, hexw, repr, str, truthy } from './py.ts'
-import type { Lock } from './store.ts'
+import type { Drive, Lock } from './store.ts'
 
 export class PatchError extends Error {}
 
@@ -47,15 +49,40 @@ export function loadAny(file: File): AnyMod {
   return new Mod(doc as Record<string, any>, name, file.data)
 }
 
+function readStoreFile(file: File): Uint8Array {
+  let raw = file.data
+  if (raw.length >= 4 && new DataView(raw.buffer, raw.byteOffset).getUint32(0) === container.MAGIC) {
+    try {
+      raw = container.parse(raw)[1]
+    } catch (e) {
+      if (e instanceof ModError) throw new PatchError(`${file.path}: ${e.message}`)
+      throw e
+    }
+  }
+  if (driveStore.decode(raw) === null)
+    throw new PatchError(`${file.path} is not a .store or .units the Drive Loader wrote (its magic, format, size or CRC); `
+      + 'the loader places afresh from such a file: give --drive-store none')
+  return raw
+}
+
+/** The unit's /mods/.store (bare or in its data container), and its /mods/.units when the loader keeps one -> what the
+ * +Drive keeps, its state, for build(drive). Throws PatchError. patch.read_drive_state. */
+export function readDriveState(file: File, units: File | null = null): driveStore.State {
+  let raw = readStoreFile(file)
+  if (units) raw = driveStore.mergeUnits(raw, readStoreFile(units))!
+  return driveStore.decode(raw)!
+}
+
 const pad = (s: string, n: number) => s + ' '.repeat(Math.max(0, n - s.length))
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 
 /** -> [outputs {syx[, bin]} or null, manifest]. Throws PatchError. `stock` is the stock file (or Elektron's zip).
  * lock: the mod-storage lockfile, or null for a new one; the new one is the manifest's `store`. converter: a key of
- * the device's converters ('taktone'): a build for it, its needs checked (forConverter). */
+ * the device's converters ('taktone'): a build for it, its needs checked (forConverter). drive: what the unit's +Drive
+ * keeps (readDriveState), null to keep the lockfile's, false to drop it. */
 export async function build(stock: File, modFiles: File[], version: string | null = null, checkOnly = false,
   log: (line: string) => void = () => {}, lock: Lock | null = null,
-  converter: string | null = null): Promise<[formats.Outputs | null, Record<string, any>]> {
+  converter: string | null = null, drive: driveStore.State | Drive | false | null = null): Promise<[formats.Outputs | null, Record<string, any>]> {
   let parsed: formats.Parsed, dev, rel
   try {
     [parsed, dev, rel] = await formats.load(stock.data)
@@ -104,7 +131,7 @@ export async function build(stock: File, modFiles: File[], version: string | nul
     if (v2.length) {
       if (v2.length !== mods.length) throw new ModError('a whole-build bundle (format 1) cannot be combined with separate mods (format 2)')
       const dsp = v2.some(m => m.sharc || m.sharcRaw) ? parsed.section(rel.sharc!.section) : null
-      linked = link(v2, img0, lock, dsp)
+      linked = link(v2, img0, lock, dsp, drive)
       img = linked.image
     } else {
       img = apply(built as Mod[], img0)

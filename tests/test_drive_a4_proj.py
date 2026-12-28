@@ -37,10 +37,10 @@ MOD = os.path.join(os.path.dirname(HERE), "mods", "drive-loader-a4mk2")
 SDK = os.path.join(os.path.dirname(HERE), "elekloader", "sdk", "include")
 
 
-def layout(lid, fields, parked=(), ids=(), gens=None, flashed=0x11111111):
+def layout(lid, fields, parked=(), ids=(), gens=None, flashed=0x11111111, fgen=1):
     gens = gens or {}
     return {'flashed_id': flashed, 'id': lid, 'ids': list(ids), 'next_code': {k: 127 for k in KINDS},
-            'scopes': {s: {'fgen': 1, 'gen': gens.get(s, 1), 'low': 32 if s == 'sound' else 128 if s == 'kit' else 64}
+            'scopes': {s: {'fgen': fgen, 'gen': gens.get(s, 1), 'low': 32 if s == 'sound' else 128 if s == 'kit' else 64}
                        for s in ('sound', 'kit', 'global', 'track', 'pattern', 'project')},
             'fields': [dict(f) for f in fields], 'parked': [dict(f) for f in parked],
             'codes': [], 'freed_codes': [], 'ccs': [], 'freed_ccs': []}
@@ -119,18 +119,23 @@ class Convert(Host):
     SRC = layout(0x55, [F('duck', 'amt', 24, 6), F('duck', 'old', 10, 3), F('nope', 'y', 30, 2)],
                  [F('gone', 'x', 110, 4, 'kit')], ids=[0x54, 0x53])
 
-    def conv(self, known, live, scope, item, gen, bits, used=(8, 8)):
+    def conv(self, known, live, scope, item, gen, bits, used=(8, 8), listed=None, fgen=(1, 1)):
         ix = pm.known_index(known).hex()
-        got = self.ask("convert %s %s %d %d %d %d %d %s" % (ix, ds.encode(live).hex(), used[0], used[1],
+        lay = '-' if listed is None else ' '.join(
+            [str(len(listed)), str(fgen[0]), str(fgen[1])]
+            + ['%d %d %d %d %s %s' % (1 if f['scope'] == 'sound' else 2, f['offset'], f['bits'], f.get('init', 0),
+                                      f['mod'], f['sym']) for f in listed])
+        got = self.ask("convert %s %s %d %d %s %d %d %d %s" % (ix, ds.encode(live).hex(), used[0], used[1], lay,
                                                          1 if scope == 'sound' else 2, item, gen, bits.hex()))[0]
-        want = pm.convert(known, live, {'sound': used[0], 'kit': used[1]}, scope, item, gen, bits)
+        want = pm.convert(known, live, {'sound': used[0], 'kit': used[1]}, scope, item, gen, bits,
+                          listed, {'sound': fgen[0], 'kit': fgen[1]})
         self.assertEqual(got, 'NONE' if want is None else '%s %s' % (want[0].hex(), want[1].hex()))
         return want and want[0]
 
     def test_mask(self):
         bits = bytes([0xA5, 0x20, 0, 0xff])
         ix = pm.known_index([self.SRC]).hex()
-        got = self.ask("convert %s %s 8 8 1 %d 1 %s" % (ix, ds.encode(self.LIVE).hex(), 0x55, bits.hex()))[0]
+        got = self.ask("convert %s %s 8 8 - 1 %d 1 %s" % (ix, ds.encode(self.LIVE).hex(), 0x55, bits.hex()))[0]
         mask = bytes.fromhex(got.split()[1])
         # the flashed byte, old at 12..14 and amt at 20..25: the bits the adopt handler sets, no others
         self.assertEqual(mask, bytes([0xff, 0x0e, 0x0f, 0xc0]))
@@ -152,6 +157,32 @@ class Convert(Host):
         out = self.conv([other], self.LIVE, 'sound', 0x55, 1, bits)
         self.assertEqual(out[0], 0)                       # another flashed build: its bits aren't known
 
+    def test_places_the_build_keeps(self):
+        """A build that lists its places (docs/DRIVE-CARRY.md, "Places the flashed build keeps"): a loaded field on one is in
+        no layout file, and its bits stay; one another layout had elsewhere moves to it."""
+        listed = [F('flash', 'f', 0, 6), F('duck', 'amt', 24, 6), F('duck', 'late', 16, 4)]
+        live = layout(0x77, [F('b', 'q', 10, 2)], ids=[0x11111111, 0x4444])
+        # the same flashed build: every listed bit stays, bits that no field has are dropped
+        src = layout(0x55, [F('b', 'q', 30, 2)])
+        bits = bytes([0xff] * 4)
+        out = self.conv([src], live, 'sound', 0x55, 1, bits, listed=listed)
+        self.assertEqual(out.hex(), 'fc30f0fc')
+        # a layout from before, with duck's field at 8..13: it moves to the kept place, over what was there
+        old = layout(0x56, [F('duck', 'amt', 8, 6)])
+        out = self.conv([old], live, 'sound', 0x56, 1, bytes([0, 0xa8, 0, 0x54]), listed=listed)
+        self.assertEqual(out[3], 0xa8)
+        out = self.conv([old], live, 'sound', 0x56, 1, bytes([0, 0, 0, 0xfc]), listed=listed)
+        self.assertEqual(out[3], 0)
+        # a layout of a build this one descends from: its bits stay, but not where one of its loaded fields was
+        anc = layout(0x57, [F('x', 'y', 16, 4)], flashed=0x4444)
+        out = self.conv([anc], live, 'sound', 0x57, 1, bits, listed=listed)
+        self.assertEqual((out[0], out[2], out[3]), (0xfc, 0, 0xfc))
+        # not after the flashed build repacked the scope, and not one it doesn't descend from
+        out = self.conv([anc], live, 'sound', 0x57, 1, bits, listed=listed, fgen=(2, 1))
+        self.assertEqual(out, bytes(4))
+        out = self.conv([layout(0x57, [], flashed=0x5555)], live, 'sound', 0x57, 1, bits, listed=listed)
+        self.assertEqual(out, bytes(4))
+
     def test_random(self):
         rnd = random.Random(5)
         names = [('m%d' % i, 's%d' % j) for i in range(3) for j in range(4)]
@@ -163,15 +194,18 @@ class Convert(Host):
                 bits = rnd.randint(1, 6)
                 off = rnd.randint(8, 32 - bits if scope == 'sound' else 128 - bits)
                 (fields if rnd.random() < .7 else parked).append(F(m, s, off, bits, scope, init=rnd.choice((0, 1))))
-            return layout(lid, fields, parked, ids=[lid + 1000, lid + 2000])
-        for _ in range(40):
+            return layout(lid, fields, parked, ids=[lid + 1000, lid + 2000],
+                          flashed=rnd.choice((0x11111111, 0x11111111, 1099, 0x33)), fgen=rnd.choice((1, 1, 2)))
+        for _ in range(200):
             known = [rnd_layout(i) for i in range(1, rnd.randint(2, 4))]
             live = rnd_layout(99)
             pick = rnd.choice(known)
             scope = rnd.choice(('sound', 'kit'))
             bits = bytes(rnd.getrandbits(8) for _ in range(4 if scope == 'sound' else 16))
             self.conv(known, live, scope, rnd.choice((pick['id'], pick['id'] + 1000, 5555)), 1, bits,
-                      used=(rnd.randint(0, 16), rnd.randint(0, 16)))
+                      used=(rnd.randint(0, 16), rnd.randint(0, 16)),
+                      listed=[dict(f) for f in rnd_layout(0)['fields']] if rnd.random() < .6 else None,
+                      fgen=(rnd.choice((1, 2)), 1))
 
 
 class Rekey(Host):

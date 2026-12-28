@@ -35,9 +35,10 @@ OLD.syx takes it out of an earlier build when the lockfile is lost.
 
 A unit with the Drive Loader keeps its +Drive mods' storage in /mods/.store
 (docs/DRIVE.md, "+Drive storage"). --drive-store FILE reads that file
-(`elekloader mods get .store`), and the build keeps the lock codes and CCs
-it holds free and says which scopes the loader repacks at the next boot. The
-lockfile keeps it for later builds, until another .store replaces it, or
+(`elekloader mods get .store`), and a mod now built in keeps the places, codes
+and ids the loader gave it, so its saved data stays (docs/DRIVE-CARRY.md); the
+build keeps the other lock codes and CCs it holds free and says which scopes
+the loader repacks at the next boot. The lockfile keeps it for later builds, until another .store replaces it, or
 --drive-store none drops it. A loader with per-project mods keeps the CCs in
 /mods/.units instead (mods/drive-loader-ar2/PROJECTS.md, "The files"): give that file
 too with --drive-units FILE (`elekloader mods get .units`).
@@ -65,7 +66,7 @@ def build(stock_path, mod_paths, version=None, check_only=False, log=print, lock
     """-> (outputs {'syx': bytes[, 'bin': bytes]} or None, manifest dict).
     lock: the mod-storage lockfile (a dict), or None for a new one; the new
     one is the manifest's 'store'. drive: what the unit's +Drive keeps
-    (read_drive_store), None to keep the lockfile's, False to drop it.
+    (read_drive_state), None to keep the lockfile's, False to drop it.
     converter: a key of the device's converters ('taktone'): a build for
     it, its needs checked (Device.for_converter). Raises PatchError."""
     try:
@@ -274,14 +275,20 @@ def _read_store_file(path):
     return raw
 
 
-def read_drive_store(path, units=None):
+def read_drive_state(path, units=None):
     """The unit's /mods/.store (as `elekloader mods get .store` writes it, or in its data container), and
-    its /mods/.units when the loader keeps one (per-project layouts) -> what the +Drive keeps
-    (drive_store.reserve). Raises PatchError."""
+    its /mods/.units when the loader keeps one (per-project layouts) -> what the +Drive keeps, its state
+    (drive_store.decode), for build(drive=...). Raises PatchError."""
     raw = _read_store_file(path)
     if units:
         raw = drive_store.merge_units(raw, _read_store_file(units))
-    return drive_store.reserve(drive_store.decode(raw))
+    return drive_store.decode(raw)
+
+
+def read_drive_store(path, units=None):
+    """read_drive_state's, as drive_store.reserve sums it up: a build given this keeps its codes, CCs, ids and slots
+    off the +Drive's, and takes none of its places."""
+    return drive_store.reserve(read_drive_state(path, units))
 
 
 def default_lockfile(stock_path, out, converter=None):
@@ -310,8 +317,8 @@ def main(argv=None):
     ap.add_argument('--lockfile-from', metavar='OLD', help='when the lockfile does not exist: '
                     'take it from this earlier build (.syx)')
     ap.add_argument('--drive-store', metavar='FILE', help='the unit\'s /mods/.store (elekloader mods get '
-                    '.store): keep the lock codes and CCs its +Drive mods hold free; "none" drops the '
-                    'lockfile\'s')
+                    '.store): keep the mod data its +Drive mods saved, and their lock codes and CCs '
+                    'free; "none" drops the lockfile\'s')
     ap.add_argument('--drive-units', metavar='FILE', help='with --drive-store: the unit\'s /mods/.units '
                     '(elekloader mods get .units), which holds the CCs on a loader with per-project mods')
     ap.add_argument('--converter', metavar='KEY', help='build for a converter to another product: '
@@ -356,12 +363,13 @@ def main(argv=None):
         drive = False
     elif a.drive_store:
         try:
-            drive = read_drive_store(a.drive_store, a.drive_units)
+            drive = read_drive_state(a.drive_store, a.drive_units)
         except PatchError as e:
             print('REFUSED: %s' % e)
             return 1
+        held = drive_store.reserve(drive)
         print('READ the +Drive\'s .store (layout ID %s) from %s: %d lock codes, %d CCs'
-              % (drive['id'], a.drive_store, store.drive_codes(drive), len(drive['ccs'])))
+              % (held['id'], a.drive_store, store.drive_codes(held), len(held['ccs'])))
     try:
         outputs, man = build(a.stock, a.mod, a.version, a.check, lock=lock, drive=drive, converter=a.converter)
     except PatchError as e:

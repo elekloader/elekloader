@@ -137,21 +137,37 @@ int main(void)
             free(ix);
         } else if (!strcmp(w, "convert")) {
             struct pj_table t;
-            u32 ni, nl, used[2], nb, id, gen;
+            struct ds_flashed fl;
+            u32 ni, nl, nb, id, gen, i;
             int scope;
             u8 *ix = unhex(next(), &ni), *live = unhex(next(), &nl), *bits, mask[8];
-            used[0] = (u32)strtoul(next(), 0, 0);
-            used[1] = (u32)strtoul(next(), 0, 0);
+            memset(&fl, 0, sizeof fl);
+            fl.used[0] = (u32)strtoul(next(), 0, 0);
+            fl.used[1] = (u32)strtoul(next(), 0, 0);
+            if (strcmp(next(), "-")) {   /* the build's layout record: its generations, its fields */
+                fl.has_lay = 1;
+                fl.nf = (u32)strtoul(word, 0, 0);
+                fl.gen[0] = (u8)strtoul(next(), 0, 0);
+                fl.gen[1] = (u8)strtoul(next(), 0, 0);
+                fl.f = calloc(fl.nf + 1, sizeof *fl.f);
+                for (i = 0; i < fl.nf; i++) {
+                    fl.f[i].scope = (u8)strtoul(next(), 0, 0);
+                    fl.f[i].off = (u32)strtoul(next(), 0, 0);
+                    fl.f[i].bits = (u8)strtoul(next(), 0, 0);
+                    fl.f[i].init = (u32)strtoul(next(), 0, 0);
+                    fl.f[i].mod = strdup(next());
+                    fl.f[i].sym = strdup(next());
+                }
+            }
             scope = (int)strtol(next(), 0, 0);
             id = (u32)strtoul(next(), 0, 0);
             gen = (u32)strtoul(next(), 0, 0);
             bits = unhex(next(), &nb);
-            if (pj_table_build(&t, ix, ni, live, nl, used))
+            if (pj_table_build(&t, ix, ni, live, nl, &fl))
                 printf("BAD\n");
             else if (!pj_convert(&t, scope, id, gen, bits, mask))
                 printf("NONE\n");
             else {
-                u32 i;
                 for (i = 0; i < nb; i++)
                     printf("%02x", bits[i]);
                 printf(" ");

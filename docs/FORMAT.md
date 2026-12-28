@@ -476,16 +476,15 @@ refuses a mod that declares storage. A scope's room depends on the core
 - returns the new lockfile, which the build's manifest carries as `store`.
 
 The lockfile is JSON: `elekloader_store` (1; 2 with an `init`, 3 with an
-extension scope, 4 with a cold one; an older elekloader refuses a newer
-one), `device`, `id`, `ancestors`, `split` (`track`, `pattern`: bytes per item in the tagged store),
+extension scope, 4 a cold one, 5 one at generation 0; older elekloaders refuse it), `device`, `id`, `ancestors`, `split` (`track`, `pattern`: bytes per item in the tagged store),
 `generation` and `next` (per scope: its generation and the bit after the
 last any field used; below it, only gaps a pinned field left were never
 used, and a new field may take them), `fields` (`mod`, `sym`, `scope`, `offset`, `bits`, and
 `init` when it is not 0) and
-`freed` (fields a build dropped: no other field is given their bits until
+`freed` (fields a build dropped: no other field gets their bits until
 the scope's generation is bumped, and a field back with the same `mod`,
 `sym`, `scope`, `bits` and `init` takes its old place again). A
-field whose `init` changes is a new field. A pin is not in
+field whose `init` changes is a new field. A pin isn't in
 the lockfile: a field keeps its place while its place is its `offset`. `id` is the
 first 4 bytes of a SHA-256 of the layout (`store.layout_id`: the format, the
 device, `split`, `generation`, `next`, `fields` and `freed`, each field's

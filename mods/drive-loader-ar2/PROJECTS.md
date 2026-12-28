@@ -32,14 +32,16 @@ The allocator is unchanged; what changes is which files hold its input.
   `.store` bytes, by its ID in hex, shared by every slot naming it;
   `known`, the converter's index (`DLKN`, u16 format 1, u16 count, u32 size,
   u32 CRC, then per layout its ID, flashed ID, ancestors, sound and kit
-  generations, and its sound and kit fields, live then parked, as `.store`'s
+  generations (its own and the flashed build's, 0 in an index from before 0.26), and its sound and kit fields, live then parked, as `.store`'s
   field records); `legacy`, the ID of the layout the first boot found
   (L0), kept until FORMAT.
 - **Conversion** (`ev_store_adopt`). A sound or kit whose ID is a known layout's or one of its
   ancestors', with that layout's generation, has each field moved to the
   live layout's place of the same mod id, symbol, bits and init, live or
-  parked, and its flashed fields kept when the flashed IDs match; a field
-  with no place is zeroed. Any other item is zeroed, as before.
+  parked, or the one the flashed build lists for it ([DRIVE-CARRY.md](../../docs/DRIVE-CARRY.md)).
+  The bits the flashed build lists stay (without a list, those below its used mark) when the flashed
+  IDs match, or, with a list, when the layout's flashed ID is an ancestor of the live one and the
+  flashed generation is the same; a field with no place is zeroed. Any other item is zeroed, as before.
   `ev_store_adopt` passes the stored item; the loader reads its mod bytes and
   generation at core-ar2 store.c's places (`SOUND_SPARE`, `SOUND_SPARE2`,
   `KIT_SPARE`), and a change there changes `projunit.c`'s block with them.

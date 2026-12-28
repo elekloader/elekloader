@@ -1965,8 +1965,8 @@ itself, after the mods' image (`ELKSTORE`, its length, then the lockfile's
 text; about 1-2 KB, never copied into RAM), so a lost lockfile comes back
 from the last .syx: `elekloader.patch --lockfile-from OLD.syx`. The unit
 itself can't give it back: it never sends its OS out. On a unit with the
-Drive Loader, `--drive-store` keeps the lock codes and CCs its +Drive mods
-hold free (docs/DRIVE.md, "+Drive storage").
+Drive Loader, `--drive-store` keeps its +Drive mods' data for a build that
+has them built in ([DRIVE-CARRY.md](DRIVE-CARRY.md)).
 
 **A field on fixed bits.** A mod moving data an older build of its own
 kept in these bytes can pin a field to the bits it used, so a project

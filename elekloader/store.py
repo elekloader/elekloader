@@ -276,8 +276,9 @@ import re
 
 from .elemod import ModError, _int, version_key
 
-FORMAT = 4                                      # 2 for a field's init (core-ar2 0.10), 3 for extension fields (0.28),
-                                                # 4 for cold blobs (0.29)
+FORMAT = 5                                      # 2 for a field's init (core-ar2 0.10), 3 for extension fields (0.28),
+                                                # 4 for cold blobs (0.29), 5 for a far scope at generation 0
+                                                # (drive_store.carry: what a build with none of its fields has)
 SCOPES = ('sound', 'kit', 'global', 'track', 'pattern', 'project')
 # core-ar2 0.28: each scope's extension, records in raw eMMC beside the project ("Extension storage" above)
 XSCOPES = tuple('x' + s for s in SCOPES)
@@ -887,7 +888,7 @@ def check_lock(lock, dev_key):
                 not all(_whole(d[s]) for s in sc):
             raise ModError('lockfile: "%s" gives a number per scope' % k)
     for s in sc:
-        if not 1 <= lock['generation'][s] <= 255:
+        if not (0 if v >= 5 and s in XSCOPES + CSCOPES else 1) <= lock['generation'][s] <= 255:
             raise ModError('lockfile: generation %r of %s' % (lock['generation'][s], s))
         if not 0 <= lock['next'][s] <= cap[s]:
             raise ModError('lockfile: next bit %r of %s' % (lock['next'][s], s))
@@ -1417,6 +1418,10 @@ def place(lock, decls, where, dev_key, core_id, core=None, cold=(), **kw):
     with each field's scope, "x" + scope for the extension, "c" + scope for a cold blob, and the core's own fields;
     [notes])."""
     old = {(f['mod'], f['sym']): f for f in (lock or {}).get('fields', [])}
+    freed = {}                                  # the freed places: a field back takes one, wherever it is
+    for f in (lock or {}).get('freed', []):
+        freed[(f['mod'], f['sym'], base_scope(f['scope']), f['bits'], f.get('init', 0))] = f
+    inits = kw.get('inits') or {}
     x = {}
     for mid, sym, scope, bits in decls:
         k, w = (mid, sym), where.get((mid, sym), PREFER)
@@ -1424,6 +1429,9 @@ def place(lock, decls, where, dev_key, core_id, core=None, cold=(), **kw):
             x[k] = not w
         elif k in old and base_scope(old[k]['scope']) == scope and old[k]['bits'] == bits:
             x[k] = old[k]['scope'] != scope         # where the lockfile has it
+        elif k not in old and k + (scope, bits, inits.get(k, 0)) in freed:
+            old[k] = freed[k + (scope, bits, inits.get(k, 0))]
+            x[k] = old[k]['scope'] != scope
         else:
             x[k] = None                             # new: inline if it fits
     fresh_ = sorted(k for k in x if x[k] is None)
@@ -1488,7 +1496,7 @@ def place(lock, decls, where, dev_key, core_id, core=None, cold=(), **kw):
 
 
 def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=(), drive=None, pins=None,
-             moves=False, counts=None, blobs=None):
+             moves=False, counts=None, blobs=None, carried=False):
     """lock: a lockfile (dict) or None for a new one; decls: [(mod id, sym,
     scope, bits)]; core: the build's core's version (None: the newest core's
     room); locks: [(mod id, sym)] of the lockable fields; ccs: those of them
@@ -1502,6 +1510,7 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
     sym): elements} of the arrays (core-ar2 0.28, extension scopes only), each
     element the field's bits; blobs: {(mod id, sym): bytes} of the byte blobs
     (core-ar2 0.28, extension scopes only: on a byte, across sectors).
+    carried: the lockfile is drive_store.carry's, whose ID is the unit's +Drive's: it gets its own.
     -> (the new lockfile, [notes]). The lockfile given is not changed."""
     inits = {k: v for k, v in (inits or {}).items() if v}
     counts = {k: v for k, v in (counts or {}).items() if v}
@@ -1732,9 +1741,9 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
     if any(f.get('init') for k in ('fields', 'freed') for f in lock[k]):
         lock['elekloader_store'] = max(lock['elekloader_store'], 2)
     if 'xsound' in lock['generation']:
-        lock['elekloader_store'] = 3
+        lock['elekloader_store'] = max(lock['elekloader_store'], 3)
     if 'cproject' in lock['generation']:     # 4 from the first cold blob (core-ar2 0.29)
-        lock['elekloader_store'] = 4
+        lock['elekloader_store'] = max(lock['elekloader_store'], 4)
     scope_of = {(f['mod'], f['sym']): f['scope'] for f in fields}
     cvs = set(cvs)
     recoded = _codes(lock, {k: kind_of(dev_key, scope_of.get(k), k in cvs) for k in locks},
@@ -1749,7 +1758,7 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
         lock['id'] = _idstr(layout_id(lock))
         notes.insert(0, 'a new lockfile, layout ID %s: projects and sounds saved by builds with '
                         'other layouts load their mod data at defaults' % lock['id'])
-    elif gone or added or repacked or recoded:  # a repack alone (a field past an older core's room) moves fields too
+    elif gone or added or repacked or recoded or carried:  # a repack alone (a field past an older core's room) moves fields too
         old = lock['id']
         lock['id'] = _idstr(layout_id(lock))
         seen, anc = {_idval(lock['id'], 'id')}, []
@@ -1872,6 +1881,7 @@ def _codes(lock, want, kept, back, notes, dev_key, reserved=()):
             nxt[kind] += 1              # the +Drive's: skipped, never given out later as never-used
         spare = [c for c in mine if c['code'] not in held]
         taken = {c['code'] for c in codes + freed if c.get('kind') == kind}
+        gap = next((x for x in range(first, nxt[kind]) if x not in taken and x not in held), None)
         if same and k in back:          # back in its old place: its old code, with its rows
             c = same[-1]
             freed.remove(c)
@@ -1884,6 +1894,11 @@ def _codes(lock, want, kept, back, notes, dev_key, reserved=()):
                 c['kind'] = kind
             nxt[kind] += 1
             notes.append('%s %s: lock code %d%s' % (k[0], k[1], c['code'], of(kind)))
+        elif gap is not None:           # below the highest, never used: the +Drive's were at the top (carry)
+            c = {'mod': k[0], 'sym': k[1], 'code': gap}
+            if kind:
+                c['kind'] = kind
+            notes.append('%s %s: lock code %d%s' % (k[0], k[1], gap, of(kind)))
         elif spare or (mine and not held - taken):  # the never-used codes are gone: the oldest freed one
             old = (spare or mine)[0]
             freed.remove(old)

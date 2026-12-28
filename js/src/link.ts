@@ -24,6 +24,7 @@ import {
 import { PCREL, decodeColdFire, readerAt } from './isa/coldfire.ts'
 import { AttributeError, KeyError, PyException, ValueError, hex8, pyType, repr, str, truthy } from './py.ts'
 import * as desc from './desc.ts'
+import * as driveStore from './drivestore.ts'
 import * as store from './store.ts'
 import { KERNEL_ABI, KERNEL_TABLE, kernelPayload, modulePayload, placeKernels, type KernelKind, type KernelLayout,
   type KernelPayload, type RawPayload, type SharcPayload, linkRaw, rawPayload } from './sharc.ts'
@@ -1010,9 +1011,10 @@ export function ddrFor(dev: Device, coreVersion: string): Range {
 
 /** The patched main OS, its map, tables and layout, and for a core with mod storage the new lockfile. lock: the
  * build's lockfile, or null for a new one (store.ts); drive: what the unit's +Drive keeps (drivestore.reserve), as
- * store.allocate takes it. Throws ModError. */
+ * store.allocate takes it, or its .store's state (drivestore.decode), whose places the build then takes
+ * (drivestore.carry). Throws ModError. */
 export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = null,
-  sharcStream: Uint8Array | null = null, drive: store.Drive | false | null = null): Linked {
+  sharcStream: Uint8Array | null = null, unit: driveStore.State | store.Drive | false | null = null): Linked {
   if (!mods.length) throw new ModError('no mods')
   const dev = mods[0].dev, rel = mods[0].rel
   if (sha(image) !== rel.mainSha256) throw new ModError(`the stock main OS is not ${dev.name} ${rel.version}`)
@@ -1153,6 +1155,20 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     const users = [...new Set(decls.map(d => d[0]))].sort(cmp)
     throw new ModError(`${users.join(', ')} declare${users.length === 1 ? 's' : ''} mod storage, which ${core.label()} does not keep`)
   }
+  let drive: store.Drive | false | null = null, carryNotes: string[] = [], carried = false
+  if (!driveStore.isState(unit)) drive = unit
+  else if (keeps) {                             // the unit's .store itself: its places go into the lockfile
+    const old = order.find(m => m.imports.includes(desc.SYM) && !m.exports.includes(desc.LAYOUT))
+    if (old) {
+      carryNotes = [`the +Drive's mod data does not carry over to this build: ${old.label()} takes no places the build keeps (update it)`]
+      drive = driveStore.reserve(unit)
+    } else {
+      let got: store.Lock | null
+      ;[got, drive, carryNotes] = driveStore.carry(lock, unit, dev.key, core.version)
+      carried = got !== null
+      lock = got ?? lock
+    }
+  }
   if (keeps) {
     if (!tables.has(store.IDS_TABLE)) throw new ModError(`${core.label()} imports ${store.GEN_SYMS[0]} but declares no table ${store.IDS_TABLE}`)
     const locks = order.flatMap(m => m.locks.map(sym => [m.id, sym] as [string, string]))
@@ -1196,8 +1212,8 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
       pins = store.extPins(decls, pins, core.id)
     }
     ;[newLock, storeNotes] = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive, pins,
-      tables.has(store.MOVES_TABLE), counts, blobs)
-    storeNotes = [...placeNotes, ...storeNotes]
+      tables.has(store.MOVES_TABLE), counts, blobs, carried)
+    storeNotes = [...carryNotes, ...placeNotes, ...storeNotes]
     if (store.fieldEntries(newLock, samples, scenes).length && !tables.has(store.FIELDS_TABLE))
       throw new ModError(`the mods' extension fields need ${Math.max(...newLock.fields.map(f => f.offset + f.bits))} bits of a record, past what ${core.label()} keeps (no table ${store.FIELDS_TABLE})`)
     let ids: Uint8Array[]
@@ -1405,6 +1421,32 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     for (const r of [...(machineLock.machines ?? []), ...(machineLock.freed_machines ?? [])]) mused.add(r.slot)
     driveMachineFree = [...machineSlotsFor(dev, core.version)].filter(([v]) => !mused.has(v)).sort((a, b) => a[0] - b[0])
   }
+  // the loader gives +Drive mods the places the lockfile keeps for them (F_LAYOUT): the layout record lists every
+  // field it holds, and the freed lock codes, pool ids and machine slots
+  let driveLayout = newLock !== null && order.some(m => m.exports.includes(desc.LAYOUT))
+  if (driveLayout && (newLock!.fields.length + newLock!.freed.length > driveStore.MAX_LISTED
+    || (newLock!.freed_codes ?? []).length > driveStore.MAX_LISTED)) {
+    driveLayout = false
+    storeNotes.push(`the lockfile keeps more than ${driveStore.MAX_LISTED} places: mods on the +Drive get new ones, and what they kept built in does not carry over to them`)
+  }
+  const layoutRecord = (): { layout?: desc.DescLayout } => {
+    if (!driveLayout) return {}
+    const l = newLock!, poolKey = (r: store.PoolId) => r.pool + ' ' + r.id
+    const live = new Set((l.pool_ids ?? []).map(poolKey))
+    const cap = driveMachines ? machineSlotsFor(dev, core.version) : new Map<number, number>()
+    const busy = new Set((l.machines ?? []).map(r => r.slot))
+    if (driveMachines) {
+      const prefix = dev.slotClaims.find(([t]) => t === dev.machineSlots![0])![3] + ':'
+      for (const m of order) for (const nm of m.names)
+        if (nm.startsWith(prefix) && /^[0-9]+$/.test(nm.slice(prefix.length))) busy.add(parseInt(nm.slice(prefix.length), 10))
+    }
+    return { layout: {
+      fields: [...l.fields.map(f => ({ ...f, freed: false })), ...l.freed.map(f => ({ ...f, freed: true }))],
+      codes: l.freed_codes ?? [],
+      pool_ids: drivePools ? (l.freed_pool_ids ?? []).filter(r => !live.has(poolKey(r))).slice(-driveStore.MAX_POOL_IDS) : [],
+      machines: (l.freed_machines ?? []).filter(r => cap.has(r.slot) && !busy.has(r.slot))
+        .map(r => ({ ...r, knobs: cap.get(r.slot)! })).slice(-driveStore.MAX_MACHINES) } }
+  }
   const machineClaims = (): [number, number, string][] => driveMachineFree.map(([v, k]) =>
     [desc.CLAIM_MACHINE, index.get(core.id)!, `0x${v.toString(16)} 0x${k.toString(16)}`])
   const descFields = (where: Where | null): desc.DescFields => {
@@ -1463,7 +1505,9 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
         | (driveKnobs ? desc.F_KNOBS : 0)
         | (w('glob', desc.OFFSETS) ? desc.F_OFFSETS : 0)
         | (drivePools ? desc.F_POOLS : 0)
-        | (driveMachines ? desc.F_MACHINES : 0),
+        | (driveMachines ? desc.F_MACHINES : 0)
+        | (driveLayout ? desc.F_LAYOUT : 0),
+      ...layoutRecord(),
       sites: siteMap(w), prelink: (rel.prelink ?? []).map(([lo, hi, k]) => [lo, hi, k] as [number, number, number]),
       // the stock bytes of every range the flashed build writes, where the profile asks for them (driveShadow) or the
       // loader does (drive_stock_shadow): a loader on the unit copies a mod's stock parts from the running OS, and lays

@@ -14,7 +14,7 @@ none:
 | +0x00 | `DLST`, u16 format, u16 flags (0 before drive-loader-ar2 0.20 and -a4mk2 0.8), u32 size, u32 CRC-32 of the file with this word 0 |
 | +0x10 | u32 the flashed layout ID it was written for, u32 the live layout ID |
 | +0x18 | u8 next code, u8 ID count, u16 counts: fields, parked fields, codes, freed codes, CCs, freed CCs; u16 0 |
-| +0x28 | per scope (sound, kit, global, track, pattern, project): u8 flashed generation, u8 live generation, u16 0, u32 low mark |
+| +0x28 | per scope (sound, kit, global, track, pattern, project): u8 flashed generation, u8 live generation, u16 the bits from the low mark up the build's layout record lists for named fields (0 without one), u32 low mark |
 | then | the IDs, u32 each, newest first |
 | then | fields (by scope, offset), then parked fields (oldest first): u8 scope, u8 bits, u16 offset, u32 init, u8 and u8 the names' lengths, u16 0, the names, zeros to 4 |
 | then | codes (by code), freed codes (oldest first), CCs (by CC), freed CCs: u8 code or CC, u8 and u8 the names' lengths, u8 0, the names, zeros to 4 |
@@ -84,7 +84,7 @@ ID. A loader before 0.24, and the A4's, read a file with bit 1 as none.
 
 ## The descriptor's bytes
 
-The build descriptor (DRIVE.md, "The build descriptor"), ABI 1.4, is big-endian, its records 4-byte aligned, and its
+The build descriptor (DRIVE.md, "The build descriptor"), ABI 1.4 (1.5 with the layout record), is big-endian, its records 4-byte aligned, and its
 names offsets into its string pool (UTF-8, NUL-terminated):
 
 | offset | field |
@@ -97,8 +97,9 @@ names offsets into its string pool (UTF-8, NUL-terminated):
 | +0x44 | u32 the device key, u32 the OS version (names) |
 | +0x4c | ABI 1.2: u32 offset of the site map, u16 its count, u16 the pre-link count, u32 offset of the pre-link ranges |
 | +0x58 | u32 the shadow's offset, u32 its range count (ABI 1.2; 0 without one) |
-| +0x60 | ABI 1.3: u32 flags, bit 0 `F_STAGE_TOP`: the loader reads each file into the +Drive area itself at boot (a module's export `drive_stage_top`, nonzero); bit 1 `F_PAYLOAD_SKIP`: it stages each file without its `.payload`'s hex ("Payloads on the +Drive"; the export `drive_payload_skip`); bit 2 `F_ABS16`: its boot linker takes `abs16` relocations (the export `drive_abs16`); bit 3 `F_STD_MAP`: it maps std1 subscriptions through the core's `std` map, which the claims of kind 3 carry (the export `drive_std_map`); bit 4 `F_COLLECTIONS`: +Drive mods may declare tables ("+Drive collections"; the export `drive_collections`); bit 5 `F_CLAIMS`: its boot linker takes contributions' `claims`, and the site map lists the flashed ones ("Claims"; the export `drive_claims`); bit 6 `F_STOCK_SHADOW`: the descriptor carries the shadow for the loader's stock parts alone, not as TELOS's (the export `drive_stock_shadow`; "The stock shadow" above); bit 7 `F_KNOBS`: +Drive mods get knob ids, and the claims of kind 4 carry the flashed ones ("Knob ids on the +Drive"; the export `drive_knobs`); bit 8 `F_OFFSETS`: its boot allocator places a storage field's `"offset"` ("+Drive storage"; the export `drive_offsets`); bit 9 `F_POOLS`: it gives loaded mods ids from id pools ([DRIVE-POOLS.md](DRIVE-POOLS.md); the export `drive_id_pools`; claims of kinds 5 and 6); bit 10 `F_MACHINES`: it gives loaded mods hidden machine slots ([DRIVE-MACHINES.md](DRIVE-MACHINES.md); the export `drive_machines`; claims of kind 7) |
+| +0x60 | ABI 1.3: u32 flags, bit 0 `F_STAGE_TOP`: the loader reads each file into the +Drive area itself at boot (a module's export `drive_stage_top`, nonzero); bit 1 `F_PAYLOAD_SKIP`: it stages each file without its `.payload`'s hex ("Payloads on the +Drive"; the export `drive_payload_skip`); bit 2 `F_ABS16`: its boot linker takes `abs16` relocations (the export `drive_abs16`); bit 3 `F_STD_MAP`: it maps std1 subscriptions through the core's `std` map, which the claims of kind 3 carry (the export `drive_std_map`); bit 4 `F_COLLECTIONS`: +Drive mods may declare tables ("+Drive collections"; the export `drive_collections`); bit 5 `F_CLAIMS`: its boot linker takes contributions' `claims`, and the site map lists the flashed ones ("Claims"; the export `drive_claims`); bit 6 `F_STOCK_SHADOW`: the descriptor carries the shadow for the loader's stock parts alone, not as TELOS's (the export `drive_stock_shadow`; "The stock shadow" above); bit 7 `F_KNOBS`: +Drive mods get knob ids, and the claims of kind 4 carry the flashed ones ("Knob ids on the +Drive"; the export `drive_knobs`); bit 8 `F_OFFSETS`: its boot allocator places a storage field's `"offset"` ("+Drive storage"; the export `drive_offsets`); bit 9 `F_POOLS`: it gives loaded mods ids from id pools ([DRIVE-POOLS.md](DRIVE-POOLS.md); the export `drive_id_pools`; claims of kinds 5 and 6); bit 10 `F_MACHINES`: it gives loaded mods hidden machine slots ([DRIVE-MACHINES.md](DRIVE-MACHINES.md); the export `drive_machines`; claims of kind 7); bit 11 `F_LAYOUT`: loaded mods take the places the lockfile keeps for them ([DRIVE-CARRY.md](DRIVE-CARRY.md); the export `drive_layout`; the layout record) |
 | +0x64 | ABI 1.4: u32 offset of the extension record (0 for a core without extension storage) |
+| +0x68 | ABI 1.5, only with `F_LAYOUT` (else the header ends at +0x68): u32 offset of the layout record |
 
 | record | bytes | fields |
 |---|---|---|
@@ -114,6 +115,11 @@ names offsets into its string pool (UTF-8, NUL-terminated):
 | site map | 12 a range | u32 start, u32 end (exclusive), u16 kind (1 site, 2 copied block, 3 the device's protected or kept range, 4 boot copier, 5 the RAM image's copy, 6 lockfile trailer, 7 a contribution's claim, with `F_CLAIMS`), u16 module index (0xFFFF: none); sorted by start, end, kind, module, and ranges may overlap; after the orders (ABI 1.2) |
 | pre-link | 12 a range | u32 start, u32 end, u16 kind (1 code, 2 data), u16 0; after the site map (ABI 1.2) |
 | extension | 16 + 16 a scope | ABI 1.4 (core-ar2 0.28): u32 the extension's RAM (`__ext_ram`, last in the flashed build's .bss), u32 the bytes the flashed layout takes there (0 with no extension field), u32 a project's sectors (4061), u16 scope count, u16 0; per extension scope (`xsound` ... `xproject`): name, u32 0, u32 bits used, u32 generation; with a core that keeps cold blobs (core-ar2 0.29, core-a4mk2 0.15), two more rows, `cproject` and `cglobal`, bits used in a project's and a global slot's part. After the pre-link ranges. The Drive Loader grows the RAM from there up into the +Drive area for its mods' extension fields |
+| layout | 8 + its parts | ABI 1.5: u16 counts: fields, freed codes, freed pool ids, freed machine slots; then each part, in the lockfile's order (the last of a name is the newest). After the extension |
+| its field | 24 | u8 scope (1..12, 14, 15), u8 bits, u8 kind (0 field, 1 array, 2 blob, 3 cold blob), u8 flags (bit 0: freed), u32 first bit, u32 init, u32 count or bytes, u32 mod, u32 symbol (names, both empty for bits the +Drive gave out to a field since forgotten); the live fields, then the freed |
+| its code | 12 | u8 code, u8 kind (1 synth, 2 FX, 3 CV, 0 where codes have none), u16 0, u32 mod, u32 symbol |
+| its pool id | 12 | u16 id, u16 the mod's index of it, u32 pool, u32 mod |
+| its machine slot | 8 | u8 slot, u8 the mod's index of it, u8 the knobs it has records for, u8 0, u32 mod |
 
 A loader accepts any minor of its major; a minor adds fields in reserved
 space or records at the end, a major changes a record.

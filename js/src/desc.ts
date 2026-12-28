@@ -7,10 +7,13 @@
 // the modules claim, the RAM line and the mod storage's room. desc.py's docstring gives the layout.
 import { crc32 } from './zip.ts'
 import { ModError } from './elemod.ts'
+import { CSCOPES, KIND_ARRAY, KIND_BLOB, KIND_COLD, KIND_FIELD, SCOPE_NUM } from './store.ts'
 
 export const SYM = 'core_desc'
 export const ABI: [number, number] = [1, 4]
 export const HEADER = 0x68
+export const ABI_LAYOUT: [number, number] = [1, 5]   // a block with the layout record (F_LAYOUT); one without stays ABI
+export const HEADER_15 = 0x6c                // its header
 export const HEADER_13 = 0x64                // an ABI 1.0..1.3 block's header (no extension record)
 export const SPARE = 16                     // a table's spare entries, unless its collection says
 export const F_MORE = 1, F_RENDER = 2, F_DSP = 4, F_LOADER = 8   // F_LOADER (ABI 1.2): the loader's entries only
@@ -49,9 +52,13 @@ export const POOLS = 'drive_id_pools'        // a loader's export: sets F_POOLS 
 export const F_POOLS = 512                   // flags bit 9: +Drive mods' "id_pools" and "pool_ids" (claims of kinds 5, 6)
 export const MACHINES = 'drive_machines'     // a loader's export: sets F_MACHINES and writes the claims of kind 7
 export const F_MACHINES = 1024               // flags bit 10: +Drive mods' "machine_knobs" (claims of kind 7 name the free slots)
+export const LAYOUT = 'drive_layout'         // a loader's export: the block carries the layout record, F_LAYOUT set
+export const F_LAYOUT = 2048                 // flags bit 11: +Drive mods take the places the lockfile keeps for them
 export const REQUEST = '?'                   // a flashed module's export '?mod:sym' (address 0): it asks for that "on_request"
                                              // storage field (store.parse_requests), so the +Drive places it for a loaded mod
 const MODULE = 16, EXPORT = 8, TABLE = 24, CLAIM = 8, AREA = 20, SCOPE = 16, RANGE = 12, EXT = 16
+const LFIELD = 24, LCODE = 12, LPOOL = 12, LMACHINE = 8   // the layout record's parts (ABI 1.5)
+const CODE_KINDS = ['synth', 'fx', 'cv']
 // a site map range's kind (ABI 1.2)
 export const SITE_SITE = 1, SITE_COPIED = 2, SITE_DEVICE = 3, SITE_BOOT = 4, SITE_RUN = 5, SITE_TRAILER = 6, SITE_CLAIM = 7
 export const PRE_CODE = 1, PRE_DATA = 2      // a pre-link range's kind (ABI 1.2)
@@ -60,6 +67,14 @@ export const NO_MODULE = 0xffff
 export type DescModule = { name: string; version: string; kind: number; flags: number; exports: [string, number][] }
 export type DescTable = { name: string; address: number; entry: number; count: number; capacity: number; flags: number
   entries: [number, number][] }               // each entry's [order, module index]
+// ABI 1.5: what the lockfile keeps (docs/DRIVE-CARRY.md, "Places the flashed build keeps"): its fields, live and freed, and
+// the freed lock codes, pool ids and machine slots
+export type LayoutField = { mod: string; sym: string; scope: string; offset: number; bits: number; freed: boolean
+  init?: number; count?: number; bytes?: number }
+export type LayoutCode = { mod: string; sym: string; code: number; kind?: string }
+export type DescLayout = { fields: LayoutField[]; codes: LayoutCode[]
+  pool_ids: { pool: string; mod: string; index: number; id: number }[]
+  machines: { mod: string; index: number; slot: number; knobs: number }[] }
 export type DescFields = {
   family: number; device: number; release: number; deviceKey: string; os: string
   modules: DescModule[]; tables: DescTable[]; claims: [number, number, string][]
@@ -68,10 +83,11 @@ export type DescFields = {
   sites?: [number, number, number, number][]   // ABI 1.2: [lo, hi, kind, module index], sorted
   prelink?: [number, number, number][]          // ABI 1.2: [lo, hi, kind]
   shadow?: [number, Uint8Array][]             // ABI 1.2 (drive_shadow): the stock bytes of each range the build writes
-  flags?: number                                // ABI 1.3: F_STAGE_TOP, F_PAYLOAD_SKIP, F_ABS16, F_STD_MAP, F_COLLECTIONS, F_CLAIMS, F_STOCK_SHADOW, F_KNOBS, F_OFFSETS, F_POOLS, F_MACHINES
+  flags?: number                                // ABI 1.3: F_STAGE_TOP, F_PAYLOAD_SKIP, F_ABS16, F_STD_MAP, F_COLLECTIONS, F_CLAIMS, F_STOCK_SHADOW, F_KNOBS, F_OFFSETS, F_POOLS, F_MACHINES, F_LAYOUT
   // ABI 1.4 (core-ar2 0.28): the extension's RAM, the flashed layout's bytes there, a project's sectors, and each extension
   // scope's [name, bits used, generation]; null with no extension storage
   ext?: { ram: number; bytes: number; sectors: number; scopes: [string, number, number][] } | null
+  layout?: DescLayout                           // ABI 1.5
 }
 
 const utf8 = new TextEncoder()
@@ -97,13 +113,16 @@ export function encode(d: DescFields): Uint8Array {
   str(d.os)
   const exports = d.modules.flatMap(m => m.exports)
   const nkeys = d.tables.reduce((n, t) => n + t.entries.length, 0)
-  const oMod = HEADER, oExp = oMod + MODULE * d.modules.length, oTab = oExp + EXPORT * exports.length
+  const layout = d.layout
+  const oMod = layout ? HEADER_15 : HEADER, oExp = oMod + MODULE * d.modules.length, oTab = oExp + EXPORT * exports.length
   const oClm = oTab + TABLE * d.tables.length, oKey = oClm + CLAIM * d.claims.length, oArea = oKey + 4 * nkeys
   const sites = d.sites ?? [], pre = d.prelink ?? [], shadow = d.shadow ?? []
   const oSto = oArea + AREA, oOrd = oSto + 12 + SCOPE * d.storage.scopes.length, oMap = oOrd + 4 * nkeys
   const ext = d.ext ?? null
   const oPre = oMap + RANGE * sites.length, oExt = oPre + RANGE * pre.length
-  const oShadow = oExt + (ext ? EXT + SCOPE * ext.scopes.length : 0)
+  const oLay = oExt + (ext ? EXT + SCOPE * ext.scopes.length : 0)
+  const oShadow = oLay + (layout ? 8 + LFIELD * layout.fields.length + LCODE * layout.codes.length
+    + LPOOL * layout.pool_ids.length + LMACHINE * layout.machines.length : 0)
   const oPool = oShadow + shadow.reduce((n, [, x]) => n + 8 + x.length + ((4 - (x.length % 4)) % 4), 0)
   // names first, so the pool's size is known before the block is laid out (as desc.py adds them while it packs)
   d.modules.forEach(m => { str(m.name); str(m.version) })
@@ -112,11 +131,16 @@ export function encode(d: DescFields): Uint8Array {
   for (const [, , nm] of d.claims) str(nm)
   for (const [nm] of d.storage.scopes) str(nm)
   for (const [nm] of ext?.scopes ?? []) str(nm)
+  for (const f of layout?.fields ?? []) { str(f.mod); str(f.sym) }
+  for (const c of layout?.codes ?? []) { str(c.mod); str(c.sym) }
+  for (const x of layout?.pool_ids ?? []) { str(x.pool); str(x.mod) }
+  for (const x of layout?.machines ?? []) str(x.mod)
   const poolLen = pool.length, size = oPool + poolLen + ((4 - (poolLen % 4)) % 4)
   const b = new Uint8Array(size), v = new DataView(b.buffer)
   const u32 = (o: number, x: number) => v.setUint32(o, ((x % 2 ** 32) + 2 ** 32) % 2 ** 32)
   b.set([0x45, 0x4c, 0x4b, 0x44], 0)                      // 'ELKD'
-  v.setUint16(4, ABI[0]); v.setUint16(6, ABI[1]); u32(8, size)
+  const abi = layout ? ABI_LAYOUT : ABI
+  v.setUint16(4, abi[0]); v.setUint16(6, abi[1]); u32(8, size)
   v.setUint16(0x10, d.family); v.setUint16(0x12, d.device); u32(0x14, d.release)
   u32(0x18, oPool); u32(0x1c, poolLen)
   v.setUint16(0x20, d.modules.length); v.setUint16(0x22, exports.length)
@@ -127,6 +151,7 @@ export function encode(d: DescFields): Uint8Array {
   if (shadow.length) { u32(0x58, oShadow); u32(0x5c, shadow.length) }   // clear of the site map's words
   u32(0x60, d.flags ?? 0)
   if (ext) u32(0x64, oExt)                                // ABI 1.4
+  if (layout) u32(0x68, oLay)                             // ABI 1.5
   let o = oMod, first = 0
   d.modules.forEach((m, i) => {
     u32(o, str(m.name)); u32(o + 4, str(m.version)); b[o + 8] = m.kind; b[o + 9] = m.flags
@@ -155,6 +180,35 @@ export function encode(d: DescFields): Uint8Array {
     u32(o, ext.ram); u32(o + 4, ext.bytes); u32(o + 8, ext.sectors); v.setUint16(o + 12, ext.scopes.length)
     o += EXT
     for (const [nm, used, gen] of ext.scopes) { u32(o, str(nm)); u32(o + 8, used); u32(o + 12, gen); o += SCOPE }
+  }
+  if (layout) {
+    for (const [i, n] of [layout.fields, layout.codes, layout.pool_ids, layout.machines].entries()) v.setUint16(o + 2 * i, n.length)
+    o += 8
+    for (const f of layout.fields) {
+      b[o] = SCOPE_NUM[f.scope]
+      b[o + 1] = f.bits
+      b[o + 2] = CSCOPES.includes(f.scope as never) ? KIND_COLD : f.bytes ? KIND_BLOB : f.count ? KIND_ARRAY : KIND_FIELD
+      b[o + 3] = f.freed ? 1 : 0
+      u32(o + 4, f.offset); u32(o + 8, f.init ?? 0); u32(o + 12, f.bytes || (f.count ?? 0))
+      u32(o + 16, str(f.mod)); u32(o + 20, str(f.sym))
+      o += LFIELD
+    }
+    for (const c of layout.codes) {
+      b[o] = c.code
+      b[o + 1] = c.kind === undefined ? 0 : CODE_KINDS.indexOf(c.kind) + 1
+      u32(o + 4, str(c.mod)); u32(o + 8, str(c.sym))
+      o += LCODE
+    }
+    for (const x of layout.pool_ids) {
+      v.setUint16(o, x.id); v.setUint16(o + 2, x.index)
+      u32(o + 4, str(x.pool)); u32(o + 8, str(x.mod))
+      o += LPOOL
+    }
+    for (const x of layout.machines) {
+      b[o] = x.slot; b[o + 1] = x.index; b[o + 2] = x.knobs
+      u32(o + 4, str(x.mod))
+      o += LMACHINE
+    }
   }
   for (const [a, x] of shadow) { u32(o, a); u32(o + 4, x.length); b.set(x, o + 8); o += 8 + x.length + ((4 - (x.length % 4)) % 4) }
   b.set(pool, oPool)
@@ -193,7 +247,7 @@ export function decode(blk: Uint8Array, at = 0): Decoded {
   const major = v0.getUint16(4), minor = v0.getUint16(6), size = v0.getUint32(8), crc = v0.getUint32(12)
   if (major !== ABI[0]) throw new ModError(`build descriptor ABI ${major}, this reader reads ${ABI[0]}`)
   const b = blk.slice(at, at + size)
-  if (b.length !== size || size < (minor >= 4 ? HEADER : HEADER_13)) throw new ModError('the build descriptor is cut short')
+  if (b.length !== size || size < (minor >= 5 ? HEADER_15 : minor >= 4 ? HEADER : HEADER_13)) throw new ModError('the build descriptor is cut short')
   const z = b.slice()
   z.fill(0, 0x0c, 0x10)
   if (crc32(z) !== crc) throw new ModError('the build descriptor\'s CRC does not match')
@@ -251,6 +305,8 @@ export function decode(blk: Uint8Array, at = 0): Decoded {
         return [name(u32(o)), u32(o + 8), u32(o + 12)]
       }) }
   }
+  const oLay = minor >= 5 ? u32(0x68) : 0       // ABI 1.5
+  const layout = oLay ? decodeLayout(b, oLay, name) : undefined
   const shadow: [number, Uint8Array][] = []
   for (let i = 0, o = u32(0x58), n = o ? u32(0x5c) : 0; i < n; i++) {
     const len = u32(o + 4)
@@ -261,5 +317,31 @@ export function decode(blk: Uint8Array, at = 0): Decoded {
     deviceKey: name(u32(0x44)), os: name(u32(0x48)), modules, tables, claims,
     area: Array.from({ length: 5 }, (_, i) => u32(oArea + 4 * i)) as [number, number, number, number, number],
     storage: { trailer: [u32(oSto), u32(oSto + 4)], scopes }, sites, prelink, shadow,
-    flags: minor >= 3 ? u32(0x60) : 0, ext }     // ABI 1.3, 1.4
+    flags: minor >= 3 ? u32(0x60) : 0, ext,      // ABI 1.3, 1.4
+    ...(layout ? { layout } : {}) }
+}
+
+/** The layout record at `at` (ABI 1.5), as encode takes it. desc._layout. */
+function decodeLayout(b: Uint8Array, at: number, name: (off: number) => string): DescLayout {
+  const v = new DataView(b.buffer, b.byteOffset), u16 = (o: number) => v.getUint16(o), u32 = (o: number) => v.getUint32(o)
+  const [nf, nc, np, nm] = [u16(at), u16(at + 2), u16(at + 4), u16(at + 6)]
+  let o = at + 8
+  if (o + LFIELD * nf + LCODE * nc + LPOOL * np + LMACHINE * nm > b.length) throw new ModError('the build descriptor is cut short')
+  const out: DescLayout = { fields: [], codes: [], pool_ids: [], machines: [] }
+  const scopeOf = new Map(Object.entries(SCOPE_NUM).map(([n, x]) => [x, n]))
+  for (let i = 0; i < nf; i++, o += LFIELD) {
+    const scope = scopeOf.get(b[o]), kind = b[o + 2], init = u32(o + 8), more = u32(o + 12)
+    if (scope === undefined || kind > KIND_COLD) throw new ModError('the build descriptor lists a field of no known scope or kind')
+    out.fields.push({ mod: name(u32(o + 16)), sym: name(u32(o + 20)), scope, offset: u32(o + 4), bits: b[o + 1],
+      freed: !!(b[o + 3] & 1), ...(init ? { init } : {}),
+      ...(kind === KIND_ARRAY ? { count: more } : kind !== KIND_FIELD ? { bytes: more } : {}) })
+  }
+  for (let i = 0; i < nc; i++, o += LCODE)
+    out.codes.push({ mod: name(u32(o + 4)), sym: name(u32(o + 8)), code: b[o],
+      ...(b[o + 1] >= 1 && b[o + 1] <= 3 ? { kind: CODE_KINDS[b[o + 1] - 1] } : {}) })
+  for (let i = 0; i < np; i++, o += LPOOL)
+    out.pool_ids.push({ pool: name(u32(o + 4)), mod: name(u32(o + 8)), index: u16(o + 2), id: u16(o) })
+  for (let i = 0; i < nm; i++, o += LMACHINE)
+    out.machines.push({ mod: name(u32(o + 4)), index: b[o + 1], slot: b[o], knobs: b[o + 2] })
+  return out
 }

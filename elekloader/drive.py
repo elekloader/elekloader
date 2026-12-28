@@ -367,6 +367,12 @@ class Build:
             w = nm.split(' ')
             if kind == desc.CLAIM_MACHINE and len(w) == 2:
                 self.machine_slots.setdefault(int(w[0], 16), int(w[1], 16))
+        # the places the lockfile keeps (F_LAYOUT, the layout record, ABI 1.5; docs/DRIVE-CARRY.md, "Places the flashed
+        # build keeps"): its fields, and the freed lock codes, pool ids and machine slots with the mods they are for
+        self.layout = d.get('layout') if d.get('flags', 0) & desc.F_LAYOUT else None
+        if self.machines and self.layout is not None:       # a slot kept for a mod: it may take it back
+            for x in self.layout['machines']:
+                self.machine_slots.setdefault(x['slot'], x['knobs'])
         self.main_load = dev.main_load if dev else None
         # a region must be inside one (TELOS), and outside the core's linker area (the flashed mods'
         # RAM and this +Drive area) and the .fast area, as a flashed mod's (link.check). TELOS's
@@ -1315,6 +1321,8 @@ def _pool_ids(build, order, pl):
         return 0
     alive = [c for c in order if c.alive]
     held = {k: [dict(r) for r in pl['prev'].get(k, [])] for k in ('pool_ids', 'freed_pool_ids')}
+    kept = build.layout['pool_ids'] if build.layout is not None else []    # the ids the flashed build keeps for mods
+    held['freed_pool_ids'] = [dict(r) for r in kept] + [r for r in held['freed_pool_ids'] if r not in kept]
     live = {}
     for name, (f, l, _m) in build.flashed_pools.items():
         live[name] = ((f, l), [v for a, b, _o in build.pool_held.get(name, []) for v in range(a, b + 1)])
@@ -1333,6 +1341,7 @@ def _pool_ids(build, order, pl):
         except ModError as e:
             next(c for c in alive if c.id == e.mod).refuse('pool', '%s full' % name)
             return 1
+    held['freed_pool_ids'] = [r for r in held['freed_pool_ids'] if r not in kept]
     held['freed_pool_ids'] = held['freed_pool_ids'][-ds.MAX_POOL_IDS:]   # the .store keeps the latest freed
     pl['state'] = held
     return 0
@@ -1357,12 +1366,15 @@ def _machines(build, order, mc):
     avail = build.machine_slots
     held = {k: [dict(r) for r in mc['prev'].get(k, []) if r['slot'] in avail and r['slot'] not in direct]
             for k in ('machines', 'freed_machines')}
+    kept = [dict(r) for r in build.layout['machines'] if r['slot'] not in direct] if build.layout is not None else []
+    held['freed_machines'] = kept + [r for r in held['freed_machines'] if r not in kept]
     want = {c.id: c.machines for c in alive if c.machines}
     try:
         mc['slots'], _notes = mstore.machines(held, want, avail, direct)
     except ModError as e:
         next(c for c in alive if c.id == e.mod).refuse('machines', '%d knobs: none free' % e.knobs)
         return 1
+    held['freed_machines'] = [r for r in held['freed_machines'] if r not in kept]
     held['freed_machines'] = held['freed_machines'][-ds.MAX_MACHINES:]   # the .store keeps the latest freed
     mc['state'] = held
     return 0

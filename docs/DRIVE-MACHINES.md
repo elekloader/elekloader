@@ -13,6 +13,8 @@ takes none.
   later: 34..52), less those a flashed mod claims by number
   (`machine:<n>`, a `core_machines` entry that names its slot) and those
   the build's lockfile holds or keeps freed (`machines`, `freed_machines`).
+  With `F_LAYOUT` a freed one goes to its own mod's machine, and to another
+  only when no other slot is left ([DRIVE-CARRY.md](DRIVE-CARRY.md)).
   `<knobs>` is how many knobs from the first have a record in that slot.
 - **Form.** Pass 1 reads `"machine_knobs"` as the linker does: a list of at
   most 64 whole numbers 0..16, else `format`. A relocation to `__machines`
@@ -37,7 +39,8 @@ takes none.
   or later: [DRIVE-BYTES.md](DRIVE-BYTES.md), "/mods/.store"). A link that
   never settles keeps the old ones; FORGET DATA keeps them too: a saved
   sound names its machine by slot.
-- **A later build.** Given that `.store` (`--drive-store`), the lockfile's
+- **A later build.** Given that `.store` (`--drive-store`), a mod now built in
+  keeps its slot (DRIVE-CARRY.md); where that does not carry over, the lockfile's
   `drive` gets `machines` (the slots the +Drive holds and keeps freed), and
   store.machines gives new flashed machines other slots until no other is
   left; a +Drive machine whose slot a flashed build then takes moves at the
