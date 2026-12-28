@@ -438,7 +438,7 @@ destination field too and so a little more RAM.
 - **On request**: an `"on_request"` field (ADAPTING.md) is in the set
   only while a living mod or a flashed module (its `?mod:sym` export:
   DRIVE-BYTES.md) requests it, so it parks when its last requester leaves;
-  a flashed one stays the flashed link's. A lockable one or a request not
+  the build always places a flashed mod's. A lockable one or a request not
   `mod-id:sym` is `format`; past 64, `limit`.
 - **Offset** (`F_OFFSETS`): a field's `"offset"` is placed as flashed, and
   refused only for bits that are not there: [DRIVE-OFFSETS.md](DRIVE-OFFSETS.md).

@@ -45,8 +45,8 @@
 
 STORE_FIELD(smpl_choice);
 /* (0.8) the slots' tempos: sample scope, 16 bits, stock's 1/120 BPM, 0 none.
- * "on_request": placed only in a build or +Drive set where a mod's mod.json
- * asks for it ("storage_requests": ["smpl-machines:smpl_tempo"]); otherwise
+ * "on_request": placed only in a build with a Drive Loader, or in a build or
+ * +Drive set where a mod's mod.json asks for it ("storage_requests": ["smpl-machines:smpl_tempo"]); otherwise
  * the symbol is 0 and nothing may read or write it. */
 STORE_FIELD(smpl_tempo);
 /* the field's descriptor, through an empty asm: the compiler takes an

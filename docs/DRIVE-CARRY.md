@@ -70,10 +70,11 @@ codes, ids and slots to keep off (DRIVE.md, "A later build"), when:
 ## In the app and on the web page
 
 Both ask only on a device with a Drive Loader (`gui.has_drive`), when the
-build has a mod with storage that the profile's lockfile has no live field
-of. The lockfile is the profile's own, so the profile (and on the page, the
-browser) must be the one that built the firmware on the unit; without a
-lockfile they say that nothing carries over.
+build has a storage field that the profile's lockfile has no live field
+for: a mod new in the build, or a new field of one already in it, whose bits
+the loader may have given out. The lockfile is the profile's own, so the
+profile (and on the page, the browser) must be the one that built the
+firmware on the unit; without a lockfile they say that nothing carries over.
 
 - **The app** takes the file: **Choose the unit's .store...** under the
   check. A `.units` beside it, with the same name, is read with it. The

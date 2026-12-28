@@ -23,7 +23,7 @@ list TRK + SMPL opens.
 | exports | `smpl_track_machine`, `smpl_trig_drop`, `smpl_sample_restart`, `smpl_trig_join`; `smpl_slot_tempo`, and from 0.8 `smpl_slot_tempo_set` and `smpl_tempo_kept` (below); `smpl_face`, `smpl_text`, `smpl_c_get` and `smpl_c_delta` for smpl-knob-c |
 | imports | `smpl_knob_c`, weakly: smpl-knob-c's record (below) |
 | declares | `smpl_machines`, the machines, and `smpl_groups`, the groups they are listed in (`elekloader/sdk/include/analog-rytm-mk2/smpl.h`); the id pool `smpl_machines`, ids 0..29; `smpl_machines` caps at 30 entries, flashed and +Drive; `smpl_tempo_srcs`, slot tempo lookups; `smpl_tempo_watch` (0.8), told after each tempo set |
-| storage | `smpl_choice`, 5 bits a sound: 0 DEFAULT (stock's sample layer), 1 + id a machine; `smpl_tempo` (0.8), 16 bits a project sample slot, placed only on request (below) |
+| storage | `smpl_choice`, 5 bits a sound: 0 DEFAULT (stock's sample layer), 1 + id a machine; `smpl_tempo` (0.8), 16 bits a project sample slot, placed on request (below) |
 | RAM | 2.6 KB code, 7.8 KB data |
 
 ## What a machine is
@@ -136,14 +136,14 @@ project sample slot's tempo (stock's 1/120 BPM, 14400 = 120.0; 0 none).
 From 0.8 smpl-machines can keep one tempo a slot itself, in `smpl_tempo`, a
 sample-scope field (core-ar2 0.30: the core resets a slot's value when the
 slot gets another sample or is cleared). The field is marked
-`"on_request": true`, so it is placed only in a build or +Drive set where
-some mod asks for it in its own mod.json:
+`"on_request": true`, so it is placed only in a build with a Drive Loader, or
+in a build or +Drive set where some mod asks for it in its own mod.json:
 
     "storage_requests": ["smpl-machines:smpl_tempo"]
 
-Without a requester nothing is placed (254 bytes a project, plus the core's
+Otherwise nothing is placed (254 bytes a project, plus the core's
 `core_sample_ids` when nothing else has a sample-scope field, are saved),
-`smpl_tempo_kept()` is 0 and `smpl_slot_tempo_set` returns -1. With one:
+`smpl_tempo_kept()` is 0 and `smpl_slot_tempo_set` returns -1. Placed:
 
 - `smpl_slot_tempo(slot)` gives the kept tempo; for a slot with none, the
   first non-zero answer of the lookups in `smpl_tempo_srcs`, as before.

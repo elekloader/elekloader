@@ -311,9 +311,9 @@ class LoaderModel:
     def check(self, paths, lock=None, drive=None):
         """-> {'ok', 'headline', 'problems', 'status': {path: (state, text)}, ...}. lock, drive: the
         mod-storage lockfile and the unit's .store (its state) the build would take; None for this
-        profile's own. On a device with a Drive Loader also 'drive_new', the titles of the mods that
-        keep data and are new in the build by its lockfile (what they saved loaded from the +Drive
-        needs the .store), 'drive_lock', whether there is a lockfile, and 'drive_carry', what the
+        profile's own. On a device with a Drive Loader also 'drive_new', the titles of the mods with
+        a storage field that is new in the build by its lockfile (what a mod saved loaded from the
+        +Drive, this one or another whose bits the field takes, needs the .store), 'drive_lock', whether there is a lockfile, and 'drive_carry', what the
         link says of the .store given (link.link), or None."""
         lock = self.store_lock() if lock is None else lock
         drive = self.drive_state() if drive is None else drive
@@ -401,9 +401,9 @@ class LoaderModel:
         lay = L.layout
         more = {}
         if has_drive(self.dev):
-            had = {f['mod'] for f in lock['fields']} if lock else set()
-            more = {'drive_new': [m.doc.get('title', m.id) for m in v2
-                                  if m.storage and m.id != 'core' and m.id not in had],
+            had = {(f['mod'], f['sym']) for f in lock['fields']} if lock else set()
+            new = {f['mod'] for f in L.store['fields'] if (f['mod'], f['sym']) not in had} if L.store else set()
+            more = {'drive_new': [m.doc.get('title', m.id) for m in v2 if m.id != 'core' and m.id in new],
                     'drive_lock': lock is not None, 'drive_carry': L.drive_carry}
         return {'ok': True, 'format': 2, **more, 'ms': round(1000 * (time.time() - t)), 'status': status,
                 'order': L.order, 'load_order': {p: order.get(descs[p]['label']) for p in paths},
@@ -463,8 +463,8 @@ class LoaderModel:
         if not new:
             return None
         if r['drive_lock']:
-            return 'hint', 'New in this build, with data in your projects: %s. If any of them ran from the +Drive, ' \
-                'choose the unit\'s .store, so what it saved stays.' % ', '.join(new)
+            return 'hint', 'New project data in this build: %s. If you ran any mods from the +Drive, choose the ' \
+                'unit\'s .store, so what they saved stays.' % ', '.join(new)
         return 'hint', 'This profile has built nothing yet, so it has no lockfile. If %s ran from the +Drive, build ' \
             'with the profile that built the firmware on the unit, and its .store: without both, what was saved does ' \
             'not carry over.' % (', '.join(new) if len(new) < 4 else 'any of these mods')

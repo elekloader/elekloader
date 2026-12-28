@@ -163,6 +163,21 @@ def device(work, check, key):
               == places(q1.placed.state['fields'], 'carry') and q.pool_ids == q1.pool_ids and q.machines == q1.machines,
               (q.pool_ids, q1.pool_ids, q.machines, q1.machines))
 
+        # a flashed mod's "on_request" field, asked for only by a loaded mod: the build places it, and with the unit's
+        # .store given it takes no bits of the loaded mod's
+        own = {'sym': 's_own', 'scope': 'sound', 'bits': 5}
+        tempo = {'sym': 's_tempo', 'scope': 'project', 'bits': 16, 'count': 127, 'on_request': True}
+        C = dict(mod(B, 'client', [{'sym': 'cl_blob', 'scope': 'project', 'bytes': 700}]),
+                 storage_requests=['smpl:s_tempo'])
+        P = Built(B, [mod(B, 'smpl', [own])])
+        s1, q1 = alike('a client loaded, the field not in the build', P, [C])
+        Q = Built(B, [mod(B, 'smpl', [own, tempo])], lock=P.out.store, state=ds.decode(s1))
+        check(key + ': the field nobody flashed asks for is placed', Q.out.map['s_tempo'] != 0, Q.out.store_notes)
+        _s, q = alike('a client loaded, the field in the build', Q, [C], s1)
+        check(key + ': the client keeps its place, no scope repacked', places(q.placed.state['fields'], 'client')
+              == places(q1.placed.state['fields'], 'client') and q.placed.generations == q1.placed.generations
+              and q1.placed.id in q.placed.ancestors, (q.placed.state['fields'], q.placed.notes))
+
         # a loader without drive_layout: no record, ABI 1.4 as before, new places and the codes only kept clear of
         O = Built(B, lock=L2, layout=False)
         check(key + ': a loader without drive_layout: ABI 1.4', O.build.d['abi'] == (1, 4) and O.build.layout is None

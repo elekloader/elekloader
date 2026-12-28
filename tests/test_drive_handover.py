@@ -166,6 +166,29 @@ def test_the_app_takes_the_units_store_for_the_next_build():
             assert m.drive_state() is None
 
 
+def test_a_new_field_of_a_mod_already_built_in_asks_for_the_store():
+    """A flashed mod that gains a field takes bits the loader may have given a loaded mod: the check asks for the
+    unit's .store, and with it the loaded mod keeps its place."""
+    for key in DEVICES:
+        with setup(key) as S:
+            own = {'sym': 's_own', 'scope': 'sound', 'bits': 5}
+            tempo = {'sym': 's_tempo', 'scope': 'project', 'bits': 16, 'count': 127, 'on_request': True}
+            lib = os.path.join(S.tmp, 'lib')
+            base = S.write(lib, S.docs + [TB.mod(S.B, 'smpl', [own])])
+            loaded = TB.mod(S.B, 'client', [{'sym': 'cl_blob', 'scope': 'project', 'bytes': 700}])
+            m = gui.LoaderModel(S.stock, lib, settings=os.path.join(S.tmp, 'settings.json'))
+            out = os.path.join(S.tmp, 'one.syx')
+            m.build(base, VERSION, out)
+            assert m.check(base)['drive_new'] == []
+            st = ds.decode(S.boot(read(out), [loaded]))
+            base = S.write(lib, S.docs + [dict(TB.mod(S.B, 'smpl', [own, tempo]), title='Smpl')])
+            m = gui.LoaderModel(S.stock, lib, settings=os.path.join(S.tmp, 'settings.json'))
+            c = m.check(base)
+            assert c['drive_new'] == ['Smpl'], c
+            assert m.drive_words(c)[0] == 'hint' and 'choose the unit\'s .store' in m.drive_words(c)[1]
+            assert m.check(base, None, st)['drive_carry']['ok']
+
+
 def test_what_does_not_carry_over_says_why_and_whose_lockfile_it_is():
     for key in DEVICES:
         with setup(key) as S:

@@ -127,6 +127,11 @@ def builds(key):
         check(*bare[1:2])
         build('a loader without drive_layout', [M], first.out.store, st, False)
         build('the .store of another lockfile', [M], one.out.store, st)
+        # a flashed mod that gains an "on_request" field nothing flashed asks for: placed, as the build has a loader
+        own = {'sym': 's_own', 'scope': 'sound', 'bits': 5}
+        tempo = {'sym': 's_tempo', 'scope': 'project', 'bits': 16, 'count': 127, 'on_request': True}
+        was = build('without the field', [TB.mod(B, 'smpl', [own])])
+        build('a new "on_request" field', [TB.mod(B, 'smpl', [own, tempo])], was.out.store)
         release = {'version': B.rel.version, 'syxSha256': B.rel.syx_sha256, 'mainSha256': B.rel.main_sha256,
                    'mainLen': B.rel.main_len}
     return {'device': key, 'release': release, 'cases': rows}

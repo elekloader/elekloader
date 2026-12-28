@@ -1135,9 +1135,10 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     # core-ar2 0.28: a core that imports __ext_ram keeps a field in its item's spare bits or its extension
     # record: "inline" true, false, or "prefer" (the default; store.place)
     ext = keeps and store.EXT_SYM in core.imports and store.ext_spec(dev.key, core.version) is not None
-    # "on_request" fields no mod of the set asks for ("storage_requests"): not placed, their symbols 0
-    off = store.unrequested([(m.id, getattr(m, 'on_request', None) or (), getattr(m, 'requests', None) or ())
-                             for m in order])
+    # "on_request" fields no mod of the set asks for ("storage_requests"): not placed, their symbols 0. A build with
+    # a Drive Loader places them all: a mod loaded later may ask, and the boot can't place a flashed mod's field
+    off = set() if any(desc.SYM in m.imports for m in order) else store.unrequested(
+        [(m.id, getattr(m, 'on_request', None) or (), getattr(m, 'requests', None) or ()) for m in order])
     where = {(m.id, sym): w for m in order for sym, w in (getattr(m, 'inline', None) or {}).items()
              if (m.id, sym) not in off}
     counts = {(m.id, sym): n for m in order for sym, n in (getattr(m, 'counts', None) or {}).items()
