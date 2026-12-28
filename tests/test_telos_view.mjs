@@ -194,7 +194,7 @@ async function keepView() {
   const recheck = async () => { await page.click('#disable-all'); await page.click('#enable-all'); };
   await lock('L0');
   await recheck();
-  check('a lockfile, and a mod new to the build: it offers to read the unit', await keep(/Did any of these mods run from the \+Drive\?/), await says());
+  check('a lockfile, and a mod new to the build: it offers to read the unit', await keep(/Did you run any mods from the \+Drive\?/), await says());
   await shot('keep-offer');
   await press('Read it from the unit');
   check('read, and why it does not carry over', await keep(/does not carry over.*the build repacked its sound storage.*build in the browser, and with the profile/), await says());
@@ -204,7 +204,7 @@ async function keepView() {
     && given.store.id === 'L0', JSON.stringify(given).slice(0, 200));
   check('only INFO and READ were sent to the unit', await page.evaluate(() => window.__unit.log.length > 2 && window.__unit.log.every(c => c === 1 || c === 11)));
   await press('Build without it');
-  check('without it: the offer again', await keep(/Did any of these mods run/), await says());
+  check('without it: the offer again', await keep(/Did you run any mods/), await says());
 
   await lock('L1');
   await recheck();
