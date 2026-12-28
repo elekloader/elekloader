@@ -660,6 +660,13 @@ def unrequested(mods, flashed=()):
     return {(mid, sym) for mid, on, _rq in mods for sym in on if (mid, sym) not in asked}
 
 
+def gained(lock, new):
+    """The ids of the mods with a field in the lockfile new that lock (None: no lockfile) has no live field for. Its bits
+    may be ones the Drive Loader has given a loaded mod (docs/DRIVE-CARRY.md)."""
+    had = {(f['mod'], f['sym']) for f in lock['fields']} if lock else set()
+    return {f['mod'] for f in new['fields'] if (f['mod'], f['sym']) not in had} if new else set()
+
+
 def expand_samples(m):
     """A mod document -> (a copy whose "storage" has each sample-scope field ("scope": "sample", core-ar2 0.30)
     as the project-scope field it is laid out as: "bits" an array of 127 ("count"), "bytes" a blob of 127 times

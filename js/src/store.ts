@@ -435,6 +435,13 @@ export function parseRequests(m: Record<string, any>): [string, string][] {
   return out
 }
 
+/** The ids of the mods with a field in the lockfile `now` that `lock` (null: no lockfile) has no live field for.
+ * store.gained. */
+export function gained(lock: Lock | null, now: Lock | null): Set<string> {
+  const had = new Set((lock?.fields ?? []).map(f => `${f.mod} ${f.sym}`))
+  return new Set((now?.fields ?? []).filter(f => !had.has(`${f.mod} ${f.sym}`)).map(f => f.mod))
+}
+
 /** The "on_request" fields no mod asks for: mods [mod id, on_request syms, requests][]; flashed: more requests, the
  * flashed build's (a +Drive set). -> a set of `${mod id} ${sym}`. A request for a field that is not there, or not
  * "on_request", asks for nothing. store.unrequested. */

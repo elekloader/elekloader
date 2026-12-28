@@ -89,6 +89,20 @@ the build whether the data carries over, and why not (`link.link`'s
 `drive_carry`, also in the build's manifest). A `.store` serves one build:
 the lockfile that build gives holds its places.
 
+`elekloader.patch` warns after a build with a Drive Loader that gains a
+field its lockfile had no live one for and got no `--drive-store`.
+
+## After a build without the .store
+
+The loader then repacks a scope whose bits the build took, at the next boot,
+and what loaded mods saved in it reads as empty. What the emulator showed:
+
+- a project not saved since reads again after a build given the `.store`
+  from before that boot and the lockfile from before that build, or after
+  flashing the old build;
+- a project saved on that build stays empty in both;
+- a `.store` read after that boot brings nothing back.
+
 ## Tests
 
 `tests/test_drive_carry.py` (the allocator, with random switches),

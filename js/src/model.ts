@@ -13,7 +13,7 @@ import { apply, type Mod } from './elemod.ts'
 import { basename, build as patchBuild, dirname, loadAny, save } from './patch.ts'
 import { PyException, repr, truthy } from './py.ts'
 import type { State as DriveState } from './drivestore.ts'
-import type { Lock } from './store.ts'
+import { type Lock, gained } from './store.ts'
 
 /** Python's OSError: a file that is not there. */
 export class OSError_ extends PyException {}
@@ -385,8 +385,7 @@ export class LoaderModel {
     for (const p of paths) loadOrder[p] = order.get(descs.get(p)!.label) ?? null
     const more: Record<string, any> = {}
     if (hasDrive(this.dev)) {
-      const had = new Set((lock?.fields ?? []).map(f => `${f.mod} ${f.sym}`))
-      const fresh = new Set((L.store?.fields ?? []).filter(f => !had.has(`${f.mod} ${f.sym}`)).map(f => f.mod))
+      const fresh = gained(lock, L.store)
       more.drive_new = (mods as Mod2[]).filter(m => m.id !== 'core' && fresh.has(m.id)).map(m => get(m.doc, 'title', m.id))
       more.drive_lock = lock !== null
       more.drive_carry = L.driveCarry
