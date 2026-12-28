@@ -91,6 +91,9 @@ M = {'duck': T.DUCK, 'lfo': T.LFO, 'fx': T.FX, 'vdac': T.VDAC, 'a': T.A4, 'b': T
      'xpref': T.mod('xpref', T.f('xa', 'sound', 12), T.f('xb', 'sound', 12), T.f('xk', 'kit', 30, lock=True)),
      'xoff': T.mod('xoff', T.f('xc', 'sound', 4, inline=False, init=3), T.f('xarr', 'sound', 4, count=200),
                    {'sym': 'xblob', 'scope': 'project', 'bytes': 700}),
+     # an array and a keyed field with a default
+     'xinit': T.mod('xi', T.f('xi_a', 'kit', 7, count=40, init=100), T.f('xi_p', 'project', 32, count=2, init=0xFFFFFFFF)),
+     'kinit': T.mod('ki', T.f('ki_s', 'scene', 7, init=5), T.f('ki_t', 'step', 3, init=2)),
      'xon': T.mod('xon', T.f('xi', 'sound', 16, inline=True)),
      'xbig': T.mod('xbig', {'sym': 'huge', 'scope': 'project', 'bytes': store.MAX_BLOB}),
      'xone': T.mod('xone', T.f('xq', 'kit', 2, count=40)),
@@ -187,6 +190,9 @@ RUNS = [
                                         (xbase_json(fspare=2), ['place', ['xoff']])]),
     ('ext a name live and parked', [(xbase_json(), ['place', ['xoff']]), (xbase_json(), ['place', ['xoff2']]),
                                     (xbase_json(), ['place', ['xoff']])]),
+    ('ext arrays with inits park and return', [(kbase_json(inits=1), ['place', ['xinit', 'kinit', 'duck']]),
+                                               (kbase_json(inits=1), ['place', ['duck']]),
+                                               (kbase_json(inits=1), ['place', ['xinit', 'kinit', 'duck']])]),
     ('ext then none', [(xbase_json(), ['place', ['xoff', 'duck']]), (base_json(), ['place', ['duck']])]),
     ('none then ext', [(base_json(), ['place', ['duck', 'xpref']]), (xbase_json(), ['place', ['duck', 'xpref', 'xoff']])]),
     # core-ar2 0.29: cold blobs
@@ -285,6 +291,8 @@ A4M = {'dist': T.mod('dist', T.f('dist_dig', 'sound', 1, lock=True), T.f('dist_c
                      T.f('pn_q', 'kit', 6), T.f('pn_far', 'sound', 4, offset=600)),
        'pclash': T.mod('pz', T.f('pz_i', 'kit', 4, inline=True, offset=20)),
        'ppage': T.mod('pp', T.f('pp_x', 'sound', 8, inline=False, offset=8 * store.EXT_PAYLOAD - 2)),
+       'xinit': T.mod('xi', T.f('xi_a', 'kit', 7, count=40, init=100),       # arrays and a keyed field with a default
+                      T.f('xi_p', 'project', 32, count=2, init=0xFFFFFFFF), T.f('xi_t', 'step', 3, init=2)),
        # FORGET DATA of an extension field: the next field goes above its bits, a pinned one on them repacks
        'xtold': T.mod('xt', T.f('xt_t', 'project', 16, inline=False)),
        'xtnew': T.mod('xn', T.f('xn_n', 'project', 8, inline=False)),
@@ -324,6 +332,9 @@ A4_RUNS = [
                                             (xa4(used={'sound': 24}), ['place', ['xa4', 'xa4b']])]),
     ('a4 ext kinds and flashed growth', [(xa4(codes=A4_FLASHED), ['place', ['xa4b', 'kcv']]),
                                          (xa4(codes=A4_FLASHED, xused={'xkit': 16}), ['place', ['xa4b', 'kcv']])]),
+    ('a4 ext arrays with inits park and return', [(xa4(keeps=KA4, inits=1), ['place', ['xinit', 'kcv']]),
+                                                  (xa4(keeps=KA4, inits=1), ['place', ['kcv']]),
+                                                  (xa4(keeps=KA4, inits=1), ['place', ['xinit', 'kcv']])]),
     ('a4 ext then none', [(xa4(), ['place', ['xa4', 'wave']]), (a4(), ['place', ['wave']])]),
     ('a4 none then ext', [(a4(), ['place', ['wave', 'kcv']]), (xa4(), ['place', ['wave', 'kcv', 'xa4']])]),
     ('a4 ext budget and table', [(xa4(fspare=1), ['fit', ['xa4', 'xa4b']]), (xa4(nfields=2), ['place', ['xa4']])]),

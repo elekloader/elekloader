@@ -1041,9 +1041,9 @@ def decode(raw):
                     mod, sym, at = names(at + 12, lm, ls)
                 scope = SCOPE_OF.get(sn)
                 if scope not in scopes or not 1 <= bits <= store.MAX_BITS or init >= 1 << bits or kind > 3 \
-                        or (kind != 0) != (more != 0) or kind and (scope in store.SCOPES or init) \
+                        or (kind != 0) != (more != 0) or kind and scope in store.SCOPES \
                         or (kind == store.KIND_COLD) != (scope in CSCOPES) \
-                        or kind in (store.KIND_BLOB, store.KIND_COLD) and (bits != 8 or more > store.MAX_BLOB) \
+                        or kind in (store.KIND_BLOB, store.KIND_COLD) and (bits != 8 or init or more > store.MAX_BLOB) \
                         or kind == store.KIND_ARRAY and more > store.MAX_COUNT:
                     return None
                 key = KEYS[kn - 1] if 1 <= kn <= len(KEYS) else None

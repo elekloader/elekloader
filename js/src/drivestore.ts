@@ -886,9 +886,9 @@ export function decode(raw: Uint8Array | null): State | null {
         at = next
         const scope = SCOPE_OF[sn]
         if (scope === undefined || !scopes.includes(scope) || !(bits >= 1 && bits <= MAX_BITS) || init >= 2 ** bits || kind > 3
-          || (kind !== 0) !== (more !== 0) || (kind && ((SCOPES as readonly string[]).includes(scope) || init))
+          || (kind !== 0) !== (more !== 0) || (kind && (SCOPES as readonly string[]).includes(scope))
           || (kind === store.KIND_COLD) !== CSCOPES.includes(scope)
-          || ((kind === store.KIND_BLOB || kind === store.KIND_COLD) && (bits !== 8 || more > store.MAX_BLOB))
+          || ((kind === store.KIND_BLOB || kind === store.KIND_COLD) && (bits !== 8 || init || more > store.MAX_BLOB))
           || (kind === store.KIND_ARRAY && more > store.MAX_COUNT)) return null
         const key = kn >= 1 && kn <= KEYS.length ? KEYS[kn - 1] : undefined
         if (kn && (key === undefined || !KEY_SCOPE[key].includes(scope) || !(kind === store.KIND_ARRAY
