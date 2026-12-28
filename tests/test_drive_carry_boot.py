@@ -163,6 +163,35 @@ def device(work, check, key):
               == places(q1.placed.state['fields'], 'carry') and q.pool_ids == q1.pool_ids and q.machines == q1.machines,
               (q.pool_ids, q1.pool_ids, q.machines, q1.machines))
 
+        # the same where the loader has repacked scopes since: the build takes their generations too, and its first
+        # boot repacks nothing
+        old = ds.decode(s1)
+        for s, g in (('sound', 8), ('xtrack', 3), ('cproject', 2)):
+            old['scopes'][s]['gen'] = g
+        s8, q8 = alike('loaded, scopes repacked before', E, [M, N], ds.encode(old))
+        G = Built(B, [M], lock=E.out.store, state=ds.decode(s8))
+        gens = G.out.store['generation']
+        check(key + ': a repacked .store carries over', G.out.drive_carry['ok'] and (gens['sound'], gens['xtrack'],
+              gens['cproject'], gens['kit']) == (8, 3, 2, 1), (G.out.drive_carry, gens))
+        check(key + ': at the places the loader gave', places(G.out.store['fields'], 'carry')
+              == places(q8.placed.state['fields'], 'carry'))
+        for what, more in (('alone', []), ('beside the other mod', [N])):
+            _s, q = alike('the first boot after it, ' + what, G, more, s8)
+            check('%s: no scope repacked, %s' % (key, what), q.placed.generations == q8.placed.generations
+                  and q8.placed.id in q.placed.ancestors and q.placed.id == G.build.base.flashed_id, q.placed.notes)
+
+        # the build's first extension field, with no .store given: only the scope it is in repacks
+        R = mod(B, 'rows', [{'sym': 'r_arr', 'scope': 'track', 'bits': 7, 'count': 64}])
+        s1, q1 = alike('a mod with extension fields loaded', E, [R])
+        S = Built(B, [mod(B, 'first', [{'sym': 'f_blob', 'scope': 'project', 'bytes': 80}])], lock=E.out.store)
+        check(key + ': the first extension field', S.out.store['generation']['xtrack'] == 1
+              and 'xtrack' not in E.out.store['generation'], S.out.store['generation'])
+        for what, more in (('loaded', [R]), ('parked', [])):
+            _s, q = alike('after the first extension field, ' + what, S, more, s1)
+            check('%s: its fields stay, %s' % (key, what), q.placed.generations['xtrack'] == 0
+                  and places(q.placed.state['fields'] + q.placed.state['parked'], 'rows') == places(q1.placed.state['fields'], 'rows')
+                  and q1.placed.id in [q.placed.id] + q.placed.ancestors, q.placed.notes)
+
         # a flashed mod's "on_request" field, asked for only by a loaded mod: the build places it, and with the unit's
         # .store given it takes no bits of the loaded mod's
         own = {'sym': 's_own', 'scope': 'sound', 'bits': 5}

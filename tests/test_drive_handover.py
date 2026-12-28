@@ -229,7 +229,9 @@ def test_what_does_not_carry_over_says_why_and_whose_lockfile_it_is():
             c = m.check(paths, lock, dict(st, flashed_id=1))['drive_carry']
             assert not c['ok'] and not c['lockfile'] and 'this lockfile does not know' in c['why'], c
             moved = dict(st, scopes=dict(st['scopes'], sound=dict(st['scopes']['sound'], gen=2)))
-            c = m.check(paths, lock, moved)['drive_carry']
+            assert m.check(paths, lock, moved)['drive_carry']['ok']      # the loader's repack carries over
+            moved['scopes']['sound'] = dict(moved['scopes']['sound'], fgen=2)
+            c = m.check(paths, lock, moved)['drive_carry']               # a build's does not
             assert not c['ok'] and c['lockfile'] and 'repacked' in c['why'], c
             assert 'build with the profile' not in m.drive_words({'drive_carry': c})[1]
             with_old = [old if os.path.basename(p) == 'drive-loader.elemod' else p for p in paths]

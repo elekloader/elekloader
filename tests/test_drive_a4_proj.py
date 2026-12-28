@@ -180,6 +180,12 @@ class Convert(Host):
         # not after the flashed build repacked the scope, and not one it doesn't descend from
         out = self.conv([anc], live, 'sound', 0x57, 1, bits, listed=listed, fgen=(2, 1))
         self.assertEqual(out, bytes(4))
+        # but where that is a repack of the loader's that the build took over: one before the live layout ran at it
+        now = layout(0x77, [F('b', 'q', 10, 2)], ids=[0x58, 0x4444], gens={'sound': 8}, fgen=8)
+        ran = layout(0x58, [], ids=[0x57], gens={'sound': 8}, flashed=0x4444)
+        out = self.conv([anc, ran], now, 'sound', 0x57, 1, bits, listed=listed, fgen=(8, 1))
+        self.assertEqual((out[0], out[2], out[3]), (0xfc, 0, 0xfc))
+        self.assertEqual(self.conv([anc, dict(ran, id=0x59)], now, 'sound', 0x57, 1, bits, listed=listed, fgen=(8, 1)), bytes(4))
         out = self.conv([layout(0x57, [], flashed=0x5555)], live, 'sound', 0x57, 1, bits, listed=listed)
         self.assertEqual(out, bytes(4))
 
@@ -199,6 +205,7 @@ class Convert(Host):
         for _ in range(200):
             known = [rnd_layout(i) for i in range(1, rnd.randint(2, 4))]
             live = rnd_layout(99)
+            live['ids'] += [k['id'] for k in known if rnd.random() < .5]
             pick = rnd.choice(known)
             scope = rnd.choice(('sound', 'kit'))
             bits = bytes(rnd.getrandbits(8) for _ in range(4 if scope == 'sound' else 16))

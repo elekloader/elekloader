@@ -33,9 +33,14 @@ no record, with a note, and the loader places as without one.
   mark the build listed for named fields. A build that lists more there,
   other than for fields `.store` holds, may have given out bits the +Drive
   used: the scope repacks.
+- **First extension or cold field.** A build's first one puts all its
+  extension (or both cold) scopes at generation 1. Where the build has no
+  field in a scope, the loader (drive-loader-ar2 0.28, drive-loader-a4mk2
+  0.15) keeps the scope at its own generation, with its data; where it has
+  one, the scope repacks if the loader had given out bits there.
 - **Sounds and kits** of a layout the loader knows keep the flashed fields'
   bits, and freed ones', while the flashed layout is the same or an
-  ancestor and its scope was not repacked (the loaders' PROJECTS.md, "The files").
+  ancestor and no build repacked the scope (the loaders' PROJECTS.md, "The files").
 
 ## A build given the unit's .store
 
@@ -52,17 +57,23 @@ before anything is placed:
 - the +Drive's lock codes, pool ids and machine slots are freed ones of
   their mods', except where a flashed mod holds the number;
 - the live layout ID and the last ones are ancestors, so projects saved
-  with the mod loaded read as they are.
+  with the mod loaded read as they are;
+- each scope has the loader's generation. The loader's repacks move no
+  flashed field, so a scope it repacked carries over like the others: what
+  was saved since its last repack reads. The build's loader (drive-loader-ar2
+  0.28, drive-loader-a4mk2 0.15) knows by the ancestors that the generation
+  is its own and repacks nothing; an older one repacks the scope again.
 
 The lockfile is then format 5 when an extension or a cold scope is still at
-generation 0, the loader's for a build with no such field.
+generation 0, the loader's for a build with no such field or with its first
+one in another scope.
 
 It is all or nothing. The build says so in a note, and takes only the
 codes, ids and slots to keep off (DRIVE.md, "A later build"), when:
 
 - there is no lockfile, or `.store` was written under a layout the lockfile
   doesn't know;
-- the loader or the build repacked a scope since;
+- the build repacked a scope since;
 - the build gave a field bits, or room past its low mark, that the loader
   had given out;
 - the build's own loader has no `drive_layout`.

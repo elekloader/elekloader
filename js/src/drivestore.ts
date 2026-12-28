@@ -1182,6 +1182,13 @@ export class Placed {
   }
 }
 
+/** Did a build with these layout IDs, newest first, take the places of the state or of an earlier one of the same flashed
+ * build's? It then knows a live ID newer than that build's own (carry). */
+function tookOver(ids: number[], st: State): boolean {
+  const n = ids.indexOf(st.flashed_id)
+  return n < 0 ? ids.includes(st.id) : ids.slice(0, n).some(i => i === st.id || st.ids.includes(i))
+}
+
 function heldOk(held: Field[], low: number, room: number, used: number): boolean {
   const spans = held.map(f => [f.offset, f.offset + f.bits]).sort((a, b) => a[0] - b[0] || a[1] - b[1])
   return spans.every(([a, b]) => used <= a && b <= room && low <= a) && spans.every((s, i) => i === 0 || s[0] >= spans[i - 1][1])
@@ -1262,6 +1269,9 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
     return w.mode === store.PREFER || w.mode === SCOPES.includes(f.scope)
   }
   const genTo = new Map<string, number>(), why = new Map<string, string>()
+  // no repack: the live generation, in a build that took the +Drive's places, and an extension or a cold scope's
+  // first generation while the build has nothing in it (drive_store.allocate has the rules)
+  const tookPlaces = tookOver([base.flashedId!, ...base.ancestors], st)
   for (const s of base.allScopes()) {
     const [room, used, gen] = base.info(s)
     const sc = st.scopes[s]
@@ -1275,10 +1285,12 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
         && !held.some(f => base.listed(s).some(([a, b]) => f.offset < b && a < f.offset + f.bits))
         && base.namedBits(s, sc.low) - took[s] <= (sc.listed ?? 0)
     else ok = heldOk(held, sc.low, room, used) && used <= sc.low && sc.low <= room
-    if (sc.fgen !== gen) {
+    const taken = tookPlaces && sc.gen === gen
+    const first = FAR.includes(s) && !sc.fgen && gen === 1 && !used && sc.low > 0
+    if (sc.fgen !== gen && !taken && !first) {
       genTo.set(s, sc.gen === sc.fgen ? gen : bump(sc.gen))
       why.set(s, 'the flashed build repacked it')
-    } else if (!ok) {
+    } else if (!ok || (FAR.includes(s) && used && gen && !sc.gen)) {
       genTo.set(s, bump(sc.gen))
       why.set(s, 'the flashed build took its bits')
     }
@@ -1755,8 +1767,8 @@ export function carry(lock0: store.Lock | null, st: State, devKey: string, core:
   const cap: Record<string, number> = { ...store.capacity(devKey, lock.split, core),
     ...Object.fromEntries(XSCOPES.map(xs => [xs, EXT_ROOM])), ...COLD_ROOM }
   for (const [s, sc] of Object.entries(st.scopes)) {
-    if (sc.gen !== sc.fgen) return no(`the Drive Loader repacked its ${s} storage`)
-    if (sc.fgen !== (lock.generation[s] ?? sc.fgen)) return no(`the build repacked its ${s} storage`)
+    const gen = lock.generation[s] ?? sc.fgen
+    if (gen !== sc.fgen && !(gen === sc.gen && tookOver(ids, st))) return no(`the build repacked its ${s} storage`)
     if (FAR.includes(s) && !(s in lock.generation) && sc.low && !store.extSpec(devKey, core))
       return no('its core keeps no extension storage')
   }
@@ -1784,10 +1796,13 @@ export function carry(lock0: store.Lock | null, st: State, devKey: string, core:
       at = Math.max(at, b)
     }
   }
-  // the lockfile: .store's fields after its own freed ones, the live ones last, so of a name they are the newest
-  for (const scopes of [XSCOPES, CSCOPES])
-    if (scopes[0] in st.scopes && !(scopes[0] in lock.generation) && [...fresh, ...lost].some(f => scopes.includes(f.scope)))
+  // the lockfile: the live generations, and .store's fields after its own freed ones, the live ones last, so of a name
+  // they are the newest
+  for (const [scopes, spec] of [[XSCOPES, store.extSpec], [CSCOPES, store.coldSpec]] as const)
+    if (scopes[0] in st.scopes && !(scopes[0] in lock.generation) && ([...fresh, ...lost].some(f => scopes.includes(f.scope))
+      || (spec(devKey, core) && scopes.some(s => st.scopes[s].gen !== st.scopes[s].fgen))))
       for (const s of scopes) { lock.generation[s] = st.scopes[s].gen; lock.next[s] = 0 }
+  for (const [s, sc] of Object.entries(st.scopes)) if (s in lock.generation) lock.generation[s] = sc.gen
   const again = new Set(held.map(fkey)), isNew = new Set(fresh)
   const old = new Map(lock.freed.map(f => [fkey(f), f]))
   lock.freed = [...lock.freed.filter(f => !again.has(fkey(f))), ...lost,

@@ -307,15 +307,31 @@ static u32 get_bit(const u8 *b, u32 o) { return b[o >> 3] >> (7 - (o & 7)) & 1; 
 static void set_bit(u8 *b, u32 o) { b[o >> 3] |= (u8)(0x80 >> (o & 7)); }
 static void clear_bit(u8 *b, u32 o) { b[o >> 3] &= (u8)~(0x80 >> (o & 7)); }
 
+/* Are the flashed fields of sound (s 0) or kit (1) where a flashed build of generation g had them? At the live
+ * build's own generation; and where that is a repack of the loader's that the build took over (docs/DRIVE-CARRY.md),
+ * which moved no flashed field, at the flashed one of a layout before the live one that ran at it. */
+static int same_places(const u8 *index, u32 nindex, const struct ds_state *live, const struct ds_flashed *fl, u32 s, u32 g)
+{
+    u32 at = KN_HEAD, k, i, c = dl_rd16(index + 6);
+    if (g == fl->gen[s])
+        return 1;
+    for (k = 0; g && live->gen[s] == fl->gen[s] && k < c; k++, at += rec_size(index + at, nindex - at))
+        for (i = 0; index[at + 9 + s] == fl->gen[s] && index[at + 14 + s] == g && i < live->nids; i++)
+            if (live->ids[i] == dl_rd32(index + at))
+                return 1;
+    return 0;
+}
+
 /* the bits of an item of layout L that stay where they are: the flashed build's, when L was placed on the same build,
  * or on one the live build descends from and no repack moved them since (p, L's record, has that build's generations) */
-static void keep_bits(struct pj_layout *L, const u8 *p, const struct ds_state *live, const struct ds_flashed *fl)
+static void keep_bits(struct pj_layout *L, const u8 *p, const u8 *index, u32 nindex, const struct ds_state *live,
+                      const struct ds_flashed *fl)
 {
     u32 s, i, k, r, same = L->flashed == live->flashed_id, older = 0;
     for (i = 0; !same && fl->has_lay && i < live->nids; i++)
         older |= live->ids[i] == L->flashed;
     for (s = 0; s < 2; s++) {
-        if (!same && !(older && p[14 + s] == fl->gen[s]))
+        if (!same && !(older && same_places(index, nindex, live, fl, s, p[14 + s])))
             continue;
         for (i = 0; !fl->has_lay && i < fl->used[s] && i < 8 * PJ_MASK; i++)
             set_bit(L->keep[s], i);
@@ -369,7 +385,7 @@ int pj_table_build(struct pj_table *t, const u8 *index, u32 nindex, const u8 *li
                 return -1;
             }
         }
-        keep_bits(L, p, lv, fl);
+        keep_bits(L, p, index, nindex, lv, fl);
         for (r = 16 + 4 * (u32)L->nanc, i = 0; i < nf; i++) {
             const u8 *f = p + r;
             s32 to = live_place(lv, fl, f);
