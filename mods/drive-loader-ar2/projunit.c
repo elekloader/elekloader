@@ -43,7 +43,8 @@ static u32 legacy_id;
 static u32 live_id;                      /* the layout an unguarded save records now */
 static u8 *live_lay;                     /* its .store bytes (the heap) */
 static u32 live_lay_n;
-static u32 live_anc[DS_MAX_IDS + 1];     /* the running layout's ID and its ancestors, and FORGET's */
+#define LIVE_IDS (DS_MAX_IDS + 3)        /* the ID, its 15, and past a full list the flashed one and a FORGET */
+static u32 live_anc[LIVE_IDS];           /* the running layout's ID and its ancestors, and FORGET's */
 static u32 nlive_anc;
 static int after_slot = -1;              /* the slot a YES restarted for */
 static u8 boot_load = 1;                 /* the next ev_project is the boot's own load */
@@ -727,14 +728,14 @@ static void live_from(const u8 *lay, u32 n)
     live_lay_n = n;
     live_id = st->id;
     {                                    /* the new ID and its ancestors first, then what was there */
-        u32 was[DS_MAX_IDS + 1], nwas = nlive_anc, k;
+        u32 was[LIVE_IDS], nwas = nlive_anc, k;
         dl_memcpy(was, live_anc, sizeof was);
         nlive_anc = 0;
         live_anc[nlive_anc++] = st->id;
-        for (i = 0; i < st->nids && nlive_anc < DS_MAX_IDS + 1; i++)
+        for (i = 0; i < st->nids && nlive_anc < LIVE_IDS; i++)
             if (!is_live(st->ids[i]))
                 live_anc[nlive_anc++] = st->ids[i];
-        for (k = 0; k < nwas && nlive_anc < DS_MAX_IDS + 1; k++)
+        for (k = 0; k < nwas && nlive_anc < LIVE_IDS; k++)
             if (!is_live(was[k]))
                 live_anc[nlive_anc++] = was[k];
     }
@@ -804,7 +805,7 @@ void pj_boot(void)
     if (!pj_live_lay_boot || dl_skip_reason != DL_SKIP_NONE)
         return;
     live_from(pj_live_lay_boot, pj_live_lay_boot_n);
-    for (i = 0; i < dl_store_out.nanc && nlive_anc < DS_MAX_IDS + 1; i++)
+    for (i = 0; i < dl_store_out.nanc && nlive_anc < LIVE_IDS; i++)
         if (!is_live(dl_store_out.anc[i]))
             live_anc[nlive_anc++] = dl_store_out.anc[i];
     if (!live_lay)

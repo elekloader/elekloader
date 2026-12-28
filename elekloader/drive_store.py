@@ -1261,6 +1261,8 @@ class Placed:
             if a and a not in seen:
                 seen.add(a)
                 anc.append(a)
+        if base.flashed_id in anc[store.MAX_ANCESTORS:]:    # a long list keeps the flashed ID: saved with the loader skipped
+            anc[store.MAX_ANCESTORS - 1] = base.flashed_id
         self.ancestors = anc[:store.MAX_ANCESTORS]
         self.generations = {s: st['scopes'][s]['gen'] for s in store.SCOPES + _far(st)}
         inited = [f for f in st['fields'] if f.get('init')]
@@ -2138,7 +2140,10 @@ def carry(lock, st, dev_key, core=None):
             left = [x for x in keep.pop(live) if x not in {r[what] for r in took}]
         if left:
             keep[live] = left
-    lock['ancestors'] = [store._idstr(x) for x in dict.fromkeys(st['ids'] + ids) if x != st['id']][:store.MAX_ANCESTORS]
+    # the lockfile's own IDs down to the build .store was written under come before .store's earlier ones: the list is
+    # cut at 15, and the loader looks for that build's (_took_over, proj.c); one place is the next ID's
+    head = [x for x in ids[:ids.index(st['flashed_id'])] if x != st['id']][:store.MAX_ANCESTORS - 2] + [st['flashed_id']]
+    lock['ancestors'] = [store._idstr(x) for x in dict.fromkeys(head + st['ids'] + ids) if x != st['id']][:store.MAX_ANCESTORS]
     lock['id'] = store._idstr(st['id'])
     n = len({(f['mod'], f['sym']) for f in held})
     return lock, keep, ['the +Drive\'s mod data carries over: %d field%s keep%s the place%s the Drive Loader gave'

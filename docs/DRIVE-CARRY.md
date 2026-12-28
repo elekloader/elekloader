@@ -56,8 +56,9 @@ before anything is placed:
   which nothing takes until the scope is repacked;
 - the +Drive's lock codes, pool ids and machine slots are freed ones of
   their mods', except where a flashed mod holds the number;
-- the live layout ID and the last ones are ancestors, so projects saved
-  with the mod loaded read as they are;
+- the live layout ID, the flashed one `.store` was written under and the
+  last live ones are ancestors, 15 at most, so projects saved with the mod
+  loaded read as they are;
 - each scope has the loader's generation. The loader's repacks move no
   flashed field, so a scope it repacked carries over like the others: what
   was saved since its last repack reads. The build's loader (drive-loader-ar2

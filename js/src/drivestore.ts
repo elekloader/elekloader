@@ -1101,6 +1101,7 @@ export class Placed {
     this.state = st; this.notes = notes; this.id = st.id; this.core = base.core
     const anc: number[] = [], seen = new Set([this.id])
     for (const a of [...st.ids, base.flashedId!, ...base.ancestors]) if (a && !seen.has(a)) { seen.add(a); anc.push(a) }
+    if (anc.indexOf(base.flashedId!) >= MAX_ANCESTORS) anc[MAX_ANCESTORS - 1] = base.flashedId!   // a long list keeps the flashed ID
     this.ancestors = anc.slice(0, MAX_ANCESTORS)
     this.generations = Object.fromEntries([...SCOPES, ...farOf(st)].map(s => [s, st.scopes[s].gen]))
     const inited = st.fields.filter(f => f.init)
@@ -1866,7 +1867,9 @@ export function carry(lock0: store.Lock | null, st: State, devKey: string, core:
     delete keep.machines
     if (left.length) keep.machines = left
   }
-  lock.ancestors = [...new Set([...st.ids, ...ids])].filter(x => x !== st.id).map(store.idStr).slice(0, store.MAX_ANCESTORS)
+  // the lockfile's own IDs down to the build .store was written under first: the list is cut (drive_store.carry)
+  const head = [...ids.slice(0, ids.indexOf(st.flashed_id)).filter(x => x !== st.id).slice(0, store.MAX_ANCESTORS - 2), st.flashed_id]
+  lock.ancestors = [...new Set([...head, ...st.ids, ...ids])].filter(x => x !== st.id).map(store.idStr).slice(0, store.MAX_ANCESTORS)
   lock.id = store.idStr(st.id)
   const n = new Set(held.map(keyOf)).size
   return [lock, keep, [`the +Drive's mod data carries over: ${n} field${n === 1 ? '' : 's'} keep${n === 1 ? 's' : ''} the place${n === 1 ? '' : 's'} the Drive Loader gave`]]

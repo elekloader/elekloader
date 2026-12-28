@@ -40,7 +40,7 @@ The allocator is unchanged; what changes is which files hold its input.
   live layout's place of the same mod id, symbol, bits and init, live or
   parked, or the one the flashed build lists for it ([DRIVE-CARRY.md](../../docs/DRIVE-CARRY.md)).
   The bits the flashed build lists stay (without a list, those below its used mark) when the flashed
-  IDs match, or, with a list, when the layout's flashed ID is an ancestor of the live one and the
+  IDs match, or, with a list, when the layout's flashed ID is one of the live build's or layout's ancestors and the
   flashed generation is the same, or was until the build took over the loader's; a field with no place is zeroed. Any other item is zeroed, as before.
   `ev_store_adopt` passes the stored item; the loader reads its mod bytes and
   generation at core-ar2 store.c's places (`SOUND_SPARE`, `SOUND_SPARE2`,

@@ -149,6 +149,9 @@ int main(void)
                 fl.nf = (u32)strtoul(word, 0, 0);
                 fl.gen[0] = (u8)strtoul(next(), 0, 0);
                 fl.gen[1] = (u8)strtoul(next(), 0, 0);
+                fl.nids = (u32)strtoul(next(), 0, 0);   /* and its layout IDs */
+                for (i = 0; i < fl.nids; i++)
+                    fl.ids[i] = (u32)strtoul(next(), 0, 0);
                 fl.f = calloc(fl.nf + 1, sizeof *fl.f);
                 for (i = 0; i < fl.nf; i++) {
                     fl.f[i].scope = (u8)strtoul(next(), 0, 0);

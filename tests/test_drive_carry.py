@@ -601,9 +601,35 @@ def test_the_ancestors_are_the_stores_ids_first_15_at_most():
         _b, p = load(n, [CHOP, mod('m', *[f('m%d' % k, 'global', 1) for k in range(i + 1)])], prev)
         prev = p.bytes
         ids.insert(0, p.id)
+    assert len(ds.decode(prev)['ids']) == 15 and int(n['id'], 16) not in ds.decode(prev)['ids']
+    assert p.ancestors[:14] == ids[1:15] and p.ancestors[14] == int(n['id'], 16)   # the flashed build's stays in
     c, _ = flash(n, [CHOP, OTHER], prev)
     anc = [int(x, 16) for x in c['ancestors']]
-    assert len(anc) == store.MAX_ANCESTORS and anc[:len(ids[:12])] == ids[:12]
+    assert len(anc) == store.MAX_ANCESTORS and anc[:2] == [ids[0], int(n['id'], 16)] and anc[2:] == ids[1:14]
+
+
+def test_a_full_list_of_earlier_layouts():
+    """The Rytm of the emulator's run: 15 earlier IDs before this build, whose first boot has another live ID already."""
+    for full in (0, 10, 13, 14, 15):
+        n, _ = flash(None, [OTHER])
+        f0 = int(n['id'], 16)
+        st = ds.decode(load(n, [LATE])[1].bytes)
+        st['ids'] = [0x1000 + i for i in range(full)]       # none of them this build's
+        st['id'], st['scopes']['sound']['gen'] = 0x2000, 8
+        _b, p = load(n, [CHOP, ZED, LATE], ds.encode(st))
+        assert p.id != f0 and f0 not in p.state['ids'] and f0 in p.ancestors
+        c, _ = flash(n, [CHOP, OTHER], p.bytes)
+        assert knows(c, f0) and knows(c, p.id) and c['generation']['sound'] == 8, full
+        r = load(n, [CHOP, LATE], p.bytes)[1]               # other sets loaded before the build is flashed
+        r = load(n, [CHOP, mod('more', f('m_kit', 'kit', 2, inline=True))], r.bytes)[1]
+        for raw in (p.bytes, r.bytes):
+            _b, q = load(c, [ZED], raw)
+            assert q.generations == p.generations, full
+            assert places(q.state['fields'], 'zed') == places(p.state['fields'], 'zed')
+            d, notes = flash(c, [CHOP, OTHER, LATE], raw)   # and a build after that one, given either
+            assert any('carries over' in x for x in notes) and d['generation'] == c['generation'], notes
+            assert knows(d, f0)
+            assert load(d, [ZED], raw)[1].generations == p.generations, full
 
 
 # ---- any set, any order ------------------------------------------------------------------------------

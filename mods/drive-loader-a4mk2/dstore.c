@@ -2614,6 +2614,10 @@ static int allocate(const struct ds_base *b, const u8 *prev, u32 nprev, const st
     add_id(out->anc, &out->nanc, DS_MAX_IDS, b->flashed_id, st->id);
     for (i = 0; i < b->nanc; i++)
         add_id(out->anc, &out->nanc, DS_MAX_IDS, b->anc[i], st->id);
+    for (i = 0; i < out->nanc && out->anc[i] != b->flashed_id; i++)
+        ;
+    if (i == DS_MAX_IDS && b->flashed_id != st->id)   /* a long list keeps the flashed ID: saved with the loader skipped */
+        out->anc[DS_MAX_IDS - 1] = b->flashed_id;
     for (s = 0; s < DS_ALL; s++)
         out->gen[s] = st->gen[s];
     out->desc = dl_alloc((n + 1) * 4);

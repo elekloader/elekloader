@@ -116,16 +116,16 @@ class Convert(Host):
     SRC = layout(0x55, [F('duck', 'amt', 50, 6), F('duck', 'old', 10, 3), F('nope', 'y', 0x30, 2)],
                  [F('gone', 'x', 50, 4, 'kit')], ids=[0x54, 0x53])
 
-    def conv(self, known, live, scope, item, gen, bits, used=(8, 8), listed=None, fgen=(1, 1)):
+    def conv(self, known, live, scope, item, gen, bits, used=(8, 8), listed=None, fgen=(1, 1), build=()):
         ix = pm.known_index(known).hex()
         lay = '-' if listed is None else ' '.join(
-            [str(len(listed)), str(fgen[0]), str(fgen[1])]
+            [str(len(listed)), str(fgen[0]), str(fgen[1]), str(len(build))] + [str(i) for i in build]
             + ['%d %d %d %d %s %s' % (1 if f['scope'] == 'sound' else 2, f['offset'], f['bits'], f.get('init', 0),
                                       f['mod'], f['sym']) for f in listed])
         got = self.ask("convert %s %s %d %d %s %d %d %d %s" % (ix, ds.encode(live).hex(), used[0], used[1], lay,
                                                          1 if scope == 'sound' else 2, item, gen, bits.hex()))[0]
         want = pm.convert(known, live, {'sound': used[0], 'kit': used[1]}, scope, item, gen, bits,
-                          listed, {'sound': fgen[0], 'kit': fgen[1]})
+                          listed, {'sound': fgen[0], 'kit': fgen[1]}, build)
         self.assertEqual(got, 'NONE' if want is None else '%s %s' % (want[0].hex(), want[1].hex()))
         return want and want[0]
 
@@ -183,6 +183,14 @@ class Convert(Host):
         out = self.conv([anc, ran], now, 'sound', 0x57, 1, bits, listed=listed, fgen=(8, 1))
         self.assertEqual((out[0], out[2], out[5]), (0xfc, 0, 0xfc))
         self.assertEqual(self.conv([anc, dict(ran, id=0x59)], now, 'sound', 0x57, 1, bits, listed=listed, fgen=(8, 1)), bytes(7))
+        # 15 earlier live layouts, none a flashed build's: the build's own IDs say where it comes from
+        full = layout(0x77, [F('b', 'q', 10, 2)], ids=list(range(0x101, 0x110)), gens={'sound': 8}, fgen=8)
+        for gen in (8, 9):                                  # and after another repack of the loader's
+            now = dict(full, scopes=dict(full['scopes'], sound=dict(full['scopes']['sound'], gen=gen)))
+            out = self.conv([anc, ran], now, 'sound', 0x57, 1, bits, listed=listed, fgen=(8, 1), build=(0x99, 0x58, 0x4444))
+            self.assertEqual((out[0], out[2]), (0xfc, 0))
+            out = self.conv([anc, ran], now, 'sound', 0x57, 1, bits, listed=listed, fgen=(8, 1), build=(0x99, 0x58))
+            self.assertFalse(any(out))
         out = self.conv([layout(0x57, [], flashed=0x5555)], live, 'sound', 0x57, 1, bits, listed=listed)
         self.assertEqual(out, bytes(7))
 
@@ -209,7 +217,8 @@ class Convert(Host):
             self.conv(known, live, scope, rnd.choice((pick['id'], pick['id'] + 1000, 5555)), 1, bits,
                       used=(rnd.randint(0, 16), rnd.randint(0, 16)),
                       listed=[dict(f) for f in rnd_layout(0)['fields']] if rnd.random() < .6 else None,
-                      fgen=(rnd.choice((1, 2)), 1))
+                      fgen=(rnd.choice((1, 2)), 1), build=[99999] + [i for k in known for i in (k['id'], k['flashed_id'])
+                                                                              if rnd.random() < .3])
 
 
 class Rekey(Host):

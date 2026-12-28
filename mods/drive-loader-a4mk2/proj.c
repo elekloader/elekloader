@@ -307,29 +307,38 @@ static u32 get_bit(const u8 *b, u32 o) { return b[o >> 3] >> (7 - (o & 7)) & 1; 
 static void set_bit(u8 *b, u32 o) { b[o >> 3] |= (u8)(0x80 >> (o & 7)); }
 static void clear_bit(u8 *b, u32 o) { b[o >> 3] &= (u8)~(0x80 >> (o & 7)); }
 
+static int has_id(const u32 *ids, u32 n, u32 id)
+{
+    while (n--)
+        if (ids[n] == id)
+            return 1;
+    return 0;
+}
+
 /* Are the flashed fields of sound (s 0) or kit (1) where a flashed build of generation g had them? At the live
  * build's own generation; and where that is a repack of the loader's that the build took over (docs/DRIVE-CARRY.md),
- * which moved no flashed field, at the flashed one of a layout before the live one that ran at it. */
+ * which moved no flashed field, at the flashed one of a layout that ran at it: one whose ID the build has, or one
+ * before the live layout while that still runs at it. */
 static int same_places(const u8 *index, u32 nindex, const struct ds_state *live, const struct ds_flashed *fl, u32 s, u32 g)
 {
-    u32 at = KN_HEAD, k, i, c = dl_rd16(index + 6);
+    u32 at = KN_HEAD, k, c = dl_rd16(index + 6);
     if (g == fl->gen[s])
         return 1;
-    for (k = 0; g && live->gen[s] == fl->gen[s] && k < c; k++, at += rec_size(index + at, nindex - at))
-        for (i = 0; index[at + 9 + s] == fl->gen[s] && index[at + 14 + s] == g && i < live->nids; i++)
-            if (live->ids[i] == dl_rd32(index + at))
-                return 1;
+    for (k = 0; g && k < c; k++, at += rec_size(index + at, nindex - at))
+        if (index[at + 9 + s] == fl->gen[s] && index[at + 14 + s] == g
+            && (has_id(fl->ids, fl->nids, dl_rd32(index + at))
+                || (live->gen[s] == fl->gen[s] && has_id(live->ids, live->nids, dl_rd32(index + at)))))
+            return 1;
     return 0;
 }
 
 /* the bits of an item of layout L that stay where they are: the flashed build's, when L was placed on the same build,
- * or on one the live build descends from and no repack moved them since (p, L's record, has that build's generations) */
+ * or on one the live build descends from (its ID is one of the build's or of the live layout's ancestors) and no repack moved them since (p, L's record, has that build's generations) */
 static void keep_bits(struct pj_layout *L, const u8 *p, const u8 *index, u32 nindex, const struct ds_state *live,
                       const struct ds_flashed *fl)
 {
-    u32 s, i, k, r, same = L->flashed == live->flashed_id, older = 0;
-    for (i = 0; !same && fl->has_lay && i < live->nids; i++)
-        older |= live->ids[i] == L->flashed;
+    u32 s, i, k, r, same = L->flashed == live->flashed_id;
+    int older = fl->has_lay && (has_id(fl->ids, fl->nids, L->flashed) || has_id(live->ids, live->nids, L->flashed));
     for (s = 0; s < 2; s++) {
         if (!same && !(older && same_places(index, nindex, live, fl, s, p[14 + s])))
             continue;

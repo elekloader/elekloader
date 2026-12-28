@@ -168,6 +168,7 @@ def device(work, check, key):
         old = ds.decode(s1)
         for s, g in (('sound', 8), ('xtrack', 3), ('cproject', 2)):
             old['scopes'][s]['gen'] = g
+        old['ids'] = [0x1000 + i for i in range(15)]        # and a full list of earlier layouts, none a flashed one
         s8, q8 = alike('loaded, scopes repacked before', E, [M, N], ds.encode(old))
         G = Built(B, [M], lock=E.out.store, state=ds.decode(s8))
         gens = G.out.store['generation']
@@ -178,7 +179,7 @@ def device(work, check, key):
         for what, more in (('alone', []), ('beside the other mod', [N])):
             _s, q = alike('the first boot after it, ' + what, G, more, s8)
             check('%s: no scope repacked, %s' % (key, what), q.placed.generations == q8.placed.generations
-                  and q8.placed.id in q.placed.ancestors and q.placed.id == G.build.base.flashed_id, q.placed.notes)
+                  and q8.placed.id in q.placed.ancestors and E.build.base.flashed_id in q.placed.ancestors and q.placed.id == G.build.base.flashed_id, q.placed.notes)
 
         # the build's first extension field, with no .store given: only the scope it is in repacks
         R = mod(B, 'rows', [{'sym': 'r_arr', 'scope': 'track', 'bits': 7, 'count': 64}])

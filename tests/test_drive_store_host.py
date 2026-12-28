@@ -294,6 +294,9 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
                     g.update({s: 1 for s in g})
                     u[turn.choice(list(u))] += 8
                     nfirst += st is not None
+            if st is not None and turn.random() < 0.15:     # a .store with a full list of earlier layouts
+                st['ids'] = (st['ids'] + [0x7e570000 + i for i in range(15)])[:15]
+                prev = ds.encode(st)
             took = st is not None and turn.random() < 0.25
             if took:                            # a build given the .store: its generations and IDs
                 now = {s: sc['gen'] for s, sc in st['scopes'].items()}

@@ -67,10 +67,10 @@ def _rec_key(f):
     return f['scope'], f['mod'], f['sym'], f['bits'], f.get('init', 0)
 
 
-def convert(known, live, used, scope, item_id, gen, bits, listed=None, fgen=None):
+def convert(known, live, used, scope, item_id, gen, bits, listed=None, fgen=None, build=()):
     """known: [state] (the index's layouts), live: the live state, used: the flashed build's used bits by
     scope; listed: the sound and kit fields its layout record lists (None: a build without it), fgen its generations
-    by scope -> (the converted bytes, the mask of live bits written), or None for an item no known layout
+    by scope, build its layout ID and ancestors -> (the converted bytes, the mask of live bits written), or None for an item no known layout
     wrote"""
     n = BYTES[scope]
     for L in known:
@@ -86,9 +86,10 @@ def convert(known, live, used, scope, item_id, gen, bits, listed=None, fgen=None
     own = set(range(used[scope])) if listed is None else {
         f['offset'] + i for f in listed if f['scope'] == scope for i in range(f['bits'])}
     # the flashed generations whose places are the live build's: its own, and those under a loader's repack it took over
-    gens = {fgen[scope]} | {M['scopes'][scope]['fgen'] for M in known if M['id'] in live['ids'] and M['scopes'][scope]['fgen']
-                            and M['scopes'][scope]['gen'] == live['scopes'][scope]['gen'] == fgen[scope]} if listed is not None else ()
-    older = listed is not None and L['flashed_id'] in live['ids'] and L['scopes'][scope]['fgen'] in gens
+    gens = {fgen[scope]} | {M['scopes'][scope]['fgen'] for M in known if M['scopes'][scope]['fgen']
+                            and M['scopes'][scope]['gen'] == fgen[scope] and (M['id'] in build or (
+                                M['id'] in live['ids'] and live['scopes'][scope]['gen'] == fgen[scope]))} if listed is not None else ()
+    older = listed is not None and (L['flashed_id'] in live['ids'] or L['flashed_id'] in build) and L['scopes'][scope]['fgen'] in gens
     if not same:
         own -= {f['offset'] + i for f in L['fields'] + L['parked'] if f['scope'] == scope for i in range(f['bits'])}
     kept = {i for i in own if i < 8 * n} if same or older else set()
