@@ -11,6 +11,7 @@ build, as the command line and the window do.
 
 The worker calls call(name, args_json, data, progress) and gets JSON back.
 """
+import base64
 import hashlib
 import json
 import os
@@ -18,11 +19,11 @@ import shutil
 import time
 
 import elekloader
-from elekloader import devices, elemod, formats, gui, patch, splash
+from elekloader import devices, drive_store, elemod, formats, gui, patch, splash
 
 WORK = '/work'
-STOCK, MODS, CORE, OUT = (os.path.join(WORK, d) for d in ('stock', 'mods', 'core', 'out'))
-for d in (STOCK, MODS, CORE, OUT):
+STOCK, MODS, CORE, OUT, DRIVE = (os.path.join(WORK, d) for d in ('stock', 'mods', 'core', 'out', 'drive'))
+for d in (STOCK, MODS, CORE, OUT, DRIVE):
     os.makedirs(d, exist_ok=True)
 
 # the user's mods are the library; the site's cores are listed beside them,
@@ -64,6 +65,8 @@ def _device(d, rel=None):
             'container': d.container, 'version_len': d.version_len,
             'exact_len': d.container == 'ele3', 'recovery': d.recovery,
             'card_file': d.container == 'elek', 'linkable': d.linkable(),
+            # its Drive Loader keeps loaded mods' data in /mods/.store: read_drive, check and build take it
+            'drive_store': gui.has_drive(d),
             # builds for a converter to another product (Device.converters): the page offers each
             # as a device of its own, on this device's stock file and mods
             'converters': [{'key': c.key, 'name': c.name, 'oses': sorted(c.spans), 'convert': c.convert,
@@ -186,9 +189,39 @@ def tick(args, data):
     return sorted(gui.with_requirements(descs, set(args['enabled']), args['path']))
 
 
+def _drive(given):
+    """The unit's /mods/.store, and its .units if it has one, as the page sends them ({'store', 'units'}, base64)
+    -> their state (patch.read_drive_state), or None for none. Raises PatchError."""
+    if not given:
+        return None
+    paths = [os.path.join(DRIVE, '.' + k) for k in ('store', 'units') if k == 'store' or given.get(k)]
+    for p in paths:
+        with open(p, 'wb') as fh:
+            fh.write(base64.b64decode(given.get(os.path.basename(p)[1:]) or ''))
+    try:
+        return patch.read_drive_state(*paths)
+    except patch.PatchError as e:
+        raise patch.PatchError(str(e).replace(DRIVE + '/', 'the unit\'s '))
+
+
+def read_drive(args, data):
+    """What the unit's .store (args['drive'], as _drive takes it) keeps: its layout ID and the mods it has data of."""
+    try:
+        st = _drive(args['drive'])
+    except patch.PatchError as e:
+        return {'ok': False, 'error': str(e)}
+    return {'ok': True, 'id': '0x%08x' % st['id'], 'mods': drive_store.mods_of(st)}
+
+
 def check(args, data):
+    """The live check; with the build's lockfile ('store') and the unit's .store ('drive') as build takes them, what
+    the build will do with them (gui.LoaderModel.check's 'drive_...')."""
     model.converter = args.get('converter') or None
-    return model.check(sorted(args['enabled']))
+    try:
+        drive = _drive(args.get('drive'))
+    except patch.PatchError as e:
+        return {'ok': False, 'headline': 'The unit\'s .store cannot be read', 'problems': [str(e)], 'status': {}}
+    return model.check(sorted(args['enabled']), args.get('store'), drive)
 
 
 def _version_problem(v):
@@ -241,7 +274,7 @@ def build(args, data, progress=None):
     try:
         outputs, man = patch.build(model.stock['path'], sorted(args['enabled']),
                                    args['version'] or None, log=say, lock=args.get('store'),
-                                   converter=model.converter)
+                                   drive=_drive(args.get('drive')), converter=model.converter)
         patch.save(outputs, man, os.path.join(OUT, name))
     except patch.PatchError as e:
         return {'ok': False, 'error': str(e), 'log': log,
@@ -266,11 +299,13 @@ def build(args, data, progress=None):
             'recovery': man['converter']['recovery'] if man.get('converter') else model.dev.recovery,
             'converter': man.get('converter'),
             # a core with mod storage: the lockfile to keep for the next build
-            'store': man.get('store')}
+            'store': man.get('store'),
+            # whether the mod data of the unit's .store carries over (link.link's drive_carry), None without one
+            'drive_carry': man.get('drive_carry')}
 
 
 CALLS = {f.__name__: f for f in (info, add_core, set_stock, add_mod, make_splash, remove_mod, mods,
-                                  tick, check, version)}
+                                  tick, read_drive, check, version)}
 
 
 def call(name, args_json, data=None, progress=None):

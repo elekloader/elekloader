@@ -66,7 +66,8 @@ def build(stock_path, mod_paths, version=None, check_only=False, log=print, lock
     """-> (outputs {'syx': bytes[, 'bin': bytes]} or None, manifest dict).
     lock: the mod-storage lockfile (a dict), or None for a new one; the new
     one is the manifest's 'store'. drive: what the unit's +Drive keeps
-    (read_drive_state), None to keep the lockfile's, False to drop it.
+    (read_drive_state), None to keep the lockfile's, False to drop it; given one, the
+    manifest's 'drive_carry' says whether its mod data carries over (link.link).
     converter: a key of the device's converters ('taktone'): a build for
     it, its needs checked (Device.for_converter). Raises PatchError."""
     try:
@@ -154,6 +155,8 @@ def build(stock_path, mod_paths, version=None, check_only=False, log=print, lock
             man['store'] = linked.store
             for n in linked.store_notes:
                 log('storage: ' + n)
+        if linked.drive_carry is not None:
+            man['drive_carry'] = linked.drive_carry
         if linked.knobs:
             man['knobs'] = linked.knobs
         for n in linked.knob_notes:
@@ -271,7 +274,7 @@ def _read_store_file(path):
             raise PatchError('%s: %s' % (path, e))
     if drive_store.decode(raw) is None:
         raise PatchError('%s is not a .store or .units the Drive Loader wrote (its magic, format, size or CRC); '
-                         'the loader places afresh from such a file: give --drive-store none' % path)
+                         'the loader places afresh from such a file' % path)
     return raw
 
 
@@ -365,7 +368,7 @@ def main(argv=None):
         try:
             drive = read_drive_state(a.drive_store, a.drive_units)
         except PatchError as e:
-            print('REFUSED: %s' % e)
+            print('REFUSED: %s (--drive-store none builds without it)' % e)
             return 1
         held = drive_store.reserve(drive)
         print('READ the +Drive\'s .store (layout ID %s) from %s: %d lock codes, %d CCs'

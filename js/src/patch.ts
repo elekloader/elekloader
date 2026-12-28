@@ -61,7 +61,7 @@ function readStoreFile(file: File): Uint8Array {
   }
   if (driveStore.decode(raw) === null)
     throw new PatchError(`${file.path} is not a .store or .units the Drive Loader wrote (its magic, format, size or CRC); `
-      + 'the loader places afresh from such a file: give --drive-store none')
+      + 'the loader places afresh from such a file')
   return raw
 }
 
@@ -79,7 +79,8 @@ const now = () => (typeof performance !== 'undefined' ? performance.now() : Date
 /** -> [outputs {syx[, bin]} or null, manifest]. Throws PatchError. `stock` is the stock file (or Elektron's zip).
  * lock: the mod-storage lockfile, or null for a new one; the new one is the manifest's `store`. converter: a key of
  * the device's converters ('taktone'): a build for it, its needs checked (forConverter). drive: what the unit's +Drive
- * keeps (readDriveState), null to keep the lockfile's, false to drop it. */
+ * keeps (readDriveState), null to keep the lockfile's, false to drop it; given one, the manifest's drive_carry says
+ * whether its mod data carries over (link.ts DriveCarry). */
 export async function build(stock: File, modFiles: File[], version: string | null = null, checkOnly = false,
   log: (line: string) => void = () => {}, lock: Lock | null = null,
   converter: string | null = null, drive: driveStore.State | Drive | false | null = null): Promise<[formats.Outputs | null, Record<string, any>]> {
@@ -168,6 +169,7 @@ export async function build(stock: File, modFiles: File[], version: string | nul
     if (linked.store !== null) {
       man.store = linked.store
       for (const n of linked.storeNotes) log('storage: ' + n)
+      if (linked.driveCarry !== null) man.drive_carry = linked.driveCarry
     }
     if (linked.knobs.size) man.knobs = Object.fromEntries(linked.knobs)
     for (const n of linked.knobNotes) log('knobs: ' + n)

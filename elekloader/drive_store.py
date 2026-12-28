@@ -1969,6 +1969,19 @@ def is_state(d):
     return isinstance(d, dict) and 'scopes' in d
 
 
+def knows(lock, st):
+    """Was the state (decode()'s) written under this lockfile's layout or an ancestor's?"""
+    return lock is not None and st['flashed_id'] in [int(x, 16) for x in [lock['id']] + lock['ancestors']]
+
+
+def mods_of(st):
+    """The ids of the mods whose data the state (decode()'s) holds places for, loaded or parked."""
+    return sorted({f['mod'] for f in st['fields'] + st['parked']})
+
+
+NO_CARRY = 'the +Drive\'s mod data does not carry over to this build: '
+
+
 def _pieces(xs, a, b):
     """Freed fields with no name over the bits a..b of a scope: bits the loader gave out for a field since forgotten."""
     out = []
@@ -1998,13 +2011,13 @@ def carry(lock, st, dev_key, core=None):
     keep = reserve(st)
 
     def no(why):
-        return None, keep, ['the +Drive\'s mod data does not carry over to this build: ' + why]
+        return None, keep, [NO_CARRY + why]
     if lock is None:
         return no('it is a new lockfile, not the one of the build the .store was written under')
     store.check_lock(lock, dev_key)
     lock = copy.deepcopy(lock)
     ids = [int(x, 16) for x in [lock['id']] + lock['ancestors']]
-    if st['flashed_id'] not in ids:
+    if not knows(lock, st):
         return no('its .store was written under a build with layout ID 0x%08x, which this lockfile does not know'
                   % st['flashed_id'])
     ks = store.kinds(dev_key)

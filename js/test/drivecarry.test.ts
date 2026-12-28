@@ -5,6 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { Bridge } from '../src/bridge.ts'
 import { fromHex, sha, toHex } from '../src/bytes.ts'
 import * as desc from '../src/desc.ts'
 import { devices } from '../src/devices.ts'
@@ -65,6 +66,14 @@ test('whole builds given a lockfile and a .store: link.py\'s images, descriptors
           c.state === null ? null : ds.decode(fromHex(c.state)))
         assert.equal(store.dumps(out.store!), c.store, what)
         assert.deepEqual(out.storeNotes, c.notes, what)
+        assert.deepEqual(out.driveCarry, c.carry, what)
+        const br = new Bridge(), { mods, ...says } = c.page
+        Object.assign(br.model, { stock: { ok: true }, dev, rel: dev.releases.at(-1), img: image })
+        const enabled = c.docs.map((d: Record<string, any>) => br.addMod({ name: d.id + '.elemod' }, new TextEncoder().encode(JSON.stringify(d))).mod!.path)
+        const given = c.state === null ? null : { store: Buffer.from(c.state, 'hex').toString('base64') }
+        const live: Record<string, unknown> = br.check({ enabled, store: c.lock, drive: given })
+        assert.deepEqual(Object.fromEntries(Object.entries(live).filter(([k]) => k.startsWith('drive_'))), says, what)
+        if (given) assert.deepEqual(br.readDrive({ drive: given }).mods, mods, what)
         const blk = fromHex(c.desc)!, d = desc.decode(blk)
         assert.deepEqual(d.abi, d.layout ? [1, 5] : [1, 4], what)
         assert.equal(toHex(desc.encode(d)), c.desc, what)
@@ -78,6 +87,17 @@ test('whole builds given a lockfile and a .store: link.py\'s images, descriptors
       dev.releases.pop()
     }
   }
+})
+
+test('a page\'s .store that is none: read_drive, check and build say so', async () => {
+  const br = new Bridge(), drive = { store: 'AAAA' }
+  const r = br.readDrive({ drive })
+  assert.equal(r.ok, false)
+  assert.match(r.error!, /^the unit's \.store is not a \.store or \.units the Drive Loader wrote/)
+  assert.equal(br.check({ enabled: [], drive }).headline, 'The unit\'s .store cannot be read')
+  br.model.stock = { ok: true, path: '/work/stock/x.syx' }
+  assert.equal((await br.build({ enabled: [], version: '', name: 'x', drive })).error, r.error)
+  assert.deepEqual(br.info().devices.filter(d => d.drive_store).map(d => d.key), ['analog-rytm-mk2', 'analog-four-mk2'])
 })
 
 test('readDriveState: the unit\'s .store and .units, and what it says of another file', () => {
