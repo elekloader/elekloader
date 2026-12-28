@@ -85,10 +85,15 @@ def convert(known, live, used, scope, item_id, gen, bits, listed=None, fgen=None
     # or on an ancestor of it that no repack separates, less those a field of L was on
     own = set(range(used[scope])) if listed is None else {
         f['offset'] + i for f in listed if f['scope'] == scope for i in range(f['bits'])}
-    # the flashed generations whose places are the live build's: its own, and those under a loader's repack it took over
-    gens = {fgen[scope]} | {M['scopes'][scope]['fgen'] for M in known if M['scopes'][scope]['fgen']
-                            and M['scopes'][scope]['gen'] == fgen[scope] and (M['id'] in build or (
-                                M['id'] in live['ids'] and live['scopes'][scope]['gen'] == fgen[scope]))} if listed is not None else ()
+    # the flashed generations whose places are the live build's: its own, those under a loader's repack it took over,
+    # and those under one that a build before it took over
+    gens = {fgen[scope]} if listed is not None else set()
+    for _ in known:
+        for M in known:
+            m, to = M['scopes'][scope], fgen and fgen[scope]
+            if m['fgen'] and m['gen'] in gens and (M['id'] in build or m['gen'] == to == live['scopes'][scope]['gen']
+                                                   and M['id'] in live['ids']):
+                gens = gens | {m['fgen']}
     older = listed is not None and (L['flashed_id'] in live['ids'] or L['flashed_id'] in build) and L['scopes'][scope]['fgen'] in gens
     if not same:
         own -= {f['offset'] + i for f in L['fields'] + L['parked'] if f['scope'] == scope for i in range(f['bits'])}

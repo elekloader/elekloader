@@ -194,6 +194,15 @@ class Convert(Host):
             self.assertEqual((out[0], out[2]), (0xfc, 0))
             out = self.conv([anc, ran], now, 'sound', 0x57, 1, bits, listed=listed, fgen=(8, 1), build=(0x99, 0x58))
             self.assertFalse(any(out))
+        # two builds, each of which took over a repack: 0x4444 (1, the loader at 2), 0x4445 (2, at 3), 0x4446 (3)
+        one = layout(0x5a, [], gens={'sound': 2}, flashed=0x4444)
+        two = layout(0x5b, [], gens={'sound': 3}, flashed=0x4445, fgen=2)
+        now = layout(0x77, [F('b', 'q', 10, 2)], ids=[0x101], gens={'sound': 3}, flashed=0x4446, fgen=3)
+        build = (0x4446, 0x5b, 0x4445, 0x5a, 0x4444)
+        out = self.conv([one, anc, two], now, 'sound', 0x57, 1, bits, listed=listed, fgen=(3, 1), build=build)
+        self.assertEqual((out[0], out[2]), (0xfc, 0))
+        for known in ([one, anc], [anc, two]):              # and not with one of them unknown
+            self.assertFalse(any(self.conv(known, now, 'sound', 0x57, 1, bits, listed=listed, fgen=(3, 1), build=build)))
         out = self.conv([layout(0x57, [], flashed=0x5555)], live, 'sound', 0x57, 1, bits, listed=listed)
         self.assertEqual(out, bytes(4))
 

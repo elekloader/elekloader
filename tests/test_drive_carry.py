@@ -632,6 +632,30 @@ def test_a_full_list_of_earlier_layouts():
             assert load(d, [ZED], raw)[1].generations == p.generations, full
 
 
+def test_the_builds_own_earlier_ids_stay_when_the_list_is_cut():
+    """Three builds and more, the loader's 15 earlier IDs each time: the converter needs every build's ID."""
+    lock, _ = flash(None, [OTHER])
+    flashed, raw = [], None
+    for i in range(5):
+        flashed.append(int(lock['id'], 16))
+        st = ds.decode(load(lock, [CHOP], raw)[1].bytes)
+        st['ids'] = [0x1000 * (i + 1) + k for k in range(15)]
+        raw = load(lock, [CHOP, mod('m%d' % i, f('m_glob', 'global', 1))], ds.encode(st))[1].bytes
+        flashed.append(ds.decode(raw)['id'])
+        lock, notes = flash(lock, [OTHER, mod('n%d' % i, f('n_track', 'track', 1))], raw)
+        assert len(lock['ancestors']) == 15
+        have = [int(x, 16) for x in lock['ancestors']]
+        assert all(x in have for x in flashed[-9:]), i      # each build's and the layout it took over
+        gone = [x for x in flashed if x not in have]
+        said = [t for t in notes if 'dropped off' in t]
+        assert all('0x%08x' % x in said[0] for x in gone)
+        assert bool(said) == (i > 0) and not any('0x%08x' % x in t for x in have for t in said)
+    n, _ = flash(None, [OTHER])
+    m, _ = flash(n, [OTHER, LATE])
+    p = load(m, [CHOP], None)[1]
+    assert not any('dropped off' in t for t in flash(m, [OTHER, LATE, CHOP], p.bytes)[1])
+
+
 # ---- any set, any order ------------------------------------------------------------------------------
 
 def rand_mod(rng, ident, wide):

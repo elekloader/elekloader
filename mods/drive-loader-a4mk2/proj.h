@@ -73,6 +73,7 @@ struct pj_layout {
     u32 id, flashed;
     u32 anc[DS_MAX_IDS];
     u8 nanc, gen[2];                     /* [0] sound, [1] kit */
+    u8 moved;                            /* the loader had repacked one: same_places (proj.c) needs the record */
     u16 nmv[2];
     struct pj_move *mv[2];
     u8 keep[2][PJ_MASK];                 /* the flashed build's bits that stay where they are */

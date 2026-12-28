@@ -44,6 +44,7 @@ const HEAD = 0x28
 const SCOPE_REC = 8
 const MAX_IDS = 15                              // the last 15 live IDs before this one
 const MAX_ANCESTORS = 15
+const KEEP_OWN = 7                              // carry: the lockfile's earlier IDs kept before .store's
 const MAX_INITS = 63
 const MAX_BITS = 32
 const ID_HASH = 'ELKDRIVE'                      // the layout ID's hash starts with these bytes
@@ -1867,10 +1868,17 @@ export function carry(lock0: store.Lock | null, st: State, devKey: string, core:
     delete keep.machines
     if (left.length) keep.machines = left
   }
-  // the lockfile's own IDs down to the build .store was written under first: the list is cut (drive_store.carry)
+  // the lockfile's own IDs down to the build .store was written under, then KEEP_OWN more: the list is cut (drive_store.carry)
   const head = [...ids.slice(0, ids.indexOf(st.flashed_id)).filter(x => x !== st.id).slice(0, store.MAX_ANCESTORS - 2), st.flashed_id]
-  lock.ancestors = [...new Set([...head, ...st.ids, ...ids])].filter(x => x !== st.id).map(store.idStr).slice(0, store.MAX_ANCESTORS)
+  const own = [...new Set(ids)].filter(x => !head.includes(x) && x !== st.id)
+  const anc = [...new Set([...head, ...own.slice(0, KEEP_OWN), ...st.ids, ...ids])].filter(x => x !== st.id).slice(0, store.MAX_ANCESTORS - 1)
+  lock.ancestors = anc.map(store.idStr)
   lock.id = store.idStr(st.id)
   const n = new Set(held.map(keyOf)).size
-  return [lock, keep, [`the +Drive's mod data carries over: ${n} field${n === 1 ? '' : 's'} keep${n === 1 ? 's' : ''} the place${n === 1 ? '' : 's'} the Drive Loader gave`]]
+  const notes = [`the +Drive's mod data carries over: ${n} field${n === 1 ? '' : 's'} keep${n === 1 ? 's' : ''} the place${n === 1 ? '' : 's'} the Drive Loader gave`]
+  const dropped = own.filter(x => !anc.includes(x) && !st.ids.includes(x))
+  if (dropped.length)
+    notes.push(`the lockfile keeps ${store.MAX_ANCESTORS} earlier layout IDs, so ${dropped.map(store.idStr).join(', ')} dropped off: `
+      + `what was saved under ${dropped.length === 1 ? 'it' : 'them'} and not since may load mod data at defaults`)
+  return [lock, keep, notes]
 }

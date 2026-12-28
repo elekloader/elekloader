@@ -1995,6 +1995,7 @@ def mods_of(st):
     return sorted({f['mod'] for f in st['fields'] + st['parked']})
 
 
+KEEP_OWN = 7                                    # carry: the lockfile's earlier IDs kept before .store's
 NO_CARRY = 'the +Drive\'s mod data does not carry over to this build: '
 
 
@@ -2140,11 +2141,20 @@ def carry(lock, st, dev_key, core=None):
             left = [x for x in keep.pop(live) if x not in {r[what] for r in took}]
         if left:
             keep[live] = left
-    # the lockfile's own IDs down to the build .store was written under come before .store's earlier ones: the list is
-    # cut at 15, and the loader looks for that build's (_took_over, proj.c); one place is the next ID's
+    # the lockfile's own IDs down to the build .store was written under, then up to KEEP_OWN more, come before .store's
+    # earlier ones: the list is cut at 15 (one place is the live ID's), the loader looks for the builds' in it
+    # (_took_over, proj.c) and has .store's itself
     head = [x for x in ids[:ids.index(st['flashed_id'])] if x != st['id']][:store.MAX_ANCESTORS - 2] + [st['flashed_id']]
-    lock['ancestors'] = [store._idstr(x) for x in dict.fromkeys(head + st['ids'] + ids) if x != st['id']][:store.MAX_ANCESTORS]
+    own = [x for x in dict.fromkeys(ids) if x not in head and x != st['id']]
+    anc = [x for x in dict.fromkeys(head + own[:KEEP_OWN] + st['ids'] + ids) if x != st['id']][:store.MAX_ANCESTORS - 1]
+    lock['ancestors'] = [store._idstr(x) for x in anc]
     lock['id'] = store._idstr(st['id'])
     n = len({(f['mod'], f['sym']) for f in held})
-    return lock, keep, ['the +Drive\'s mod data carries over: %d field%s keep%s the place%s the Drive Loader gave'
-                        % (n, '' if n == 1 else 's', 's' if n == 1 else '', '' if n == 1 else 's')]
+    notes = ['the +Drive\'s mod data carries over: %d field%s keep%s the place%s the Drive Loader gave'
+             % (n, '' if n == 1 else 's', 's' if n == 1 else '', '' if n == 1 else 's')]
+    lost = [x for x in own if x not in anc and x not in st['ids']]
+    if lost:
+        notes.append('the lockfile keeps %d earlier layout IDs, so %s dropped off: what was saved under %s and not since '
+                     'may load mod data at defaults' % (store.MAX_ANCESTORS, ', '.join(map(store._idstr, lost)),
+                                                        'it' if len(lost) == 1 else 'them'))
+    return lock, keep, notes

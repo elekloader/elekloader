@@ -318,22 +318,29 @@ static int has_id(const u32 *ids, u32 n, u32 id)
 /* Are the flashed fields of sound (s 0) or kit (1) where a flashed build of generation g had them? At the live
  * build's own generation; and where that is a repack of the loader's that the build took over (docs/DRIVE-CARRY.md),
  * which moved no flashed field, at the flashed one of a layout that ran at it: one whose ID the build has, or one
- * before the live layout while that still runs at it. */
+ * before the live layout while that still runs at it. And so on back, by the build's IDs, over each such take-over. */
 static int same_places(const u8 *index, u32 nindex, const struct ds_state *live, const struct ds_flashed *fl, u32 s, u32 g)
 {
-    u32 at = KN_HEAD, k, c = dl_rd16(index + 6);
-    if (g == fl->gen[s])
-        return 1;
-    for (k = 0; g && k < c; k++, at += rec_size(index + at, nindex - at))
-        if (index[at + 9 + s] == fl->gen[s] && index[at + 14 + s] == g
-            && (has_id(fl->ids, fl->nids, dl_rd32(index + at))
-                || (live->gen[s] == fl->gen[s] && has_id(live->ids, live->nids, dl_rd32(index + at)))))
-            return 1;
-    return 0;
+    u32 in[8], at, k, c = dl_rd16(index + 6), to = fl->gen[s];
+    int more = 1;
+    dl_memset(in, 0, sizeof in);         /* the flashed generations with the live build's places, found from the last back */
+    in[to >> 5] |= 1u << (to & 31);
+    while (more && g && !(in[g >> 5] >> (g & 31) & 1))
+        for (more = 0, k = 0, at = KN_HEAD; k < c; k++, at += rec_size(index + at, nindex - at)) {
+            u32 ran = index[at + 9 + s], was = index[at + 14 + s], id = dl_rd32(index + at);
+            if (was && in[ran >> 5] >> (ran & 31) & 1 && !(in[was >> 5] >> (was & 31) & 1)
+                && (has_id(fl->ids, fl->nids, id)
+                    || (ran == to && live->gen[s] == to && has_id(live->ids, live->nids, id)))) {
+                in[was >> 5] |= 1u << (was & 31);
+                more = 1;
+            }
+        }
+    return in[g >> 5] >> (g & 31) & 1;
 }
 
 /* the bits of an item of layout L that stay where they are: the flashed build's, when L was placed on the same build,
- * or on one the live build descends from (its ID is one of the build's or of the live layout's ancestors) and no repack moved them since (p, L's record, has that build's generations) */
+ * or on one the live build descends from (its ID is one of the build's or of the live layout's ancestors) and no
+ * repack moved them since (p, L's record, has that build's generations) */
 static void keep_bits(struct pj_layout *L, const u8 *p, const u8 *index, u32 nindex, const struct ds_state *live,
                       const struct ds_flashed *fl)
 {
@@ -384,6 +391,7 @@ int pj_table_build(struct pj_table *t, const u8 *index, u32 nindex, const u8 *li
         L->nanc = p[8];
         L->gen[0] = p[9];
         L->gen[1] = p[10];
+        L->moved = (p[14] && p[14] != p[9]) || (p[15] && p[15] != p[10]);
         for (i = 0; i < L->nanc; i++)
             L->anc[i] = dl_rd32(p + 16 + 4 * i);
         for (i = 0; i < 2; i++) {
