@@ -465,9 +465,9 @@ class LoaderModel:
         if r['drive_lock']:
             return 'hint', 'New project data in this build: %s. If you ran any mods from the +Drive, choose the ' \
                 'unit\'s .store, so what they saved stays.' % ', '.join(new)
-        return 'hint', 'This profile has built nothing yet, so it has no lockfile. If %s ran from the +Drive, build ' \
-            'with the profile that built the firmware on the unit, and its .store: without both, what was saved does ' \
-            'not carry over.' % (', '.join(new) if len(new) < 4 else 'any of these mods')
+        return 'hint', 'This profile has built nothing yet, so it has no lockfile. If you ran any mods from the +Drive, ' \
+            'build with the profile that built the firmware on the unit, and its .store: without both, what they ' \
+            'saved does not carry over.'
 
     def build(self, paths, version, out_path):
         """Build, verify and write out_path (+ .json, + .map.json). -> facts.
