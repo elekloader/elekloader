@@ -1179,8 +1179,9 @@ struct ds_state *ds_decode(const u8 *p, u32 n)
                 goto bad;
             if (f->scope < 1 || f->scope > nsc || f->bits < 1 || f->bits > DS_MAX_BITS
                 || (f->bits < 32 && f->init >> f->bits) || f->kind > DS_KIND_COLD || (f->kind != 0) != (f->more != 0)
-                || (f->kind && (!FAR(f->scope) || f->init)) || (f->kind == DS_KIND_COLD) != CS(f->scope)
-                || ((f->kind == DS_KIND_BLOB || f->kind == DS_KIND_COLD) && (f->bits != 8 || f->more > DS_MAX_BLOB))
+                || (f->kind && !FAR(f->scope)) || (f->kind == DS_KIND_COLD) != CS(f->scope)
+                || ((f->kind == DS_KIND_BLOB || f->kind == DS_KIND_COLD)
+                    && (f->bits != 8 || f->init || f->more > DS_MAX_BLOB))
                 || (f->kind == DS_KIND_ARRAY && f->more > DS_MAX_COUNT) || (f->kind == DS_KIND_COLD && f->off % 8))
                 goto bad;
             /* a key needs its scope's array: scene and perf xkit's, step xtrack's (drive_store.decode; 3, a

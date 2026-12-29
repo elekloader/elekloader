@@ -210,7 +210,8 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
                 continue
             if keyed and r.random() < 0.2:          # a perf- or step-scope field (core-a4mk2 0.14)
                 fields.append({'sym': 's%s_%d' % (names[i].encode('utf-8').hex(), k),
-                               'scope': r.choice(['perf', 'step', 'step']), 'bits': r.choice([1, 3, 8])})
+                               'scope': r.choice(['perf', 'step', 'step']), 'bits': r.choice([1, 3, 8]),
+                               'init': r.randrange(2)})
                 continue
             scope = r.choice(['sound', 'sound', 'kit', 'global', 'project', 'track'])
             bits = r.choice([1, 2, 3, 4, 7, 8, 16, 28])
@@ -233,7 +234,7 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
                 f['init'] = r.randrange(1, 1 << bits)
             if ext and r.random() < 0.4:            # "inline" true or false; or an array
                 c = r.random()
-                if c < 0.3 and not f.get('lock') and not f.get('handle') and 'init' not in f:
+                if c < 0.3 and not f.get('lock') and not f.get('handle'):
                     f['count'] = r.choice([2, 40, 300, 2000])
                 else:
                     f['inline'] = c < 0.6

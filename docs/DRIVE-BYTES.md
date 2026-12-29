@@ -49,6 +49,9 @@ extension generations once an extension field exists or an extension
 generation moved, and an extension field's record in it is 16 bytes (the
 scope, bits and kind bytes, u8 0, u32 offset, u32 init, u32 count or bytes).
 A loader before 0.18 reads a format 5 file as none.
+An array (a keyed field too) may have an init, a blob none; a loader before
+drive-loader-ar2 0.27 or drive-loader-a4mk2 0.14 reads a file with such an
+array as none.
 
 Format 6 (the Rytm with cold blobs, core-ar2 0.29; written while the
 flashed build keeps cold blobs) is format 5 with the two cold scopes'
