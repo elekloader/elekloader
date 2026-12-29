@@ -8,7 +8,8 @@
 // its free room and largest run, and whose BEGIN is refused S_NO_ROOM when no free run holds the upload (a replaced
 // file's room comes back only at END).
 // The patcher's own engine (Pyodide) is not on this test's site: only the view is tested. The old +Drive mods view's
-// address (#drive) opens it.
+// address (#drive) opens it. Last, the Build view's step for a mod's data (elekloader's docs/DRIVE-CARRY.md): it reads
+// .store and .units from the mocked unit and hands them to a stand-in for the engine's worker.
 //
 //   node tests/test_telos_view.mjs      (Playwright with its Chromium; it skips without them)
 import { createRequire } from 'node:module';
@@ -78,7 +79,7 @@ function mock(cfg) {
     const names = Object.keys(U.files).sort();
     if (cmd === 1) {
       const [n, f, l] = U.sectors ? [U.sectors, free(), free()] : [U.largest, U.largest, U.largest];
-      return [0, [1, 1, ...be(names.length, 2), ...be(256, 2), ...be(n, 4), ...be(f, 4), ...be(l, 4), ...field('0.5', 8)]];
+      return [0, [cfg.files ? 2 : 1, 1, ...be(names.length, 2), ...be(256, 2), ...be(n, 4), ...be(f, 4), ...be(l, 4), ...field('0.5', 8)]];
     }
     if (cmd === 2) {
       const n = names[b[0]];
@@ -111,6 +112,10 @@ function mock(cfg) {
     if (cmd === 8) { U.running = new Set(U.active); return [0, []]; }
     if (cmd === 9) { U.up = null; return [0, []]; }
     if (cmd === 10) { if (U.running.size) return [14, []]; U.files = {}; U.active = []; return [0, []]; }
+    if (cmd === 11) {                      // READ: 384 bytes from the offset
+      const f = (cfg.files || {})[cstr(b, 4, 32)], at = u32(b, 0);
+      return f ? [0, [...be(f.length, 4), ...be(at, 4), ...f.slice(at, at + 384)]] : [10, []];
+    }
     return [2, []];
   }
   const input = { id: 'in-1', name: cfg.port, manufacturer: 'Elektron', onmidimessage: null };
@@ -134,6 +139,96 @@ function mock(cfg) {
 
 function elemod(name, extra = {}, device = 'analog-rytm-mk2') {
   return { name, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ format: 2, id: name.split('.')[0], version: '0.1', title: name.split('.')[0], target: { device }, ...extra })) };
+}
+
+/** What the page's worker is here: the bridge's replies, with what check and build were given kept in __calls. */
+const WORKER = `
+const dev = { key: 'analog-rytm-mk2', name: 'Analog Rytm MKII', releases: ['1.74'], container: 'ele3', version_len: 4, exact_len: true,
+  recovery: 'x', card_file: false, linkable: true, converters: [], default_version: '2.0a', drive_store: true };
+const mod = { path: '/work/mods/chop.elemod', file: 'chop.elemod', id: 'chop', title: 'Chop', label: 'chop 1', version: '1', format: 2, fits: true, sites: [], requires: [],
+  conflicts: [], names: [], events: [], adds_to: [], tables: [], regions: [], for_device: dev.key, os: '1.74', sha256: 'aa', ram: 0, fast: 0 };
+let added = false, reason = 'the build repacked its sound storage';
+const carry = a => !a.drive ? null : a.store && a.store.id === 'L1' ? { ok: true, why: '', lockfile: true } : { ok: false, why: reason, lockfile: false };
+const on = {
+  init: () => ({ info: { version: '0', supported: '', devices: [dev], exts: ['.elemod'] }, build: {}, python: '3', pyodide: '0', ms: {}, fetched: [] }),
+  set_stock: a => ({ ok: true, file: a.name, sha256: 'cc', device: dev.name, os: '1.74', dev, ms: 1 }),
+  add_mod: () => { added = true; return { ok: true, mod }; },
+  mods: () => added ? [mod] : [], tick: a => [...new Set([...a.enabled, a.path])],
+  read_drive: a => atob(a.drive.store).startsWith('EDST') ? { ok: true, id: '0x00000001', mods: ['chop'] } : { ok: false, error: "the unit's .store is not a .store" },
+  check: a => ({ ok: true, format: 2, ms: 1, status: {}, order: ['chop 1'], load_order: {}, ram: [0, 1], fast: [0, 0], blob: 0, sites: 0,
+    drive_new: a.store && a.store.id === 'L2' ? [] : ['Chop'], drive_lock: !!a.store, drive_carry: carry(a) }),
+  version: () => ({ ok: true, name: 'x.syx' }),
+  build: a => ({ ok: true, files: [], log: [], device: dev.name, os: '1.74', sha256: 'dd', bytes: 1, version: '2.0a', flash_end: '0', headroom: 0, gap: 0, mods: ['chop 1'],
+    untouched: [], recovery: 'x', store: { id: 'L2' }, drive_carry: carry(a) }),
+};
+self.onmessage = e => { const { id, cmd, args } = e.data;
+  if (cmd === 'check' || cmd === 'build') new BroadcastChannel('calls').postMessage({ cmd, args });
+  self.postMessage({ id, ok: true, result: on[cmd](args) }); };`;
+
+async function keepView() {
+  const store = [...Buffer.from('EDST'), ...Array.from({ length: 1000 }, (_, k) => k & 0xff)], units = [1, 2, 3, 250];
+  const page = await browser.newPage({ deviceScaleFactor: process.env.TELOS_SHOTS ? 2 : 1 });
+  page.on('pageerror', e => check('no page error (Build view)', false, e.message));
+  await page.route('**/worker.js*', r => r.fulfill({ contentType: 'text/javascript', body: WORKER }));
+  await page.addInitScript(mock, { port: 'Elektron Analog Rytm MKII', files: { '.store': store, '.units': units } });
+  await page.addInitScript(() => { window.__calls = []; new BroadcastChannel('calls').onmessage = e => window.__calls.push(e.data); });
+  await page.goto(base + '#build');
+  await page.waitForFunction(() => document.getElementById('engine').classList.contains('ok'));
+  const file = name => ({ name, mimeType: 'application/octet-stream', buffer: Buffer.from('x') });
+  const keep = re => page.waitForFunction(s => !document.getElementById('keep').hidden && new RegExp(s).test(document.getElementById('keep').textContent), re.source,
+    { timeout: 10000 }).then(() => true, () => false);
+  const says = () => page.$eval('#keep', e => e.textContent);
+  const press = name => page.click(`#keep button:has-text("${name}")`);
+  const shot = async n => { if (process.env.TELOS_SHOTS) await (await page.$('#step-check')).screenshot({ path: join(process.env.TELOS_SHOTS, `${n}.png`) }); };
+  await page.setInputFiles('#stock-file', file('stock.syx'));
+  await page.waitForFunction(() => document.querySelector('#stock.ok'));
+  check('nothing about mod data without a mod that keeps any', await page.$eval('#keep', e => e.hidden) || !/Chop/.test(await says()));
+  await page.evaluate(() => { const d = new DataTransfer(); d.items.add(new File(['x'], 'chop.elemod')); document.dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); });
+  check('no lockfile: it says so, and offers no read', await keep(/no lockfile/) && !/Read it from the unit/.test(await says()), await says());
+  await shot('keep-no-lockfile');
+
+  const lock = id => page.evaluate(v => {
+    const s = JSON.parse(localStorage.getItem('elekloader.settings'));
+    localStorage.setItem(`elekloader.store.${s.current}.analog-rytm-mk2`, JSON.stringify({ id: v }));
+  }, id);
+  const recheck = async () => { await page.click('#disable-all'); await page.click('#enable-all'); };
+  await lock('L0');
+  await recheck();
+  check('a lockfile, and a mod new to the build: it offers to read the unit', await keep(/Did you run any mods from the \+Drive\?/), await says());
+  await shot('keep-offer');
+  await press('Read it from the unit');
+  check('read, and why it does not carry over', await keep(/does not carry over.*the build repacked its sound storage.*build in the browser, and with the profile/), await says());
+  await shot('keep-lost');
+  const given = await page.evaluate(() => window.__calls.filter(c => c.cmd === 'check').at(-1).args);
+  check('the check got the .store and .units whole, and the lockfile', JSON.stringify(given.drive) === JSON.stringify({ store: Buffer.from(store).toString('base64'), units: Buffer.from(units).toString('base64') })
+    && given.store.id === 'L0', JSON.stringify(given).slice(0, 200));
+  check('only INFO and READ were sent to the unit', await page.evaluate(() => window.__unit.log.length > 2 && window.__unit.log.every(c => c === 1 || c === 11)));
+  await press('Build without it');
+  check('without it: the offer again', await keep(/Did you run any mods/), await says());
+
+  await lock('L1');
+  await recheck();
+  await page.setInputFiles('#keep-pick', [file('unit.store')]);
+  check('a file that is no .store is refused', await keep(/Not read: the unit's \.store is not a \.store/), await says());
+  await page.setInputFiles('#keep-pick', [{ ...file('unit.units'), buffer: Buffer.from(units) }, { ...file('unit.store'), buffer: Buffer.from(store) }]);
+  check('the files chosen carry over', await keep(/✓ Mod data carries over.*\(chop\)/), await says());
+  await shot('keep-ok');
+  await page.waitForFunction(() => !document.getElementById('build').disabled);
+  await page.click('#build');
+  await page.waitForFunction(() => /Firmware built/.test(document.getElementById('result').textContent));
+  check('the build got them, and its result says so', await page.evaluate(() => !!window.__calls.find(c => c.cmd === 'build').args.drive.units)
+    && /Mod data\s*carries over/.test(await page.$eval('#result', e => e.textContent)));
+  await page.waitForFunction(() => window.__calls.at(-1).cmd === 'check' && document.getElementById('keep').hidden, null, { timeout: 10000 }).catch(() => {});
+  check('after the build the .store is done with', await page.$eval('#keep', e => e.hidden) && await page.evaluate(() => !window.__calls.at(-1).args.drive), await says());
+
+  // the unit without one, and the TELOS view's own way to save it
+  await page.goto(base + '#telos');
+  await page.waitForFunction(() => document.getElementById('tm-port').options.length > 0);
+  await page.click('#tm-connect-btn');
+  await page.waitForFunction(() => !document.getElementById('tm-store').hidden && !document.getElementById('view-telos').dataset.busy);
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#tm-save-store')]);
+  check('Save mod data gives the .store as a file', dl.suggestedFilename() === 'analog-rytm-mk2.store' && readFileSync(await dl.path()).equals(Buffer.from(store)), dl.suggestedFilename());
+  await page.close();
 }
 
 const browser = await chromium.launch();
@@ -294,6 +389,10 @@ try {
   await a4.click('#tm-list tr[data-name="small.elemod"] button[aria-label^="Remove"]');
   await idle4();
   check('an A4 mod switched off, then removed', await a4.evaluate(() => !('small.elemod' in window.__unit.files)));
+
+  // the Build view: a mod new to the build that may have run from the +Drive
+  if (!readFileSync(join(WEB, 'index.html'), 'utf8').includes('id="keep"')) console.log('SKIP: this page has no step for the unit\'s .store');
+  else await keepView();
 } finally {
   await browser.close();
   server.close();

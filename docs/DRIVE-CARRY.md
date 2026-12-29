@@ -67,9 +67,32 @@ codes, ids and slots to keep off (DRIVE.md, "A later build"), when:
   had given out;
 - the build's own loader has no `drive_layout`.
 
+## In the app and on the web page
+
+Both ask only on a device with a Drive Loader (`gui.has_drive`), when the
+build has a mod with storage that the profile's lockfile has no live field
+of. The lockfile is the profile's own, so the profile (and on the page, the
+browser) must be the one that built the firmware on the unit; without a
+lockfile they say that nothing carries over.
+
+- **The app** takes the file: **Choose the unit's .store...** under the
+  check. A `.units` beside it, with the same name, is read with it. The
+  file is the TELOS view's **Save mod data (.store)** (one file, the
+  `.units` merged in) or `elekloader mods get .store`.
+- **The web page** reads `.store` and `.units` from the unit over TELOS
+  (READ, so drive-loader-ar2 0.21 or drive-loader-a4mk2 0.9), or takes the
+  file ([WEB.md](WEB.md), "Mod data from the +Drive").
+
+The live check links with the lockfile and the `.store`, so it says before
+the build whether the data carries over, and why not (`link.link`'s
+`drive_carry`, also in the build's manifest). A `.store` serves one build:
+the lockfile that build gives holds its places.
+
 ## Tests
 
 `tests/test_drive_carry.py` (the allocator, with random switches),
 `tests/test_drive_carry_boot.py` (whole builds and the C boot linkers of
 both devices), `js/test/drivecarry.test.ts` (the port, against
-`js/tools/drivecarry_vectors.py`).
+`js/tools/drivecarry_vectors.py`), `tests/test_drive_handover.py` (the app
+and the page's calls), `tests/test_telos_view.mjs` (the page, against a
+mocked unit).

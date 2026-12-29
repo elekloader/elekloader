@@ -3,7 +3,8 @@
 given the unit's .store: drive_store.carry, store.place and store.allocate; a boot on a build that lists its kept
 places: drive_store.fit and allocate), its random switches cut to a few seeds, with what it gave; and
 tests/test_drive_carry_boot.py's whole builds (link.link given a lockfile and a .store) with their descriptors and
-what drive.check says of files on them. test/drivecarry.test.ts checks store.ts, drivestore.ts, link.ts, desc.ts and
+what drive.check says of files on them, and what the live check says of the .store (gui.LoaderModel.check).
+test/drivecarry.test.ts checks store.ts, drivestore.ts, link.ts, desc.ts and
 drive.ts give the same. Run from the repository root:
 
     python js/tools/drivecarry_vectors.py [SEEDS OUT]
@@ -12,12 +13,13 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, 'tests'))
 
-from elekloader import desc, drive, drive_store as ds, store   # noqa: E402
+from elekloader import desc, drive, drive_store as ds, gui, store   # noqa: E402
 from elekloader.elemod import ModError                     # noqa: E402
 import test_drive_carry as T                               # noqa: E402
 import test_drive_carry_boot as TB                         # noqa: E402
@@ -65,6 +67,21 @@ def record(owner, name, given, gave):
     setattr(owner, name, call)
 
 
+def page(B, mods, lock, state):
+    """What the live check says of the lockfile and the .store (gui.LoaderModel.check's "drive_..."), and the mods the
+    .store has data of."""
+    with tempfile.TemporaryDirectory() as tmp:
+        m = gui.LoaderModel(None, tmp, settings=os.path.join(tmp, 'settings.json'))
+        m.stock, m.dev, m.rel, m.img = {'ok': True}, B.dev, B.rel, B.img
+        paths = [os.path.join(tmp, d['id'] + '.elemod') for d in mods]
+        for p, d in zip(paths, mods):
+            with open(p, 'wb') as fh:
+                fh.write(TB.TD_raw(d))
+        c = m.check(paths, lock, state)
+    assert c['ok'], c
+    return dict({k: v for k, v in c.items() if k.startswith('drive_')}, mods=None if state is None else ds.mods_of(state))
+
+
 def builds(key):
     """A mod built in, taken out, loaded, and built in again with the unit's .store given (a bad one, and one for a
     loader without drive_layout, too): each build's image, descriptor, lockfile and notes, and drive.check's word."""
@@ -85,7 +102,8 @@ def builds(key):
             blk = b.out.image[at:at + desc.decode(b.out.image, at)['size']]
             rows.append({'name': name, 'docs': made['docs'], 'lock': lock, 'state': None if state is None else ds.encode(state).hex(),
                          'image_sha256': hashlib.sha256(b.out.image).hexdigest(), 'desc': blk.hex(),
-                         'store': store.dumps(b.out.store), 'notes': b.out.store_notes, 'checks': []})
+                         'store': store.dumps(b.out.store), 'notes': b.out.store_notes, 'carry': b.out.drive_carry,
+                         'page': page(B, made['docs'], lock, state), 'checks': []})
             return b
 
         def check(*mods):                           # drive.ts takes no storage: the mods' ids and slots alone

@@ -1707,6 +1707,15 @@ function ccs(st: State, base: Base, want: Set<string>, kits: Set<string>, notes:
 export const isState = (d: State | store.Drive | false | null | undefined): d is State =>
   typeof d === 'object' && d !== null && 'scopes' in d
 
+/** Was the state (decode()'s) written under this lockfile's layout or an ancestor's? drive_store.knows. */
+export const knows = (lock: store.Lock | null, st: State): boolean =>
+  lock !== null && [lock.id, ...lock.ancestors].some(x => parseInt(x, 16) === st.flashed_id)
+
+/** The ids of the mods whose data the state (decode()'s) holds places for, loaded or parked. drive_store.mods_of. */
+export const modsOf = (st: State): string[] => [...new Set([...st.fields, ...st.parked].map(f => f.mod))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+
+export const NO_CARRY = 'the +Drive\'s mod data does not carry over to this build: '
+
 /** Freed fields with no name over the bits a..b of a scope: bits the loader gave out for a field since forgotten.
  * drive_store._pieces. */
 function pieces(xs: string, a: number, b: number): Field[] {
@@ -1733,12 +1742,12 @@ export function carry(lock0: store.Lock | null, st: State, devKey: string, core:
   [store.Lock | null, store.Drive, string[]] {
   const keep = reserve(st)
   const no = (why: string): [null, store.Drive, string[]] =>
-    [null, keep, ['the +Drive\'s mod data does not carry over to this build: ' + why]]
+    [null, keep, [NO_CARRY + why]]
   if (lock0 === null) return no('it is a new lockfile, not the one of the build the .store was written under')
   store.checkLock(lock0, devKey)
   const lock = JSON.parse(JSON.stringify(lock0)) as store.Lock
   const ids = [lock.id, ...lock.ancestors].map(x => parseInt(x, 16))
-  if (!ids.includes(st.flashed_id))
+  if (!knows(lock, st))
     return no(`its .store was written under a build with layout ID ${hex8(st.flashed_id)}, which this lockfile does not know`)
   const ks = store.kinds(devKey)
   if (kinded(st) !== ks.length > 0) return no('its .store is another device\'s')

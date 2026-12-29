@@ -1041,7 +1041,8 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     and .pool_notes for their "pool_ids"; .pages ({mod id: [first id, count]}). lock: the
     build's lockfile, or None for a new one (elekloader/store.py); drive: what
     the unit's +Drive keeps (drive_store.reserve), as store.allocate takes it, or its .store's state
-    (drive_store.decode), whose places the build then takes (drive_store.carry).
+    (drive_store.decode), whose places the build then takes (drive_store.carry): then .drive_carry says whether it
+    did ({'ok', 'why': the reason it did not, 'lockfile': whether the lockfile knows the .store's build}).
     Raises ModError."""
     if not mods:
         raise ModError('no mods')
@@ -1186,21 +1187,25 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
             if n > store.MAX_SCENE_FIELDS:
                 raise ModError('the mods declare %d %s-scope storage fields; %s keeps at most %d'
                                % (n, per, core.label(), store.MAX_SCENE_FIELDS))
-    new_lock, store_notes, store_syms, carry_notes, carried = None, [], {}, [], False
+    new_lock, store_notes, store_syms, carry_notes, carried, drive_carry = None, [], {}, [], False, None
     if decls and not keeps:
         users = sorted({d[0] for d in decls})
         raise ModError('%s declare%s mod storage, which %s does not keep'
                        % (', '.join(users), 's' if len(users) == 1 else '', core.label()))
     if keeps and drive_store.is_state(drive):       # the unit's .store itself: its places go into the lockfile
         loaders = [m for m in order if desc.SYM in m.imports]
+        if lock is not None:
+            store.check_lock(lock, dev.key)
+        known = drive_store.knows(lock, drive)
         if any(desc.LAYOUT not in m.exports for m in loaders):
             old = next(m for m in loaders if desc.LAYOUT not in m.exports)
-            carry_notes = ['the +Drive\'s mod data does not carry over to this build: %s takes no places the build '
-                           'keeps (update it)' % old.label()]
+            carry_notes = [drive_store.NO_CARRY + '%s takes no places the build keeps (update it)' % old.label()]
             drive = drive_store.reserve(drive)
         else:
             got, drive, carry_notes = drive_store.carry(lock, drive, dev.key, core.version)
             carried, lock = got is not None, lock if got is None else got
+        drive_carry = {'ok': carried, 'why': '' if carried else carry_notes[0][len(drive_store.NO_CARRY):],
+                       'lockfile': known}
     if keeps:
         if store.IDS_TABLE not in tables:
             raise ModError('%s imports %s but declares no table %s'
@@ -1906,7 +1911,7 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
             info.update(owner=list(payload['owner']), app=sharc_mods[0].id)
             if payload['entries'] is not None:
                 info.update(core=list(core.sharc['owner']), hook=rel.sharc['hook'][0])
-    out.store, out.store_notes = new_lock, store_notes
+    out.store, out.store_notes, out.drive_carry = new_lock, store_notes, drive_carry
     if with_desc:
         out.layout['desc'] = [desc_at, desc_at + desc_len]
     if ext_pay_mod is not None:

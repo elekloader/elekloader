@@ -976,6 +976,10 @@ export type Layout = {
     owner?: [number, number]; app?: string; core?: [number, number]; hook?: number; kernels?: KernelLayout }
 }
 
+/** Whether the build took the places the unit's .store keeps (docs/DRIVE-CARRY.md): why not, and whether the lockfile
+ * knows the build it was written under. */
+export type DriveCarry = { ok: boolean; why: string; lockfile: boolean }
+
 export type Linked = {
   image: Uint8Array
   order: string[]
@@ -984,6 +988,7 @@ export type Linked = {
   layout: Layout
   store: store.Lock | null                      // a core with mod storage: the new lockfile
   storeNotes: string[]
+  driveCarry: DriveCarry | null                 // given the unit's .store (its state): whether its mod data carries over
   knobs: Map<string, [number, number]>          // mod id -> [first knob id, count], by mod id
   knobNotes: string[]
   machines: Map<string, number[]>              // mod id -> [slot, ...], by mod id
@@ -1012,7 +1017,7 @@ export function ddrFor(dev: Device, coreVersion: string): Range {
 /** The patched main OS, its map, tables and layout, and for a core with mod storage the new lockfile. lock: the
  * build's lockfile, or null for a new one (store.ts); drive: what the unit's +Drive keeps (drivestore.reserve), as
  * store.allocate takes it, or its .store's state (drivestore.decode), whose places the build then takes
- * (drivestore.carry). Throws ModError. */
+ * (drivestore.carry): driveCarry says whether it did. Throws ModError. */
 export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = null,
   sharcStream: Uint8Array | null = null, unit: driveStore.State | store.Drive | false | null = null): Linked {
   if (!mods.length) throw new ModError('no mods')
@@ -1156,11 +1161,14 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     throw new ModError(`${users.join(', ')} declare${users.length === 1 ? 's' : ''} mod storage, which ${core.label()} does not keep`)
   }
   let drive: store.Drive | false | null = null, carryNotes: string[] = [], carried = false
+  let driveCarry: DriveCarry | null = null
   if (!driveStore.isState(unit)) drive = unit
   else if (keeps) {                             // the unit's .store itself: its places go into the lockfile
+    if (lock !== null) store.checkLock(lock, dev.key)
+    const known = driveStore.knows(lock, unit)
     const old = order.find(m => m.imports.includes(desc.SYM) && !m.exports.includes(desc.LAYOUT))
     if (old) {
-      carryNotes = [`the +Drive's mod data does not carry over to this build: ${old.label()} takes no places the build keeps (update it)`]
+      carryNotes = [`${driveStore.NO_CARRY}${old.label()} takes no places the build keeps (update it)`]
       drive = driveStore.reserve(unit)
     } else {
       let got: store.Lock | null
@@ -1168,6 +1176,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
       carried = got !== null
       lock = got ?? lock
     }
+    driveCarry = { ok: carried, why: carried ? '' : carryNotes[0].slice(driveStore.NO_CARRY.length), lockfile: known }
   }
   if (keeps) {
     if (!tables.has(store.IDS_TABLE)) throw new ModError(`${core.label()} imports ${store.GEN_SYMS[0]} but declares no table ${store.IDS_TABLE}`)
@@ -1937,7 +1946,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
   for (const [p, got] of poolMap) for (const [id, ids] of got) ids.forEach((v, i) => map.set(`${id}:${POOL}${p}+${i}`, v))
   const pagesOut = new Map([...pageBase].sort((a, b) => cmp(a[0], b[0])).map(([id, b]) => [id, [b, order.find(m => m.id === id)!.pages] as [number, number]]))
   for (const [id, b] of pageBase) map.set(`${id}:${PAGES}`, b)
-  return { image: img, order: order.map(m => m.label()), map, tables: outTables, layout, store: newLock, storeNotes, knobs: knobsOut, knobNotes,
+  return { image: img, order: order.map(m => m.label()), map, tables: outTables, layout, store: newLock, storeNotes, driveCarry, knobs: knobsOut, knobNotes,
     machines: machineSlots, machineNotes, poolIds: poolMap, poolNotes, pages: pagesOut,
     sharcStream: dspStream, sharcStored: dspStored }
 }
