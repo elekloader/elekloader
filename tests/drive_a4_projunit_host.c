@@ -7,6 +7,7 @@
  *   state I S               line I of the boot's set in state S (DL_ST_*: 2 refused, 3 dropped)
  *   lib NAME CRC            a library file whose staged CRC is CRC
  *   put NAME HEX            a file below DL_DIR
+ *   prev STORE              the .store the boot read
  *   boot                    pj_boot -> "BOOT mode known migrated"
  *   core SLOT IMG           what core_project_slot and core_project_layout_id give next
  *   load | new              ev_project (LOADED, NEW), then 12 ticks (the window's settle) -> "ASK up guarded=g"
@@ -222,6 +223,8 @@ int main(void)
             p = unhex(next(), &n);
             put(name, (const char *)p, n);
             free(p);
+        } else if (!strcmp(w, "prev")) {
+            dl_store_prev = unhex(next(), &dl_store_prev_n);
         } else if (!strcmp(w, "boot")) {
             pj_boot();
             printf("BOOT %d %u %u\n", pj_mode, pj_stats[0], pj_stats[2]);

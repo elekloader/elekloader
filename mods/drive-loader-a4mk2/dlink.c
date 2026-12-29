@@ -4653,6 +4653,9 @@ static int store_layout(void)
         fl->used[i] = L.sb.used[i];
         fl->gen[i] = (u8)L.sb.gen[i];
     }
+    fl->ids[fl->nids++] = L.sb.flashed_id;
+    for (i = 0; i < L.sb.nanc; i++)
+        fl->ids[fl->nids++] = L.sb.anc[i];
     if (!o)
         return 1;
     L.sb.nlf = D16(o);

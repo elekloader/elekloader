@@ -2186,6 +2186,26 @@ int ds_allocate(const struct ds_base *b, const u8 *prev, u32 nprev, const struct
     return rc;
 }
 
+/* Did the flashed build take the places of this .store, or of an earlier one of the same flashed build's? It then
+ * knows a live ID newer than that build's own (drive_store._took_over; its IDs come newest first). */
+static int took_over(const struct ds_base *b, const struct ds_state *st)
+{
+    u32 i, k, id;
+    int live = 0;
+    for (i = 0; i <= b->nanc; i++) {
+        id = i ? b->anc[i - 1] : b->flashed_id;
+        if (id == st->flashed_id)
+            return live;
+        for (k = 0; k < st->nids; k++)
+            live |= st->ids[k] == id;
+        live |= st->id == id;
+    }
+    for (i = 0; i <= b->nanc; i++)
+        if ((i ? b->anc[i - 1] : b->flashed_id) == st->id)
+            return 1;
+    return 0;
+}
+
 /* n entries of w, the first nw the chosen set's (ds_fit_one's input), the rest the core's */
 static int allocate(const struct ds_base *b, const u8 *prev, u32 nprev, const struct ds_want *w, u32 n,
                     u32 nw, struct ds_out *out)
@@ -2197,7 +2217,7 @@ static int allocate(const struct ds_base *b, const u8 *prev, u32 nprev, const st
     u32 took[DS_SCOPES];                 /* the bits of .store's fields the flashed build lists now, by item scope */
     u32 i, k, s, nf = 0, nkept, ngone = 0, old_id, slot;
     u32 nsc = b->has_ext && b->has_cold ? DS_ALL : b->has_ext ? 2 * DS_SCOPES : DS_SCOPES;
-    int err, rc = -2;
+    int err, rc = -2, taken;
 
     if (n > DS_MAX_FIELDS || ds_fit_one(b, w, nw, 0, &sh))
         return -2;
@@ -2270,7 +2290,11 @@ static int allocate(const struct ds_base *b, const u8 *prev, u32 nprev, const st
             st->nf = q;
     }
 
-    /* what the flashed build changed under the +Drive */
+    /* what the flashed build changed under the +Drive. No repack: the live generation, in a build that took the
+     * +Drive's places (drive_store.carry), and generation 1 of an extension or a cold scope in which the build has
+     * nothing, given to them all with its first such field. That scope then stays at the +Drive's generation, but for
+     * generation 0 only until the build has a field in it */
+    taken = took_over(b, st);
     for (s = 0; s < nsc; s++) {
         u32 room = FAR(s + 1) ? far_room(s + 1) : b->room[s], used = FAR(s + 1) ? far_used(b, s + 1) : b->used[s];
         u32 gen = FAR(s + 1) ? far_gen(b, s + 1) : b->gen[s];
@@ -2286,10 +2310,11 @@ static int allocate(const struct ds_base *b, const u8 *prev, u32 nprev, const st
             }
         }
         has_to[s] = repacked[s] = 0;
-        if (st->fgen[s] != gen) {
+        if (st->fgen[s] != gen && !(taken && st->gen[s] == gen)
+            && !(FAR(s + 1) && !st->fgen[s] && gen == 1 && !used && st->low[s])) {
             has_to[s] = 1;
             gen_to[s] = st->gen[s] == st->fgen[s] ? (u8)gen : bump(st->gen[s]);
-        } else if (!ok) {
+        } else if (!ok || (FAR(s + 1) && used && gen && !st->gen[s])) {
             has_to[s] = 1;
             gen_to[s] = bump(st->gen[s]);
         }
@@ -2589,6 +2614,10 @@ static int allocate(const struct ds_base *b, const u8 *prev, u32 nprev, const st
     add_id(out->anc, &out->nanc, DS_MAX_IDS, b->flashed_id, st->id);
     for (i = 0; i < b->nanc; i++)
         add_id(out->anc, &out->nanc, DS_MAX_IDS, b->anc[i], st->id);
+    for (i = 0; i < out->nanc && out->anc[i] != b->flashed_id; i++)
+        ;
+    if (i == DS_MAX_IDS && b->flashed_id != st->id)   /* a long list keeps the flashed ID: saved with the loader skipped */
+        out->anc[DS_MAX_IDS - 1] = b->flashed_id;
     for (s = 0; s < DS_ALL; s++)
         out->gen[s] = st->gen[s];
     out->desc = dl_alloc((n + 1) * 4);

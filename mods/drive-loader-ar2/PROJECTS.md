@@ -40,8 +40,8 @@ The allocator is unchanged; what changes is which files hold its input.
   live layout's place of the same mod id, symbol, bits and init, live or
   parked, or the one the flashed build lists for it ([DRIVE-CARRY.md](../../docs/DRIVE-CARRY.md)).
   The bits the flashed build lists stay (without a list, those below its used mark) when the flashed
-  IDs match, or, with a list, when the layout's flashed ID is an ancestor of the live one and the
-  flashed generation is the same; a field with no place is zeroed. Any other item is zeroed, as before.
+  IDs match, or, with a list, when the layout's flashed ID is one of the live build's or layout's ancestors and the
+  flashed generation is the same, or was until the build took over the loader's; a field with no place is zeroed. Any other item is zeroed, as before.
   `ev_store_adopt` passes the stored item; the loader reads its mod bytes and
   generation at core-ar2 store.c's places (`SOUND_SPARE`, `SOUND_SPARE2`,
   `KIT_SPARE`), and a change there changes `projunit.c`'s block with them.
@@ -52,6 +52,10 @@ After the link writes `.store` and `.units` (`pj_boot`, from `boot.c`):
 
 - **Migration.** With no `.projects/legacy`, the live layout becomes layout file L0, recorded in
   `legacy` and `known`. No entry is made, so every project from before loads under it as now.
+- **The layout before a repack.** Where the sounds' or kits' generation, live or flashed, differs
+  from the `.store` the boot read, that layout is indexed in `known` with no layout file: sounds and
+  the working project saved under it convert, and a build that took its repack over finds older
+  builds' places through it. The project prompt passes over a record with no file.
 - **The converter's table.** Each layout in `known` gets a move list against the live layout, read
   from RAM by `dl_store_adopt` (`ev_store_adopt`) in whatever task loads a sound or kit: an item of
   a known layout gets its bits at the live places, set field-run by field-run so other handlers'
@@ -59,7 +63,8 @@ After the link writes `.store` and `.units` (`pj_boot`, from `boot.c`):
 - **The guard.** `core_store_guard_auto(1)`: core guards by itself any load whose layout isn't the
   live one or an ancestor of it, the boot's own load too.
 - **The slots' map.** One entry a tick is read in the background. Once all 128 are read, layout
-  files no entry or image record names go, except L0 and the live layout, and leave `known`
+  files no entry or image record names go, except L0 and the live layout, and leave `known`, but for
+  the record of a layout the loader had repacked to
   (decided 2026-12-01: a layout a project image still uses stays). The loader learns an image's
   layout only when it loads or saves the slot: a slot Transfer wrote keeps its layout file from
   its first load on, and until then only while another slot names it.

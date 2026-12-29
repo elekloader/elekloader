@@ -353,17 +353,160 @@ def test_a_store_of_another_generation_or_lockfile_does_not_carry_over():
     st = ds.decode(p.bytes)
     refused(None, st, 'new lockfile')
     refused(flash(None, [LATE])[0], st, 'does not know')
-    a = copy.deepcopy(st)
-    a['scopes']['kit']['gen'] = 2                           # the loader repacked
-    refused(n, a, 'the Drive Loader repacked its kit storage')
     c = copy.deepcopy(n)
     c['generation']['sound'] = 2                            # the build did
     refused(c, st, 'the build repacked its sound storage')
     # and the build is then the one it is today
-    x, notes = flash(n, [CHOP, OTHER], ds.encode(a))
-    y, _ = flash(n, [CHOP, OTHER])
+    x, notes = flash(c, [CHOP, OTHER], p.bytes)
+    y, _ = flash(c, [CHOP, OTHER])
     assert x['fields'] == y['fields'] and x['id'] == y['id'] and any('does not carry over' in t for t in notes)
-    assert x['drive'] == ds.reserve(a)
+    assert x['drive'] == ds.reserve(st)
+
+
+def repacked(n, times=7):
+    """A .store whose sound scope the loader packed again so many times, by mods that fill it in turn, then CHOP and ZED."""
+    room = base(n).info('sound')
+    raw = None
+    for i in range(times + 1):
+        fs = [f('p%d_%d' % (i, j), 'sound', b, inline=True)
+              for j, b in enumerate([30] * ((room[0] - room[1]) // 30) + [(room[0] - room[1]) % 30]) if b]
+        _b, p = load(n, [mod('pack%d' % i, *fs)], raw)
+        raw = p.bytes
+    _b, p = load(n, [CHOP, ZED], raw)
+    return p
+
+
+def test_a_scope_the_loader_repacked_carries_over_with_its_generation():
+    """The Rytm of a run of test builds: its sound storage at generation 9, the flashed build's at 1."""
+    n, _ = flash(None, [OTHER])
+    p = repacked(n)
+    st = ds.decode(p.bytes)
+    assert st['scopes']['sound'] == dict(st['scopes']['sound'], fgen=1, gen=9)
+    c, notes = flash(n, [CHOP, OTHER], p.bytes)
+    assert any('carries over' in x for x in notes), notes
+    assert c['generation']['sound'] == 9 and c['generation']['kit'] == 1
+    assert places(c['fields'], 'chop') == places(p.state['fields'], 'chop')
+    assert places(c['fields'], 'other') == places(n['fields'], 'other')
+    # its first boot repacks nothing, and the live layout is the flashed one
+    b, q = load(c, [ZED], p.bytes)
+    assert q.generations == p.generations and q.id == b.flashed_id and reads(q, p.id)
+    assert places(q.state['fields'], 'zed') == places(p.state['fields'], 'zed')
+    # nor a set loaded, or a mod forgotten, between reading .store and flashing the build
+    _b, r = load(n, [CHOP, LATE], p.bytes)
+    assert r.id != p.id
+    _b, q = load(c, [LATE], r.bytes)
+    assert q.generations == p.generations and reads(q, r.id)
+    assert places(q.state['fields'], 'late') == places(r.state['fields'], 'late')
+    gone = dict(ds.decode(p.bytes), id=0x0badcafe, ids=[p.id] + ds.decode(p.bytes)['ids'])     # proj.c pj_rekey
+    _b, q = load(c, [ZED], ds.encode(gone))
+    assert q.generations == p.generations and reads(q, 0x0badcafe)
+    # the lockfile given the same .store again, or one from after it, before its build was flashed
+    for raw in (p.bytes, r.bytes):
+        d, notes = flash(c, [CHOP, OTHER], raw)
+        assert any('carries over' in x for x in notes) and d['generation'] == c['generation'], notes
+        assert places(d['fields'], 'chop') == places(p.state['fields'], 'chop')
+    # with the .store lost, or no Drive Loader, the build reads what was saved
+    _b, q = load(c, [])
+    assert q.generations['sound'] == 9 and reads(q, p.id)
+
+
+def test_a_build_at_the_loaders_generation_by_chance_repacks_the_scope():
+    n, _ = flash(None, [OTHER])
+    p = repacked(n, 0)
+    assert p.generations['sound'] == 2
+    c, _ = flash(n, [filler(n)])                            # never saw the .store, and packed its sounds again
+    assert c['generation']['sound'] == 2
+    _b, q = load(c, [mod('zed', f('z_kit', 'kit', 4, inline=True))], p.bytes)
+    assert q.generations['sound'] == 3
+    refused(c, ds.decode(p.bytes), 'the build')
+
+
+def test_a_repack_after_the_carry_is_one():
+    n, _ = flash(None, [OTHER])
+    p = repacked(n, 0)
+    c, _ = flash(n, [CHOP, OTHER], p.bytes)
+    d, _ = flash(c, [filler(c)])
+    assert d['generation']['sound'] == 3
+    _b, q = load(d, [], p.bytes)                            # c itself was never flashed
+    assert q.generations['sound'] == 3
+
+
+def test_an_extension_scope_the_loader_repacked_gives_a_new_lockfile_scope_its_generation():
+    only = mod('other', f('o_snd', 'sound', 3))
+    n, _ = flash(None, [only])
+    _b, p = load(n, [ZED])
+    st = ds.decode(p.bytes)
+    st['scopes']['xproject']['gen'] = 4
+    _b, p = load(n, [ZED], ds.encode(st))
+    c, _ = flash(n, [ZED, only], p.bytes)
+    assert c['generation']['xproject'] == 4 and c['generation']['xkit'] == 0 and c['elekloader_store'] == 5
+    b, q = load(c, [], p.bytes)
+    assert q.generations == p.generations and q.id == b.flashed_id
+    # the loader's fields gone since: the build's first ones still don't start at a generation it used
+    st = ds.decode(p.bytes)
+    st['fields'], st['parked'], st['scopes']['xproject']['low'] = [], [], 0
+    c, _ = flash(n, [ZED, only], ds.encode(st))
+    assert c['generation']['xproject'] == 4
+
+
+# ---- the build's first extension or cold field, without the .store -----------------------------------
+
+KITS = mod('car', *[f('k%d' % i, 'kit', 7, count=12) for i in range(3)])
+
+
+def test_the_builds_first_extension_field_repacks_only_the_scope_it_is_in():
+    only = mod('other', f('o_snd', 'sound', 3))
+    ext = mod('fresh', blob('f_blob', 'project', 80))
+    n, _ = flash(None, [only])
+    _b, p = load(n, [KITS, ZED])
+    assert p.generations['xkit'] == p.generations['xproject'] == 0
+    c, _ = flash(n, [only, ext])
+    assert c['generation']['xkit'] == c['generation']['xproject'] == 1
+    for mods in ([KITS, ZED], []):                          # loaded, or all parked
+        _b, q = load(c, mods, p.bytes)
+        assert q.generations['xkit'] == 0 and q.generations['xproject'] == 1 and reads(q, p.id)
+        assert places(q.state['fields'] + q.state['parked'], 'car') == places(p.state['fields'], 'car')
+        st = q.state['scopes']
+        assert (st['xkit']['fgen'], st['xsound']['gen'], st['xsound']['fgen']) == (1, 1, 1)
+        _b, r = load(c, [KITS, ZED], q.bytes)               # and so at the boots after
+        assert r.generations == q.generations
+        assert places(r.state['fields'], 'car') == places(p.state['fields'], 'car')
+    # a build given that .store takes generation 0 with the places
+    d, notes = flash(c, [only, ext, KITS], q.bytes)
+    assert any('carries over' in x for x in notes), notes
+    assert d['generation']['xkit'] == 0 and d['generation']['xproject'] == 1 and d['elekloader_store'] == 5
+    assert places(d['fields'], 'car') == places(p.state['fields'], 'car')
+    b, r = load(d, [], q.bytes)
+    assert r.generations == q.generations and r.id == b.flashed_id
+    # a build that puts its own field in the scope without it: a repack
+    d, _ = flash(c, [only, ext, mod('mine', f('m_kit', 'kit', 5, inline=False))])
+    _b, r = load(d, [KITS], q.bytes)
+    assert r.generations['xkit'] == 1
+
+
+def test_forgotten_bits_under_the_builds_first_field_repack_the_scope():
+    only = mod('other', f('o_snd', 'sound', 3))
+    n, _ = flash(None, [only])
+    _b, p = load(n, [mod('a', f('a1', 'kit', 8, count=4)), mod('b', f('b1', 'kit', 8, count=4))])
+    st, changed = ds.forget(p.state, 'a')
+    assert not changed                                      # loaded: FORGET DATA is for parked ones
+    _b, p = load(n, [mod('b', f('b1', 'kit', 8, count=4))], p.bytes)
+    st, changed = ds.forget(p.state, 'a')
+    assert changed
+    c, _ = flash(n, [only, mod('mine', f('m_kit', 'kit', 5, inline=False))])
+    _b, q = load(c, [mod('b', f('b1', 'kit', 8, count=4))], ds.encode(st))
+    assert q.generations['xkit'] == 1                       # a's old values are in those bits
+
+
+def test_the_builds_first_cold_blob_leaves_the_other_cold_scope():
+    only = mod('other', f('o_snd', 'sound', 3))
+    n, _ = flash(None, [only])
+    glob = mod('g', blob('g_cold', 'global', 200, cold=True))
+    _b, p = load(n, [glob])
+    c, _ = flash(n, [only, mod('fresh', blob('f_cold', 'project', 80, cold=True))])
+    _b, q = load(c, [glob], p.bytes)
+    assert q.generations['cglobal'] == 0 and places(q.state['fields'], 'g') == places(p.state['fields'], 'g')
+    assert q.generations['cproject'] == 1
 
 
 def test_a_flashed_repack_drops_the_kept_places_and_the_loader_follows():
@@ -458,9 +601,59 @@ def test_the_ancestors_are_the_stores_ids_first_15_at_most():
         _b, p = load(n, [CHOP, mod('m', *[f('m%d' % k, 'global', 1) for k in range(i + 1)])], prev)
         prev = p.bytes
         ids.insert(0, p.id)
+    assert len(ds.decode(prev)['ids']) == 15 and int(n['id'], 16) not in ds.decode(prev)['ids']
+    assert p.ancestors[:14] == ids[1:15] and p.ancestors[14] == int(n['id'], 16)   # the flashed build's stays in
     c, _ = flash(n, [CHOP, OTHER], prev)
     anc = [int(x, 16) for x in c['ancestors']]
-    assert len(anc) == store.MAX_ANCESTORS and anc[:len(ids[:12])] == ids[:12]
+    assert len(anc) == store.MAX_ANCESTORS and anc[:2] == [ids[0], int(n['id'], 16)] and anc[2:] == ids[1:14]
+
+
+def test_a_full_list_of_earlier_layouts():
+    """The Rytm of the emulator's run: 15 earlier IDs before this build, whose first boot has another live ID already."""
+    for full in (0, 10, 13, 14, 15):
+        n, _ = flash(None, [OTHER])
+        f0 = int(n['id'], 16)
+        st = ds.decode(load(n, [LATE])[1].bytes)
+        st['ids'] = [0x1000 + i for i in range(full)]       # none of them this build's
+        st['id'], st['scopes']['sound']['gen'] = 0x2000, 8
+        _b, p = load(n, [CHOP, ZED, LATE], ds.encode(st))
+        assert p.id != f0 and f0 not in p.state['ids'] and f0 in p.ancestors
+        c, _ = flash(n, [CHOP, OTHER], p.bytes)
+        assert knows(c, f0) and knows(c, p.id) and c['generation']['sound'] == 8, full
+        r = load(n, [CHOP, LATE], p.bytes)[1]               # other sets loaded before the build is flashed
+        r = load(n, [CHOP, mod('more', f('m_kit', 'kit', 2, inline=True))], r.bytes)[1]
+        for raw in (p.bytes, r.bytes):
+            _b, q = load(c, [ZED], raw)
+            assert q.generations == p.generations, full
+            assert places(q.state['fields'], 'zed') == places(p.state['fields'], 'zed')
+            d, notes = flash(c, [CHOP, OTHER, LATE], raw)   # and a build after that one, given either
+            assert any('carries over' in x for x in notes) and d['generation'] == c['generation'], notes
+            assert knows(d, f0)
+            assert load(d, [ZED], raw)[1].generations == p.generations, full
+
+
+def test_the_builds_own_earlier_ids_stay_when_the_list_is_cut():
+    """Three builds and more, the loader's 15 earlier IDs each time: the converter needs every build's ID."""
+    lock, _ = flash(None, [OTHER])
+    flashed, raw = [], None
+    for i in range(5):
+        flashed.append(int(lock['id'], 16))
+        st = ds.decode(load(lock, [CHOP], raw)[1].bytes)
+        st['ids'] = [0x1000 * (i + 1) + k for k in range(15)]
+        raw = load(lock, [CHOP, mod('m%d' % i, f('m_glob', 'global', 1))], ds.encode(st))[1].bytes
+        flashed.append(ds.decode(raw)['id'])
+        lock, notes = flash(lock, [OTHER, mod('n%d' % i, f('n_track', 'track', 1))], raw)
+        assert len(lock['ancestors']) == 15
+        have = [int(x, 16) for x in lock['ancestors']]
+        assert all(x in have for x in flashed[-9:]), i      # each build's and the layout it took over
+        gone = [x for x in flashed if x not in have]
+        said = [t for t in notes if 'dropped off' in t]
+        assert all('0x%08x' % x in said[0] for x in gone)
+        assert bool(said) == (i > 0) and not any('0x%08x' % x in t for x in have for t in said)
+    n, _ = flash(None, [OTHER])
+    m, _ = flash(n, [OTHER, LATE])
+    p = load(m, [CHOP], None)[1]
+    assert not any('dropped off' in t for t in flash(m, [OTHER, LATE, CHOP], p.bytes)[1])
 
 
 # ---- any set, any order ------------------------------------------------------------------------------

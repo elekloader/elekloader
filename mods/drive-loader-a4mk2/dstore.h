@@ -283,6 +283,7 @@ extern struct ds_flashed {
     u8 has_lay;                          /* it has a layout record: its sound and kit fields, home 1 for a freed one */
     struct ds_field *f;
     u32 nf;
+    u32 ids[1 + DS_MAX_IDS], nids;       /* its layout ID and its ancestors' */
 } dl_store_flashed;
 
 #endif

@@ -410,9 +410,9 @@ destination field too and so a little more RAM.
 - **Repack**: when a scope's never-used bits (below its low mark) run out,
   or the flashed build repacked the scope, grew into a field or has less
   room, the scope gets a new generation, its parked fields are dropped and
-  its fields are packed again from the top. Items saved before load the
-  scope at defaults, flashed fields too. A flashed repack alone gives the
-  scope the build's generation.
+  its fields are packed again from the top. Items saved before load it
+  at defaults, flashed fields too. A flashed repack gives the
+  build's ([exceptions](DRIVE-CARRY.md)).
 - **Codes**: from the range's top down (127, 126, ...), past the build's
   highest code; kept while the field keeps its place, kept for a parked
   field, and the one freed longest ago is given out once the codes above
@@ -453,8 +453,8 @@ destination field too and so a little more RAM.
   u8 length and its bytes, by scope then offset) and every code and freed
   code (u8 code, the two names, by code; on the A4 by kind then code, each
   after its kind's number), 0 read as 1. A park moves no bit,
-  so it keeps the ID. The ancestors are the last 15 live IDs, then the
-  flashed ID and its ancestors, at most 15.
+  so it keeps the ID. The ancestors: the last live IDs, the flashed ID
+  (always) and its ancestors, at most 15.
 
 **A later build** takes the +Drive's places ([DRIVE-CARRY.md](DRIVE-CARRY.md)), and keeps its codes and CCs free, given the
 unit's `.store` (`elekloader mods get .store`, then `elekloader.patch

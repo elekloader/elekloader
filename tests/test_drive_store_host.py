@@ -169,6 +169,8 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
     sys.path.insert(0, ROOT)
     from elekloader import drive_store as ds
     from elekloader.elemod import ModError
+    # of the builds: how many took the +Drive's places and generations, and how many then had none to repack
+    ntook = nstay = nfirst = 0
     rnd, fails, nx, nk, nc, npin, nref, nh, nl = random.Random(seed), [], 0, 0, 0, 0, 0, 0, 0
     room = {'sound': 56, 'kit': 64, 'global': 40, 'track': 16, 'pattern': 32, 'project': 3776}
     if a4:
@@ -264,6 +266,10 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
         cused = {cs: 0 for cs in CSCOPES}
         cgen = {cs: 1 for cs in CSCOPES}
         lay = {'fields': [], 'codes': []} if cap['lay'] and run % 16 >= 8 else None   # the layout record
+        turn = random.Random(seed * 1000 + run)
+        fid, anc = 0x5a17c0de + run, [0x1234]
+        if ext and run % 4 == 3:                # a build with no extension or cold field of its own yet
+            xgen, cgen = {xs: 0 for xs in XSCOPES}, {cs: 0 for cs in CSCOPES}
         for k in range(steps):
             if rnd.random() < 0.15:
                 s = rnd.choice(list(room))
@@ -283,9 +289,25 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
                 cused[rnd.choice(CSCOPES)] += rnd.choice([8, 800, 100000])
             if cold and rnd.random() < 0.08:
                 cgen[rnd.choice(CSCOPES)] += 1
+            for g, u in ((xgen, xused), (cgen, cused)):     # its first: generation 1 for them all
+                if ext and not any(g.values()) and (any(u.values()) or turn.random() < 0.3):
+                    g.update({s: 1 for s in g})
+                    u[turn.choice(list(u))] += 8
+                    nfirst += st is not None
+            if st is not None and turn.random() < 0.15:     # a .store with a full list of earlier layouts
+                st['ids'] = (st['ids'] + [0x7e570000 + i for i in range(15)])[:15]
+                prev = ds.encode(st)
+            took = st is not None and turn.random() < 0.25
+            if took:                            # a build given the .store: its generations and IDs
+                now = {s: sc['gen'] for s, sc in st['scopes'].items()}
+                for g in (gen, xgen, cgen):
+                    g.update({s: now[s] for s in g if s in now})
+                anc = list(dict.fromkeys([st['id']] + st['ids'] + [fid] + anc))[:15]
+                fid += 0x01000000
+                ntook += 1
             spare = rnd.choice([32, 32, 32, 2])
             bj = {'device': 'analog-four-mk2' if a4 else 'analog-rytm-mk2', 'scopes': {s: [room[s], used[s], gen[s]] for s in room},
-                  'flashed_id': 0x5a17c0de + run, 'ancestors': [0x1234], 'codes': [list(c) for c in codes],
+                  'flashed_id': fid, 'ancestors': anc, 'codes': [list(c) for c in codes],
                   'ccs': [list(c) for c in ccs], 'inits': rnd.choice([0, 3]), 'room': {t: spare for t in TABLES},
                   'live_dst': live}
             if ext:
@@ -342,6 +364,8 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
                    'gens': [sm['generations'][s] for s in SCOPES + XSCOPES + CSCOPES if s in sm['generations']],
                    'fields': sm['fields'], 'parked': sm['parked'], 'codes': sm['codes'], 'ccs': sm['ccs'],
                    'inits': sm['inits'], 'handles': sm['handles'], 'lfo_dsts': sm['lfo_dsts'], 'store': sm['store']}
+            nstay += took and st is not None and any(sc['fgen'] != sc['gen'] for sc in st['scopes'].values()) \
+                and all(p.generations[s] == sc['gen'] for s, sc in st['scopes'].items() if s in p.generations)
             npin += any('offset' in f for m in mods for f in m['storage'])
             nl += lay is not None and bool(lay['fields'])
             nh += sum(1 for f in p.state['fields'] if f.get('home'))
@@ -367,6 +391,10 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
     print('%s %d random runs of %d steps (%d placements with extension fields, %d with keyed ones, %d with cold blobs, '
           '%d with an "offset", %d refused for one, %d on builds that list places, %d fields on one kept)'
           % ('ok  ' if not fails else 'FAIL', runs, steps, nx, nk, nc, npin, nref, nl, nh))
+    print('     %d builds with a .store\'s generations, %d of a repacked one\'s that kept them, %d with their first extension '
+          'or cold fields' % (ntook, nstay, nfirst))
+    if not nstay or not nfirst:
+        fails.append('random runs: no build took a repacked .store over, or none had its first extension fields')
     if cap['lay'] and not nh:
         fails.append('random runs: no field took a kept place back')
     return fails

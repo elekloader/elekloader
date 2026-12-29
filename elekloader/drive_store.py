@@ -1261,6 +1261,8 @@ class Placed:
             if a and a not in seen:
                 seen.add(a)
                 anc.append(a)
+        if base.flashed_id in anc[store.MAX_ANCESTORS:]:    # a long list keeps the flashed ID: saved with the loader skipped
+            anc[store.MAX_ANCESTORS - 1] = base.flashed_id
         self.ancestors = anc[:store.MAX_ANCESTORS]
         self.generations = {s: st['scopes'][s]['gen'] for s in store.SCOPES + _far(st)}
         inited = [f for f in st['fields'] if f.get('init')]
@@ -1375,6 +1377,14 @@ def _fkey(f):
             f.get('bytes', 0))
 
 
+def _took_over(ids, st):
+    """Did a build with these layout IDs, newest first, take the places of the state (decode()'s) or of an earlier one of
+    the same flashed build's? It then knows a live ID newer than that build's own (carry)."""
+    live = [st['id']] + st['ids']
+    return any(i in live for i in ids[:ids.index(st['flashed_id'])]) \
+        if st['flashed_id'] in ids else st['id'] in ids
+
+
 def _held_ok(held, low, room, used):
     """Do a scope's held fields (live and parked) lie in the pool, at or above the low mark, apart?"""
     spans = sorted((f['offset'], f['offset'] + f['bits']) for f in held)
@@ -1465,7 +1475,11 @@ def allocate(base, prev, want):
             return False
         return w['mode'] == store.PREFER or w['mode'] == (f['scope'] in store.SCOPES)
     # what the flashed build changed under the +Drive: a scope it repacked has a new generation already,
-    # one it grew into (or a core with less room, or a bad record) needs one
+    # one it grew into (or a core with less room, or a bad record) needs one. No repack: the live generation, in a
+    # build that took the +Drive's places (carry), and generation 1 of an extension or a cold scope in which the build
+    # has nothing, given to them all with its first such field. That scope then stays at the +Drive's generation, but
+    # for generation 0 only until the build has a field in it
+    took_over = _took_over([base.flashed_id] + list(base.ancestors), st)
     gen_to, why = {}, {}
     for s in base.all_scopes():
         room, used, gen = base.info(s)
@@ -1480,10 +1494,12 @@ def allocate(base, prev, want):
                 and base.named_bits(s, sc['low']) - took[s] <= sc.get('listed', 0)
         else:
             ok = _held_ok(held, sc['low'], room, used) and used <= sc['low'] <= room
-        if sc['fgen'] != gen:
+        taken = took_over and sc['gen'] == gen
+        first = s in FAR and not sc['fgen'] and gen == 1 and not used and sc['low'] > 0
+        if sc['fgen'] != gen and not taken and not first:
             gen_to[s] = gen if sc['gen'] == sc['fgen'] else _bump(sc['gen'])
             why[s] = 'the flashed build repacked it'
-        elif not ok:
+        elif not ok or s in FAR and used and gen and not sc['gen']:
             gen_to[s] = _bump(sc['gen'])
             why[s] = 'the flashed build took its bits'
         sc['fgen'] = gen
@@ -1979,6 +1995,7 @@ def mods_of(st):
     return sorted({f['mod'] for f in st['fields'] + st['parked']})
 
 
+KEEP_OWN = 7                                    # carry: the lockfile's earlier IDs kept before .store's
 NO_CARRY = 'the +Drive\'s mod data does not carry over to this build: '
 
 
@@ -2004,8 +2021,10 @@ def carry(lock, st, dev_key, core=None):
     """A build given what the unit's +Drive keeps (st, decode()'s): the lockfile with each place the loader gave out as
     a freed field's, so a mod now built in takes its place back with its values (store.allocate), and with .store's
     layout IDs as ancestors. Lock codes, pool ids and machine slots likewise. Bits given out for fields since
-    forgotten are freed fields with no name. Only for a .store written for this lockfile's layout or an ancestor's, whose
-    scopes neither side has repacked since, and whose bits the lockfile gave to no field since.
+    forgotten are freed fields with no name. A scope the loader repacked gives its generation too: no repack of the
+    loader's moves a flashed field, so the lockfile's places are the live ones in it. Only for a .store written for this
+    lockfile's layout or an ancestor's, whose scopes no build has repacked since, and whose bits the lockfile gave to no
+    field since.
     -> (the lockfile, or None: not carried over; what the lockfile's "drive" keeps (reserve()'s, less what the lockfile
     took); [notes]). lock is not changed."""
     keep = reserve(st)
@@ -2027,9 +2046,7 @@ def carry(lock, st, dev_key, core=None):
     cap = dict(store.capacity(dev_key, lock['split'], core), **{xs: EXT_ROOM for xs in XSCOPES}, **COLD_ROOM)
     for s, sc in st['scopes'].items():
         gen = lock['generation'].get(s, sc['fgen'])
-        if sc['gen'] != sc['fgen']:
-            return no('the Drive Loader repacked its %s storage' % s)
-        if sc['fgen'] != gen:
+        if gen != sc['fgen'] and not (gen == sc['gen'] and _took_over(ids, st)):     # else the lockfile has it already
             return no('the build repacked its %s storage' % s)
         if s in FAR and s not in lock['generation'] and sc['low'] and not store.ext_spec(dev_key, core):
             return no('its core keeps no extension storage')
@@ -2054,12 +2071,17 @@ def carry(lock, st, dev_key, core=None):
             if min(a, hi) > at:
                 lost += _pieces(s, at, min(a, hi))
             at = max(at, b)
-    # the lockfile: .store's fields after its own freed ones, the live ones last, so of a name they are the newest
-    for scopes in (XSCOPES, CSCOPES):
+    # the lockfile: the live generations, and .store's fields after its own freed ones, the live ones last, so of a name
+    # they are the newest
+    for scopes, spec in ((XSCOPES, store.ext_spec), (CSCOPES, store.cold_spec)):
         if scopes[0] in st['scopes'] and scopes[0] not in lock['generation'] \
-                and any(f['scope'] in scopes for f in new + lost):
+                and (any(f['scope'] in scopes for f in new + lost)
+                     or spec(dev_key, core) and any(st['scopes'][s]['gen'] != st['scopes'][s]['fgen'] for s in scopes)):
             for s in scopes:
                 lock['generation'][s], lock['next'][s] = st['scopes'][s]['gen'], 0
+    for s, sc in st['scopes'].items():
+        if s in lock['generation']:
+            lock['generation'][s] = sc['gen']
     again = [_fkey(f) for f in held]
     old = {_fkey(f): f for f in lock['freed']}
     lock['freed'] = [f for f in lock['freed'] if _fkey(f) not in again] + lost + [
@@ -2119,8 +2141,20 @@ def carry(lock, st, dev_key, core=None):
             left = [x for x in keep.pop(live) if x not in {r[what] for r in took}]
         if left:
             keep[live] = left
-    lock['ancestors'] = [store._idstr(x) for x in dict.fromkeys(st['ids'] + ids) if x != st['id']][:store.MAX_ANCESTORS]
+    # the lockfile's own IDs down to the build .store was written under, then up to KEEP_OWN more, come before .store's
+    # earlier ones: the list is cut at 15 (one place is the live ID's), the loader looks for the builds' in it
+    # (_took_over, proj.c) and has .store's itself
+    head = [x for x in ids[:ids.index(st['flashed_id'])] if x != st['id']][:store.MAX_ANCESTORS - 2] + [st['flashed_id']]
+    own = [x for x in dict.fromkeys(ids) if x not in head and x != st['id']]
+    anc = [x for x in dict.fromkeys(head + own[:KEEP_OWN] + st['ids'] + ids) if x != st['id']][:store.MAX_ANCESTORS - 1]
+    lock['ancestors'] = [store._idstr(x) for x in anc]
     lock['id'] = store._idstr(st['id'])
     n = len({(f['mod'], f['sym']) for f in held})
-    return lock, keep, ['the +Drive\'s mod data carries over: %d field%s keep%s the place%s the Drive Loader gave'
-                        % (n, '' if n == 1 else 's', 's' if n == 1 else '', '' if n == 1 else 's')]
+    notes = ['the +Drive\'s mod data carries over: %d field%s keep%s the place%s the Drive Loader gave'
+             % (n, '' if n == 1 else 's', 's' if n == 1 else '', '' if n == 1 else 's')]
+    lost = [x for x in own if x not in anc and x not in st['ids']]
+    if lost:
+        notes.append('the lockfile keeps %d earlier layout IDs, so %s dropped off: what was saved under %s and not since '
+                     'may load mod data at defaults' % (store.MAX_ANCESTORS, ', '.join(map(store._idstr, lost)),
+                                                        'it' if len(lost) == 1 else 'them'))
+    return lock, keep, notes
