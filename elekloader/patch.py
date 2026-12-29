@@ -53,7 +53,7 @@ import os
 import sys
 import time
 
-from . import container, devices, drive_store, elemod, formats, link, store
+from . import container, desc, devices, drive_store, elemod, formats, link, store
 from .elemod import sha
 
 
@@ -67,7 +67,9 @@ def build(stock_path, mod_paths, version=None, check_only=False, log=print, lock
     lock: the mod-storage lockfile (a dict), or None for a new one; the new
     one is the manifest's 'store'. drive: what the unit's +Drive keeps
     (read_drive_state), None to keep the lockfile's, False to drop it; given one, the
-    manifest's 'drive_carry' says whether its mod data carries over (link.link).
+    manifest's 'drive_carry' says whether its mod data carries over (link.link). With drive None, a
+    lockfile and a Drive Loader, its 'drive_new' has the titles of the mods with a field new to the
+    lockfile (store.gained), if any.
     converter: a key of the device's converters ('taktone'): a build for
     it, its needs checked (Device.for_converter). Raises PatchError."""
     try:
@@ -157,6 +159,11 @@ def build(stock_path, mod_paths, version=None, check_only=False, log=print, lock
                 log('storage: ' + n)
         if linked.drive_carry is not None:
             man['drive_carry'] = linked.drive_carry
+        if lock is not None and drive is None and any(desc.SYM in m.imports for m in v2):
+            new = store.gained(lock, linked.store)
+            new = [m.doc.get('title', m.id) for m in v2 if m.id != 'core' and m.id in new]
+            if new:
+                man['drive_new'] = new
         if linked.knobs:
             man['knobs'] = linked.knobs
         for n in linked.knob_notes:
@@ -305,6 +312,15 @@ def default_lockfile(stock_path, out, converter=None):
     return os.path.join(os.path.dirname(os.path.abspath(out)), (converter or dev.key) + '.lock.json')
 
 
+def warn_drive_new(man):
+    """Say what a build without the unit's .store may cost the +Drive's mods (docs/DRIVE-CARRY.md)."""
+    if man.get('drive_new'):
+        print('WARNING: new project data in this build: %s. If you ran any mods from the +Drive, do not flash it: '
+              'what they saved may read as empty. Build again with the unit\'s .store and .units (--drive-store, '
+              '--drive-units) and the lockfile from before this build (--lockfile-from the .syx on the unit, with '
+              '--lockfile naming a new file).' % ', '.join(man['drive_new']))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog='elekloader.patch', description=__doc__.split('\n')[0])
     ap.add_argument('--stock', required=True, help='your stock OS file (.syx, or the '
@@ -380,6 +396,7 @@ def main(argv=None):
         return 1
     if a.check:
         print('OK: the mods combine (nothing written)')
+        warn_drive_new(man)
         return 0
     for p in save(outputs, man, a.out):
         print('WROTE %s' % p)
@@ -393,6 +410,7 @@ def main(argv=None):
     if man.get('converter'):
         t = man['converter']
         print('NEXT for %s: %s (%s)' % (t['name'], t['convert'], t['url']))
+    warn_drive_new(man)
     return 0
 
 

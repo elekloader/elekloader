@@ -450,6 +450,15 @@ test('an "on_request" field is placed only while a mod asks for it, as tests/tes
     const back = build([smpl, client], out.store)
     assert.equal(back.map.get('sm_tempo'), d)
     assert.equal(back.store!.id, asked.store!.id)
+    // a build with a Drive Loader (it imports core_desc) places it unasked, for a mod loaded later
+    const loader = other('loader', { imports: ['core_desc'], relocs: [['.run', 0, 'abs32', 'sym:core_desc', 0]] })
+    for (const lock of [alone.store, asked.store]) {
+      const ready = build([smpl, loader], lock)
+      assert.equal(ready.map.get('sm_tempo'), d)
+      assert.equal(word(ready), d)
+      assert.equal(ready.store!.id, asked.store!.id)
+      assert.deepEqual(ready.store!.freed, [])
+    }
     assert.throws(() => new Mod2(other('bad', { storage: [{ sym: 'x', scope: 'sound', bits: 4, lock: true, on_request: true }] }), 'bad'),
       { message: `bad: storage field 'x': a field placed on request ("on_request": true) is not lockable` })
     assert.throws(() => new Mod2(other('bad', { storage_requests: ['smpl-sm_tempo'] }), 'bad'),

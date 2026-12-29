@@ -18,10 +18,11 @@ import { SYX_FAMILIES, UnknownFirmware, forConverter } from './devices.ts'
 import { type AnyMod, Mod, ModError, apply, formatOf, get, pyEq, readJson, withDevice } from './elemod.ts'
 import * as formats from './formats.ts'
 import * as container from './container.ts'
+import * as desc from './desc.ts'
 import * as driveStore from './drivestore.ts'
 import { Mod2, link, type Linked } from './link.ts'
 import { dumps, hex8, hexw, repr, str, truthy } from './py.ts'
-import type { Drive, Lock } from './store.ts'
+import { type Drive, type Lock, gained } from './store.ts'
 
 export class PatchError extends Error {}
 
@@ -170,6 +171,11 @@ export async function build(stock: File, modFiles: File[], version: string | nul
       man.store = linked.store
       for (const n of linked.storeNotes) log('storage: ' + n)
       if (linked.driveCarry !== null) man.drive_carry = linked.driveCarry
+      if (lock !== null && drive === null && (mods as Mod2[]).some(m => m.imports.includes(desc.SYM))) {
+        const fresh = gained(lock, linked.store)
+        const titles = (mods as Mod2[]).filter(m => m.id !== 'core' && fresh.has(m.id)).map(m => get(m.doc, 'title', m.id))
+        if (titles.length) man.drive_new = titles
+      }
     }
     if (linked.knobs.size) man.knobs = Object.fromEntries(linked.knobs)
     for (const n of linked.knobNotes) log('knobs: ' + n)

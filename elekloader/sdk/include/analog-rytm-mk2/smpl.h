@@ -166,11 +166,12 @@ uint32_t smpl_slot_tempo(int32_t slot);
  * field, smpl_tempo (16 bits, 1/120 BPM, 0 none; one value per project
  * sample slot, reset by the core when the slot gets another sample or is
  * cleared), marked "on_request": the linker and the Drive Loader place it
- * only when a mod in the build or set asks for it in its own mod.json:
+ * only when a mod in the build or set asks for it in its own mod.json (a
+ * build with a Drive Loader always has it):
  *
  *     "storage_requests": ["smpl-machines:smpl_tempo"]
  *
- * Unrequested, nothing is placed and the project's bytes stay as without
+ * Not placed, it takes nothing and the project's bytes stay as without
  * it. Once placed, smpl_slot_tempo gives the kept tempo first, and the
  * smpl_tempo_srcs walk only for a slot with none.
  *

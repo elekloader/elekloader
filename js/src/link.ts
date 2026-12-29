@@ -1107,8 +1107,10 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
   // core-ar2 0.28: a core that imports __ext_ram keeps a field in its item's spare bits or its extension record:
   // "inline" true, false, or "prefer" (the default; store.place)
   const ext = keeps && core.imports.includes(store.EXT_SYM) && store.extSpec(dev.key, core.version) !== null
-  // "on_request" fields no mod of the set asks for ("storage_requests"): not placed, their symbols 0
-  const off = store.unrequested(order.map(m => [m.id, m.onRequest, m.requests] as [string, string[], [string, string][]]))
+  // "on_request" fields no mod of the set asks for ("storage_requests"): not placed, their symbols 0. A build with
+  // a Drive Loader places them all: a mod loaded later may ask, and the boot can't place a flashed mod's field
+  const off = order.some(m => m.imports.includes(desc.SYM)) ? new Set<string>()
+    : store.unrequested(order.map(m => [m.id, m.onRequest, m.requests] as [string, string[], [string, string][]]))
   const on = (mid: string, sym: string) => !off.has(mid + ' ' + sym)
   const where = new Map(order.flatMap(m => [...m.inline].filter(([sym]) => on(m.id, sym)).map(([sym, w]) => [m.id + '\0' + sym, w] as [string, store.Where])))
   const counts = order.flatMap(m => [...m.counts].filter(([sym]) => on(m.id, sym)).map(([sym, n]) => [m.id, sym, n] as [string, string, number]))

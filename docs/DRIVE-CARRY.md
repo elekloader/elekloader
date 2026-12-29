@@ -70,10 +70,11 @@ codes, ids and slots to keep off (DRIVE.md, "A later build"), when:
 ## In the app and on the web page
 
 Both ask only on a device with a Drive Loader (`gui.has_drive`), when the
-build has a mod with storage that the profile's lockfile has no live field
-of. The lockfile is the profile's own, so the profile (and on the page, the
-browser) must be the one that built the firmware on the unit; without a
-lockfile they say that nothing carries over.
+build has a storage field that the profile's lockfile has no live field
+for: a mod new in the build, or a new field of one already in it, whose bits
+the loader may have given out. The lockfile is the profile's own, so the
+profile (and on the page, the browser) must be the one that built the
+firmware on the unit; without a lockfile they say that nothing carries over.
 
 - **The app** takes the file: **Choose the unit's .store...** under the
   check. A `.units` beside it, with the same name, is read with it. The
@@ -87,6 +88,20 @@ The live check links with the lockfile and the `.store`, so it says before
 the build whether the data carries over, and why not (`link.link`'s
 `drive_carry`, also in the build's manifest). A `.store` serves one build:
 the lockfile that build gives holds its places.
+
+`elekloader.patch` warns after a build with a Drive Loader that gains a
+field its lockfile had no live one for and got no `--drive-store`.
+
+## After a build without the .store
+
+The loader then repacks a scope whose bits the build took, at the next boot,
+and what loaded mods saved in it reads as empty. What the emulator showed:
+
+- a project not saved since reads again after a build given the `.store`
+  from before that boot and the lockfile from before that build, or after
+  flashing the old build;
+- a project saved on that build stays empty in both;
+- a `.store` read after that boot brings nothing back.
 
 ## Tests
 

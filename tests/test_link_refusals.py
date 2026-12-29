@@ -1565,7 +1565,7 @@ def test_the_lfo_destination_field_is_placed_only_with_an_lfo_field():
 
 def test_an_on_request_field_is_placed_only_while_a_mod_asks_for_it():
     """An "on_request" field (smpl-machines' sample tempo): not placed and its symbol 0 in a build where no
-    mod's "storage_requests" names it, placed in one where one does; freed when the requester leaves (so it
+    mod's "storage_requests" names it, placed in one where one does or that has a Drive Loader; freed when the requester leaves (so it
     comes back in the same place), and a request for a field its mod does not declare is a note. On a
     lockable field "on_request" is refused, and so is a request that is not "mod-id:sym"."""
     with Bench('analog-rytm-mk2') as B:
@@ -1593,6 +1593,14 @@ def test_an_on_request_field_is_placed_only_while_a_mod_asks_for_it():
         assert out.map['sm_tempo'] == 0 and [f['sym'] for f in out.store['freed']] == ['sm_tempo']
         back = build(smpl, client, lock=out.store)
         assert back.map['sm_tempo'] == d and back.store['id'] == asked.store['id']
+        # a build with a Drive Loader (it imports core_desc) places it unasked, for a mod loaded later
+        loader = B.other('loader', imports=['core_desc'])
+        loader['relocs'] = [['.run', 0, 'abs32', 'sym:core_desc', 0]]
+        ready = build(smpl, loader, lock=alone.store)
+        d = ready.map['sm_tempo']
+        assert d != 0 and word(ready) == d and ready.store['id'] == asked.store['id']
+        kept = build(smpl, loader, lock=asked.store)
+        assert kept.map['sm_tempo'] == d and not kept.store['freed'] and kept.store['id'] == asked.store['id']
         for doc, text in (({'sym': 'x', 'scope': 'sound', 'bits': 4, 'lock': True, 'on_request': True},
                            'a field placed on request ("on_request": true) is not lockable'),
                           ({'sym': 'x', 'scope': 'sound', 'bits': 4, 'on_request': 1}, '"on_request" is true or false')):

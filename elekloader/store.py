@@ -93,6 +93,8 @@ stored data, so it is not part of the layout ID.
 Fields placed on request. A field declared `"on_request": true` is placed only in a build where a mod names it
 in its top-level `"storage_requests"` (["mod-id:sym", ...]; parse_requests); otherwise the linker leaves it
 out of the declarations (unrequested), as if no mod declared it, and its symbol is 0, like core_lfo_dst's.
+A build with a Drive Loader (a mod that imports core_desc) places every such field: a mod loaded from the +Drive
+may ask for it later, and the boot does not place a flashed mod's fields.
 Placed, it is a field like any: left out again, it is freed and comes back in its place. It cannot be lockable.
 The flashed linker also writes each request into the build descriptor, as an export '?mod:sym' of its module,
 so the Drive Loader places a loaded mod's field a flashed module asks for (drive_store.Want).
@@ -656,6 +658,13 @@ def unrequested(mods, flashed=()):
     for _mid, _on, rq in mods:
         asked.update(rq)
     return {(mid, sym) for mid, on, _rq in mods for sym in on if (mid, sym) not in asked}
+
+
+def gained(lock, new):
+    """The ids of the mods with a field in the lockfile new that lock (None: no lockfile) has no live field for. Its bits
+    may be ones the Drive Loader has given a loaded mod (docs/DRIVE-CARRY.md)."""
+    had = {(f['mod'], f['sym']) for f in lock['fields']} if lock else set()
+    return {f['mod'] for f in new['fields'] if (f['mod'], f['sym']) not in had} if new else set()
 
 
 def expand_samples(m):

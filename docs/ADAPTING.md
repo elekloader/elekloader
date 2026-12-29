@@ -2279,10 +2279,11 @@ costs room when a client uses it (smpl-machines' per-slot tempo), takes
 "storage_requests": ["smpl-machines:smpl_tempo"]
 ```
 
-The linker places it only in a build where a mod asks (the Drive Loader:
-a living mod, or a flashed module); elsewhere its symbol is 0, as the LFO
-destination's is, so the owner tests `STORE(sym) == 0` before it reads or
-writes the field. Placed, it is any field: a build without the requester
+The linker places it only in a build where a mod asks, or that has a Drive
+Loader, as a mod loaded later may ask. The Drive Loader places a loaded
+mod's while a living mod or a flashed module asks. Elsewhere its symbol is
+0, as the LFO destination's is, so the owner tests `STORE(sym) == 0` before
+it reads or writes the field. Placed, it is any field: a build without the requester
 frees it (the +Drive parks it) and one with the requester again finds it,
 values and all, in its old place. A request never changes the field's mod
 or shape. It cannot be lockable. A request for a field its mod does not

@@ -12,6 +12,7 @@ import base64
 import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import struct
@@ -164,6 +165,48 @@ def test_the_app_takes_the_units_store_for_the_next_build():
                 except patch.PatchError as e:
                     assert why in str(e), e
             assert m.drive_state() is None
+
+
+def test_a_new_field_of_a_mod_already_built_in_asks_for_the_store():
+    """A flashed mod that gains a field takes bits the loader may have given a loaded mod: the check asks for the
+    unit's .store, and with it the loaded mod keeps its place."""
+    for key in DEVICES:
+        with setup(key) as S:
+            own = {'sym': 's_own', 'scope': 'sound', 'bits': 5}
+            tempo = {'sym': 's_tempo', 'scope': 'project', 'bits': 16, 'count': 127, 'on_request': True}
+            lib = os.path.join(S.tmp, 'lib')
+            base = S.write(lib, S.docs + [TB.mod(S.B, 'smpl', [own])])
+            loaded = TB.mod(S.B, 'client', [{'sym': 'cl_blob', 'scope': 'project', 'bytes': 700}])
+            m = gui.LoaderModel(S.stock, lib, settings=os.path.join(S.tmp, 'settings.json'))
+            out = os.path.join(S.tmp, 'one.syx')
+            m.build(base, VERSION, out)
+            assert m.check(base)['drive_new'] == []
+            st = ds.decode(S.boot(read(out), [loaded]))
+            base = S.write(lib, S.docs + [dict(TB.mod(S.B, 'smpl', [own, tempo]), title='Smpl')])
+            m = gui.LoaderModel(S.stock, lib, settings=os.path.join(S.tmp, 'settings.json'))
+            c = m.check(base)
+            assert c['drive_new'] == ['Smpl'], c
+            assert m.drive_words(c)[0] == 'hint' and 'choose the unit\'s .store' in m.drive_words(c)[1]
+            assert m.check(base, None, st)['drive_carry']['ok']
+
+            # the command line: a warning after the build, none once the .store is given or nothing is new
+            kept, unit = os.path.join(S.tmp, 'old.lock.json'), os.path.join(S.tmp, 'unit.store')
+            with open(unit, 'wb') as fh:
+                fh.write(ds.encode(st))
+
+            def said(*more):
+                with open(kept, 'w') as fh:
+                    json.dump(m.store_lock(), fh)
+                text = io.StringIO()
+                with contextlib.redirect_stdout(text):
+                    assert patch.main(['--stock', S.stock, '--version', VERSION, '--out', os.path.join(S.tmp, 'cli.syx'),
+                                       '--lockfile', kept] + [x for p in base for x in ('--mod', p)] + list(more)) == 0
+                return text.getvalue()
+            for more in ((), ('--check',)):
+                assert 'WARNING: new project data in this build: Smpl. ' in said(*more), said(*more)
+            assert 'WARNING' not in said('--drive-store', unit) and 'WARNING' not in said('--drive-store', 'none')
+            m.build(base, VERSION, os.path.join(S.tmp, 'two.syx'))
+            assert 'WARNING' not in said()
 
 
 def test_what_does_not_carry_over_says_why_and_whose_lockfile_it_is():

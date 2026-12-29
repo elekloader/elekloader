@@ -13,7 +13,7 @@ import { apply, type Mod } from './elemod.ts'
 import { basename, build as patchBuild, dirname, loadAny, save } from './patch.ts'
 import { PyException, repr, truthy } from './py.ts'
 import type { State as DriveState } from './drivestore.ts'
-import type { Lock } from './store.ts'
+import { type Lock, gained } from './store.ts'
 
 /** Python's OSError: a file that is not there. */
 export class OSError_ extends PyException {}
@@ -304,7 +304,7 @@ export class LoaderModel {
 
   /** -> {ok, headline, problems, status: {path: [state, text]}, ...}. lock, drive: the mod-storage lockfile and the
    * unit's .store (its state) the build would take. On a device with a Drive Loader also drive_new, the titles of the
-   * mods that keep data and are new in the build by its lockfile, drive_lock, whether there is one, and drive_carry,
+   * mods with a storage field that is new in the build by its lockfile, drive_lock, whether there is one, and drive_carry,
    * what the link says of the .store given, or null (gui.LoaderModel.check). */
   check(paths: string[], lock: Lock | null = null, drive: DriveState | null = null): Record<string, any> {
     const descs = new Map(paths.map(p => [p, this.describe(p)]))
@@ -385,8 +385,8 @@ export class LoaderModel {
     for (const p of paths) loadOrder[p] = order.get(descs.get(p)!.label) ?? null
     const more: Record<string, any> = {}
     if (hasDrive(this.dev)) {
-      const had = new Set((lock?.fields ?? []).map(f => f.mod))
-      more.drive_new = (mods as Mod2[]).filter(m => m.storage.length && m.id !== 'core' && !had.has(m.id)).map(m => get(m.doc, 'title', m.id))
+      const fresh = gained(lock, L.store)
+      more.drive_new = (mods as Mod2[]).filter(m => m.id !== 'core' && fresh.has(m.id)).map(m => get(m.doc, 'title', m.id))
       more.drive_lock = lock !== null
       more.drive_carry = L.driveCarry
     }
