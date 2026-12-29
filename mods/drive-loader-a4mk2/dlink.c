@@ -231,6 +231,8 @@ static struct {
     int store;                           /* the build keeps +Drive storage */
     struct ds_base sb;
     u32 sb_anc[DS_MAX_IDS + 1];
+    struct ds_field *lay_f;              /* the layout record's fields and freed codes (store_layout) */
+    struct ds_tag *lay_c;
     int t_ids, t_codes, t_ccs, t_inits, t_handles;   /* their tables' indexes */
     int t_fields;                        /* core_ext_fields (core-ar2 0.28) */
     u32 gens_at;                         /* core_store_gens */
@@ -300,7 +302,7 @@ u32 *dl_inits;
 u32 dl_inits_n;
 const u8 *dl_store_prev;
 u32 dl_store_prev_n;
-u32 dl_store_used[DS_SCOPES];            /* dstore.h: the flashed build's used bits, by scope */
+struct ds_flashed dl_store_flashed;      /* dstore.h: the flashed build's sound and kit bits */
 struct ds_out dl_store_out;
 u32 dl_used_lo, dl_used_hi;
 u32 dl_ext_lo;
@@ -458,7 +460,11 @@ static u32 d_flags(void) { return D16(4 + 2) >= 3 ? D32(0x60) : 0; }
 #define F_CLAIMS 32
 #define F_KNOBS 128                      /* bit 7: +Drive mods' knob ids (knob_start) */
 #define F_POOLS 512                      /* bit 9: +Drive mods' id pools (pool_start) */
+#define F_LAYOUT 2048                    /* bit 11: the places the lockfile keeps for mods (o_layout) */
 #define MAP_CLAIM 7
+/* The layout record (ABI 1.5, +0x68, F_LAYOUT; desc.py): u16 counts of fields, freed lock codes, freed pool ids and
+ * freed machine slots, then these, 24, 12, 12 and 8 bytes each. 0 without it. */
+static u32 o_layout(void) { return D16(6) >= 5 && d_flags() & F_LAYOUT ? D32(0x68) : 0; }
 /* An entry's order: ABI 1.1's orders array, else (1.0) the key's, 0xFFFF the linker's own */
 static s32 table_order(u32 i, u32 k)
 {
@@ -2851,7 +2857,7 @@ static struct dmod *by_id(const char *id, struct dmod *self)
  * with addend i is the mod's i-th id, not a sum. */
 #define POOL_NAME_MAX 32
 #define POOL_HELD_MAX (2 * DS_MAX_POOL_IDS)
-#define POOL_FREED_MAX (2 * DS_MAX_POOL_IDS)
+#define POOL_FREED_MAX (3 * DS_MAX_POOL_IDS)   /* the .store's, its pools' gone and the build's (o_layout) */
 
 static char pool_why[48];
 
@@ -3316,13 +3322,36 @@ static struct dmod *pool_one(const char *P, u32 first, u32 last, u32 *nh, u32 *n
     return 0;
 }
 
+/* The layout record's x-th freed pool id, and is an id among its first n? */
+static struct ds_pid lay_pid(u32 lay, u32 x)
+{
+    struct ds_pid r;
+    u32 o = lay + 8 + 24 * D16(lay) + 12 * (D16(lay + 2) + x);
+    r.pool = pool(D32(o + 4));
+    r.mod = pool(D32(o + 8));
+    r.index = D16(o + 2);
+    r.id = D16(o);
+    return r;
+}
+
+static int pid_in(const struct ds_pid *a, u32 lay, u32 n)
+{
+    u32 x;
+    for (x = 0; x < n; x++) {
+        struct ds_pid r = lay_pid(lay, x);
+        if (a->id == r.id && a->index == r.index && !dl_strcmp(a->mod, r.mod) && !dl_strcmp(a->pool, r.pool))
+            return 1;
+    }
+    return 0;
+}
+
 /* Each living mod's ids from the pools it asks (store.pool_ids from the .store's ids): L.ph, and
  * L.pset for the new .store. A pool no longer there frees its ids; a mod with no id left is
  * refused. -> 1 when it refused one. */
 static int pool_alloc(void)
 {
     const struct ds_state *p = 0;
-    u32 x, y, nh = 0, nf = 0, nn = 0, first, last;
+    u32 x, y, nh = 0, nf = 0, nn = 0, first, last, lay = o_layout(), nk = 0;
     int k;
     if (!L.idp)
         return 0;
@@ -3333,8 +3362,13 @@ static int pool_alloc(void)
     for (x = 0; p && x < p->npid; x++)   /* held, in a pool that is there */
         if (pool_live(p->pid[x].pool, &first, &last))
             L.ph[nh++] = p->pid[x];
+    if (lay)                             /* the freed ids the flashed build keeps for mods, then the .store's own */
+        nk = D16(lay + 4) < DS_MAX_POOL_IDS ? D16(lay + 4) : DS_MAX_POOL_IDS;
+    for (x = 0; x < nk; x++)
+        L.pf[nf++] = lay_pid(lay, x);
     for (x = 0; p && x < p->nfpid; x++)
-        L.pf[nf++] = p->fpid[x];
+        if (!pid_in(&p->fpid[x], lay, nk))
+            L.pf[nf++] = p->fpid[x];
     for (x = 0; p && x < p->npid; x++)   /* a pool that is not there: its ids freed */
         if (!pool_live(p->pid[x].pool, &first, &last))
             L.pf[nf++] = p->pid[x];
@@ -3391,6 +3425,10 @@ static int pool_alloc(void)
             return 1;
         }
     }
+    for (x = y = 0; nk && x < nf; x++)   /* the build still keeps its own */
+        if (!pid_in(&L.pf[x], lay, nk))
+            L.pf[y++] = L.pf[x];
+    nf = nk ? y : nf;
     L.nph = nh;
     L.pset.n = nh;
     L.pset.pid = L.ph;
@@ -4403,7 +4441,7 @@ static void finish(void)
                                (void **)&L.syms, (void **)&L.sym_next, (void **)&L.sym_head, (void **)&L.locals,
                                (void **)&L.ctr, (void **)&L.ent, (void **)&L.edata, (void **)&L.erel,
                                (void **)&L.items, (void **)&L.mdata, (void **)&L.fld, (void **)&L.fdesc,
-                               (void **)&L.want, (void **)&L.want_fld,
+                               (void **)&L.want, (void **)&L.want_fld, (void **)&L.lay_f, (void **)&L.lay_c,
 #ifdef DL_COLLECTIONS
                                (void **)&L.coll,
 #endif
@@ -4553,12 +4591,13 @@ static u32 flashed_export(const char *name)
 }
 
 static void store_ext(void);
+static int store_layout(void);
 
 /* Does the build keep +Drive storage, and what does it give it (drive_store.Base.from_build)?
  * It does with the six scopes in its storage record, the tables core_store_ids, core_lock_codes,
  * core_lock_ccs, core_field_inits and core_handles, and core 0.14's core_store_gens. Read before
- * the boot rewrites anything: the flashed entries are each table's first `count`. */
-static void store_base(void)
+ * the boot rewrites anything: the flashed entries are each table's first `count`. -> 0 when the heap has no room. */
+static int store_base(void)
 {
     u32 o = D32(0x40), i;
     L.store = 0;
@@ -4570,13 +4609,12 @@ static void store_base(void)
     L.gens_at = flashed_export("core_store_gens");
     if (L.t_ids < 0 || L.t_codes < 0 || L.t_ccs < 0 || L.t_inits < 0 || L.t_handles < 0 || !L.gens_at
         || D16(o + 8) != DS_SCOPES || table_count(L.t_ids) < 1)
-        return;
+        return 1;
     for (i = 0; i < DS_SCOPES; i++) {
         if (dl_strcmp(pool(D32(o + 12 + 16 * i)), SCOPE_NAMES[i]))
-            return;
+            return 1;
         L.sb.room[i] = D32(o + 12 + 16 * i + 4);
         L.sb.used[i] = D32(o + 12 + 16 * i + 8);
-        dl_store_used[i] = L.sb.used[i];
         L.sb.gen[i] = D32(o + 12 + 16 * i + 12);
     }
     L.sb.flashed_id = dl_rd32(DL_MEM(table_addr(L.t_ids)));
@@ -4600,6 +4638,67 @@ static void store_base(void)
     L.sb.core = module_name(0);
     L.store = 1;
     store_ext();
+    return store_layout();
+}
+
+/* The places the flashed build keeps (the layout record's fields and freed lock codes), for ds_base. -> 0 when the
+ * heap has no room: placed without them, a field could take bits another's data is on. */
+static int store_layout(void)
+{
+    u32 o = o_layout(), i, k, n;
+    struct ds_flashed *fl = &dl_store_flashed;
+    dl_free(fl->f);
+    dl_memset(fl, 0, sizeof *fl);
+    for (i = 0; i < 2; i++) {
+        fl->used[i] = L.sb.used[i];
+        fl->gen[i] = (u8)L.sb.gen[i];
+    }
+    if (!o)
+        return 1;
+    L.sb.nlf = D16(o);
+    L.sb.nlc = D16(o + 2);
+    if (L.sb.nlf > DS_MAX_LISTED || L.sb.nlc > DS_MAX_LISTED)
+        return 0;
+    L.lay_f = dl_alloc((L.sb.nlf + 1) * sizeof *L.lay_f);
+    L.lay_c = dl_alloc((L.sb.nlc + 1) * sizeof *L.lay_c);
+    if (!L.lay_f || !L.lay_c)
+        return 0;
+    for (i = 0, o += 8; i < L.sb.nlf; i++, o += 24) {
+        struct ds_field *f = &L.lay_f[i];
+        u32 v = D32(o);
+        f->scope = (u8)(v >> 24);
+        if (f->scope > DS_CPROJECT)
+            f->scope--;                  /* 14 and 15 in the record, .store and the layout ID */
+        f->bits = (u8)(v >> 16);
+        f->kind = (u8)(v >> 8);
+        f->home = (u8)(v & 1);           /* freed: a loaded field may take it back */
+        f->off = D32(o + 4);
+        f->init = D32(o + 8);
+        f->more = D32(o + 12);
+        f->mod = pool(D32(o + 16));
+        f->sym = pool(D32(o + 20));
+    }
+    for (i = 0; i < L.sb.nlc; i++, o += 12) {
+        struct ds_tag *c = &L.lay_c[i];
+        c->v = (u8)(D32(o) >> 24);
+        c->kind = (u8)((D32(o) >> 16 & 255) - 1);
+        c->mod = pool(D32(o + 4));
+        c->sym = pool(D32(o + 8));
+    }
+    for (i = n = 0; i < L.sb.nlf; i++)   /* the sound's and the kit's, for the per-project converter (proj.c) */
+        n += L.lay_f[i].scope <= 2;
+    fl->f = dl_alloc((n + 1) * sizeof *fl->f);
+    if (!fl->f)
+        return 0;
+    for (i = k = 0; i < L.sb.nlf; i++)
+        if (L.lay_f[i].scope <= 2)
+            dl_memcpy(&fl->f[k++], &L.lay_f[i], sizeof *fl->f);
+    fl->nf = n;
+    fl->has_lay = 1;
+    L.sb.lf = L.lay_f;
+    L.sb.lc = L.lay_c;
+    L.sb.has_lay = 1;
+    return 1;
 }
 
 /* core-ar2 0.28: the descriptor's extension record (ABI 1.4, +0x64), core_ext_fields and core_ext_layout
@@ -4871,7 +4970,8 @@ static int begin_start(u32 desc, int n, u8 *buf, u32 max, struct dl_status *st_o
         L.buf = DL_MEM(L.area_lo);
         L.max = L.area_hi - L.area_lo;
     }
-    store_base();
+    if (!store_base())
+        return -1;
     for (e = 0; e < n_map(); e++)        /* the main OS ends where the boot copier starts */
         if (D16(o_map(e) + 8) == 4 && (!L.main_hi || D32(o_map(e)) < L.main_hi))
             L.main_hi = D32(o_map(e));

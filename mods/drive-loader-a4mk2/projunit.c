@@ -837,10 +837,7 @@ void pj_boot(void)
     dl_free(p);
     n = read_whole(PJ_DIR "/" PJ_KNOWN, &p, DS_MAX_FILE * 4);
     if (n > 0) {
-        u32 used[2];
-        used[0] = dl_store_used[0];
-        used[1] = dl_store_used[1];
-        if (pj_table_build(&table, p, (u32)n, live_lay, live_lay_n, used))
+        if (pj_table_build(&table, p, (u32)n, live_lay, live_lay_n, &dl_store_flashed))
             dl_memset(&table, 0, sizeof table);
     }
     dl_free(p);

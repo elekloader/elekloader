@@ -59,7 +59,7 @@ import binascii
 import hashlib
 import struct
 
-from . import desc, dsp, sharc, store, syx
+from . import desc, drive_store, dsp, sharc, store, syx
 from .elemod import (ModError, sha, _int, _hex, common_checks, insn_check, overlaps, summarize,
                     parse_converter, parse_needs_core, parse_parts, parse_resources, parse_sites,
                     parts_bytes, resolve_target, format_of, version_key,
@@ -1040,7 +1040,8 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     ...]}) and .machine_notes for their "machine_knobs"; .pool_ids ({pool: {mod id: [id, ...]}})
     and .pool_notes for their "pool_ids"; .pages ({mod id: [first id, count]}). lock: the
     build's lockfile, or None for a new one (elekloader/store.py); drive: what
-    the unit's +Drive keeps (drive_store.reserve), as store.allocate takes it.
+    the unit's +Drive keeps (drive_store.reserve), as store.allocate takes it, or its .store's state
+    (drive_store.decode), whose places the build then takes (drive_store.carry).
     Raises ModError."""
     if not mods:
         raise ModError('no mods')
@@ -1185,11 +1186,21 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
             if n > store.MAX_SCENE_FIELDS:
                 raise ModError('the mods declare %d %s-scope storage fields; %s keeps at most %d'
                                % (n, per, core.label(), store.MAX_SCENE_FIELDS))
-    new_lock, store_notes, store_syms = None, [], {}
+    new_lock, store_notes, store_syms, carry_notes, carried = None, [], {}, [], False
     if decls and not keeps:
         users = sorted({d[0] for d in decls})
         raise ModError('%s declare%s mod storage, which %s does not keep'
                        % (', '.join(users), 's' if len(users) == 1 else '', core.label()))
+    if keeps and drive_store.is_state(drive):       # the unit's .store itself: its places go into the lockfile
+        loaders = [m for m in order if desc.SYM in m.imports]
+        if any(desc.LAYOUT not in m.exports for m in loaders):
+            old = next(m for m in loaders if desc.LAYOUT not in m.exports)
+            carry_notes = ['the +Drive\'s mod data does not carry over to this build: %s takes no places the build '
+                           'keeps (update it)' % old.label()]
+            drive = drive_store.reserve(drive)
+        else:
+            got, drive, carry_notes = drive_store.carry(lock, drive, dev.key, core.version)
+            carried, lock = got is not None, lock if got is None else got
     if keeps:
         if store.IDS_TABLE not in tables:
             raise ModError('%s imports %s but declares no table %s'
@@ -1238,8 +1249,8 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
                                              cold=cold)
             pins = store.ext_pins(decls, pins, core.id)
         new_lock, store_notes = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive,
-                                               pins, store.MOVES_TABLE in tables, counts, blobs)
-        store_notes = place_notes + store_notes
+                                               pins, store.MOVES_TABLE in tables, counts, blobs, carried)
+        store_notes = carry_notes + place_notes + store_notes
         wide = store.field_entries(new_lock, samples, scenes)
         if wide and store.FIELDS_TABLE not in tables:
             raise ModError("the mods' extension fields need %d bits of a record, past what %s keeps (no table %s)"
@@ -1422,6 +1433,32 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
         mused |= {r['slot'] for k in ('machines', 'freed_machines') for r in machine_lock.get(k, [])}
         drive_machine_free = sorted((v, k) for v, k in dev.machine_slots_for(core.version).items() if v not in mused)
 
+    # the loader gives +Drive mods the places the lockfile keeps for them (F_LAYOUT): the layout record lists every
+    # field it holds, and the freed lock codes, pool ids and machine slots
+    drive_layout = new_lock is not None and any(desc.LAYOUT in m.exports for m in order)
+    if drive_layout and (len(new_lock['fields']) + len(new_lock['freed']) > drive_store.MAX_LISTED
+                         or len(new_lock.get('freed_codes', [])) > drive_store.MAX_LISTED):
+        drive_layout = False
+        store_notes.append('the lockfile keeps more than %d places: mods on the +Drive get new ones, and what they kept '
+                           'built in does not carry over to them' % drive_store.MAX_LISTED)
+
+    def layout_record():
+        if not drive_layout:
+            return {}
+        live = {(r['pool'], r['id']) for r in new_lock.get('pool_ids', [])}
+        cap = dev.machine_slots_for(core.version) if drive_machines else {}
+        busy = {r['slot'] for r in new_lock.get('machines', [])}
+        if drive_machines:
+            busy |= {int(nm[len(mprefix):]) for m in order for nm in m.names
+                     if nm.startswith(mprefix) and nm[len(mprefix):].isdigit()}
+        return {'layout': {
+            'fields': [dict(f, freed=False) for f in new_lock['fields']] + [dict(f, freed=True) for f in new_lock['freed']],
+            'codes': new_lock.get('freed_codes', []),
+            'pool_ids': [r for r in new_lock.get('freed_pool_ids', []) if (r['pool'], r['id']) not in live]
+            [-drive_store.MAX_POOL_IDS:] if drive_id_pools else [],
+            'machines': [dict(r, knobs=cap[r['slot']]) for r in new_lock.get('freed_machines', [])
+                         if r['slot'] in cap and r['slot'] not in busy][-drive_store.MAX_MACHINES:]}}
+
     # core-ar2 0.28: the descriptor's extension record (ABI 1.4): where the extension's RAM is, what the flashed
     # layout takes there, and each extension scope's used bits and generation, for the Drive Loader to grow it
     ext_core = store.EXT_SYM in core.imports and store.ext_spec(dev.key, core.version) is not None \
@@ -1517,7 +1554,8 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
                          | (desc.F_KNOBS if drive_knobs else 0)
                          | (desc.F_OFFSETS if w('glob', desc.OFFSETS) else 0)
                          | (desc.F_POOLS if drive_id_pools else 0)
-                         | (desc.F_MACHINES if drive_machines else 0),
+                         | (desc.F_MACHINES if drive_machines else 0)
+                         | (desc.F_LAYOUT if drive_layout else 0), **layout_record(),
                 'sites': site_map(w), 'prelink': [(lo, hi, k) for lo, hi, k, _what in rel.prelink],
                 # the stock bytes of every range the flashed build writes, where the profile asks for
                 # them (drive_shadow) or the loader does (drive_stock_shadow): a loader on the unit

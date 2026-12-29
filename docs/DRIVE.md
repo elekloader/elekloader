@@ -396,6 +396,8 @@ the places and the RAM come out as the built image's; where a `"lfo"`
 field shares a scope with the build's own, it may count the core's LFO
 destination field too and so a little more RAM.
 
+- **Kept places**: with `F_LAYOUT` a field takes the place the build's
+  lockfile keeps for it: [DRIVE-CARRY.md](DRIVE-CARRY.md).
 - **Pool**: a scope's bits from the build's used bits to its room. Fields
   go in from the room's top down, in (mod id, symbol) order (UTF-8 bytes),
   so a later flashed build that grows from its used bits meets them late.
@@ -454,7 +456,7 @@ destination field too and so a little more RAM.
   so it keeps the ID. The ancestors are the last 15 live IDs, then the
   flashed ID and its ancestors, at most 15.
 
-**A later build** keeps the +Drive's codes and CCs free when it is given the
+**A later build** takes the +Drive's places ([DRIVE-CARRY.md](DRIVE-CARRY.md)), and keeps its codes and CCs free, given the
 unit's `.store` (`elekloader mods get .store`, then `elekloader.patch
 --drive-store .store`, with `--drive-units .units` when the loader's are split:
 [PROJECTS.md](../mods/drive-loader-ar2/PROJECTS.md), [the A4's](../mods/drive-loader-a4mk2/PROJECTS.md)). The lockfile keeps
@@ -465,9 +467,7 @@ until another `.store` replaces it (`--drive-store none` drops it). A new
 flashed code or CC skips the +Drive's, and a freed one is given out again
 only when it is not one of them; only when nothing else is left does the
 build take one, with a note, and the loader gives the +Drive field another.
-Bits can't be kept so, as the loader reads the used bits as one mark: a build that grows past a scope's low mark, or repacks a scope the
-+Drive keeps bits in, is placed as before, and a note names the scope the
-loader repacks at its next boot.
+A note names each scope the loader repacks at its next boot.
 
 **/mods/.store**, the loader's state (each scope's marks, the layout IDs,
 the fields, parked fields, codes and CCs, the knob runs), is rewritten only

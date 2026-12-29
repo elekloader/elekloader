@@ -18,6 +18,8 @@ The rules mirror elekloader/store.py's, turned to face the flashed build:
 - the pool of a scope is its bits from the build's used bits up to its room: bits no flashed field has
   ever used. +Drive fields are placed from the room's top down, so a later flashed build that grows from
   its used bits up meets them as late as it can;
+- where the build lists the places its lockfile keeps (Base.layout, docs/DRIVE-CARRY.md), a field goes back to the
+  one kept for it, with its lock code, and the pool is every bit no listed field takes;
 - a field keeps its bits while its mod declares it with the same scope, width and init;
 - a field no chosen mod declares any more is parked: it keeps its bits and its values, the core counts
   it as owned (so a save without the mod keeps them), and its mod gets them back when it returns. Only
@@ -51,6 +53,8 @@ The rules mirror elekloader/store.py's, turned to face the flashed build:
   .store keeps the last 15 live IDs before this one: they and the flashed build's lineage are the
   ancestors the core reads data from.
 
+carry() is the way back: the lockfile a build given the unit's .store places its mods from.
+
 fit() decides which mods the room refuses (the last in id order, again until the set fits), before
 allocate() places a set that fits. Nothing here reads a clock or iterates in hash order.
 
@@ -60,7 +64,8 @@ allocate() places a set that fits. Nothing here reads a clock or iterates in has
   this word zero; +0x10 u32 the flashed layout ID it was written for, u32 the live layout ID;
   +0x18 u8 next code, u8 ID count, then u16 counts of fields, parked fields, codes, freed codes, CCs and
   freed CCs, u16 0; +0x28 per scope (sound, kit, global, track, pattern, project), 8 bytes: u8 the
-  flashed generation it was written for, u8 the live generation, u16 0, u32 the low mark (the lowest bit
+  flashed generation it was written for, u8 the live generation, u16 the bits from the low mark up a build with a
+  layout record lists for named fields (0 without), u32 the low mark (the lowest bit
   the +Drive has given out since the scope's last repack; its room when none);
   then the IDs (u32 each, newest first); the fields, then the parked fields (by scope, then offset;
   parked in the order they were parked): u8 scope (1..6), u8 bits, u16 offset, u32 init, u8 mod id's
@@ -129,6 +134,7 @@ MAX_KNOB_RUNS = 512                             # knob runs, and again freed run
 FLAG_POOLS = 1                                  # the header's flags bit 0: the +Drive mods' pool ids
 MAX_POOL_IDS = 512                              # pool ids, and again freed ones, a .store keeps (dstore.h)
 FLAG_MACHINES = 2                               # the header's flags bit 1: the +Drive mods' machine slots
+MAX_LISTED = 1024                               # the fields, and the codes, a layout record lists (dstore.h)
 MAX_MACHINES = 64                               # machine slots, and again freed ones, a .store keeps (dstore.h)
 KINDS = ('synth', 'fx', 'cv')                   # format 2's kind numbers 1..3
 HEAD = 0x28
@@ -167,8 +173,12 @@ class Base:
 
     def __init__(self, device, scopes, flashed_id, ancestors=(), codes=(), ccs=(), inits=0, room=None, ncodes=0,
                  live_dst=False, core='core', ext=None, nfields=0, cold=None, keeps=(), flashed_keys=None,
-                 requests=()):
+                 requests=(), layout=None):
         self.device = device
+        # what the build's lockfile keeps, from the descriptor's layout record (ABI 1.5): {'fields': [field, with
+        # 'freed'], 'codes', 'pool_ids', 'machines' (freed ones)}. A +Drive field takes the place the lockfile kept
+        # for it, and the bits between the listed fields are free. None without: all below the used mark is taken
+        self.layout = layout
         # the flashed modules' storage requests ({(mod id, sym)}, their '?mod:sym' exports): a +Drive mod's
         # "on_request" field they name is placed as if a +Drive mod asked for it
         self.requests = frozenset(requests)
@@ -208,6 +218,25 @@ class Base:
             return COLD_ROOM[s], self.cold['used'][s], self.cold['gen'][s]
         return self.scopes[s]
 
+    def listed(self, s):
+        """The spans of an item scope the flashed build's listed fields take, live and freed, sorted; without a
+        layout record, everything below the used mark."""
+        if self.layout is None:
+            used = self.scopes[s][1]
+            return [(0, used)] if used else []
+        return store._spans(f for f in self.layout['fields'] if f['scope'] == s)
+
+    def free_bits(self, s):
+        """The bits of an item scope no flashed field takes."""
+        room = self.scopes[s][0]
+        return room - sum(max(0, min(b, room) - a) for a, b in self.listed(s))
+
+    def named_bits(self, s, low):
+        """How many bits of an item scope from low up the build lists for named fields (.store's count: a build
+        that lists more, and not for a field .store holds, gave out bits the +Drive may have used)."""
+        return sum(b - max(a, low) for a, b in store._spans(
+            f for f in self.layout['fields'] if f['scope'] == s and f['mod']) if b > low)
+
     def far_scopes(self):
         """The scopes outside the items' bytes this build keeps: the extension's, then the cold ones."""
         return (XSCOPES if self.ext is not None else ()) + (CSCOPES if self.cold is not None else ())
@@ -222,7 +251,8 @@ class Base:
         """A flashed core_lock_codes entry's kind (core-a4mk2's lock.c kind_of_entry), None without kinds."""
         if not self.kinds:
             return None
-        return 'synth' if d >> 28 == 1 else 'cv' if c & store.CV_FLAG else 'fx'
+        scope = d >> 28
+        return 'synth' if scope in (1, 7) else 'cv' if c & store.CV_FLAG else 'fx'   # 7: a field in xsound
 
     def kind_codes(self, kind):
         """The flashed build's codes of a kind (of every kind where codes have none)."""
@@ -311,7 +341,7 @@ class Base:
                    [] if codes is None and i is None else codes,
                    [] if ccs is None and build.table.get(store.CCS_TABLE) is None else ccs, inits, room, ncodes,
                    live_dst=LFO_DSTS in ex, core=core, ext=ext, nfields=nfields, cold=cold, keeps=keeps,
-                   flashed_keys=flashed_keys, requests=requests)
+                   flashed_keys=flashed_keys, requests=requests, layout=getattr(build, 'layout', None))
 
     def sizing(self):
         """The base for sizing a placement where the build's tables are not known (a descriptor alone, as
@@ -553,11 +583,12 @@ def _pinned_scope(base, w, d):
         return scope
     if m is False:
         return w.far(k, scope)
-    room, used, _g = base.scopes[scope]
-    return scope if used <= w.pins[k] and w.pins[k] + d[3] <= room else w.far(k, scope)
+    room = base.scopes[scope][0]
+    lo, hi = w.pins[k], w.pins[k] + d[3]
+    return scope if hi <= room and not any(a < hi and lo < b for a, b in base.listed(scope)) else w.far(k, scope)
 
 
-def _pin_clash(base, w):
+def _pin_clash(base, w, homes=()):
     """The first field with an "offset" (mods in id order, each one's fields in its order) whose bits are not all
     there for it: before what the flashed build uses of its scope, past the scope's room, across a sector's payload
     in an extension record (an array longer than one: not from a payload's first bit), or on an earlier pinned
@@ -565,13 +596,15 @@ def _pin_clash(base, w):
     spans = {}
     for d in w.decls:
         k = (d[0], d[1])
-        if k not in w.pins:
+        if k not in w.pins or k in homes:
             continue
         s, f = _pinned_scope(base, w, d), w.shape(k, d[3])
         room, used, _g = base.info(s)
         lo, n = w.pins[k], store._span(f)
         hi = lo + n
-        bad = min(n, max(0, used - lo) + max(0, hi - room))
+        under = sum(max(0, min(hi, b) - max(lo, a)) for a, b in base.listed(s)) if s in store.SCOPES \
+            else max(0, used - lo)
+        bad = min(n, under + max(0, hi - room))
         page = None if f.get('bytes') else store._page(s)
         if bad or not page:
             pass
@@ -587,12 +620,14 @@ def _pin_clash(base, w):
     return None
 
 
-def _top_place(top, used, pinned, musts, prefs):
+def _top_place(top, used, pinned, musts, prefs, listed=()):
     """A scope's inline fields around pinned ones, from top down: pinned [(offset, bits)] stay; each of musts (bits),
     then each of prefs, goes at the highest bits below top clear of those placed, a must below used (below 0) too,
     a pref only at or above used. -> ([musts' offsets], [prefs' offsets, None for one with no room], the lowest
-    bit placed, top for none)."""
-    taken = [(a, a + n) for a, n in pinned]
+    bit placed, top for none). listed: the flashed build's spans (Base.listed with a layout record), which stay clear
+    too and don't count in the lowest bit."""
+    ours = [(a, a + n) for a, n in pinned]
+    taken = list(listed) + ours
 
     def fit(n):
         at = top - n
@@ -605,12 +640,46 @@ def _top_place(top, used, pinned, musts, prefs):
     for n in musts:
         mo.append(fit(n))
         taken.append((mo[-1], mo[-1] + n))
+        ours.append(taken[-1])
     for n in prefs:
         at = fit(n)
         po.append(at if at >= used else None)
         if at >= used:
             taken.append((at, at + n))
-    return mo, po, min([top] + [a for a, _e in taken])
+            ours.append(taken[-1])
+    return mo, po, min([top] + [a for a, _e in ours])
+
+
+def _around(base, s):
+    """Where an item scope's +Drive fields start and what they go around: (the used mark, no spans), or with a
+    layout record (0, the listed spans)."""
+    return (base.scopes[s][1], []) if base.layout is None else (0, base.listed(s))
+
+
+def _homes(base, w):
+    """The fields of w the flashed build's lockfile keeps a place for: a freed field of the same mod, name and shape
+    (scope, bits, init, count, bytes, cold), where the field may go ("inline", "offset"); of several, the newest.
+    -> {(mod, sym): the listed field}."""
+    if base.layout is None:
+        return {}
+    freed = {}
+    for f in base.layout['fields']:
+        if f['freed'] and f['mod']:
+            freed.setdefault((f['mod'], f['sym']), []).append(f)
+    out = {}
+    dst = base.dst_fields(w.decls, w.lfos)
+    for mid, sym, scope, bits in w.decls + dst:
+        k = (mid, sym)
+        mode = True if (mid, sym, scope, bits) in dst else w.mode(k, base.ext is not None)
+        for f in freed.get(k, ()):
+            if (store.base_scope(f['scope']), f['bits'], f.get('init', 0), f.get('count', 0), f.get('bytes', 0)) != \
+                    (scope, bits, w.inits.get(k, 0), w.counts.get(k, 0), w.blobs.get(k, 0)) \
+                    or f['scope'] not in base.all_scopes() or (f['scope'] in CSCOPES) != (k in w.cold) \
+                    or k in w.pins and w.pins[k] != f['offset'] \
+                    or mode != store.PREFER and mode != (f['scope'] in store.SCOPES):
+                continue
+            out[k] = f
+    return out
 
 
 def _fresh_scopes(base, w, low=None):
@@ -619,25 +688,29 @@ def _fresh_scopes(base, w, low=None):
     take it after the "inline": true fields (in (mod id, symbol) order), else its extension scope. A field with an
     "offset" goes where _pinned_scope says, and in a scope with one the others go around it (_top_place: the
     "inline": true fields and the core's LFO fields, then the "prefer" ones); low, a dict, gets such a scope's
-    lowest bit. -> {(mod, sym): scope}."""
+    lowest bit. A field the flashed build keeps a place for (_homes) goes there, and with a layout record every
+    scope's others go around the listed fields. -> {(mod, sym): scope}."""
     ext = base.ext is not None
     out, free = {}, {}
-    extra = base.dst_fields(w.decls, w.lfos)
-    by = sorted(w.decls, key=lambda d: (_b(d[0]), _b(d[1])))
-    pinned = {(d[0], d[1]): _pinned_scope(base, w, d) for d in w.decls if (d[0], d[1]) in w.pins}
+    homes = _homes(base, w)                     # on places the flashed build keeps: the others go around them
+    decls = [d for d in w.decls if (d[0], d[1]) not in homes]
+    extra = [d for d in base.dst_fields(w.decls, w.lfos) if (d[0], d[1]) not in homes]
+    by = sorted(decls, key=lambda d: (_b(d[0]), _b(d[1])))
+    pinned = {(d[0], d[1]): _pinned_scope(base, w, d) for d in decls if (d[0], d[1]) in w.pins}
     around = {}
     for s in store.SCOPES:
         room, used, _g = base.scopes[s]
         free[s] = room - used - sum(d[3] for d in extra if d[2] == s) \
-            - sum(d[3] for d in w.decls if d[2] == s and w.mode((d[0], d[1]), ext) is True)
-        if s in pinned.values():
-            musts = sorted((d for d in w.decls + extra if d[2] == s and (d[0], d[1]) not in pinned
+            - sum(d[3] for d in decls if d[2] == s and w.mode((d[0], d[1]), ext) is True)
+        if s in pinned.values() or base.layout is not None:
+            musts = sorted((d for d in decls + extra if d[2] == s and (d[0], d[1]) not in pinned
                             and (d in extra or w.mode((d[0], d[1]), ext) is True)), key=lambda d: (_b(d[0]), _b(d[1])))
             prefs = [d for d in by if d[2] == s and (d[0], d[1]) not in pinned
                      and w.mode((d[0], d[1]), ext) == store.PREFER]
-            _mo, po, lo = _top_place(room, used, [(w.pins[(d[0], d[1])], d[3]) for d in w.decls
-                                                  if pinned.get((d[0], d[1])) == s],
-                                     [d[3] for d in musts], [d[3] for d in prefs])
+            floor, listed = _around(base, s)
+            _mo, po, lo = _top_place(room, floor, [(w.pins[(d[0], d[1])], d[3]) for d in decls
+                                                   if pinned.get((d[0], d[1])) == s],
+                                     [d[3] for d in musts], [d[3] for d in prefs], listed)
             around.update({(d[0], d[1]): at is not None for d, at in zip(prefs, po)})
             if low is not None:
                 low[s] = lo
@@ -656,6 +729,7 @@ def _fresh_scopes(base, w, low=None):
             free[scope] -= bits
         else:
             out[k] = _x(scope)
+    out.update({k: f['scope'] for k, f in homes.items()})
     return out
 
 
@@ -663,49 +737,55 @@ def _ext_need(base, w):
     """(sectors a fresh placement of w's extension fields needs, core_ext_fields entries they take)."""
     if base.ext is None:
         return 0, 0
-    sc = _fresh_scopes(base, w)
+    sc, homes = _fresh_scopes(base, w), _homes(base, w)
     fs = {xs: [] for xs in XSCOPES}
     for mid, sym, scope, bits in sorted(w.decls, key=lambda d: (_b(d[0]), _b(d[1]))):
-        if sc[(mid, sym)] in XSCOPES:
+        if sc[(mid, sym)] in XSCOPES and (mid, sym) not in homes:
             f = dict(w.shape((mid, sym), bits), mod=mid, sym=sym, scope=sc[(mid, sym)])
             fs[f['scope']].append(f)
-    wide = sum(1 for xs in XSCOPES for f in fs[xs] if f.get('count') or f.get('bytes'))
-    wide += sum(1 for k, v in sc.items() if v in CSCOPES)
+    fixed = sum(1 for k, v in sc.items() if v in CSCOPES) + sum(1 for f in homes.values() if f['scope'] in XSCOPES
+                                                                and _wide(f))
+    wide = sum(1 for xs in XSCOPES for f in fs[xs] if f.get('count') or f.get('bytes')) + fixed
     try:
         ends = {xs: _xpack(base, xs, fs[xs], pins=w.pins) for xs in XSCOPES}
     except ModError:                            # a field past an extension scope's room: past the budget too
         return base.ext['sectors'] + 1, wide
     g = ext_geo(base, ends)
-    return (g['sectors'] if g else 0), sum(1 for xs in XSCOPES for f in fs[xs] if _wide(f)) \
-        + sum(1 for k, v in sc.items() if v in CSCOPES)
+    return (g['sectors'] if g else 0), sum(1 for xs in XSCOPES for f in fs[xs] if _wide(f)) + fixed
 
 
 # ---- the room ----------------------------------------------------------------------------------
 
 def _needs(base, w):
-    """[(what, needed, there is, uses(field))] in the order fit() checks them."""
-    clash = _pin_clash(base, w)
+    """[(what, needed, there is, uses(field))] in the order fit() checks them. A field the flashed build keeps a
+    place for (_homes) takes no room of its scope; it still takes its table entries and its code."""
+    homes = _homes(base, w)
+    clash = _pin_clash(base, w, homes)
     if clash:                                   # a field with an "offset" whose bits are not there: first
         return [('offset', clash[1], 0, {clash[0]}.__contains__)]
     out = []
-    extra = base.dst_fields(w.decls, w.lfos)
+    extra = [d for d in base.dst_fields(w.decls, w.lfos) if (d[0], d[1]) not in homes]
     low = {}
     sc = _fresh_scopes(base, w, low)
     for s in store.SCOPES:
         room, used, _g = base.scopes[s]
-        mine = {(d[0], d[1]) for d in w.decls if sc[(d[0], d[1])] == s}
+        mine = {(d[0], d[1]) for d in w.decls if sc[(d[0], d[1])] == s and (d[0], d[1]) not in homes}
         more = sum(d[3] for d in extra if d[2] == s)     # the core's LFO field, for the scope's "lfo" fields
         n = sum(d[3] for d in w.decls if (d[0], d[1]) in mine) + more
+        if base.layout is not None:             # around the listed fields: short when one found no gap
+            have = base.free_bits(s)
+            out.append((s, max(n, have + 1) if low[s] < 0 else n, have, mine.__contains__))
+            continue
         if s in low:                            # pinned fields: the others around them, down to the lowest bit
             n = room - low[s]
         out.append((s, n, room - used, mine.__contains__))
     if base.ext is not None:                    # core-ar2 0.28: a project's extension, then its table's entries
-        xmine = {k for k, v in sc.items() if v in XSCOPES}
+        xmine = {k for k, v in sc.items() if v in XSCOPES and k not in homes}
         fmine = {k for k, v in sc.items() if v in FAR}
         sectors, wide = _ext_need(base, w)
         out.append(('extension', sectors, base.ext['sectors'], xmine.__contains__))
         for cs in CSCOPES if base.cold is not None else ():   # core-ar2 0.29: each cold scope's part, in bits
-            cmine = {k for k, v in sc.items() if v == cs}
+            cmine = {k for k, v in sc.items() if v == cs and k not in homes}
             n = sum(8 * w.blobs[k] for k in cmine)
             if any(k in w.pins for k in cmine):     # pinned blobs: where the packing ends
                 fs = [dict(w.shape(k, 8), mod=k[0], sym=k[1]) for k in sorted(cmine, key=lambda k: (_b(k[0]), _b(k[1])))]
@@ -806,6 +886,10 @@ def _code_order(c):
     return (KINDS.index(c['kind']) if 'kind' in c else 0, c['code'])
 
 
+def _ckey(c):
+    return c.get('kind'), c['code'], c['mod'], c['sym']
+
+
 def _has_knobs(st):
     return bool(st.get('knobs') or st.get('freed_knobs') or st.get('next_knob'))
 
@@ -854,9 +938,10 @@ def encode(st):
     if cold and not ext:                        # format 6 is format 5's: a core with cold keeps the extension
         raise ValueError('a .store with cold scopes keeps the extension scopes')
     body = bytearray()
+    st = dict(st, fields=[f for f in st['fields'] if not f.get('home')])    # the flashed build keeps those places
     for s in store.SCOPES + _far(st):
         sc = st['scopes'][s]
-        body += struct.pack('>BBHI', sc['fgen'], sc['gen'], 0, sc['low'])
+        body += struct.pack('>BBHI', sc['fgen'], sc['gen'], sc.get('listed', 0), sc['low'])
     for i in st['ids']:
         body += struct.pack('>I', i)
     for f in st['fields'] + st['parked']:
@@ -933,8 +1018,8 @@ def decode(raw):
         ext, cold = fmt in (FORMAT_EXT, FORMAT_COLD, FORMAT_EXT_KINDS, FORMAT_COLD_KINDS), fmt in (FORMAT_COLD, FORMAT_COLD_KINDS)
         scopes = store.SCOPES + (XSCOPES if ext else ()) + (CSCOPES if cold else ())
         for s in scopes:
-            fg, g, _z3, low = struct.unpack_from('>BBHI', raw, at)
-            st['scopes'][s] = {'fgen': fg, 'gen': g, 'low': low}
+            fg, g, listed, low = struct.unpack_from('>BBHI', raw, at)
+            st['scopes'][s] = {'fgen': fg, 'gen': g, 'low': low, **({'listed': listed} if listed else {})}
             at += SCOPE_REC
         st['ids'] = list(struct.unpack_from('>%dI' % nids, raw, at))
         at += 4 * nids
@@ -1125,7 +1210,11 @@ def layout_id(st, base):
     field and parked field (by scope, then offset: u8 scope, u8 bits, u16 offset, u32 init, then the mod id
     and the symbol, each a u8 length and its bytes) and every lock code and freed code (by code: u8 code, the
     two names; by kind, then code, each after its kind's number 1..3, where codes have kinds), other than 0.
-    Parked or live is not hashed: a park changes no bit."""
+    Parked or live is not hashed: a park changes no bit. A field on a place the flashed build keeps for it, and a
+    lock code it keeps for its field, are the flashed layout's own: neither is hashed."""
+    kept = {_ckey(c) for c in base.layout['codes']} if base.layout is not None else ()
+    st = dict(st, fields=[f for f in st['fields'] if not f.get('home')],
+              **{k: [c for c in st[k] if _ckey(c) not in kept] for k in ('codes', 'freed_codes')})
     empty = not (st['fields'] or st['parked'] or st['codes'] or st['freed_codes'])
     xs_ = [xs for xs in XSCOPES if xs in st['scopes']]
     xmoved = any(st['scopes'][xs]['gen'] != base.ext['gen'][xs] for xs in xs_) if base.ext else False
@@ -1280,6 +1369,12 @@ def _bump(g):
     return store._bump(g)
 
 
+def _fkey(f):
+    """What a field is and where it is."""
+    return (f['mod'], f['sym'], f['scope'], f['offset'], f['bits'], f.get('init', 0), f.get('count', 0),
+            f.get('bytes', 0))
+
+
 def _held_ok(held, low, room, used):
     """Do a scope's held fields (live and parked) lie in the pool, at or above the low mark, apart?"""
     spans = sorted((f['offset'], f['offset'] + f['bits']) for f in held)
@@ -1335,6 +1430,15 @@ def allocate(base, prev, want):
         st['parked'] = [f for f in st['parked'] if f['scope'] not in XSCOPES]
         for xs in XSCOPES:
             del st['scopes'][xs]
+    homes = _homes(base, want)
+    took = {s: 0 for s in store.SCOPES}         # the bits of .store's fields the flashed build lists now
+    if base.layout is not None:
+        at = {_fkey(f) for f in base.layout['fields']}
+        for k in ('fields', 'parked'):
+            for f in [f for f in st[k] if _fkey(f) in at]:
+                st[k].remove(f)                 # the flashed build keeps that place itself: _homes gives it back
+                if f['scope'] in took and f['offset'] + f['bits'] > st['scopes'][f['scope']]['low']:
+                    took[f['scope']] += f['bits']
     want_f = {}
     dst = base.dst_fields(want.decls, want.lfos)
     for mid, sym, scope, bits in want.decls + dst:
@@ -1370,6 +1474,10 @@ def allocate(base, prev, want):
         if s in FAR:
             spans = store._spans(held)
             ok = all(used <= a and b <= room for a, b in spans) and all(q[0] >= p[1] for p, q in zip(spans, spans[1:]))
+        elif base.layout is not None:           # clear of the listed fields, none of which is on bits given out here
+            ok = _held_ok(held, sc['low'], room, 0) and 0 <= sc['low'] <= room \
+                and not any(f['offset'] < b and a < f['offset'] + f['bits'] for f in held for a, b in base.listed(s)) \
+                and base.named_bits(s, sc['low']) - took[s] <= sc.get('listed', 0)
         else:
             ok = _held_ok(held, sc['low'], room, used) and used <= sc['low'] <= room
         if sc['fgen'] != gen:
@@ -1394,6 +1502,12 @@ def allocate(base, prev, want):
         added.append(f)
     # a parked field back with the same shape, where it may stay, takes its old place, with its values
     back = set()
+
+    def go_home(f):                             # to the place the flashed build keeps for it
+        g = homes[_k(f)]
+        f['scope'], f['offset'], f['home'] = g['scope'], g['offset'], True
+        _set_key(f, want_f[_k(f)].get('key'))
+        back.discard(_k(f))
     for f in added:
         w = want_f[(f['mod'], f['sym'])]
         same_ = [g for g in st['parked'] if (g['mod'], g['sym']) == (f['mod'], f['sym']) and same(g, w)]
@@ -1403,6 +1517,8 @@ def allocate(base, prev, want):
             _set_key(f, w.get('key'))
             st['parked'].remove(g)
             back.add((f['mod'], f['sym']))
+        elif (f['mod'], f['sym']) in homes:
+            go_home(f)
     # a field no chosen mod declares as it was is parked: its bits keep their values
     for f in gone:
         st['parked'] = [g for g in st['parked'] if (g['mod'], g['sym']) != (f['mod'], f['sym'])]
@@ -1428,31 +1544,36 @@ def allocate(base, prev, want):
         sc = st['scopes'][s]
         sc['gen'] = gen
         st['parked'] = [f for f in st['parked'] if f['scope'] != s]
+        for f in fields:
+            if f['scope'] == s and _k(f) in homes:
+                go_home(f)
         # the "inline": true fields first; then each "prefer" field of the scope, in (mod id, symbol) order,
         # while the scope's bits take it; the others go to the extension (a repack drops their values anyway)
-        must = [f for f in fields if f['scope'] == s and want_f[(f['mod'], f['sym'])]['mode'] is True]
+        must = [f for f in fields if f['scope'] == s and not f.get('home')
+                and want_f[(f['mod'], f['sym'])]['mode'] is True]
         free = room - used - sum(f['bits'] for f in must)
-        if free < 0:
+        if free < 0 and base.layout is None:
             raise ModError('the +Drive mods need more %s storage than the build leaves' % s)
         pref = sorted((f for f in fields if store.base_scope(f['scope'] or _x(want_f[(f['mod'], f['sym'])]['scope']))
                        == s and want_f[(f['mod'], f['sym'])]['mode'] == store.PREFER
-                       and f['scope'] in (s, None)), key=_key)
+                       and f['scope'] in (s, None) and not f.get('home')), key=_key)
+        floor, listed = _around(base, s)
 
         def out(f):
             if f['offset'] is not None:         # a "prefer" field that was inline
                 notes.append('%s %s: to its %s extension record, for the bits "inline": true fields need; its '
                              'values are dropped with the repack' % (f['mod'], f['sym'], s))
             f['scope'], f['offset'] = _x(s), None
-        if any(_k(f) in pins for f in must + pref):
+        if base.layout is not None or any(_k(f) in pins for f in must + pref):
             # fields with an "offset": those of the scope (_pinned_scope) at their bits, the others around them
             # (_top_place), a "prefer" one with no room, or pinned elsewhere, to its extension record
             here = [f for f in must + pref if _k(f) in pins and (f in must or pin_scope(f) == s)]
             m = sorted((f for f in must if _k(f) not in pins), key=_key)
             p = [f for f in pref if _k(f) not in pins]
-            mo, po, at = _top_place(room, used, [(pins[_k(f)], f['bits']) for f in here],
-                                    [f['bits'] for f in m], [f['bits'] for f in p])
-            sp = sorted((pins[_k(f)], pins[_k(f)] + f['bits']) for f in here)
-            if at < used or any(e > room for _a, e in sp) or any(b[0] < a[1] for a, b in zip(sp, sp[1:])):
+            mo, po, at = _top_place(room, floor, [(pins[_k(f)], f['bits']) for f in here],
+                                    [f['bits'] for f in m], [f['bits'] for f in p], listed)
+            sp = sorted([(pins[_k(f)], pins[_k(f)] + f['bits']) for f in here] + (listed if here else []))
+            if at < floor or any(e > room for _a, e in sp) or any(b[0] < a[1] for a, b in zip(sp, sp[1:])):
                 raise ModError('the +Drive mods need more %s storage than the build leaves' % s)
             for f in pref:
                 if _k(f) in pins and f not in here:
@@ -1490,18 +1611,20 @@ def allocate(base, prev, want):
             continue
         must = [f for f in added if f['scope'] == s and f['offset'] is None]
         pref = [f for f in added if f['scope'] is None and want_f[(f['mod'], f['sym'])]['scope'] == s]
-        if any(_k(f) in pins for f in must):
+        floor, listed = _around(base, s)
+        if any(_k(f) in pins for f in must) or base.layout is not None and must + pref:
             # new fields with an "offset": each at its bits, in the scope's never-used bits (below the low mark: no
             # field holds or held them), the other new fields around them below the mark; else the scope is repacked
             sp = sorted((pins[_k(f)], pins[_k(f)] + f['bits']) for f in must if _k(f) in pins)
             m = [f for f in must if _k(f) not in pins]
-            mo, po, at = _top_place(sc['low'], used, [(a, e - a) for a, e in sp], [f['bits'] for f in m],
-                                    [f['bits'] for f in pref])
-            if sp[0][0] < used or sp[-1][1] > sc['low'] or any(b[0] < a[1] for a, b in zip(sp, sp[1:])):
+            mo, po, at = _top_place(sc['low'], floor, [(a, e - a) for a, e in sp], [f['bits'] for f in m],
+                                    [f['bits'] for f in pref], listed)
+            on = sorted(sp + listed)
+            if sp and (sp[0][0] < floor or sp[-1][1] > sc['low'] or any(b[0] < a[1] for a, b in zip(on, on[1:]))):
                 why[s] = 'a field\'s "offset" is on bits another holds'
                 repack(s, _bump(sc['gen']))
                 continue
-            if at < used:
+            if at < floor:
                 why[s] = 'its never-used bits ran out'
                 repack(s, _bump(sc['gen']))
                 continue
@@ -1510,6 +1633,8 @@ def allocate(base, prev, want):
             for f, o in zip(pref, po):
                 f['scope'], f['offset'] = (_x(s), None) if o is None else (s, o)
             sc['low'] = at
+            continue
+        if base.layout is not None:             # nothing new here
             continue
         avail = sc['low'] - used - sum(f['bits'] for f in must)
         if avail < 0:
@@ -1533,7 +1658,10 @@ def allocate(base, prev, want):
         sc = st['scopes'][xs]
         sc['gen'] = gen
         st['parked'] = [f for f in st['parked'] if f['scope'] != xs]
-        fs = sorted((f for f in fields if f['scope'] == xs), key=_key)
+        for f in fields:
+            if f['scope'] == xs and _k(f) in homes:
+                go_home(f)
+        fs = sorted((f for f in fields if f['scope'] == xs and not f.get('home')), key=_key)
         sc['low'] = _xpack(base, xs, fs, pins=pins)
         if sc['low'] is None:                   # fit() refuses a pinned field on another's bits
             raise ModError("the +Drive mods' fields with an \"offset\" share %s bits" % xs)
@@ -1548,7 +1676,8 @@ def allocate(base, prev, want):
                 xrepack(xs, gen_to[xs])
                 continue
             pend = sorted((f for f in fields if f['scope'] == xs and f['offset'] is None), key=_key)
-            held = [f for f in fields + st['parked'] if f['scope'] == xs and f['offset'] is not None]
+            held = [f for f in fields + st['parked'] if f['scope'] == xs and f['offset'] is not None
+                    and not f.get('home')]
             end = _xpack(base, xs, pend, held, pins, low=sc['low'])
             if end is None:                     # a pinned field on bits another holds or held
                 why[xs] = 'a field\'s "offset" is on bits another holds or held'
@@ -1607,6 +1736,9 @@ def allocate(base, prev, want):
         if (f['mod'], f['sym']) in back:
             notes.append('%s %s: back at bit %d of %s storage, with the values it had'
                          % (f['mod'], f['sym'], f['offset'], f['scope']))
+        elif f.get('home'):
+            notes.append('%s %s: at bit %d of %s storage, the place the flashed build keeps for it'
+                         % (f['mod'], f['sym'], f['offset'], f['scope']))
         elif f['scope'] in XSCOPES:
             notes.append('%s %s: %d bits in its %s extension record at bit %d'
                          % (f['mod'], f['sym'], store._span(f), store.base_scope(f['scope']), f['offset']))
@@ -1617,10 +1749,18 @@ def allocate(base, prev, want):
             notes.append('%s %s: %d bits of %s storage at bit %d'
                          % (f['mod'], f['sym'], f['bits'], f['scope'], f['offset']))
     st['fields'] = sorted(fields, key=lambda f: (store.SCOPE_NUM[f['scope']], f['offset']))
+    if base.layout is not None:
+        for s in store.SCOPES:
+            st['scopes'][s].pop('listed', None)
+            n = base.named_bits(s, st['scopes'][s]['low'])
+            if n:
+                st['scopes'][s]['listed'] = n
+    home = {_k(f) for f in fields if f.get('home')}
+    kept_ = {(f['mod'], f['sym']) for f in kept} | home
     if base.kinds:
-        _kind_codes(st, base, want, {(f['mod'], f['sym']) for f in kept}, back, notes)
+        _kind_codes(st, base, want, kept_, back, notes, home)
     else:
-        _codes(st, base, want.locks, {(f['mod'], f['sym']) for f in kept}, back, notes)
+        _codes(st, base, want.locks, kept_, back, notes, home)
     _ccs(st, base, want.ccs, {(f['mod'], f['sym']) for f in fields if store.base_scope(f['scope']) == 'kit'}, notes)
     scope_of = {(f['mod'], f['sym']): store.base_scope(f['scope']) for f in fields}
     placed = {f['sym'] for f in fields if f['mod'] == base.core}
@@ -1641,11 +1781,28 @@ def allocate(base, prev, want):
     return Placed(base, st, notes, want)
 
 
-def _codes(st, base, want, kept, back, notes):
+def _never_used(base, nxt, codes, freed, flashed, kind=None):
+    """The next code no field ever had: nxt, while it is above the flashed build's highest; with a layout record the
+    highest from nxt down that neither the build nor .store has or keeps. 0 for none."""
+    if base.layout is None:
+        return nxt if nxt > max(flashed, default=base.first_code - 1) else 0
+    held = flashed | {c['code'] for c in codes + freed + base.layout['codes'] if c.get('kind') == kind}
+    return next((x for x in range(nxt, base.first_code - 1, -1) if x not in held), 0)
+
+
+def _home_code(base, k, home, codes, flashed, kind=None):
+    """The lock code the flashed build keeps for a field on its kept place, or None."""
+    if k not in home:
+        return None
+    held = flashed | {c['code'] for c in codes if c.get('kind') == kind}
+    return next((c['code'] for c in reversed(base.layout['codes'])
+                 if (c['mod'], c['sym'], c.get('kind')) == k + (kind,) and c['code'] not in held), None)
+
+
+def _codes(st, base, want, kept, back, notes, home=()):
     """Each lockable field in want ({(mod, sym)}) its code, top down, past the build's codes (st changed in
     place). kept: the fields that kept their place; back: parked fields that came back to theirs."""
     flashed = base.code_set()
-    top = max(flashed, default=base.first_code - 1)
     codes, freed = [], [dict(c) for c in st['freed_codes'] if c['code'] not in flashed]
     for c in st['freed_codes']:
         if c['code'] in flashed:
@@ -1663,13 +1820,18 @@ def _codes(st, base, want, kept, back, notes):
     nxt = st['next_code']
     for k in sorted(set(want) - have, key=lambda k: (_b(k[0]), _b(k[1]))):
         same = [c for c in freed if (c['mod'], c['sym']) == k]
-        if same and k in back:
+        own = None if k in back else _home_code(base, k, home, codes, flashed)
+        new = _never_used(base, nxt, codes, freed, flashed)
+        if same and own is None and (k in back or k in home):
             c = same[-1]
             freed.remove(c)
             notes.append('%s %s: back with lock code %d' % (k[0], k[1], c['code']))
-        elif nxt > top:
-            c = {'mod': k[0], 'sym': k[1], 'code': nxt}
-            nxt -= 1
+        elif own is not None:
+            c = {'mod': k[0], 'sym': k[1], 'code': own}
+            notes.append('%s %s: lock code %d, which the flashed build keeps for it' % (k[0], k[1], own))
+        elif new:
+            c = {'mod': k[0], 'sym': k[1], 'code': new}
+            nxt = new - 1
             notes.append('%s %s: lock code %d' % (k[0], k[1], c['code']))
         elif freed:                             # the never-used codes are gone: the one freed longest ago
             old = freed.pop(0)
@@ -1689,12 +1851,11 @@ def _codes(st, base, want, kept, back, notes):
     st['next_code'] = max(nxt, base.first_code - 1)
 
 
-def _kind_codes(st, base, want, kept, back, notes):
+def _kind_codes(st, base, want, kept, back, notes, home=()):
     """_codes per track kind (codes numbered per kind: the Analog Four MKII): each lockable field its code
     in its kind, top down, past the build's codes of that kind; a code freed in one kind is given again
     only in that kind; a field whose kind changed is a new parameter, its old code freed."""
     flashed = {kd: base.kind_codes(kd) for kd in base.kinds}
-    top = {kd: max(flashed[kd], default=base.first_code - 1) for kd in base.kinds}
 
     def of(kd):
         return ' (%s)' % store.KIND_NAMES[kd][4:]
@@ -1718,13 +1879,18 @@ def _kind_codes(st, base, want, kept, back, notes):
         kd = want.kind(k)
         mine = [c for c in freed if c['kind'] == kd]
         same = [c for c in mine if (c['mod'], c['sym']) == k]
-        if same and k in back:
+        own = None if k in back else _home_code(base, k, home, codes, flashed[kd], kd)
+        new = _never_used(base, nxt[kd], codes, freed, flashed[kd], kd)
+        if same and own is None and (k in back or k in home):
             c = same[-1]
             freed.remove(c)
             notes.append('%s %s: back with lock code %d%s' % (k[0], k[1], c['code'], of(kd)))
-        elif nxt[kd] > top[kd]:
-            c = {'mod': k[0], 'sym': k[1], 'code': nxt[kd], 'kind': kd}
-            nxt[kd] -= 1
+        elif own is not None:
+            c = {'mod': k[0], 'sym': k[1], 'code': own, 'kind': kd}
+            notes.append('%s %s: lock code %d%s, which the flashed build keeps for it' % (k[0], k[1], own, of(kd)))
+        elif new:
+            c = {'mod': k[0], 'sym': k[1], 'code': new, 'kind': kd}
+            nxt[kd] = new - 1
             notes.append('%s %s: lock code %d%s' % (k[0], k[1], c['code'], of(kd)))
         elif mine:                              # the never-used codes are gone: the one freed longest ago
             old = mine[0]
@@ -1794,3 +1960,154 @@ def _ccs(st, base, want, kits, notes):
         ccs.append(c)
     st['ccs'] = sorted(ccs, key=lambda c: c['cc'])
     st['freed_ccs'] = freed
+
+
+# ---- a build that takes the +Drive's places ----------------------------------------------------
+
+def is_state(d):
+    """Is d decode()'s state, not reserve()'s summary (nor None or False)?"""
+    return isinstance(d, dict) and 'scopes' in d
+
+
+def _pieces(xs, a, b):
+    """Freed fields with no name over the bits a..b of a scope: bits the loader gave out for a field since forgotten."""
+    out = []
+
+    def add(at, n, **kw):
+        out.append(dict({'mod': '', 'sym': '', 'scope': xs, 'offset': at, 'bits': n}, **kw))
+    while a < b:
+        if xs in FAR and a % 8 == 0 and b - a >= 8:
+            n = min((b - a) // 8, store.MAX_BLOB)
+            add(a, 8, bytes=n)
+            a += 8 * n
+        else:
+            n = min(b - a, store.MAX_BITS, 8 - a % 8 if xs in FAR else store.MAX_BITS)
+            add(a, n)
+            a += n
+    return out
+
+
+def carry(lock, st, dev_key, core=None):
+    """A build given what the unit's +Drive keeps (st, decode()'s): the lockfile with each place the loader gave out as
+    a freed field's, so a mod now built in takes its place back with its values (store.allocate), and with .store's
+    layout IDs as ancestors. Lock codes, pool ids and machine slots likewise. Bits given out for fields since
+    forgotten are freed fields with no name. Only for a .store written for this lockfile's layout or an ancestor's, whose
+    scopes neither side has repacked since, and whose bits the lockfile gave to no field since.
+    -> (the lockfile, or None: not carried over; what the lockfile's "drive" keeps (reserve()'s, less what the lockfile
+    took); [notes]). lock is not changed."""
+    keep = reserve(st)
+
+    def no(why):
+        return None, keep, ['the +Drive\'s mod data does not carry over to this build: ' + why]
+    if lock is None:
+        return no('it is a new lockfile, not the one of the build the .store was written under')
+    store.check_lock(lock, dev_key)
+    lock = copy.deepcopy(lock)
+    ids = [int(x, 16) for x in [lock['id']] + lock['ancestors']]
+    if st['flashed_id'] not in ids:
+        return no('its .store was written under a build with layout ID 0x%08x, which this lockfile does not know'
+                  % st['flashed_id'])
+    ks = store.kinds(dev_key)
+    if _kinded(st) != bool(ks):
+        return no('its .store is another device\'s')
+    held = [f for k in ('parked', 'fields') for f in st[k]]
+    cap = dict(store.capacity(dev_key, lock['split'], core), **{xs: EXT_ROOM for xs in XSCOPES}, **COLD_ROOM)
+    for s, sc in st['scopes'].items():
+        gen = lock['generation'].get(s, sc['fgen'])
+        if sc['gen'] != sc['fgen']:
+            return no('the Drive Loader repacked its %s storage' % s)
+        if sc['fgen'] != gen:
+            return no('the build repacked its %s storage' % s)
+        if s in FAR and s not in lock['generation'] and sc['low'] and not store.ext_spec(dev_key, core):
+            return no('its core keeps no extension storage')
+    mine = {_fkey(f) for k in ('fields', 'freed') for f in lock[k]}
+    new = [f for f in held if _fkey(f) not in mine]
+    listed = {s: store._spans(f for k in ('fields', 'freed') for f in lock[k] if f['scope'] == s) for s in st['scopes']}
+    for f in new:
+        a, b = f['offset'], f['offset'] + store._span(f)
+        if b > cap[f['scope']] or any(a < y and x < b for x, y in listed[f['scope']]):
+            return no('the build gave the %s bits of %s %s to another field' % (f['scope'], f['mod'], f['sym']))
+    lost = []
+    for s, sc in st['scopes'].items():
+        far = s in FAR
+        lo, hi = (lock['next'].get(s, 0), sc['low']) if far else (sc['low'], cap[s])
+        if not far:
+            n = sum(b - max(a, lo) for a, b in store._spans(f for k in ('fields', 'freed') for f in lock[k]
+                                                            if f['scope'] == s and f['mod']) if b > lo)
+            if n - sum(f['bits'] for f in held if f['scope'] == s and _fkey(f) in mine) > sc.get('listed', 0):
+                return no('the build gave %s bits to a field that the Drive Loader had given out' % s)
+        at = lo
+        for a, b in sorted(listed[s] + store._spans(f for f in new if f['scope'] == s)) + [(hi, hi)]:
+            if min(a, hi) > at:
+                lost += _pieces(s, at, min(a, hi))
+            at = max(at, b)
+    # the lockfile: .store's fields after its own freed ones, the live ones last, so of a name they are the newest
+    for scopes in (XSCOPES, CSCOPES):
+        if scopes[0] in st['scopes'] and scopes[0] not in lock['generation'] \
+                and any(f['scope'] in scopes for f in new + lost):
+            for s in scopes:
+                lock['generation'][s], lock['next'][s] = st['scopes'][s]['gen'], 0
+    again = [_fkey(f) for f in held]
+    old = {_fkey(f): f for f in lock['freed']}
+    lock['freed'] = [f for f in lock['freed'] if _fkey(f) not in again] + lost + [
+        old.get(_fkey(f), {k: v for k, v in f.items() if k not in ('key', 'home')})
+        for f in held if _fkey(f) in old or f in new]
+    for f in new + lost:
+        lock['next'][f['scope']] = max(lock['next'][f['scope']], f['offset'] + store._span(f))
+    if 'xsound' in lock['generation']:
+        lock['elekloader_store'] = max(lock['elekloader_store'], 3)
+    if 'cproject' in lock['generation']:
+        lock['elekloader_store'] = max(lock['elekloader_store'], 4)
+    if any(f.get('init') for f in new):
+        lock['elekloader_store'] = max(lock['elekloader_store'], 2)
+    if not all(lock['generation'].values()):
+        lock['elekloader_store'] = store.FORMAT
+    # its lock codes
+    codes = st['freed_codes'] + st['codes']
+    if codes:
+        first = store.code_range(dev_key)[0]
+        lock.setdefault('codes', [])
+        lock.setdefault('next_code', {k: first for k in ks} if ks else first)
+        have = {(c.get('kind'), c['code']): c for c in lock['codes'] + lock.get('freed_codes', [])}
+        mine = [c for c in codes if _ckey(have.get((c.get('kind'), c['code']), c)) == _ckey(c)]
+        took = {_ckey(c) for c in mine}
+        live = {_ckey(c) for c in lock['codes']}
+        # of a field's, the newest last: .store's where it has the field, else the lockfile's
+        has = {_ckey(c) for c in st['codes']} | {_ckey(c) for c in st['freed_codes']
+                                                 if (c['mod'], c['sym']) in {_k(f) for f in held}}
+        mine_ = [dict(c) for c in mine if _ckey(c) not in live]
+        ours = lock.get('freed_codes', [])
+        lock['freed_codes'] = [c for c in mine_ if _ckey(c) not in has | {_ckey(x) for x in ours}] \
+            + [c for c in ours if _ckey(c) not in took & has] + [c for c in mine_ if _ckey(c) in has]
+        for c in mine:
+            if ks:
+                lock['next_code'][c['kind']] = max(lock['next_code'][c['kind']], c['code'] + 1)
+            else:
+                lock['next_code'] = max(lock['next_code'], c['code'] + 1)
+        if ks:
+            keep['codes'] = {k: [x for x in v if x not in {c['code'] for c in mine if c['kind'] == k}]
+                             for k, v in keep['codes'].items()}
+        else:
+            keep['codes'] = [x for x in keep['codes'] if x not in {c['code'] for c in mine}]
+    # its ids from pools and its machine slots, where no flashed mod holds them
+    for live, freed, what, where in (('pool_ids', 'freed_pool_ids', 'id', 'pool'), ('machines', 'freed_machines', 'slot', None)):
+        rs = st.get(freed, []) + st.get(live, [])
+        if not rs:
+            continue
+        busy = {(r.get(where), r[what]) for r in lock.get(live, [])}
+        took = [dict(r) for r in rs if (r.get(where), r[what]) not in busy]
+        lock.setdefault(live, [])
+        lock[freed] = [r for r in lock.get(freed, []) if r not in took] + took
+        if where:
+            left = {p: [x for x in v if (p, x) not in {(r[where], r[what]) for r in took}]
+                    for p, v in keep.pop(live).items()}
+            left = {p: v for p, v in left.items() if v}
+        else:
+            left = [x for x in keep.pop(live) if x not in {r[what] for r in took}]
+        if left:
+            keep[live] = left
+    lock['ancestors'] = [store._idstr(x) for x in dict.fromkeys(st['ids'] + ids) if x != st['id']][:store.MAX_ANCESTORS]
+    lock['id'] = store._idstr(st['id'])
+    n = len({(f['mod'], f['sym']) for f in held})
+    return lock, keep, ['the +Drive\'s mod data carries over: %d field%s keep%s the place%s the Drive Loader gave'
+                        % (n, '' if n == 1 else 's', 's' if n == 1 else '', '' if n == 1 else 's')]

@@ -37,8 +37,11 @@ into its string pool (UTF-8, NUL-terminated):
   +Drive mods may declare id pools and take ids from them, the claims of kinds 5 and 6 naming the flashed
   pools and ids, a mod's export drive_id_pools; docs/DRIVE-POOLS.md; bit 10, F_MACHINES: +Drive mods
   may declare "machine_knobs" and take hidden machine slots, the claims of kind 7 naming the slots the flashed
-  build leaves them, a mod's export drive_machines; docs/DRIVE-MACHINES.md); ABI 1.4: +0x64 u32 offset of the extension record (below; 0 without:
-  a core with no extension storage); zero to +0x68.
+  build leaves them, a mod's export drive_machines; docs/DRIVE-MACHINES.md; bit 11, F_LAYOUT: +Drive mods take the places the lockfile keeps for
+  them, which the layout record lists, a mod's export drive_layout; docs/DRIVE-CARRY.md, "Places the flashed build
+  keeps"); ABI 1.4: +0x64 u32 offset of the extension record (below; 0 without: a core with no extension
+  storage); zero to +0x68. ABI 1.5, written only with F_LAYOUT: +0x68 u32 offset of the layout record; the header
+  then ends at +0x6c.
 
   module (16): name, version, u8 kind (0 core, 1 flashed mod, 2 a mod that imports core_desc),
     u8 flags (bit 0: has sites), u16 index, u16 first export, u16 export count
@@ -80,6 +83,13 @@ into its string pool (UTF-8, NUL-terminated):
     used (the flashed fields' next bit in the scope's record), u32 generation; with a core that keeps
     cold blobs (core-ar2 0.29, __xcold1), two more rows in the same form, cproject and cglobal: bits used
     in a project's and a global slot's part of the cold area, and generation
+  layout (ABI 1.5, after the extension; 8 and its parts): u16 counts of fields, freed lock codes, freed pool ids and
+    freed machine slots, then: field (24), the lockfile's fields, then its freed ones in its order (the last of a
+    name is the newest): u8 scope number (store.SCOPE_NUM), u8 bits, u8 kind (0 a field, 1 an array, 2 a blob, 3 a
+    cold blob), u8 flags (bit 0: freed), u32 first bit, u32 init, u32 count or bytes, u32 mod, u32 symbol (both
+    empty: bits the +Drive had given out, kept from new fields); code (12): u8 code, u8 track kind (1 synth, 2 FX,
+    3 CV, 0 where codes have none), u16 0, u32 mod, u32 symbol; pool id (12): u16 id, u16 the mod's index of it, u32
+    pool, u32 mod; machine (8): u8 slot, u8 index, u8 the knobs it has records for, u8 0, u32 mod
   shadow (ABI 1.2, only on a device whose profile asks for it, drive_shadow, or in a build whose
     loader keeps its own area, drive_area): +0x58 u32 its
     offset, +0x5c u32 its count (0 without one: a reader takes it when the offset is not 0); per
@@ -91,12 +101,15 @@ import struct
 import sys
 import zlib
 
+from . import store
 from .elemod import ModError
 
 SYM = 'core_desc'
 MAGIC = b'ELKD'
 ABI = (1, 4)
 HEADER = 0x68
+ABI_LAYOUT = (1, 5)              # a block with the layout record (F_LAYOUT); one without stays ABI
+HEADER_15 = 0x6c                 # its header
 HEADER_13 = 0x64                 # an ABI 1.0..1.3 block's header (no extension record)
 SPARE = 16                       # a table's spare entries, unless its collection says
 F_MORE, F_RENDER, F_DSP, F_LOADER = 1, 2, 4, 8
@@ -135,9 +148,13 @@ POOLS = 'drive_id_pools'         # a loader's export: sets F_POOLS and writes th
 F_POOLS = 512                    # flags bit 9: +Drive mods' "id_pools" and "pool_ids" (claims of kinds 5, 6)
 MACHINES = 'drive_machines'      # a loader's export: sets F_MACHINES and writes the claims of kind 7
 F_MACHINES = 1024                # flags bit 10: +Drive mods' "machine_knobs" (claims of kind 7 name the free slots)
+LAYOUT = 'drive_layout'          # a loader's export: the block carries the layout record, F_LAYOUT set
+F_LAYOUT = 2048                  # flags bit 11: +Drive mods take the places the lockfile keeps for them
 REQUEST = '?'                    # a flashed module's export '?mod:sym' (address 0): it asks for that "on_request"
                                  # storage field (store.parse_requests), so the +Drive places it for a loaded mod
 MODULE, EXPORT, TABLE, CLAIM, AREA, SCOPE, RANGE, EXT = 16, 8, 24, 8, 20, 16, 12, 16
+LFIELD, LCODE, LPOOL, LMACHINE = 24, 12, 12, 8   # the layout record's parts (ABI 1.5)
+CODE_KINDS = ('synth', 'fx', 'cv')
 # a site map range's kind (ABI 1.2)
 SITE_SITE, SITE_COPIED, SITE_DEVICE, SITE_BOOT, SITE_RUN, SITE_TRAILER, SITE_CLAIM = 1, 2, 3, 4, 5, 6, 7
 SITE_KINDS = {SITE_SITE: 'site', SITE_COPIED: 'copied', SITE_DEVICE: 'device', SITE_BOOT: 'boot copier',
@@ -169,6 +186,8 @@ def key(order, module):
 def encode(d):
     """A descriptor's fields (link.py gathers them) -> the block's bytes. Its size depends only on
     the counts and the names, so the linker can call it with addresses still 0 to size it."""
+    layout = d.get('layout')
+    header = HEADER if layout is None else HEADER_15
     pool = _Pool()
     pool(d['device_key'])
     pool(d['os'])
@@ -176,7 +195,7 @@ def encode(d):
     exports = [x for m in mods for x in m['exports']]
     nkeys = sum(len(t['entries']) for t in tables)
     scopes = d['storage']['scopes']
-    o_mod = HEADER
+    o_mod = header
     o_exp = o_mod + MODULE * len(mods)
     o_tab = o_exp + EXPORT * len(exports)
     o_clm = o_tab + TABLE * len(tables)
@@ -189,7 +208,9 @@ def encode(d):
     o_pre = o_map + RANGE * len(sites)
     ext = d.get('ext')
     o_ext = o_pre + RANGE * len(pre)
-    o_pool = o_ext + (EXT + SCOPE * len(ext['scopes']) if ext else 0)
+    o_lay = o_ext + (EXT + SCOPE * len(ext['scopes']) if ext else 0)
+    o_pool = o_lay + (0 if layout is None else 8 + LFIELD * len(layout['fields']) + LCODE * len(layout['codes'])
+                      + LPOOL * len(layout['pool_ids']) + LMACHINE * len(layout['machines']))
     body = bytearray()
     first = 0
     for i, m in enumerate(mods):
@@ -222,25 +243,42 @@ def encode(d):
         body += struct.pack('>IIIHH', ext['ram'] & 0xFFFFFFFF, ext['bytes'], ext['sectors'], len(ext['scopes']), 0)
         for nm, used, gen in ext['scopes']:
             body += struct.pack('>IIII', pool(nm), 0, used, gen)
-    assert HEADER + len(body) == o_pool
+    if layout is not None:
+        body += struct.pack('>HHHH', *(len(layout[k]) for k in ('fields', 'codes', 'pool_ids', 'machines')))
+        for f in layout['fields']:
+            kind = store.KIND_COLD if f['scope'] in store.CSCOPES else store.KIND_BLOB if f.get('bytes') \
+                else store.KIND_ARRAY if f.get('count') else store.KIND_FIELD
+            body += struct.pack('>BBBBIIIII', store.SCOPE_NUM[f['scope']], f['bits'], kind, 1 if f['freed'] else 0,
+                                f['offset'], f.get('init', 0), f.get('bytes') or f.get('count', 0), pool(f['mod']),
+                                pool(f['sym']))
+        for c in layout['codes']:
+            body += struct.pack('>BBHII', c['code'], CODE_KINDS.index(c['kind']) + 1 if 'kind' in c else 0, 0,
+                                pool(c['mod']), pool(c['sym']))
+        for x in layout['pool_ids']:
+            body += struct.pack('>HHII', x['id'], x['index'], pool(x['pool']), pool(x['mod']))
+        for x in layout['machines']:
+            body += struct.pack('>BBBBI', x['slot'], x['index'], x['knobs'], 0, pool(x['mod']))
+    assert header + len(body) == o_pool
     shadow = d.get('shadow') or []
     o_shadow = o_pool if shadow else 0
     for addr, data in shadow:
         body += struct.pack('>II', addr & 0xFFFFFFFF, len(data)) + data + bytes(-len(data) % 4)
-    o_pool = HEADER + len(body)
+    o_pool = header + len(body)
     raw = bytes(pool.raw) + bytes(-len(pool.raw) % 4)
     size = o_pool + len(raw)
-    head = struct.pack('>4sHHII HHI II HHHH 7I II IHHI II I', MAGIC, ABI[0], ABI[1], size, 0,
+    head = struct.pack('>4sHHII HHI II HHHH 7I II IHHI II I', MAGIC, *(ABI if layout is None else ABI_LAYOUT), size, 0,
                        d['family'], d['device'], d['release'], o_pool, len(pool.raw),
                        len(mods), len(exports), len(tables), len(claims),
                        o_mod, o_exp, o_tab, o_clm, o_key, o_area, o_sto,
                        pool(d['device_key']), pool(d['os']), o_map, len(sites), len(pre), o_pre,
                        0, 0, d.get('flags', 0))
-    blk = bytearray(head + bytes(HEADER - len(head)) + body + raw)
+    blk = bytearray(head + bytes(header - len(head)) + body + raw)
     if shadow:                                  # +0x58: clear of the site map's header words
         struct.pack_into('>II', blk, 0x58, o_shadow, len(shadow))
     if ext:                                     # +0x64 (ABI 1.4)
         struct.pack_into('>I', blk, 0x64, o_ext)
+    if layout is not None:                      # +0x68 (ABI 1.5)
+        struct.pack_into('>I', blk, 0x68, o_lay)
     struct.pack_into('>I', blk, 0x0c, zlib.crc32(bytes(blk)) & 0xFFFFFFFF)
     return bytes(blk)
 
@@ -256,7 +294,7 @@ def decode(blk, at=0):
     if major != ABI[0]:
         raise ModError('build descriptor ABI %d, this reader reads %d' % (major, ABI[0]))
     b = blk[at:at + size]
-    if len(b) != size or size < (HEADER if minor >= 4 else HEADER_13):
+    if len(b) != size or size < (HEADER_15 if minor >= 5 else HEADER if minor >= 4 else HEADER_13):
         raise ModError('the build descriptor is cut short')
     if zlib.crc32(b[:0x0c] + bytes(4) + b[0x10:]) & 0xFFFFFFFF != crc:
         raise ModError('the build descriptor\'s CRC does not match')
@@ -306,6 +344,8 @@ def decode(blk, at=0):
         ext = {'ram': ram, 'bytes': nbytes, 'sectors': nsec,
                'scopes': [(name(n), u, g) for n, _r, u, g in
                           (struct.unpack_from('>4I', b, o_ext + EXT + SCOPE * i) for i in range(nx))]}
+    o_lay = struct.unpack_from('>I', b, 0x68)[0] if minor >= 5 else 0   # ABI 1.5
+    layout = _layout(b, o_lay, name) if o_lay else None
     o_shadow, nshadow = struct.unpack_from('>II', b, 0x58)
     shadow, o = [], o_shadow
     for _ in range(nshadow if o_shadow else 0):
@@ -316,7 +356,39 @@ def decode(blk, at=0):
             'release': release, 'device_key': name(dkey), 'os': name(os_), 'modules': mods,
             'tables': tables, 'claims': claims, 'area': struct.unpack_from('>5I', b, o_area),
             'storage': {'trailer': (t_at, t_len), 'scopes': scopes}, 'sites': sites, 'prelink': pre,
-            'flags': flags, 'shadow': shadow, 'ext': ext}
+            'flags': flags, 'shadow': shadow, 'ext': ext, **({} if layout is None else {'layout': layout})}
+
+
+def _layout(b, at, name):
+    """The layout record at `at` (ABI 1.5) -> {'fields', 'codes', 'pool_ids', 'machines'}, as encode takes it."""
+    nf, nc, np, nm = struct.unpack_from('>4H', b, at)
+    at += 8
+    if at + LFIELD * nf + LCODE * nc + LPOOL * np + LMACHINE * nm > len(b):
+        raise ModError('the build descriptor is cut short')
+    out = {'fields': [], 'codes': [], 'pool_ids': [], 'machines': []}
+    scope_of = {n: x for x, n in store.SCOPE_NUM.items()}
+    for sn, bits, kind, freed, off, init, more, m, s in struct.iter_unpack('>BBBBIIIII', b[at:at + LFIELD * nf]):
+        if sn not in scope_of or kind > store.KIND_COLD:
+            raise ModError('the build descriptor lists a field of no known scope or kind')
+        f = {'mod': name(m), 'sym': name(s), 'scope': scope_of[sn], 'offset': off, 'bits': bits, 'freed': bool(freed & 1)}
+        if init:
+            f['init'] = init
+        if kind == store.KIND_ARRAY:
+            f['count'] = more
+        elif kind != store.KIND_FIELD:
+            f['bytes'] = more
+        out['fields'].append(f)
+    at += LFIELD * nf
+    for code, kind, _z, m, s in struct.iter_unpack('>BBHII', b[at:at + LCODE * nc]):
+        out['codes'].append(dict({'mod': name(m), 'sym': name(s), 'code': code},
+                                 **({'kind': CODE_KINDS[kind - 1]} if 1 <= kind <= 3 else {})))
+    at += LCODE * nc
+    for i, idx, p, m in struct.iter_unpack('>HHII', b[at:at + LPOOL * np]):
+        out['pool_ids'].append({'pool': name(p), 'mod': name(m), 'index': idx, 'id': i})
+    at += LPOOL * np
+    for slot, idx, knobs, _z, m in struct.iter_unpack('>BBBBI', b[at:at + LMACHINE * nm]):
+        out['machines'].append({'mod': name(m), 'index': idx, 'slot': slot, 'knobs': knobs})
+    return out
 
 
 def find(image):
@@ -370,7 +442,8 @@ def dump(d):
                + (', +Drive knob ids' if d.get('flags', 0) & F_KNOBS else '')
                + (', storage offsets placed' if d.get('flags', 0) & F_OFFSETS else '')
                + (', +Drive id pools' if d.get('flags', 0) & F_POOLS else '')
-               + (', +Drive machine slots' if d.get('flags', 0) & F_MACHINES else ''))
+               + (', +Drive machine slots' if d.get('flags', 0) & F_MACHINES else '')
+               + (', kept places taken back' if d.get('flags', 0) & F_LAYOUT else ''))
     s = d['storage']
     out.append('lockfile trailer at 0x%08x, %d bytes' % s['trailer'])
     out += ['storage %s: %d of %d bits, generation %d' % (n, u, r, g) for n, r, u, g in s['scopes']]
@@ -378,6 +451,17 @@ def dump(d):
     if x:
         out.append('extension RAM at 0x%08x, %d bytes flashed, %d sectors a project' % (x['ram'], x['bytes'], x['sectors']))
         out += ['storage %s: %d bits used, generation %d' % sc for sc in x['scopes']]
+    lay = d.get('layout')
+    if lay is not None:
+        for f in lay['fields']:
+            out.append('field %s/%s %s bit %d, %d bits%s' % (f['mod'], f['sym'], f['scope'], f['offset'],
+                                                             store._span(f), ', freed' if f['freed'] else ''))
+        out += ['freed lock code %d%s of %s/%s' % (c['code'], ' (%s)' % c['kind'] if 'kind' in c else '', c['mod'],
+                                                   c['sym']) for c in lay['codes']]
+        out += ['freed id %d of pool %s, index %d of %s' % (x['id'], x['pool'], x['index'], x['mod'])
+                for x in lay['pool_ids']]
+        out += ['freed machine slot %d (%d knobs), index %d of %s' % (x['slot'], x['knobs'], x['index'], x['mod'])
+                for x in lay['machines']]
     for lo, hi, kind, mi in d.get('sites', []):
         out.append('taken 0x%08x-0x%08x %s%s' % (lo, hi, SITE_KINDS.get(kind, kind),
                                                   '' if mi == NO_MODULE else ' by module %d' % mi))

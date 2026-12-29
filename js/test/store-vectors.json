@@ -62512,13 +62512,13 @@
       [
        "a",
        "s1",
-       "xsound",
+       "sound",
        20
       ],
       [
        "a",
        "s2",
-       "sound",
+       "xsound",
        20
       ],
       [
@@ -62577,12 +62577,12 @@
       ]
      ],
      "place_notes": [
-      "a s1: 20 bits in its sound extension record (the item's spare bits have no room)"
+      "a s2: to its sound extension record, for the bits an \"inline\": true field needs; older items are converted at load"
      ],
      "lock": {
       "elekloader_store": 3,
       "device": "analog-rytm-mk2",
-      "id": "0x9b724159",
+      "id": "0x3b8c5d7a",
       "ancestors": [
        "0x86548c05",
        "0xd95d6ce0"
@@ -62629,7 +62629,7 @@
        },
        {
         "mod": "a",
-        "sym": "s2",
+        "sym": "s1",
         "scope": "sound",
         "offset": 12,
         "bits": 20
@@ -62685,7 +62685,7 @@
        },
        {
         "mod": "a",
-        "sym": "s1",
+        "sym": "s2",
         "scope": "xsound",
         "offset": 20,
         "bits": 20
@@ -62728,11 +62728,12 @@
      },
      "notes": [
       "sound storage repacked (generation 2): older projects and sounds load it at defaults",
-      "a s1: 20 bits of xsound storage at bit 20",
+      "a s1: 20 bits of sound storage at bit 12",
+      "a s2: 20 bits of xsound storage at bit 20",
       "b t: 20 bits of sound storage at bit 32",
       "core core_xh_sound: moved from bit 0 of sound storage (generation 1) to sound; the core converts it when it loads an item saved before",
-      "a s2: moved from bit 32 of sound storage (generation 1) to sound; the core converts it when it loads an item saved before",
-      "layout ID 0x9b724159 (from 0x86548c05, whose projects it still reads)"
+      "a s2: moved from bit 32 of sound storage (generation 1) to xsound; the core converts it when it loads an item saved before",
+      "layout ID 0x3b8c5d7a (from 0x86548c05, whose projects it still reads)"
      ]
     },
     {

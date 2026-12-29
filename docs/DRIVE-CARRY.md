@@ -1,0 +1,75 @@
+# Mod data between built in and loaded
+
+A mod's storage keeps its places, and so its saved data, when the mod moves
+between the flashed build and the +Drive. It takes a build whose loader
+exports `drive_layout` (drive-loader-ar2 0.26, drive-loader-a4mk2 0.13) and
+the build's lockfile. The rest of the allocator is [DRIVE.md](DRIVE.md),
+"+Drive storage"; the bytes are in [DRIVE-BYTES.md](DRIVE-BYTES.md).
+
+## Places the flashed build keeps
+
+The lockfile keeps the place of every field a build dropped (`freed`:
+[FORMAT.md](FORMAT.md), "Mod storage"). With `F_LAYOUT` the build
+descriptor lists them for the boot allocator: the layout record has the
+lockfile's fields, live and freed, and its freed lock codes, pool ids and
+machine slots. A lockfile with more than 1,024 fields or freed codes gives
+no record, with a note, and the loader places as without one.
+
+- **Back home.** A loaded mod's field takes the place kept for it when the
+  mod id, symbol, scope, width, init, count or bytes, and cold or not, are
+  the same, and its `"inline"` and `"offset"` allow the place; of several,
+  the newest. A place `.store` already has for the field, live or parked,
+  comes first. The field takes no new room and is not in `.store`.
+- **Around them.** An item scope's other fields go around the listed
+  places, from the room's top down, so the bits between and below them are
+  free too. An extension or a cold scope's go above its used bits.
+- **Codes, ids, slots.** A field back home takes the lock code kept for
+  it; the mod's pool ids and machine slots come back by its id and index.
+  New ones avoid what the build keeps for other mods until nothing else is
+  left.
+- **Layout ID.** Fields and codes on kept places are the flashed layout's
+  own, so a set with only such fields runs under the flashed ID.
+- **Repack.** `.store` keeps, per item scope, how many bits above its low
+  mark the build listed for named fields. A build that lists more there,
+  other than for fields `.store` holds, may have given out bits the +Drive
+  used: the scope repacks.
+- **Sounds and kits** of a layout the loader knows keep the flashed fields'
+  bits, and freed ones', while the flashed layout is the same or an
+  ancestor and its scope was not repacked (the loaders' PROJECTS.md, "The files").
+
+## A build given the unit's .store
+
+`elekloader.patch --drive-store .store` (with `--drive-units .units` where
+the loader splits them) hands the whole state to the linker
+(`patch.read_drive_state`, `build(drive=...)`; `readDriveState` and `build`
+in `js/src/patch.ts`). `drive_store.carry` puts it into the lockfile
+before anything is placed:
+
+- each field `.store` holds is a freed field of the lockfile's at the
+  loader's place, so a mod now built in takes it back with its values;
+- bits given out for a field since forgotten are freed fields with no name,
+  which nothing takes until the scope is repacked;
+- the +Drive's lock codes, pool ids and machine slots are freed ones of
+  their mods', except where a flashed mod holds the number;
+- the live layout ID and the last ones are ancestors, so projects saved
+  with the mod loaded read as they are.
+
+The lockfile is then format 5 when an extension or a cold scope is still at
+generation 0, the loader's for a build with no such field.
+
+It is all or nothing. The build says so in a note, and takes only the
+codes, ids and slots to keep off (DRIVE.md, "A later build"), when:
+
+- there is no lockfile, or `.store` was written under a layout the lockfile
+  doesn't know;
+- the loader or the build repacked a scope since;
+- the build gave a field bits, or room past its low mark, that the loader
+  had given out;
+- the build's own loader has no `drive_layout`.
+
+## Tests
+
+`tests/test_drive_carry.py` (the allocator, with random switches),
+`tests/test_drive_carry_boot.py` (whole builds and the C boot linkers of
+both devices), `js/test/drivecarry.test.ts` (the port, against
+`js/tools/drivecarry_vectors.py`).

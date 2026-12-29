@@ -294,6 +294,8 @@ export class Build {
   poolHeld: Map<string, [number, number, string][]>      // the ids flashed modules hold: [first, last, module] (claims of kind 6)
   machines: boolean                         // +Drive mods' machine slots (F_MACHINES)
   machineSlots: Map<number, number>         // the slots the flashed build leaves them: slot -> knobs (claims of kind 7)
+  /** the places the lockfile keeps (F_LAYOUT, ABI 1.5; docs/DRIVE-CARRY.md, "Places the flashed build keeps"); null without */
+  layout: desc.DescLayout | null
   globals: Map<string, Global>
   nsyms: number
   pools: Record<keyof typeof POOL_PER_MB, number>
@@ -370,6 +372,9 @@ export class Build {
       if (kind === desc.CLAIM_MACHINE && w.length === 2 && !this.machineSlots.has(parseInt(w[0], 16)))
         this.machineSlots.set(parseInt(w[0], 16), parseInt(w[1], 16))
     }
+    this.layout = (d.flags ?? 0) & desc.F_LAYOUT ? d.layout ?? null : null
+    if (this.machines && this.layout !== null)   // a slot kept for a mod: it may take it back
+      for (const x of this.layout.machines) if (!this.machineSlots.has(x.slot)) this.machineSlots.set(x.slot, x.knobs)
     this.globals = new Map()
     const put = (k: string, v: Global) => { if (!this.globals.has(k)) this.globals.set(k, v) }
     for (const m of d.modules) for (const [nm, a] of m.exports) put(nm, ['abs', a])
@@ -937,7 +942,8 @@ function poolProblem(build: Build, order: Choice[], c: Choice, earlier: Choice[]
 function poolIdsRound(build: Build, order: Choice[]): number {
   if (!build.idPools) return 0
   const alive = order.filter(c => c.alive)
-  const held: Partial<store.Lock> = { pool_ids: [], freed_pool_ids: [] }
+  // the ids the flashed build keeps for mods
+  const held: Partial<store.Lock> = { pool_ids: [], freed_pool_ids: (build.layout?.pool_ids ?? []).map(r => ({ ...r })) }
   const live = new Map<string, [[number, number], number[]]>()
   for (const [name, [f, l]] of build.flashedPools) {
     const taken: number[] = []
@@ -970,7 +976,8 @@ function machinesRound(build: Build, order: Choice[]): number {
   const direct = new Set(alive.flatMap(c => c.mod!.names.filter(nm => /^machine:[0-9]{1,3}$/.test(nm)).map(nm => parseInt(nm.slice(8), 10))))
   const want = new Map(alive.filter(c => c.machines.length).map(c => [c.id!, c.machines]))
   try {
-    store.machines({ machines: [], freed_machines: [] }, want, build.machineSlots, direct)
+    const kept = (build.layout?.machines ?? []).filter(r => !direct.has(r.slot)).map(r => ({ ...r }))
+    store.machines({ machines: [], freed_machines: kept }, want, build.machineSlots, direct)
   } catch (e) {
     if (!(e instanceof store.MachineError)) throw e
     alive.find(c => c.id === e.mod)!.refuse('machines', `${e.knobs} knobs: none free`)
