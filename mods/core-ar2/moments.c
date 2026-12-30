@@ -25,6 +25,7 @@
  */
 
 #include <stdint.h>
+#include "../core/pointers.h"
 
 /* the project model, 0 until 0x4017fa0a first makes it; never call that
  * from here: the kit select site runs during boot, before it exists, and
@@ -98,11 +99,13 @@ int core_current_kit(void)
 
 /* live kit k (0..127) as edited, the item core_handle_fields passes first
  * for it; 0 out of range */
+void *core_kit_item(int k) PTR_IN_BOTH(core_kit_item);
 void *core_kit_item(int k)
 {
     return (unsigned)k < 128 ? LIVE_KITS + LIVE_KIT_SIZE * k : 0;
 }
 
+void *core_current_kit_item(void) PTR_IN_BOTH(core_current_kit_item);
 void *core_current_kit_item(void)
 {
     return core_kit_item(core_current_kit());
@@ -120,6 +123,7 @@ int core_current_track(void)
 
 /* the current track's sound in the current kit; 0 on the FX track (its
  * parameters are the kit's) */
+void *core_current_sound_item(void) PTR_IN_BOTH(core_current_sound_item);
 void *core_current_sound_item(void)
 {
     unsigned char *kit = core_current_kit_item();
@@ -134,11 +138,13 @@ int core_current_pattern(void)
 
 /* live pattern p (0..127), the item core_handle_fields passes for it; 0 out
  * of range */
+void *core_pattern_item(int p) PTR_IN_BOTH(core_pattern_item);
 void *core_pattern_item(int p)
 {
     return (unsigned)p < 128 ? LIVE_PATTERNS + LIVE_PATTERN_SIZE * p : 0;
 }
 
+void *core_current_pattern_item(void) PTR_IN_BOTH(core_current_pattern_item);
 void *core_current_pattern_item(void)
 {
     return core_pattern_item(core_current_pattern());
@@ -146,6 +152,7 @@ void *core_current_pattern_item(void)
 
 /* the live project's name: 16 bytes, not always zero-terminated. SAVE AS
  * has set the new name before ev_project_save's pre 1. */
+const char *core_project_name(void) PTR_IN_BOTH(core_project_name);
 const char *core_project_name(void)
 {
     return PROJECT_NAME;

@@ -18,6 +18,7 @@
  * words as the trigs left them, after the p-locks and before the LFO: what
  * ev_param_block's pre 1 sees, a send level among them. */
 #include <stdint.h>
+#include "../core/pointers.h"
 
 typedef int32_t (*ev_trig_vel_t)(int32_t track, int32_t vel);
 extern const ev_trig_vel_t ev_trig_vel[];
@@ -49,6 +50,7 @@ void core_param_block_tell(uint32_t pre)
         (*f)(pre);
 }
 
+const volatile uint16_t *core_track_words(int32_t t) PTR_IN_BOTH(core_track_words);
 const volatile uint16_t *core_track_words(int32_t t)
 {
     if ((uint32_t)t > 12)
