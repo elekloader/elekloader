@@ -7,6 +7,7 @@
  * apply) or a pool sound (a sound lock). Plain reads, from the audio
  * interrupt or the UI task. */
 #include <stdint.h>
+#include "../core/pointers.h"
 
 #define TRACKS 12
 #define POOL ((uint8_t *)0x41313c47)        /* pool sound i: POOL + 0x98 i */
@@ -15,6 +16,7 @@
 
 void *volatile core_trig_items[TRACKS];
 
+void *core_track_sound(int32_t track) PTR_IN_BOTH(core_track_sound);
 void *core_track_sound(int32_t track)
 {
     return (uint32_t)track < TRACKS ? core_trig_items[track] : 0;

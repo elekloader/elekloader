@@ -21,6 +21,7 @@
  */
 
 #include <stdint.h>
+#include "../core/pointers.h"
 
 /* ---- stock's routines ---- */
 #define BITMAP_INIT ((void (*)(void *, int, int, void *, void *))0x4006fa2e) /* owned = 0 */
@@ -393,6 +394,7 @@ int core_stock_overlay(void)
 
 /* the topmost view on the controller's list (the list runs bottom to top),
  * a window included; 0 before the first ev_tick */
+void *core_top_view(void) PTR_IN_BOTH(core_top_view);
 void *core_top_view(void)
 {
     const uint8_t *c = ctrl_seen;

@@ -3149,6 +3149,18 @@ def test_core_extension_starts_when_the_guard_lifts():
     assert test_core_extio_guard.main() == 0
 
 
+def test_functions_that_return_a_pointer_set_both_registers():
+    """core-ar2 0.41 and smpl-machines 0.9: a mod built with either gcc
+    gets a returned pointer (tests/test_pointers.py, whose cases this runs)."""
+    if not os.path.exists(os.path.join(HERE, '..', 'mods', 'core', 'pointers.inc')):
+        print('  skipped: not the repository\'s folders')
+        return
+    sys.path.insert(0, HERE)
+    import test_pointers
+    test_pointers.test_pointers_come_back_in_both_registers()
+    test_pointers.test_the_wrapper_sets_both()
+
+
 def test_probed_cflags_go_in_only_when_the_compiler_takes_them():
     """Issue #448: -fno-fold-mem-offsets is added for a gcc that takes it (14 and later), and
     -fno-late-combine-instructions for one that takes that (15 and later), each asked alone, once
