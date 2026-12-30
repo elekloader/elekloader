@@ -12,6 +12,7 @@
 
 #include <stdint.h>
 #include "analog-four-mk2/usbin.h"
+#include "../core/pointers.h"
 
 #ifndef USB_IN_TABLE                   /* the host test gives its own */
 #define USB_IN_TABLE ((const volatile int32_t *)0x401b3f28)   /* stock's coefficients, by step */
@@ -51,6 +52,7 @@ int32_t core_usb_in_step(void)
     return core_usb_in_on ? held_step : USB_TO_MAIN;
 }
 
+const void *core_usb_in_holder(void) PTR_IN_BOTH(core_usb_in_holder);
 const void *core_usb_in_holder(void)
 {
     return holder;

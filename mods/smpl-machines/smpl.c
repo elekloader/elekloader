@@ -25,6 +25,7 @@
 #include "analog-rytm-mk2/machines.h"
 #include "analog-rytm-mk2/smpl.h"
 #include "analog-rytm-mk2/lock.h"     /* core_param_value: knob C's own value */
+#include "../core/pointers.h"
 
 #define FIRST_REC 39                    /* the SMPL page's records: sound indices 17..24 */
 #define LAST_REC 46
@@ -195,6 +196,7 @@ static const struct smpl_machine *current_machine(void)
 
 /* exported (smpl.h): the machine a sound item runs as the UI sees it (its
  * stored choice), whatever the audio side plays yet */
+const struct smpl_machine *smpl_sound_machine(const void *sound) PTR_IN_BOTH(smpl_sound_machine);
 const struct smpl_machine *smpl_sound_machine(const void *sound)
 {
     return sound ? machine_of((const unsigned char *)sound, track_of((const unsigned char *)sound)) : 0;
@@ -569,6 +571,7 @@ static void enow_bump(void)
     enow_gen = g ? g : 1;
 }
 
+const struct smpl_machine *smpl_track_machine(int32_t track) PTR_IN_BOTH(smpl_track_machine);
 const struct smpl_machine *smpl_track_machine(int32_t track)
 {
     int e = (uint32_t)track < 12 ? entry_now((unsigned)track) : 0;
@@ -578,6 +581,7 @@ const struct smpl_machine *smpl_track_machine(int32_t track)
 /* (0.5) the sound track t plays now, as smpl_track_machine sees it:
  * the one the audio side put on it while its SRC machine is the one
  * playing, else the current kit's; 0 none */
+const unsigned char *smpl_track_sound(int32_t track) PTR_IN_BOTH(smpl_track_sound);
 const unsigned char *smpl_track_sound(int32_t track)
 {
     const unsigned char *s, *kit;

@@ -58,6 +58,7 @@
  */
 
 #include <stdint.h>
+#include "../core/pointers.h"
 
 #define FIRST_CODE 0x70
 #define LAST_CODE 0x7f
@@ -491,6 +492,7 @@ void core_dst_knob(int value, int track, int index, int is_dest)
 /* ---- for the value read (part 3) ---- */
 
 /* the voice's (0..5) modulations of its mod parameters: routes, then Dests */
+const struct core_dst *core_dst_voice(int voice, int *routes, int *dests) PTR_IN_BOTH(core_dst_voice);
 const struct core_dst *core_dst_voice(int voice, int *routes, int *dests)
 {
     if ((unsigned)voice >= VOICES) {
@@ -503,6 +505,7 @@ const struct core_dst *core_dst_voice(int voice, int *routes, int *dests)
 }
 
 /* the macro targets on mod parameters, every macro's */
+const struct core_dst *core_dst_macros(int *n) PTR_IN_BOTH(core_dst_macros);
 const struct core_dst *core_dst_macros(int *n)
 {
     *n = core_macro_count;

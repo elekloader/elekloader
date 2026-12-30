@@ -36,6 +36,7 @@
  * (0x400aaef8). The pattern objects sit at odd addresses: bytes only. */
 
 #include <stdint.h>
+#include "../core/pointers.h"
 
 #define LIVE_PROJECT ((unsigned char *)0x407c89cb)
 #define LIVE_PATTERN0 (LIVE_PROJECT + 24)       /* the working pattern, then the 128 */
@@ -132,6 +133,7 @@ unsigned core_patadopt_id(const unsigned char *pattern, unsigned dflt)
 /* the sound the pattern's kit gives track (0..11), the live sound as edited,
  * as core_store_get takes it; 0 for a pattern with no kit, the FX track or a
  * bad argument. Any task. */
+void *core_pattern_sound(void *pattern, int track) PTR_IN_BOTH(core_pattern_sound);
 void *core_pattern_sound(void *pattern, int track)
 {
     const volatile unsigned char *p = pattern;
