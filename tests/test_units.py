@@ -3150,7 +3150,7 @@ def test_core_extension_starts_when_the_guard_lifts():
 
 
 def test_functions_that_return_a_pointer_set_both_registers():
-    """core-ar2 0.41 and smpl-machines 0.9: a mod built with either gcc
+    """core-ar2 0.41, core-a4mk2 0.18, smpl-machines 0.9 and the Drive Loaders: a mod built with either gcc
     gets a returned pointer (tests/test_pointers.py, whose cases this runs)."""
     if not os.path.exists(os.path.join(HERE, '..', 'mods', 'core', 'pointers.inc')):
         print('  skipped: not the repository\'s folders')

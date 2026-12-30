@@ -54,7 +54,7 @@ All addresses are OS 1.74's. They were read in Ghidra.
 | std::string ctor, dtor, the empty string | `0x401bcff0`, `0x401bb540`, `0x419f2a0c` |
 | operator new, delete | `0x40082a40`, `0x40082a4c` |
 | block driver read, write (sector, bytes, buffer; 0 done; each takes the card mutex `0x42f92118`) | `0x40092436`, `0x40092606` |
-| ekFS file ctor (0x2c bytes; 0 read), dtor, read, node, node size (less 16, for FsSample's own header): the move off ekFS only | `0x4007dcfa`, `0x4007d956`, `0x4007d822`, `0x4007d9d2`, `0x4007d9ec` |
+| ekFS file ctor (0x2c bytes; 0 read), dtor, read, size (of the file object; less 16, for FsSample's own header): the move off ekFS only | `0x4007dcfa`, `0x4007d956`, `0x4007d822`, `0x4007d9ec` |
 | ekFS delete (files only), rmdir (an empty folder only; `0x4007daa4` is its bool wrapper): the move off ekFS only | `0x4007da78`, `0x4007bef8` |
 | Directory ctor (0x130 bytes), dtor, count, child (+0 its node, +0x14 its name), shared_ptr release: the move off ekFS only | `0x4007ed48`, `0x4007ee02`, `0x4007e1bc`, `0x4007e794`, `0x40170bd8` |
 | mutex lock, unlock | `0x400010bc`, `0x400011ee` |
@@ -141,5 +141,5 @@ background checks and firmware calls are in [PAGE.md](PAGE.md).
 ```bash
 python -m elekloader.sdk.build mods/core-ar2 --stock Analog-Rytm_MKII_OS1.74.syx
 python -m elekloader.sdk.build mods/drive-loader-ar2 --stock Analog-Rytm_MKII_OS1.74.syx
-python -m elekloader.patch --stock Analog-Rytm_MKII_OS1.74.syx --mod core-0.24.elemod --mod drive-loader-0.28.elemod --out dl.syx --version 1.74
+python -m elekloader.patch --stock Analog-Rytm_MKII_OS1.74.syx --mod core-0.24.elemod --mod drive-loader-0.30.elemod --out dl.syx --version 1.74
 ```

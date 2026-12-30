@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The Rytm core's and smpl-machines' functions that return a pointer to another mod give it in %d0 and %a0.
+"""The Rytm's and the A4's functions that return a pointer to another mod give it in %d0 and %a0.
 
 m68k-linux-gnu gcc reads a returned pointer from %a0; m68k-elf gcc reads it from %d0 and sets only %d0.
 With core built by the second and a mod by the first, core_current_kit_item() gave the mod whatever
@@ -17,7 +17,8 @@ import re
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 POINTER = re.compile(r'^(?:const |volatile |unsigned |struct )*\w+ \*+(\w+)\(([^;()]*)\);', re.M)
-OWNERS = {'analog-rytm-mk2': (('core_', 'core-ar2'), ('smpl_', 'smpl-machines'))}
+OWNERS = {'analog-rytm-mk2': (('core_', 'core-ar2'), ('smpl_', 'smpl-machines'), ('drive_', 'drive-loader-ar2')),
+          'analog-four-mk2': (('core_', 'core-a4mk2'), ('drive_', 'drive-loader-a4mk2'))}
 
 
 def read(path):

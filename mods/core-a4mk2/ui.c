@@ -57,6 +57,7 @@
 #include "analog-four-mk2/pages.h"
 #include "analog-four-mk2/params.h"
 #include "analog-four-mk2/ui.h"
+#include "../core/pointers.h"
 
 typedef void (*fn_void)(void);
 typedef void (*fn_frame)(const void *frame);
@@ -922,6 +923,7 @@ void core_view_report(int op, void *ctrl, void *view)
         (*f)(op, ctrl, view, 0);
 }
 
+const char *core_view_name(const void *view) PTR_IN_BOTH(core_view_name);
 const char *core_view_name(const void *view)
 {
     return view ? *(const char *const *)((const uint8_t *)view + 0x28) : 0;

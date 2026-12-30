@@ -100,6 +100,12 @@ u32 drive_payload_count(void)
     return drive_payloads_n;
 }
 
+/* mods call it: m68k-elf gcc returns a pointer in %d0 alone, m68k-linux-gnu gcc reads %a0, so route.s's
+ * drive_payload_at and drive_payload_find call these and return it in both */
+#ifdef __m68k__
+const struct drive_payload *drive_payload_at(u32 i) __asm__("drive_payload_at_in_d0");
+const struct drive_payload *drive_payload_find(u32 id) __asm__("drive_payload_find_in_d0");
+#endif
 const struct drive_payload *drive_payload_at(u32 i)
 {
     return i < drive_payloads_n ? &drive_payloads[i] : 0;
