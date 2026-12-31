@@ -39,20 +39,36 @@
         add.l   %d0,%d2
         move.w  %d3,(%a0)+
         move.w  %d2,(%a0)+
-        clr.l   (%a1)+
+        addq.l  #4,%a1
         bra.s   9f
-8:      clr.w   (%a0)+
+8:      moveq   #1,%d4
+        clr.w   (%a0)+
         move.w  #25,(%a0)+
         move.w  %d3,(%a1)+
         move.w  %d2,(%a1)+
 9:
         .endm
 
+| core_route_set: a byte per track, whether any of its longs in core_routes is
+| not 0, so that a track with stock routes only leaves them alone.
 core_route_push:
-        lea     ENTRIES,%a0
-        adda.l  %d2,%a0
         lea     core_routes,%a1
         adda.l  %d2,%a1
+        lea     core_route_set,%a0
+        move.l  %d2,%d3
+        lsr.l   #5,%d3
+        adda.l  %d3,%a0
+        moveq   #0,%d4
+        tst.b   (%a0)
+        beq.s   3f
+        clr.b   (%a0)
+        moveq   #8,%d1
+4:      clr.l   (%a1)+
+        subq.l  #1,%d1
+        bne.s   4b
+        lea     -32(%a1),%a1
+3:      lea     ENTRIES,%a0
+        adda.l  %d2,%a0
         lea     0x70(%a2),%a2
         moveq   #4,%d1
 1:      move.w  (%a2),%d3
@@ -66,7 +82,14 @@ core_route_push:
         ROUTE
         subq.l  #1,%d1
         bne.s   2b
-        jmp     0x4011f6e6
+        tst.l   %d4
+        beq.s   5f
+        move.l  %a1,%d1                 | past the track's 8 longs
+        sub.l   #core_routes+32,%d1
+        lsr.l   #5,%d1
+        lea     core_route_set,%a0
+        move.b  %d4,(%a0,%d1.l)
+5:      jmp     0x4011f6e6
 
 | 0x4004b81a, a route's knob in the VELOCITY MOD and AFTERTOUCH views (the
 | destination's id in %d6, its short label already at 44(%sp), from record 0
