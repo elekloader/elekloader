@@ -128,6 +128,7 @@ static struct state states[TRACKS][SLOTS];
 #define I_LFO 1
 #define I_ROUTE 2
 #define I_KIT 4                               /* a kit field: the FX track's (track 12) */
+#define I_SHIFT 4                             /* the bits from here: core_lock_shift, at most 9 */
 #define I_EXT 8                               /* (0.42) in the item's extension record: off[0] its first byte
                                                  there, rshift from the 4 bytes at it */
 
@@ -143,6 +144,7 @@ struct info {                                 /* 32 bytes, so an index is a shif
 static struct info info[CODES];
 static struct info handles[2];                /* (0.42) where a sound's and a kit's extension handle is */
 static volatile unsigned char flags_made;
+static unsigned char route_fields;            /* a field the routes may point at exists */
 
 extern const unsigned core_field_inits[];
 const struct core_lock_param *core_lock_route(unsigned code);
@@ -199,6 +201,8 @@ static void make(void)
                         (core_lock_route(code) ? I_ROUTE : 0);
             if (core_lock_on_track(in->p, 12))  /* lock.c's own test: a kit field */
                 in->flags |= I_KIT;
+            route_fields |= in->flags & I_ROUTE;
+            in->flags |= core_lock_shift(in->p) << I_SHIFT;
             place(in, c[0]);
         }
         if ((unsigned)core_xh_sound)
@@ -235,26 +239,13 @@ static uint32_t snap_block;
 static const unsigned char *snap_kit;
 static unsigned char scene_any, perf_any;     /* the list was made since it was last emptied */
 
-/* and per track, on its first read in a block, whether any of its 8
- * velocity and aftertouch routes points at a mod parameter (routes.c's
- * core_routes, which the engine push writes once a block) */
-#define ROUTES 8
-extern volatile uint32_t core_routes[];
-static uint32_t route_block[TRACKS];
-static unsigned char route_any[TRACKS];
+/* and whether any of a track's 8 velocity and aftertouch routes points at a
+ * mod parameter: the engine push notes it (routes.s) */
+extern volatile unsigned char core_route_set[TRACKS];
 
 static int any_route(int track)
 {
-    uint32_t now = core_block, any = 0;
-    const volatile uint32_t *e = core_routes + ROUTES * track;
-    int i;
-    if (route_block[track] == now && now)
-        return route_any[track];
-    for (i = 0; i < ROUTES; i++)
-        any |= e[i] & 0xffff;
-    route_any[track] = any != 0;
-    route_block[track] = now;
-    return any != 0;
+    return core_route_set[track];
 }
 
 /* a block's first read: with interrupts masked, since a chain half made and
@@ -302,7 +293,7 @@ static int32_t scale(int32_t d, unsigned f)
 }
 
 /* the state stepped to now toward t (16.16) */
-static int32_t step(struct state *st, int32_t t)
+static __attribute__((noinline)) int32_t step(struct state *st, int32_t t)
 {
     uint32_t now = core_block, k = now - st->block;
     int32_t d;
@@ -326,14 +317,9 @@ static int32_t step(struct state *st, int32_t t)
 
 /* the parts a read seldom needs, kept out of the read so that it saves
  * fewer registers */
-static __attribute__((noinline)) int modulations(const unsigned char *kit, int track, int code,
-                                                  const struct info *in, unsigned flags)
+static __attribute__((noinline)) int modulations(int track, int code, const struct info *in, unsigned flags)
 {
-    int v = 0, mod, lfo, sum;
-    unsigned i;
-    if ((i = perf_now.head[track]) != 0 &&    /* core_perf_offset's sum, over the track's entries */
-        (sum = pl_perf_sum(&perf_now, kit + PERF_LIST, i, code, (const volatile int16_t *)PRESSURE32)) != 0)
-        v += sum << core_lock_shift(in->p);
+    int v = 0, mod, lfo;
     if (in->flags & I_ROUTE && any_route(track) && (mod = core_mod_offset_code(track, code)) != 0)
         v += flags & MOD_RAW ? mod : mod * (in->max - in->min) / 127;
     if (in->flags & I_LFO && core_lfo_code[track] == code && (lfo = core_lfo_value[track]) != 0)
@@ -346,7 +332,7 @@ static __attribute__((noinline)) int scene_or(const unsigned char *kit, unsigned
                                                const struct info *in, int v)
 {
     int off = pl_scene_value(&scene_now, kit + SCENE_LIST, i, code);
-    return off >= 0 ? off << core_lock_shift(in->p) : v;
+    return off >= 0 ? off << (in->flags >> I_SHIFT) : v;
 }
 
 static __attribute__((noinline)) unsigned slow_get(const struct info *in, const unsigned char *s)
@@ -379,15 +365,34 @@ static __attribute__((noinline)) const unsigned char *record_of(int track, const
     return core_ext_record(track == 12, h->n ? bits(h, s) : core_store_get(h->field, (void *)s, 0));
 }
 
+/* what a track's reads share: its trig's locks by code, its first entry in the
+ * scene's list, and whether anything may modulate one of its parameters */
+struct track_now {
+    const volatile unsigned short *locks;
+    unsigned scene, perf, lfo;
+    int route;
+};
+
+static inline __attribute__((always_inline)) struct track_now track_now(int track)
+{
+    struct track_now n;
+    n.locks = core_lock_now[track];
+    n.scene = scene_now.head[track];
+    n.perf = perf_now.head[track];
+    n.lfo = core_lfo_code[track];
+    n.route = route_fields && any_route(track);
+    return n;
+}
+
 /* the read of one parameter on a track, its code and the track checked, with
  * the block's kit and the track's sound or kit; *rec the item's extension
  * record once a field asked for it, REC_UNASKED before */
 static inline __attribute__((always_inline)) int one(const struct info *in, int track, int code,
                                                      const unsigned char *kit, const unsigned char *s,
-                                                     const unsigned char **rec, unsigned flags)
+                                                     const unsigned char **rec, unsigned flags,
+                                                     const struct track_now *now)
 {
     int v, off, min, max;
-    unsigned i;
     /* the target, in whole steps */
     if (in->n)
         v = (int)bits(in, s);
@@ -396,20 +401,31 @@ static inline __attribute__((always_inline)) int one(const struct info *in, int 
         v = (int)((*rec ? *(const long_a *)(*rec + in->off[0]) >> in->rshift & in->mask : 0) ^ in->init);
     else
         v = (int)slow_get(in, s);
-    if ((off = core_lock_now[track][code - FIRST_CODE]) != 0)
+    if ((off = now->locks[code - FIRST_CODE]) != 0)
         v = off - 1;                          /* the playing trig's p-lock (core_lock_value) */
-    if ((i = scene_now.head[track]) != 0)
-        v = scene_or(kit, i, code, in, v);
+    if (now->scene)
+        v = scene_or(kit, now->scene, code, in, v);
     min = in->min;
     max = in->max;
     v = v < min ? min : v > max ? max : v;
     /* smoothed, in 8.8 (the state keeps 16.16) */
-    if (in->slot)
-        v = (step(&states[track][in->slot - 1], v * 65536) + 0x80) >> 8;
-    else
+    if (in->slot) {
+        struct state *st = &states[track][in->slot - 1];
+        if (st->s == v * 65536 && st->block && core_block) {   /* settled: step() would change nothing */
+            st->block = core_block;
+            v *= 256;
+        } else
+            v = (step(st, v * 65536) + 0x80) >> 8;
+    } else
         v *= 256;
     /* the modulations, after the smoother as stock adds them */
-    v += modulations(kit, track, code, in, flags);
+    if (now->perf)                            /* core_perf_offset's sum, over the track's entries */
+        v += pl_perf_sum(&perf_now, kit + PERF_LIST, now->perf, code, (const volatile int16_t *)PRESSURE32)
+             << (in->flags >> I_SHIFT);
+    if (now->route || now->lfo == (unsigned)code)
+        v += modulations(track, code, in, flags);
+    else if (!now->perf)
+        return v;                             /* min..max already */
     min *= 256;
     max *= 256;
     return v < min ? min : v > max ? max : v;
@@ -431,6 +447,7 @@ static int value(int track, int code, unsigned flags)
 {
     const struct info *in;
     const unsigned char *kit, *rec = REC_UNASKED;
+    struct track_now now;
     if (!flags_made)
         make();
     if ((unsigned)track >= 13 || !(in = on(track, code)))
@@ -438,7 +455,8 @@ static int value(int track, int code, unsigned flags)
     snapshot();
     if (!(kit = snap_kit))                    /* the sound, or on the FX track the kit (core_audio_sound) */
         return NONE;
-    return one(in, track, code, kit, track < 12 ? kit + 42 + 152 * track : kit, &rec, flags);
+    now = track_now(track);
+    return one(in, track, code, kit, track < 12 ? kit + 42 + 152 * track : kit, &rec, flags, &now);
 }
 
 /* (0.10) several parameters of one track by their handles: the track's
@@ -447,6 +465,7 @@ void core_param_values(int track, const int *codes, int n, unsigned flags, int *
 {
     const struct info *in;
     const unsigned char *kit = 0, *s = 0, *rec = REC_UNASKED;
+    struct track_now now;
     int i;
     if (!flags_made)
         make();
@@ -455,8 +474,14 @@ void core_param_values(int track, const int *codes, int n, unsigned flags, int *
         if ((kit = snap_kit) != 0)
             s = track < 12 ? kit + 42 + 152 * track : kit;
     }
+    if (!s) {
+        for (i = 0; i < n; i++)
+            out[i] = NONE;
+        return;
+    }
+    now = track_now(track);
     for (i = 0; i < n; i++)
-        out[i] = s && (in = on(track, codes[i])) ? one(in, track, codes[i], kit, s, &rec, flags) : NONE;
+        out[i] = (in = on(track, codes[i])) ? one(in, track, codes[i], kit, s, &rec, flags, &now) : NONE;
 }
 
 int core_param_value_ex(int track, unsigned field, unsigned flags)

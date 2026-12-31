@@ -22,6 +22,7 @@
 struct param_list {
     unsigned char head[16];                   /* a track's first entry; 13..15 stay 0 */
     unsigned char next[PL_ENTRIES + 1];
+    unsigned char code[PL_ENTRIES + 1];       /* the entry's, so that a search stays in here */
 };
 
 static inline void pl_empty(struct param_list *l)
@@ -41,6 +42,7 @@ static inline void pl_scene(struct param_list *l, const unsigned char *list, uns
         if ((signed char)e[3] < PL_FIRST_CODE || e[4] != scene || (t = e[2]) >= PL_TRACKS)
             continue;
         l->next[i] = l->head[t];
+        l->code[i] = e[3];
         l->head[t] = i;
     }
 }
@@ -56,6 +58,7 @@ static inline void pl_perf(struct param_list *l, const unsigned char *list, cons
         if ((signed char)e[3] < PL_FIRST_CODE || e[4] >= 12 || (t = e[2]) >= PL_TRACKS || !pressure[e[4]])
             continue;
         l->next[i] = l->head[t];
+        l->code[i] = e[3];
         l->head[t] = i;
     }
 }
@@ -63,11 +66,9 @@ static inline void pl_perf(struct param_list *l, const unsigned char *list, cons
 /* the value of the first entry of code from entry i (not 0) on, or -1 */
 static inline int pl_scene_value(const struct param_list *l, const unsigned char *list, unsigned i, int code)
 {
-    const unsigned char *e;
     do {
-        e = list + PL_ENTRY * (i - 1);
-        if (e[3] == code)
-            return e[0];
+        if (l->code[i] == code)
+            return list[PL_ENTRY * (i - 1)];
     } while ((i = l->next[i]) != 0);
     return -1;
 }
@@ -79,8 +80,7 @@ static inline int pl_perf_sum(const struct param_list *l, const unsigned char *l
     const unsigned char *e;
     int sum = 0;
     do {
-        e = list + PL_ENTRY * (i - 1);
-        if (e[3] == code && e[4] < 12)
+        if (l->code[i] == code && (e = list + PL_ENTRY * (i - 1))[4] < 12)
             sum += (int16_t)(e[0] << 8 | e[1]) * pressure[e[4]] >> 15;
     } while ((i = l->next[i]) != 0);
     return sum;
