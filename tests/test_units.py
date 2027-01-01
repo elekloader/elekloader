@@ -40,6 +40,25 @@ def test_requirements_are_ticked_with_a_mod():
     assert with_requirements(d, set(), 'app/core-2.0a.elemod') == {'app/core-2.0a.elemod'}
 
 
+def test_a_tick_takes_one_build_of_a_mod():
+    """resources.variant: ticking another file of a mod takes the one enabled out; a requirement brings the default
+    build, and a version changed for the selection stays in its build."""
+    from elekloader.gui import with_requirements
+    full, lite = {'id': 'full', 'name': 'Full', 'default': True}, {'id': 'lite', 'name': 'Lite'}
+    x = lambda version, variant, addr: {'id': 'x', 'version': version, 'fits': True, 'requires': [], 'format': 2,
+                                        'variant': variant, 'sites': [(addr, 6, 'code', '')]}
+    d = {'full-1': x('1', full, 0x40010000), 'full-2': x('2', full, 0x40020000), 'lite-1': x('1', lite, 0x40010000),
+         'lite-2': x('2', lite, 0x40020000), 'lite-3': x('3', lite, 0x40010000),
+         'user': {'id': 'user', 'fits': True, 'requires': ['x'], 'format': 2, 'sites': []},
+         'hook': {'id': 'hook', 'fits': True, 'requires': ['x'], 'format': 2, 'sites': [(0x40020000, 6, 'code', '')]}}
+    assert with_requirements(d, {'full-2'}, 'lite-2') == {'lite-2'}
+    assert with_requirements(d, {'full-2'}, 'full-1') == {'full-1'}
+    assert with_requirements(d, set(), 'user') == {'user', 'full-2'}
+    assert with_requirements(d, {'lite-1'}, 'user') == {'user', 'lite-1'}
+    assert with_requirements(d, {'lite-2'}, 'hook') == {'hook', 'lite-3'}
+    assert with_requirements({k: v for k, v in d.items() if 'full' not in k}, set(), 'user') == {'user', 'lite-3'}
+
+
 def test_a_required_mod_comes_in_the_newest_version_the_selection_links_with():
     from elekloader.gui import with_requirements
     # machine-pages 1.3 and newer patch the CC range lookup (0x40010d50) for every machine; OB-1 0.6, made for
@@ -1579,6 +1598,63 @@ def test_shop_updates_take_one_file_a_card():
                 for n in files:
                     assert said[n] == ('replaces x-1.0.elemod' if n == winner
                                        else 'left out: another file of this release takes the card'), (n, said[n])
+    finally:
+        submit_mod.get, submit_mod.facts = real
+
+
+def test_the_shop_keeps_each_build_of_a_mod():
+    """packaging/submit_mod.py: a file replaces the entry of its own build (resources.variant); the default build and a
+    file with no variant are one; a build not listed yet goes in through the form only; the notes' text for one."""
+    submit_mod = submit_mod_module()
+    if submit_mod is None:
+        return
+    full, lite = {'id': 'full', 'name': 'Full', 'default': True}, {'id': 'lite', 'name': 'Lite'}
+    facts = {n: {'id': 'x', 'version': v, 'device': 'digitakt-mk1', 'os': '1.53', 'license': 'MIT', 'named_license': True,
+                 'title': 'X', 'core': False, 'requires': [], 'needs_core': None, 'description': '', 'variant': b}
+             for n, v, b in (('x-1.elemod', '1', None), ('x-1-full.elemod', '1', full), ('x-1-lite.elemod', '1', lite),
+                             ('x-2.elemod', '2', full), ('x-2-lite.elemod', '2', lite))}
+    both, body = ['x-2.elemod', 'x-2-lite.elemod'], ''
+    def get(url, accept='', limit=0):
+        if '/releases/tags/' in url:
+            return json.dumps({'tag_name': 'v2', 'prerelease': False, 'draft': False, 'body': body,
+                               'assets': [{'name': n} for n in release],
+                               'html_url': 'https://github.com/owner/x/releases/tag/v2'}).encode()
+        return ('file ' + url.rsplit('/', 1)[1]).encode()
+    def run(listed, update):
+        with tempfile.TemporaryDirectory() as tmp:
+            shop, catalog = os.path.join(tmp, 'shop'), os.path.join(tmp, 'catalog.json')
+            os.mkdir(shop)
+            for n in listed:
+                open(os.path.join(shop, n), 'wb').close()
+            items = [{'repo': 'owner/x', 'tag': 'v1', 'file': n, 'device': 'digitakt-mk1', 'sha256': '0' * 64,
+                      'summary': 'S ' + n, 'on_unit': 'Ran ' + n} for n in listed]
+            with open(catalog, 'w', encoding='utf-8') as fh:
+                fh.write(submit_mod.render({'about': '', 'items': items}))
+            _, r = submit_mod.submit({'repo': 'owner/x', 'tag': 'v2', 'summary': '' if update else 'New.'}, catalog, shop,
+                                     None, update=update)
+            with open(catalog, encoding='utf-8') as fh:
+                return r, {i['file']: i for i in json.load(fh)['items']}
+    real = submit_mod.get, submit_mod.facts
+    submit_mod.get, submit_mod.facts = get, lambda path, license='': dict(facts[os.path.basename(path)])
+    try:
+        release = both
+        r, got = run(['x-1-full.elemod', 'x-1-lite.elemod'], True)          # both updated, each with its own text
+        assert sorted(got) == sorted(both) and r['same_repo_update'], got
+        assert got['x-2.elemod']['summary'] == 'S x-1-full.elemod' and got['x-2-lite.elemod']['summary'] == 'S x-1-lite.elemod'
+        r, got = run(['x-1.elemod'], True)                                  # the new build waits for the form
+        assert sorted(got) == ['x-2.elemod'] and r['same_repo_update'], got
+        r, got = run(['x-1.elemod'], False)                                 # through it, a maintainer looks
+        assert sorted(got) == sorted(both) and not r['same_repo_update'], got
+        assert 'on_unit' not in got['x-2-lite.elemod']
+        release = ['x-2-lite.elemod']
+        _, got = run(['x-1-full.elemod', 'x-1-lite.elemod'], True)          # one build's release leaves the other
+        assert sorted(got) == ['x-1-full.elemod', 'x-2-lite.elemod'], got
+        release = both
+        body = 'Shop summary: All.\n**Shop summary [x/lite]:** Small.\nTested on a unit: Ran.\n'
+        _, got = run(['x-1-full.elemod', 'x-1-lite.elemod'], True)
+        assert (got['x-2.elemod']['summary'], got['x-2.elemod']['on_unit']) == ('All.', 'Ran.')
+        assert got['x-2-lite.elemod']['summary'] == 'Small.'
+        assert got['x-2-lite.elemod']['on_unit'] == 'As of 1: Ran x-1-lite.elemod'
     finally:
         submit_mod.get, submit_mod.facts = real
 

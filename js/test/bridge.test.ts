@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { Bridge } from '../src/bridge.ts'
 import { sha } from '../src/bytes.ts'
+import { parseVariant } from '../src/elemod.ts'
 import { type Desc, oneCore, suggestedName, withRequirements } from '../src/model.ts'
 import { VERSION } from '../src/version.ts'
 import { lcg } from './helpers.ts'
@@ -178,4 +179,31 @@ test('a build of many mods gets a short file name (issue #406)', () => {
   assert.equal(suggestedName(few, '1.54'), 'custom-1.54-digihealth+digislicer.syx')
   const many = Array.from({ length: 25 }, (_, i) => ({ id: `some-mod-${i}` }) as Desc)
   assert.equal(suggestedName(many, '1.54'), 'custom-1.54-25-mods.syx')
+})
+
+test('tick: one build of a mod (resources.variant), as test_units.py\'s test_a_tick_takes_one_build_of_a_mod', () => {
+  const full = { id: 'full', name: 'Full', default: true }, lite = { id: 'lite', name: 'Lite' }
+  const x = (version: string, variant: unknown, addr: number) => ({ id: 'x', version, fits: true, requires: [], format: 2, variant, sites: [[addr, 6, 'code', '']] })
+  const d = new Map<string, Desc>([
+    ['full-1', x('1', full, 0x40010000)], ['full-2', x('2', full, 0x40020000)], ['lite-1', x('1', lite, 0x40010000)],
+    ['lite-2', x('2', lite, 0x40020000)], ['lite-3', x('3', lite, 0x40010000)],
+    ['user', { id: 'user', fits: true, requires: ['x'], format: 2, sites: [] }],
+    ['hook', { id: 'hook', fits: true, requires: ['x'], format: 2, sites: [[0x40020000, 6, 'code', '']] }],
+  ] as [string, Desc][])
+  const is = (on: string[], p: string, want: string[], ds = d) => assert.deepEqual([...withRequirements(ds, on, p)].sort(), want)
+  is(['full-2'], 'lite-2', ['lite-2'])
+  is(['full-2'], 'full-1', ['full-1'])
+  is([], 'user', ['full-2', 'user'])
+  is(['lite-1'], 'user', ['lite-1', 'user'])
+  is(['lite-2'], 'hook', ['hook', 'lite-3'])
+  is([], 'user', ['lite-3', 'user'], new Map([...d].filter(([k]) => !k.startsWith('full'))))
+})
+
+test('resources.variant: read, or refused as elemod.parse_variant refuses it', () => {
+  const read = (variant: unknown) => parseVariant({ resources: { variant } }, 'm')
+  assert.equal(parseVariant({}, 'm'), null)
+  assert.deepEqual(read({ id: 'lite', name: 'Lite' }), { id: 'lite', name: 'Lite' })
+  for (const bad of ['lite', [], { id: 'lite' }, { id: 'Lite', name: 'L' }, { id: 'lite', name: ' ' }, { id: 'lite', name: 'x'.repeat(33) },
+    { id: 'lite', name: 'L', default: 1 }, { id: 'lite', name: 'L', of: 'x' }])
+    assert.throws(() => read(bad), /^(Mod)?Error: m: resources.variant is/)
 })

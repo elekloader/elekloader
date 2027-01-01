@@ -21,7 +21,7 @@ made for different releases.
 | `title`, `description`, `category`, `author` | for people |
 | `license` | an SPDX identifier for the mod's own bytes, e.g. `GPL-2.0-or-later`; shown in the loader and by `lint` |
 | `sites` | changes to the stock image (below) |
-| `resources` | `regions`: run-time memory it claims, each inside one of the device's free areas; `names`: named resources such as `sysex:0x7d`, `settings:FAST AUDIO`, `drive:/cfw/slices.a`; `core` (format 2): the oldest core version it links with, such as `"3.0"` (elekloader 0.4.0 and older ignore it) |
+| `resources` | `regions`: RAM it claims, in the device's free areas; `names`: resources such as `sysex:0x7d`, `settings:FAST AUDIO`, `drive:/cfw/slices.a`; `core` (format 2): the oldest core it links with, such as `"3.0"` (0.4.0 and older ignore it); `variant`: its build ([SHOP.md](SHOP.md)) |
 | `requires`, `conflicts` | lists of mod ids |
 | `signature` | reserved; `null` |
 

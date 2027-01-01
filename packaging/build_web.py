@@ -374,7 +374,7 @@ def shop(path, folder, with_thumbs=True):
                          category=m.doc.get('category', ''), author=m.doc.get('author', ''),
                          license=lic, license_from='mod' if m.doc.get('license') else 'catalog',
                          device_name=m.dev.name, os=m.rel.version, format=2 if v2 else 1,
-                         requires=list(m.requires), conflicts=list(m.conflicts),
+                         requires=list(m.requires), conflicts=list(m.conflicts), variant=m.variant,
                          ram=(m.size('.run') + m.size('.bss')) if v2 else 0,
                          fast=m.size('.fast') if v2 else 0, sites=len(m.sites),
                          footprint=footprint(m)), raw))
