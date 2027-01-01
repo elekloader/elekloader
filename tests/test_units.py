@@ -1336,6 +1336,37 @@ def test_the_shop_list_keeps_its_layout():
     assert submit_mod.render(json.loads(text)) == text
 
 
+def test_the_shop_list_may_name_its_platform():
+    """OSMOS (elekloader/shop's platforms.json): the list is elekloader's feed. It may say so with a top-level
+    "platform", which render() keeps in its place, and an item may too; a list or item of another platform is
+    refused, since it belongs in that platform's own feed. Without the key nothing changes."""
+    submit_mod, build_web = submit_mod_module(), build_web_module()
+    if submit_mod is None or build_web is None:
+        return
+    item = {'repo': 'o/r', 'tag': 'v1', 'file': 'm.elemod', 'device': 'digitakt-mk1', 'sha256': '0' * 64}
+    for doc in ({'about': 'x', 'items': [item]}, {'about': 'x', 'platform': 'elekloader', 'items': [item]},
+                {'about': 'x', 'platform': 'elekloader', 'items': [dict(item, platform='elekloader')]}):
+        text = submit_mod.render(doc)
+        assert json.loads(text) == doc and submit_mod.render(json.loads(text)) == text, text
+    assert '"platform"' not in submit_mod.render({'about': 'x', 'items': [item]})
+    with tempfile.TemporaryDirectory() as tmp:
+        cat = os.path.join(tmp, 'catalog.json')
+        def read(doc):
+            with open(cat, 'w', encoding='utf-8') as fh:
+                fh.write(submit_mod.render(doc))
+            return build_web.read_catalog(cat)
+        assert len(read({'about': '', 'platform': 'elekloader', 'items': [dict(item, platform='elekloader')]})) == 1
+        for wrong, said in (({'about': '', 'platform': 'dirtyloader', 'items': [item]}, 'the feed of platform'),
+                            ({'about': '', 'items': [dict(item, platform='dirtyloader')]}, 'is for platform'),
+                            ({'about': '', 'platform': 'elekloader', 'items': [dict(item, platform='m8')]}, 'is for platform')):
+            try:
+                read(wrong)
+            except SystemExit as e:
+                assert said in str(e), str(e)
+            else:
+                raise AssertionError(wrong)
+
+
 def test_a_submission_is_told_the_core_it_builds_with():
     """submit_mod.py's heads-up names the core a builder takes for the file (gui.with_core): the newest the site has
     that is new enough and that it can share a build with, not the newest whatever the file patches."""
