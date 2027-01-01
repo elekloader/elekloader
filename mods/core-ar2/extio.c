@@ -1278,6 +1278,16 @@ unsigned core_ext_handle(unsigned scope, void *item, int make)
     return h;
 }
 
+/* (0.42) for smooth.c, in the audio interrupt: the record of a sound's (a
+ * kit's) handle h, or 0 for none, whose fields' bits are then all 0; 1 while
+ * a project loads, when a field is asked by core_store_get (the log, below) */
+const unsigned char *core_ext_record(int kit, unsigned h)
+{
+    if (loading)
+        return (const unsigned char *)1;
+    return ready && live ? ext_rec(&X, kit ? XS_KIT : XS_SOUND, h) : 0;
+}
+
 /* (0.39) the track records by index (0..core_ext_track_count() - 1), for
  * the step fields' map (stepxio.c): a record's index, -1 for none */
 unsigned core_ext_track_count(void)

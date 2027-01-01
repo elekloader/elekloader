@@ -142,7 +142,9 @@ void core_seq_edge(void)
  * clock's): bit 31 known, 23..16 pattern, 15..8 step, 7..0 speed */
 #define KNOWN 0x80000000u
 #define PACK(p, s, v) (KNOWN | (uint32_t)(p) << 16 | (uint32_t)(s) << 8 | (uint32_t)(v))
-static volatile uint32_t queued[TRACKS][SLOTS], taken[TRACKS];
+volatile uint32_t core_seq_queued[TRACKS][SLOTS], core_seq_taken[TRACKS];   /* seq.s reads them */
+#define queued core_seq_queued
+#define taken core_seq_taken
 
 /* the step trig_fire (0x4009aa28) plays for step, as it reads it: through
  * the track's remap, then, in per-track scale mode, wrapped at the track's

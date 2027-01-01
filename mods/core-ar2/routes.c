@@ -52,6 +52,7 @@ const struct core_lock_param *core_lock_route(unsigned code);
 /* routes.s writes it: per track, the engine push's 8 entries' mod routes,
  * {s16 amount (the engine's word), s16 code}, 0 for a stock route */
 volatile uint32_t core_routes[13 * ROUTES];
+volatile unsigned char core_route_set[13];    /* routes.s: a track with any of them not 0 */
 
 static int vel_g(int t)
 {

@@ -718,29 +718,26 @@ flags, and where the field's bits are in a sound or kit (read without
 `core_store_get`'s interrupt mask: the audio interrupt isn't interrupted by
 a field's writer, which masks interrupts itself). Like stock, which works
 its parameters out once a block, it reads the audio side's state once a
-block, on the block's first read: the kit the audio side plays, whether a
-performance's pad is pressed (the pressures a word at a time), and per
-track whether any of its 8 routes points at a mod parameter. The scene's
-list, the performances and the routes are then asked by the code
-(`core_scene_value_in`, `core_perf_offset_in`, `core_mod_offset_code`)
-only when they can add something. `core_param_handle(field)` gives the
-code as a handle, `core_param_value_h(track, handle, flags)` reads by
+block, on the block's first read: the kit the audio side plays, and by
+track (paramlist.h) the mod parameters' entries of the active scene and of
+the performances whose pad is pressed. A read looks at its own track's
+entries only. Whether any of a track's 8 routes points at a mod parameter
+is a byte the engine push notes (`core_route_set`, routes.s); the routes
+are asked (`core_mod_offset_code`) only then. A field in
+extension storage is read from the item's record like an inline one from
+the sound. `core_param_values` finds the record once per call,
+since a write may move it; while a project loads, `core_store_get` reads the
+field. One inline value read alone costs more with a full scene list, which
+the first read sorts. `core_param_handle(field)` gives the code as a handle, `core_param_value_h(track, handle, flags)` reads by
 it, and `core_param_values(track, handles, n, flags, out)` reads several
 parameters of one track with the track's checks, the block's state and
-the sound found once. `core_store_get` reads a field a byte at a time (a bit at a time
-before). The values are 0.9's: lock-check 1.10's ring gives the same A, B,
+the sound found once. `core_store_get` reads a field a byte at a time. The values are 0.9's: lock-check 1.10's ring gives the same A, B,
 C, A's and C's sound values, p-lock, scene lock, LFO and performance
 offsets under both, after NRPNs set A, B and C and with the LFO's
-destination on A (emulator, 5 Nov 2026). The three reads a block cost
-1,828 DMA timer ticks on average under 0.9's code and about 480 under
-0.10's (609 and about 160 a read; a call that returns at once costs 39),
-and 366 as one `core_param_values` call (122 a read). Most of what
-was saved is the routes' walk: lock-check's A and C are `"mod": true`, and
-each of their reads walked the track's 8 routes. On a unit (T126, 5 Nov
+destination on A (emulator, 5 Nov 2026). On a unit (T126, 5 Nov
 2026, lock-check 1.11): the same values, the batch read never differed
-from the single reads, and a read cost 733 ticks one at a time and 324 in
-a call of three (the unit's timer counts differently from the emulator's,
-so compare only within one machine). On the unit a block is 1/1,500 s
+from the single reads, and a read cost 733 DMA timer ticks one at a time
+and 324 in a call of three. On the unit a block is 1/1,500 s
 (the block count against the dumps' times, T127) and DMA timer 0 counts
 about 88,000 ticks in one (above), so a read costs about 0.86% of a block
 one at a time and 0.37% in a call of three; a mod that reads 14 a block
@@ -775,7 +772,9 @@ true` has 0x400 in its code in `core_lock_codes`.
   push's exit: up to 41 stock's add; above,
   the entry gets index 25 and amount 0 (stock's empty entry, as its scene
   and performance builds give it) and core keeps {amount, code} in
-  `core_routes`, laid out as the entries. The audio interrupt adds
+  `core_routes`, laid out as the entries, and sets the track's byte in
+  `core_route_set`; a track with stock routes only leaves
+  its entries alone. The audio interrupt adds
   g × amount to each entry's word (0x4011de2a, EMAC fractional: 2 g a, high
   half); g is, for velocity, the track's engine word 39 when bit 3 of
   0x8000e53c + 4t is set, plus 0x800067c4[t], saturated (0x40120f10), and
