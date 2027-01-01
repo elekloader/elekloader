@@ -1443,7 +1443,26 @@ static void list_step(void *f, int32_t dir)
     LIST_SELECT(list_view, choice_id[c]);
 }
 
-/* NO: the first choice back, and the knobs' words as they were */
+/* the sound's word for knob k as its last edit left it: an edit waits in
+ * stock's pending store (stock's own knob getter reads it first) for up to
+ * about 450 ms before it reaches the sound item. PENDING_GET writes *v only
+ * when a value waits. UI task */
+#ifndef PENDING_STORE                   /* (a host test gives its own) */
+#define PENDING_STORE (*(void **)0x419f29d8)
+#define PENDING_GET ((uint32_t (*)(void *, int32_t, int32_t, uint16_t *))0x4003349c)
+#endif
+static int16_t edited_word(const unsigned char *s, int t, int k)
+{
+    uint16_t v = (uint16_t)SOUND_WORD(s, FIRST_INDEX + k);
+    void *store = PENDING_STORE;
+    if (store)
+        PENDING_GET(store, t, FIRST_REC + k, &v);
+    return (int16_t)v;
+}
+
+/* NO: the first choice back, and the knobs' words as they were. The bump
+ * comes before the words: core_param_set clamps to the range of the machine
+ * the UI sees, which must be the first one's again */
 static void list_revert(void *f, int32_t first)
 {
     unsigned char *s = core_current_sound_item();
@@ -1452,10 +1471,11 @@ static void list_revert(void *f, int32_t first)
     if (!s || t < 0 || t >= 12 || first < 0 || first >= MAX_IDS || id_choice[first] < 0)
         return;
     core_store_set(STORE(smpl_choice), s, 0, (unsigned)id_choice[first]);
+    enow_bump();
     if (smpl_knob_c.id)
         core_store_set(smpl_knob_c.field, s, 0, list_c);
     for (k = 0; k < 8; k++)
-        if (SOUND_WORD(s, FIRST_INDEX + k) != list_words[k])
+        if (edited_word(s, t, k) != list_words[k])
             core_param_set(t, FIRST_INDEX + k, (uint16_t)list_words[k], 0);
 }
 
@@ -1509,7 +1529,7 @@ static void list_open(void)
     }
     sel = c < CHOICE_FIRST + MAX_MACHINES && choice_id[c] >= 0 ? choice_id[c] : choice_id[CHOICE_DEFAULT];
     for (k = 0; k < 8; k++)
-        list_words[k] = SOUND_WORD(s, FIRST_INDEX + k);
+        list_words[k] = edited_word(s, t, k);
     list_c = smpl_knob_c.id ? core_store_get(smpl_knob_c.field, s, 0) : 0;
     if (!(view = NEW(LIST_SIZE)))
         return;
