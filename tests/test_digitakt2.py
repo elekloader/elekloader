@@ -14,6 +14,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, HERE)
 
 from elekloader import devices, elemod, formats, link, patch, syx   # noqa: E402
 from elekloader.codec import transport                              # noqa: E402
@@ -244,12 +245,33 @@ CORE_SITES = ((0x40000538, '4eb9400019b0'), (0x40032ad4, '4eb94011bc60'),
               # 1.2: the system's moments (system.s)
               (0x400cccbe, '23c042940a48'), (0x400ccd6c, '7040c0b94029eef0'),
               (0x40043a30, '4fefffcc48d77c1c'), (0x40046c38, '4fefffdc48d7043c'),
-              (0x4011d4a2, '4eb940001986'), (0x40120006, '47f94021e5d2'))
+              (0x4011d4a2, '4eb940001986'), (0x40120006, '47f94021e5d2'),
+              # 1.3: the firmware's moments (events.s, ../core-dn2/midi.s)
+              (0x400cce4a, '4eb94003324e'),
+              (0x400042e0, '23c0409659d8'),
+              (0x40004336, '42b9409659d8'),
+              (0x400d7b92, '4fefff6c48d77fff'),
+              (0x4011f178, '20720c004e90'),
+              (0x4011f1e2, '20721c004e90'),
+              (0x4011f92e, '4ab9429368e6'),
+              (0x40042a48, '2a2f0028b083'),
+              (0x40121adc, '4feffff448d7001c'),
+              (0x4011c08a, '4fefffd848d77c1c'),
+              (0x4011ca80, '4e56ffd448d73c04'),
+              (0x4011c36c, '4fefffd048d77c7c'),
+              (0x4004df88, '4e56ffd048d73c7c'),
+              (0x4003be06, '4e56ffd448d70cfc'),
+              (0x400f5270, '4eb940136388'),
+              (0x4002e43e, '7001e5a8206eff68'),
+              (0x4006ce38, '2f032f0a206800ec'),
+              (0x40047934, '4e56ffd848d71c1c'),
+              (0x4004a572, '4e56ffc041eeffe8'),
+              (0x4004a324, '4e56ffc841eefff0'))
 
 
 def test_core_builds_links_and_verifies():
     """mods/core-dt2 built with the SDK, then a build with it alone: its
-    twenty sites, and nothing else in the image changed."""
+    forty sites, and nothing else in the image changed."""
     with tempfile.TemporaryDirectory() as tmp:
         core = built(os.path.join('mods', 'core-dt2'), tmp)
         outputs, man = patch.build(SYX, [core], version='DT03', log=lambda *a: None)
@@ -320,7 +342,8 @@ def test_perform_direct_links_with_core():
         pd = built(os.path.join('examples', 'perform-direct'), tmp)
         outputs, man = patch.build(SYX, [core, pd], version='DT10', log=lambda *a: None)
     tables = man['link']['tables']
-    assert tables['ev_key']['entries'] == 1 and tables['ev_personalize']['entries'] == 0
+    # ev_key: the mod's handler and core's own std1 thunk (1.3)
+    assert tables['ev_key']['entries'] == 2 and tables['ev_personalize']['entries'] == 0
     st, img = stock()
     new = formats.main_image(formats.parse(outputs['syx'], DEV), DEV)
     changed = {i for i in range(len(img)) if new[i] != img[i]}
@@ -548,6 +571,38 @@ def test_the_version_the_unit_reports_is_the_containers():
     assert img[0x4013642e - DEV.main_load:][:10] == bytes.fromhex('2f3c000800004eb940136fc6')[:10]
     assert word(img, 0x40124978 + 2) == 0x40136468
     assert st.version == '1.17' and b'1.17' not in img
+
+
+# ---- 1.3: the firmware's moments as events, and std1 (tests/mk2_std.py) ----------------------------
+
+def mk2_tools():
+    import shutil
+    from elekloader import lint
+    from elekloader.sdk import build as sdkbuild
+    import mk2_std
+    stock()
+    if not shutil.which(os.environ.get('ELEKLOADER_CROSS', DEV.toolchain['prefix']) + 'as'):
+        raise Skip('no cross assembler (ELEKLOADER_CROSS)')
+    return sdkbuild, lint, mk2_std
+
+
+def test_core_1_3_is_1_2_and_more():
+    """core 1.3: 1.2's sites, tables, exports, symbols, .boot, .bss and .run kept (1.2 built from the
+    same mod.json without what 1.3 added); the new sites each a jsr or jmp over the image's own bytes; the
+    events and the std tables added; .run growing at its end."""
+    sdkbuild, _lint, m = mk2_tools()
+    _st, img = stock()
+    m.check_new_keeps_old(sdkbuild, link, elemod, m.CORE_DT2, SYX, DEV, img, '1.3', '1.2')
+
+
+def test_the_std_map_names_only_the_cores_tables():
+    _b, _l, m = mk2_tools()
+    m.check_std_map(m.CORE_DT2)
+
+
+def test_std_check_links_with_1_3_and_is_refused_by_1_2():
+    sdkbuild, lint, m = mk2_tools()
+    m.check_std_check(sdkbuild, lint, m.CORE_DT2, SYX, '1.2')
 
 
 if __name__ == '__main__':
