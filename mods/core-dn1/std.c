@@ -2,7 +2,7 @@
 /* Copyright (C) 2026 irpina and the elekloader contributors. */
 /* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* core-dn1 5.6: the standard events (std1) over core's own events, and the helpers that go with them
- * (README, "Standard events (5.6)"; elekloader/sdk/include/std1.h, digitone-mk1/keys.h, leds.h, params.h,
+ * (STD.md, "Standard events (5.6)"; elekloader/sdk/include/std1.h, digitone-mk1/keys.h, leds.h, params.h,
  * ports.h, ui.h). No new site: mod.json's "std" map sends fifteen std events to native tables (the same
  * prototype or its first part) and the twelve below to tables of this file's, which core's own handlers of
  * native events (subscribed in mod.json) or core.s's .boot call with the arguments converted:

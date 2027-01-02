@@ -3,7 +3,7 @@
 /* Part of elekloader, https://github.com/elekloader/elekloader (see NOTICE). */
 /* std1 on the Digitone mk1 and Digitone Keys (core-dn1 5.6, OS 1.43 and 1.44): the panel. The key ids
  * std1's ev_key passes, the encoders and the UI tick's rate (elekloader/sdk/include/std1.h;
- * mods/core-dn1/README.md, "Standard events (5.6)").
+ * mods/core-dn1/STD.md, "Standard events (5.6)").
  *
  * The ids are the firmware's KeyEvent codes (+12), the same in both OS versions: the panel driver's
  * index -> id table (0x401a8d34), checked against each view's key handler and the emulator's panel

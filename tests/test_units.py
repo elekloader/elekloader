@@ -2492,7 +2492,7 @@ def test_core_dn1_5_6_std_map():
     for port in (doc['defsym'], doc['ports']['1.44']['defsym']):
         assert port['BOOT_INIT'] == '1' and port['LED_SET'] == '0x40016e62'
     assert (doc['defsym']['EDIT_STATE'], doc['ports']['1.44']['defsym']['EDIT_STATE']) == ('0x419efdd8', '0x419f0dd8')
-    with open(os.path.join(mdir, 'README.md'), encoding='utf-8') as fh:
+    with open(os.path.join(mdir, 'STD.md'), encoding='utf-8') as fh:
         readme = fh.read()
     table = readme.split('## Standard events (5.6)', 1)[1].split('\n## ', 1)[0]
     rows = dict(re.findall(r'^\| `(ev_\w+)` \| ([^|]+) \|', table, re.M))

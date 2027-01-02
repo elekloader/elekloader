@@ -566,7 +566,7 @@ extern void fw_note_off(int32_t track, int32_t note, int32_t source);
 
 /* ---- 5.6: the standard events (std1) ------------------------------------------------------------------ */
 /* A mod with "events": "std1" in its mod.json links with core-dn1 5.6 through its std map: 27 of std1's 29
- * events (all but ev_project and ev_clip; mods/core-dn1/README.md, "Standard events (5.6)"), with
+ * events (all but ev_project and ev_clip; mods/core-dn1/STD.md, "Standard events (5.6)"), with
  * <std1.h>'s helpers and the Digitone's numbers in digitone-mk1/keys.h, leds.h, params.h, ports.h and
  * ui.h. Say "resources": {"core": "5.6"}. Nothing above changes: a native mod builds and links as before. */
 
