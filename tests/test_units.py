@@ -2628,6 +2628,76 @@ def test_core_ar2_0_27_fx_sends():
         assert 'typedef void mw_fx_sends_fn(int *delay_send, int *reverb_send);' in fh.read()
 
 
+def test_core_5_1_std_map():
+    """core 5.1 (Digitakt mk1) serves std1 over its own events and stdev.s's seven sites: each map entry
+    is a std1.h event and one of core's tables, a native table for the same prototype or its first part
+    (5.0's, or 5.1's ev_param_turn, ev_seq_midi and ev_voice_free), or a std_ table of its own that
+    std.c's handlers on 5.0's events (or stdev.s's edit site) walk; the README's table names each of
+    std1's events once, mapped (native or thunk) or not, and the mapped ones are the map's."""
+    import re
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+    mdir = os.path.join(root, 'mods', 'core')
+    if not os.path.exists(os.path.join(mdir, 'mod.json')):
+        return      # under Pyodide (tests/test_web.mjs): a few of the repository's files, not its folders
+    with open(os.path.join(mdir, 'mod.json'), encoding='utf-8') as fh:
+        doc = json.load(fh)
+    with open(os.path.join(root, 'elekloader', 'sdk', 'include', 'std1.h'), encoding='utf-8') as fh:
+        events = set(re.findall(r'\(\*std1_(ev_\w+)_fn\)', fh.read()))
+    std = doc['std']
+    native = {'ev_boot_done': 'ev_boot_ui', 'ev_idle': 'ev_idle', 'ev_tick': 'ev_tick', 'ev_crash': 'ev_crash',
+              'ev_draw': 'ev_draw', 'ev_key_leds': 'ev_key_leds', 'ev_settings': 'ev_settings', 'ev_view': 'ev_view',
+              'ev_midi_cc': 'ev_midi_cc', 'ev_midi_pc': 'ev_midi_pc', 'ev_seq_tick': 'ev_seq_tick',
+              'ev_render_in': 'ev_render_in', 'ev_voice_start': 'ev_voice_on', 'ev_param_turn': 'ev_param_turn',
+              'ev_seq_midi': 'ev_seq_midi', 'ev_voice_end': 'ev_voice_free'}
+    thunks = {'ev_key', 'ev_enc', 'ev_usb', 'ev_mode', 'ev_pattern', 'ev_mute', 'ev_clip', 'ev_project',
+              'ev_midi_in', 'ev_sysex_in', 'ev_midi_out', 'ev_param_set'}
+    unmapped = {'ev_boot'}
+    assert len(events) == 29 and set(native) | thunks | unmapped == events
+    assert set(std) == set(native) | thunks and set(std) <= events
+    assert all(t in doc['collections'] for t in std.values())
+    assert {e: std[e] for e in native} == native
+    csrc = ''
+    for name in doc['sources']:
+        if name.endswith('.c'):
+            with open(os.path.join(mdir, name), encoding='utf-8') as fh:
+                csrc += fh.read()
+    for e in thunks:
+        assert std[e] == 'std_' + e[3:], e
+        assert doc['collections'][std[e]] == 4, e
+        assert re.search(r'^extern const \w+ %s\[\];' % std[e], csrc, re.M), e
+    # appended, so 5.0's code and symbols keep their places; std.c's thunks have no site, stdev.s's
+    # seven sites come last, each port with its own
+    assert doc['sources'][-4:] == ['std.c', 'stdfw.s', 'stdev.s', 'stdev.c']
+    assert not any(x.get('target', '').startswith('core_std') for x in doc['sites'])
+    new = ['core_param_turn', 'core_param_turn_all', 'core_param_done', 'core_seq_midi_a', 'core_seq_midi_b',
+           'core_voice_stops', 'core_voice_stop_all']
+    with open(os.path.join(mdir, 'stdev.s'), encoding='utf-8') as fh:
+        stdev = fh.read()
+    for port in [doc] + list(doc['ports'].values()):
+        assert [x['target'] for x in port['sites'][-len(new):]] == new
+        assert all(re.search(r'^%s:$' % t, stdev, re.M) for t in new)
+    subs = {(x['event'], x['fn']): x['order'] for x in doc['subscribe']}
+    assert subs[('ev_key', 'core_std_key')] == 2 > subs[('ev_key', 'core_menu_key')]
+    assert subs[('ev_enc', 'core_std_enc')] == 2 > subs[('ev_enc', 'core_menu_enc')]
+    assert subs[('ev_tick', 'core_std_tick')] == -1000000
+    assert subs[('ev_tick', 'core_std_tick_end')] == 999999
+    for ev, fn in (('ev_usb', 'core_std_usb'), ('ev_song_mode', 'core_std_song_mode'),
+                   ('ev_pattern_switch', 'core_std_pattern_switch'), ('ev_mute', 'core_std_mute'),
+                   ('ev_clip_op', 'core_std_clip'), ('ev_project_new', 'core_std_project_new'),
+                   ('ev_project_loaded', 'core_std_project_loaded'), ('ev_boot_ui', 'core_std_boot_ui'),
+                   ('ev_midi_in', 'core_std_midi_in'), ('ev_sysex', 'core_std_sysex_in'),
+                   ('ev_midi_out', 'core_std_midi_out')):
+        assert ev in doc['collections'] and (ev, fn) in subs, (ev, fn)
+    for port in [doc] + list(doc['ports'].values()):
+        assert {'MIDI_SEND', 'MIDI_UP', 'STR_CTOR', 'OP_NEW', 'ITEM_CTOR', 'MENU_ADD', 'FN_MGR', 'PT_GO', 'PT_TAKE',
+                'PT_ALL_GO', 'PS_HELD', 'PS_BACK', 'TRACK_OF', 'SEQ_MIDI_A_GO', 'SEQ_MIDI_B_GO'} <= set(port['defsym'])
+    with open(os.path.join(mdir, 'README.md'), encoding='utf-8') as fh:
+        rows = re.findall(r'^\| `(ev_\w+)` \| (native|thunk|not mapped)', fh.read(), re.M)
+    assert sorted(e for e, _k in rows) == sorted(events)
+    assert {e for e, k in rows if k != 'not mapped'} == set(std)
+    assert {e for e, k in rows if k == 'native'} == set(native)
+
+
 def test_core_a4mk2_0_7_std_map():
     """core-a4mk2 0.7 serves std1 at the sites it owns: each map entry is a std1.h event and one
     of core's tables, the native table for the same prototype or its first part, a std_ table of
