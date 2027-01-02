@@ -85,8 +85,9 @@ the same pull requests as the code.
   (twelve reverbs).
 - **Examples to start from** ([examples/](../examples)):
   - `hello-marker`, one C function on the draw event that puts a small square
-    in the corner of every screen; `hello-marker-dt2`, `-dn2`, `-ot`, `-ar2`, `-a4` are the
-    same for other devices;
+    in the corner of every screen; `hello-marker-dt2`, `hello-marker-dn2`,
+    `hello-marker-ot`, `hello-marker-ar2` and `hello-marker-a4` do the same
+    on the Digitakt II, Digitone II, Octatrack, Rytm MKII and Four MKII;
   - `hooks-check-ar2`, which subscribes to every event core-ar2 has and
     shows what it counts
     (`hooks-check-a4mk2`: the same on the Analog Four MKII;
@@ -94,8 +95,7 @@ the same pull requests as the code.
     the profile calls unused; `pages-check-a4mk2` its parameter
     routines; `hooks-check-dn2` for core-dn2 on the Digitone II, with rows in
     SETTINGS and PERSONALIZE, two key handlers in order and a key it takes
-    once armed; `hooks-check-dt1` for core 5.0);
-  - `dt-thru`, the smallest exclusive-audio mod (core 5.0);
+    once armed);
   - `drive-hello-ar2` and `drive-hello-user-ar2`: two Rytm +Drive mods,
     one using the other;
   - `perform-direct`, a real Digitakt II mod: [PRESET] toggles PERFORM
