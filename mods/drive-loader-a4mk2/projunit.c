@@ -45,7 +45,8 @@ static u32 legacy_id;
 static u32 live_id;                      /* the layout an unguarded save records now */
 static u8 *live_lay;                     /* its .store bytes (the heap) */
 static u32 live_lay_n;
-static u32 live_anc[DS_MAX_IDS + 1];     /* the running layout's ID and its ancestors, and FORGET's */
+#define LIVE_IDS (DS_MAX_IDS + 3)        /* the ID, its 15, and past a full list the flashed one and a FORGET */
+static u32 live_anc[LIVE_IDS];           /* the running layout's ID and its ancestors, and FORGET's */
 static u32 nlive_anc;
 static int after_slot = -1;              /* the slot a YES restarted for */
 static u8 boot_load = 1;                 /* the next ev_project is the boot's own load */
@@ -271,7 +272,10 @@ static void sweep(void)
             continue;
         pj_layout_name(name, id);
         remove_file(name);
-        known_drop(id);
+        for (k = 0; k < (int)table.n && !(table.l[k].id == id && table.l[k].moved); k++)
+            ;
+        if (k == (int)table.n)           /* one the loader repacked to leads from a build's places to the next's */
+            known_drop(id);
     }
     dl_free(ents);
 }
@@ -495,15 +499,22 @@ static int entry_reads(const struct pj_entry *e, u32 img)
     return 0;
 }
 
-/* a known layout reading img, as YES's .store: -> its ID, 0 none */
+static int has_layout(u32 id)
+{
+    char name[24];
+    pj_layout_name(name, id);
+    return has_file(name);
+}
+
+/* a known layout reading img, as YES's .store: -> its ID, 0 none. One indexed with no file (note_prev) is none. */
 static u32 known_of(u32 img)
 {
     u32 k, i;
     for (k = 0; img && k < table.n; k++) {
-        if (table.l[k].id == img)
+        if (table.l[k].id == img && has_layout(img))
             return img;
         for (i = 0; i < table.l[k].nanc; i++)
-            if (table.l[k].anc[i] == img)
+            if (table.l[k].anc[i] == img && has_layout(table.l[k].id))
                 return table.l[k].id;
     }
     return 0;
@@ -733,14 +744,14 @@ static void live_from(const u8 *lay, u32 n)
     live_lay_n = n;
     live_id = st->id;
     {                                    /* the new ID and its ancestors first, then what was there */
-        u32 was[DS_MAX_IDS + 1], nwas = nlive_anc, k;
+        u32 was[LIVE_IDS], nwas = nlive_anc, k;
         dl_memcpy(was, live_anc, sizeof was);
         nlive_anc = 0;
         live_anc[nlive_anc++] = st->id;
-        for (i = 0; i < st->nids && nlive_anc < DS_MAX_IDS + 1; i++)
+        for (i = 0; i < st->nids && nlive_anc < LIVE_IDS; i++)
             if (!is_live(st->ids[i]))
                 live_anc[nlive_anc++] = st->ids[i];
-        for (k = 0; k < nwas && nlive_anc < DS_MAX_IDS + 1; k++)
+        for (k = 0; k < nwas && nlive_anc < LIVE_IDS; k++)
             if (!is_live(was[k]))
                 live_anc[nlive_anc++] = was[k];
     }
@@ -801,6 +812,22 @@ void dl_store_adopt(unsigned scope, void *live, const unsigned char *src, unsign
 
 /* ---- the boot and the tick ------------------------------------------------------------------------- */
 
+/* The layout that ran until this boot, where the sounds' or the kits' generation, live or flashed, changed: indexed
+ * with no file, as no project may have been saved under it. The converter reads what it saved (a sound, the working
+ * project) and, where a build took over its repack, finds an older build's places through it (proj.c same_places). */
+static void note_prev(void)
+{
+    struct ds_state *a = dl_store_prev ? ds_decode(dl_store_prev, dl_store_prev_n) : 0;
+    struct ds_state *b = a ? ds_decode(live_lay, live_lay_n) : 0;
+    int i, moved = 0;
+    for (i = 0; b && i < 2; i++)
+        moved |= a->gen[i] != b->gen[i] || a->fgen[i] != b->fgen[i];
+    if (moved && a->id != b->id)
+        known_add(dl_store_prev, dl_store_prev_n);
+    ds_state_free(b);
+    ds_state_free(a);
+}
+
 void pj_boot(void)
 {
     char path[DL_PATH_MAX];
@@ -810,7 +837,7 @@ void pj_boot(void)
     if (!pj_live_lay_boot || dl_skip_reason != DL_SKIP_NONE)
         return;
     live_from(pj_live_lay_boot, pj_live_lay_boot_n);
-    for (i = 0; i < dl_store_out.nanc && nlive_anc < DS_MAX_IDS + 1; i++)
+    for (i = 0; i < dl_store_out.nanc && nlive_anc < LIVE_IDS; i++)
         if (!is_live(dl_store_out.anc[i]))
             live_anc[nlive_anc++] = dl_store_out.anc[i];
     if (!live_lay)
@@ -835,12 +862,10 @@ void pj_boot(void)
         remove_file(PJ_DIR "/" PJ_AFTER);
     }
     dl_free(p);
+    note_prev();
     n = read_whole(PJ_DIR "/" PJ_KNOWN, &p, DS_MAX_FILE * 4);
     if (n > 0) {
-        u32 used[2];
-        used[0] = dl_store_used[0];
-        used[1] = dl_store_used[1];
-        if (pj_table_build(&table, p, (u32)n, live_lay, live_lay_n, used))
+        if (pj_table_build(&table, p, (u32)n, live_lay, live_lay_n, &dl_store_flashed))
             dl_memset(&table, 0, sizeof table);
     }
     dl_free(p);

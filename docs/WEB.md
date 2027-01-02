@@ -107,8 +107,14 @@ the worker returns (`blob:` URLs).
 
 The page shows the device's recovery text before it lets you download.
 Flash the file yourself, as with any OS update ([BUILDING.md](BUILDING.md#flash-it)).
-The build never talks to a device. Only [the TELOS view](#the-telos-view)
-does, over Web MIDI, and it never flashes firmware.
+The build never talks to a device. [The TELOS view](#the-telos-view) does,
+over Web MIDI, and so does the read below; neither flashes firmware.
+
+### Mod data from the +Drive
+
+The check can take the Drive Loader's `.store` from the unit (`telos.js`
+`readStore`, read only) or a file: [DRIVE-CARRY.md](DRIVE-CARRY.md), "In the
+app and on the web page".
 
 ## The mod shop: the library's cards
 
@@ -506,13 +512,10 @@ TELOS's own requests (`js/src/telos.ts`, a port of `tools/telos.py`'s
 Each request waits for its reply: 5 s on the Digitone mk1 and II, 30 s on
 the stores that are a file on the +Drive. A unit that
 is busy (its MODS page writing the store) answers BUSY, and the request is
-sent again. `js/test/telos.test.ts` replays what `tools/telos.py` sent and
-read against its tests' fake unit (`js/tools/telos_vectors.py --telos
-<telos checkout>` writes `js/test/telos-vectors.json`): the same requests,
-byte for byte, and the same results and messages (the Rytm's against
-`FakeRytm`, the A4's against `FakeA4`). `tests/test_telos_view.mjs`
-runs the view in Chromium (Playwright) against a mocked MIDI port answering
-as the Rytm's handler, then as the A4's.
+sent again. `js/test/telos.test.ts` replays `tools/telos.py`'s traffic byte for
+byte (`js/tools/telos_vectors.py --telos <telos checkout>` records it), and
+`tests/test_telos_view.mjs` runs the view in Chromium against a mocked Rytm,
+then an A4.
 
 ## What stays private, and how
 

@@ -999,7 +999,7 @@ animation, before any project loads: return nonzero after drawing the frame on `
 labels than stock's widget shows (Modwerk's "wide dial") swaps the widget in `ev_setup_dial`; no site of its
 own.
 
-### A trig's START and the renderers' time on the Octatrack (core-ot 0.38)
+### A trig's START and the renderers' time on the Octatrack (core-ot 0.39)
 
 `ev_track_start(unsigned trk, unsigned type, stock)` runs in the frame interrupt as a track's trig is about
 to call its machine type's START: return a START to call instead (`start(trk, arg, flags)`, as stock's) or 0
@@ -1965,8 +1965,8 @@ itself, after the mods' image (`ELKSTORE`, its length, then the lockfile's
 text; about 1-2 KB, never copied into RAM), so a lost lockfile comes back
 from the last .syx: `elekloader.patch --lockfile-from OLD.syx`. The unit
 itself can't give it back: it never sends its OS out. On a unit with the
-Drive Loader, `--drive-store` keeps the lock codes and CCs its +Drive mods
-hold free (docs/DRIVE.md, "+Drive storage").
+Drive Loader, `--drive-store` keeps its +Drive mods' data for a build that
+has them built in ([DRIVE-CARRY.md](DRIVE-CARRY.md)).
 
 **A field on fixed bits.** A mod moving data an older build of its own
 kept in these bytes can pin a field to the bits it used, so a project
@@ -2271,6 +2271,24 @@ fields is refused with a core that does not import `core_sample_ids`. A
 loaded mod's sample-scope fields go where they would go flashed (DRIVE.md,
 "Scene, perf, step and sample fields on the +Drive").
 
+**Fields placed on request.** A field one mod keeps for others, which only
+costs room when a client uses it (smpl-machines' per-slot tempo), takes
+`"on_request": true`; a client asks for it in its own mod.json:
+
+```json
+"storage_requests": ["smpl-machines:smpl_tempo"]
+```
+
+The linker places it only in a build where a mod asks, or that has a Drive
+Loader, as a mod loaded later may ask. The Drive Loader places a loaded
+mod's while a living mod or a flashed module asks. Elsewhere its symbol is
+0, as the LFO destination's is, so the owner tests `STORE(sym) == 0` before
+it reads or writes the field. Placed, it is any field: a build without the requester
+frees it (the +Drive parks it) and one with the requester again finds it,
+values and all, in its old place. A request never changes the field's mod
+or shape. It cannot be lockable. A request for a field its mod does not
+declare is a note; one for a mod not in the build asks for nothing.
+
 **The sound library (core-ar2 0.30).** A sound's inline fields go into the
 +Drive sound library with it, and so does its extension record: the core
 keeps a copy for each of the library's 4,096 slots in a device store in raw
@@ -2360,7 +2378,7 @@ in an older build of another layout) can take it over once, through
 
 | event | when | C prototype | notes |
 |---|---|---|---|
-| `ev_store_adopt` | Analog Rytm MKII (core-ar2 0.20): each sound or kit that loads with a layout ID or generation the build does not read, after core zeroed its fields and before anything reads them; on every path a sound or kit loads (project, boot, library, pool, SysEx, copy) | `void f(unsigned scope, void *live, const unsigned char *src, unsigned id)` | `scope` is `STORE_SOUND` or `STORE_KIT`; `live` the live item, as `core_store_set` takes it; `src` the stored sound (162 B) or stored kit (2610 B) it was loaded from, read only; `id` the layout ID `src` carries, 0 for none (stock, or a build with no fields of that scope). A kit that carries this layout's ID while its sounds carry none comes with 0 too: such a build saved it since, and stock's kit save leaves the kit's spare bytes as they were, so they hold this layout's last bytes or that build's own. Every handler is called. Set your fields with `core_store_set`; they reach storage with the item's next save, which writes the build's ID, so the item is adopted once. Until that save each load calls the handler again with the same bytes: give the same result each time. Leave alone what you don't recognise. From the loading task: keep it short |
+| `ev_store_adopt` | Analog Rytm MKII (core-ar2 0.20): each sound or kit that loads with a layout ID or generation the build does not read, after core zeroed its fields and before anything reads them; on every path a sound or kit loads (project, boot, library, pool, SysEx, copy) | `void f(unsigned scope, void *live, const unsigned char *src, unsigned id)` | `scope` is `STORE_SOUND` or `STORE_KIT` (`STORE_PATTERN` for a pattern: "Patterns" below); `live` the live item, as `core_store_set` takes it; `src` the stored sound (162 B) or stored kit (2610 B) it was loaded from, read only; `id` the layout ID `src` carries, 0 for none (stock, or a build with no fields of that scope). A kit that carries this layout's ID while its sounds carry none comes with 0 too: such a build saved it since, and stock's kit save leaves the kit's spare bytes as they were, so they hold this layout's last bytes or that build's own. Every handler is called. Set your fields with `core_store_set`; they reach storage with the item's next save, which writes the build's ID, so the item is adopted once. Until that save each load calls the handler again with the same bytes: give the same result each time. Leave alone what you don't recognise. From the loading task: keep it short |
 
 Only bytes some build wrote can be adopted. Stock keeps no field data: its
 sound save clears the stored sound's spare bytes, so a project saved by
@@ -2373,6 +2391,32 @@ It covers storage fields only: lock rows (p-locks) and scene entries of
 another layout are dropped as before. A mod that wants its older build to
 keep reading the same projects pins its fields to its older bytes with `offset` ("A field on fixed bits",
 above); the handler then has nothing to move.
+
+**Patterns (core-ar2 0.38).** After a project load whose image carries a
+layout ID the build does not read (0 for a stock project or one saved
+before the mod used core storage), once the whole project is in, each of
+its 129 patterns comes to the same handlers with `scope` `STORE_PATTERN`:
+`live` the live pattern (the working pattern first, then
+`core_pattern_item(0..127)`), `src` its stored pattern (13,101 B), `id` the
+layout ID its kit carried at that kit's load (the image's when it has no
+kit): a project no core with storage saved may hold anything in its store
+bytes, and at boot those are what memory held. It comes before `ev_project`, at boot too. A single
+pattern's SysEx dump is not handed over: without mod rows it carries no
+layout ID, so a dump of this layout's own pattern could not be told from a
+stock one. Two calls help a mod whose older build kept its machine's knobs
+at other sound indices, so that its patterns' stock p-locks land on the
+right knobs (`analog-rytm-mk2/store.h`):
+
+- **`core_pattern_sound(pattern, track)`**: the live sound the pattern's
+  kit gives track 0..11 (its machine at +104), 0 for none.
+- **`core_pattern_locks_map(pattern, track, map)`**, inside the handler's
+  call only: every stock p-lock of the track moves from code `c` (the sound
+  index it locks, 0..41; 9..16 are the SYN page's eight knobs) to `map[c]`,
+  with its fine part. `map` is a permutation of 0..41, so the rows keep
+  their count. Core writes the moved locks into the stored project's rows
+  at once (unless the guard keeps it as saved), so the pattern is adopted
+  once; later loads read this build's header. 1 moved, 0 nothing to move,
+  -1 a bad argument.
 
 **When a project changes.** A mod that keeps its own copy of a field, or
 sets things up per project, subscribes to `ev_project`:
@@ -2836,6 +2880,11 @@ its slot while the slot has its knobs; one that leaves keeps its slot in
 out again only when no never-used slot fits. A claim by number on a slot
 the lockfile gives a machine of the same build is refused, not moved. The
 manifest carries them as `machines` (`{mod: [slot, ...]}`).
+On a build with the Drive Loader (drive-loader-ar2 0.24), +Drive mods declare
+`"machine_knobs"` too: the loader gives them the slots the flashed build
+leaves, by the same rules, and keeps them in `/mods/.store`
+([DRIVE-MACHINES.md](DRIVE-MACHINES.md)). Given that `.store`
+(`--drive-store`), a build's new machines skip the +Drive's slots.
 
 On a device whose profile gives mods page ids (`page_ids`: the Analog
 Rytm MKII's start at 12, past stock's 0..11), a mod declares `"pages": n`
@@ -3147,6 +3196,13 @@ note): keep them short, never wait, and send MIDI only with
 - `ev_trig_vel` (core 0.37), `int32_t f(track, vel)`: the velocity a
   sequencer trig plays, in the clock's interrupt; each handler gets the one
   before's and returns the velocity to play.
+- `core_trig_veto` (core 0.39, `analog-rytm-mk2/voice.h`): a byte per
+  track (0..11); while a track's byte is nonzero the audio interrupt's trig
+  intake skips its trigs and releases, so its voice is not taken and stock
+  plays nothing for it, while the sequencer's MIDI out still goes. A mod
+  owns one bit (`CORE_VETO_MACHINE`, `CORE_VETO_LEGATO`, `CORE_VETO_LINK`),
+  sets it with `core_trig_veto_set(track, bit)` before the trig it means to
+  stop, and clears it with `core_trig_veto_clear`.
 - `ev_param_block` (core 0.37), `void f(pre)`: around stock's LFO pass over
   the tracks' parameter words, once an audio block, in the audio interrupt;
   a mod that moves stock's own parameters for a block writes them with
@@ -4115,6 +4171,13 @@ const struct smpl_machine my_smpl = {
   `smpl_slot_tempo(slot)` (smpl-machines 0.5) gives a project sample slot's tempo
   in 1/120 BPM, 0 unknown, from the lookups mods add to the table
   `smpl_tempo_srcs` (the first non-zero answer; `analog-rytm-mk2/smpl.h`).
+  From smpl-machines 0.8 it first gives the tempo kept in `smpl_tempo`, a
+  sample-scope field placed only when a mod lists
+  `"storage_requests": ["smpl-machines:smpl_tempo"]`;
+  `smpl_slot_tempo_set(slot, tempo)` keeps one (-1 when not placed),
+  `smpl_tempo_kept()` says whether it is placed, and the table
+  `smpl_tempo_watch` is told each slot set (mods/smpl-machines/README.md,
+  "Slot tempos").
   `SMPL_STOCK_ORDER` (smpl-machines 0.5) swaps where the page draws knobs C and
   D, as stock's page does: BR on C, SMP on D; `knobs` stays in record
   order. 0 otherwise.
@@ -4232,7 +4295,15 @@ its resources, and the linker refuses it next to a machine in that slot.
 A filled TEST slot's SRC page shows the knobs in the public machines'
 order (core-ar2 0.15), `knobs[1..7]` on A..G and LEV on H (stock's TEST
 pages put LEV on A, mods/core-ar2/README.md "TEST slots: knob order and
-knob looks (0.15)"). A TEST record keeps the test machine's look (some draw
+knob looks (0.15)"). A hidden slot 34..43 keeps its stock machine's
+order, LEV on H but the rest on A..G in that machine's own order (40, 41
+and 42 shuffle them), unless the entry sets `CORE_MACHINE_ORDER` in
+`flags` (core-ar2 0.38), which gives it the public order too. A record's
+CC and NRPN follow its sound index (CC 16 + k, NRPN 1:k for index 9 + k)
+whichever knob shows it, except in an entry with `CORE_MACHINE_ORDER`
+(core-ar2 0.38; hidden or TEST slot), which gets them by knob,
+CC 16..23 and NRPN 1:0..7 on A..H (LEV on H: CC 23), in and out, so a
+machine whose older build kept LEV on A keeps its MIDI numbers. A TEST record keeps the test machine's look (some draw
 as switches, or as ERR above 7); set `CORE_MACHINE_LOOKS` in the entry's
 `flags` and point `looks` at eight `{look, ui}`, one per knob, to draw one
 as any stock knob (`look`, a stock id; 0 keeps the record's) or with a UI
@@ -4250,6 +4321,39 @@ const struct core_machine my_machine = {
     45, my_engine, -1, 0xff, CORE_MACHINE_LOOKS, "MY VOICE", "MYVC",
     {/* knobs */}, my_looks};
 ```
+
+A machine whose knobs need value texts or labels of its own (an engine's
+name on its ENG knob, labels that change with ENG) sets
+`CORE_MACHINE_FNS` (core-ar2 0.38) and points `fns` at a
+`struct core_machine_fns`, which answers by knob, `k` being `knobs[]`'
+index (0 is LEV), so no stock record id is needed:
+
+```c
+static int my_text(int32_t k, int32_t value, char *buf)   /* value 8.8 */
+{
+    if (k != 1)
+        return 0;                       /* the look's own text */
+    strcpy(buf, names[(value * 4) >> 15]);   /* up to 11 characters */
+    return 1;
+}
+static const struct core_knob_face *my_face(int32_t k, void *sound)
+{
+    return k >= 2 ? &faces[engine_of(sound)][k - 2] : 0;   /* sound 0: the current track's */
+}
+static const struct core_machine_fns my_fns = {my_text, my_face};
+const struct core_machine my_machine = {
+    45, my_engine, -1, 0xff, CORE_MACHINE_LOOKS | CORE_MACHINE_FNS, "MY VOICE", "MYVC",
+    {/* knobs */}, my_looks, &my_fns};
+```
+
+The text is asked after the mods' `core_params` entries, wherever stock
+asks a value's text (the header as the knob turns, the bottom bar), and by
+a number look (look 41, SMP's), which draws it in place of the graphic: a
+knob that shows a name rather than a dial takes look 41. The face is
+asked after the mods' `core_knob_faces` entries, with their rules
+(`pages.h`); a face with no `look`, `ui` or range keeps the knob's
+`CORE_MACHINE_LOOKS` look. Both are called in the UI task, often: answer
+from RAM.
 
 The engine is called once per 32-frame block for each voice running the
 machine, from the audio interrupt, as stock's are: `frame` is the analog

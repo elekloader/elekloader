@@ -375,20 +375,17 @@ runs BD CLASSIC with BD CLASSIC's knobs.
 
 ## Machine slots 44..52 and the trig getters (0.13)
 
-**The slots.** `SLOT_LAST` is 52, so a mod may take any of 34..52; the
-profile's `slot_claims` already covered 0..53. The TEST machines' records
-(408..460) have no MIDI: +0x18 and +0x1c are -1. For each record a mod
-knob uses in 44..52, `core_boot_init` copies +0x18 (CC 16 + k in the high
-half, LSB 0xffff) and +0x1c (NRPN 1:k, `1 << 7 | k`) from slot 35's record
-at the same sound index, which carries what 34..42 carry. Stock builds its
-CC map (`0x413dd3b4 + 32 m`, one record id per CC 16..23) from the records
-after core's writes. +0x20 is 0 on every hidden record, 34..43 included,
-so it is not written. The TEST machines have fewer records (machines.h),
-and they also
-have +0x24 = 0, where 34..42 and every public machine record have 0x600,
-the list kinds that make a record an LFO, velocity and aftertouch
-destination; core copies it from slot 35's record only for an entry
-flagged `CORE_MACHINE_DESTS` (machines.c).
+**The slots.** A mod may take any of 34..52 (`SLOT_LAST`). The TEST
+records (408..460) have no MIDI (+0x18, +0x1c -1). For each record a mod
+knob uses in 44..52, `core_boot_init` copies +0x18 (CC 16 + k high, LSB
+0xffff low) and +0x1c (NRPN 1:k, `1 << 7 | k`) from slot 35's record at
+the same index. A `CORE_MACHINE_ORDER` entry's records take them by knob
+position instead (0.38, knoborder.c): CC 16..23 on A..H. Stock builds its
+MIDI-in maps (CC `0x413dd3b4 + 32 m`) from the records once, before
+`ev_boot_drive`; for a +Drive entry core builds them again (0.38). The
+TEST machines have fewer records (machines.h) and +0x24 = 0 (34..42 and
+public records: 0x600, the LFO, velocity and aftertouch list kinds);
+core copies it from slot 35 only for `CORE_MACHINE_DESTS` entries.
 
 **The trig getters.** `ENGINES[s]` is core's trampoline for slot s (one
 per slot, 19), which latches, for the voice v it is called with, the
@@ -407,9 +404,9 @@ the display value.
 ## TEST slots: knob order and knob looks (0.15)
 
 The SRC page table `0x40288028 + 0x24 m` (name, ids on A..H) places
-records on knobs: LEV on H, but on A for TEST machines, whose order core
-makes public when a mod fills one (`place_knobs`). Their UI records
-(0x401a7622) are the tests'; `CORE_MACHINE_LOOKS` replaces them (looks.c).
+records on knobs (TEST: LEV on A; core makes it public, `place_knobs`).
+Their UI records (0x401a7622) are the tests': `CORE_MACHINE_LOOKS` and
+`CORE_MACHINE_FNS` (0.38, machfns.c) replace them.
 
 ## Stock engines, trig sounds, core_param_set (0.15)
 
@@ -721,29 +718,26 @@ flags, and where the field's bits are in a sound or kit (read without
 `core_store_get`'s interrupt mask: the audio interrupt isn't interrupted by
 a field's writer, which masks interrupts itself). Like stock, which works
 its parameters out once a block, it reads the audio side's state once a
-block, on the block's first read: the kit the audio side plays, whether a
-performance's pad is pressed (the pressures a word at a time), and per
-track whether any of its 8 routes points at a mod parameter. The scene's
-list, the performances and the routes are then asked by the code
-(`core_scene_value_in`, `core_perf_offset_in`, `core_mod_offset_code`)
-only when they can add something. `core_param_handle(field)` gives the
-code as a handle, `core_param_value_h(track, handle, flags)` reads by
+block, on the block's first read: the kit the audio side plays, and by
+track (paramlist.h) the mod parameters' entries of the active scene and of
+the performances whose pad is pressed. A read looks at its own track's
+entries only. Whether any of a track's 8 routes points at a mod parameter
+is a byte the engine push notes (`core_route_set`, routes.s); the routes
+are asked (`core_mod_offset_code`) only then. A field in
+extension storage is read from the item's record like an inline one from
+the sound. `core_param_values` finds the record once per call,
+since a write may move it; while a project loads, `core_store_get` reads the
+field. One inline value read alone costs more with a full scene list, which
+the first read sorts. `core_param_handle(field)` gives the code as a handle, `core_param_value_h(track, handle, flags)` reads by
 it, and `core_param_values(track, handles, n, flags, out)` reads several
 parameters of one track with the track's checks, the block's state and
-the sound found once. `core_store_get` reads a field a byte at a time (a bit at a time
-before). The values are 0.9's: lock-check 1.10's ring gives the same A, B,
+the sound found once. `core_store_get` reads a field a byte at a time. The values are 0.9's: lock-check 1.10's ring gives the same A, B,
 C, A's and C's sound values, p-lock, scene lock, LFO and performance
 offsets under both, after NRPNs set A, B and C and with the LFO's
-destination on A (emulator, 5 Nov 2026). The three reads a block cost
-1,828 DMA timer ticks on average under 0.9's code and about 480 under
-0.10's (609 and about 160 a read; a call that returns at once costs 39),
-and 366 as one `core_param_values` call (122 a read). Most of what
-was saved is the routes' walk: lock-check's A and C are `"mod": true`, and
-each of their reads walked the track's 8 routes. On a unit (T126, 5 Nov
+destination on A (emulator, 5 Nov 2026). On a unit (T126, 5 Nov
 2026, lock-check 1.11): the same values, the batch read never differed
-from the single reads, and a read cost 733 ticks one at a time and 324 in
-a call of three (the unit's timer counts differently from the emulator's,
-so compare only within one machine). On the unit a block is 1/1,500 s
+from the single reads, and a read cost 733 DMA timer ticks one at a time
+and 324 in a call of three. On the unit a block is 1/1,500 s
 (the block count against the dumps' times, T127) and DMA timer 0 counts
 about 88,000 ticks in one (above), so a read costs about 0.86% of a block
 one at a time and 0.37% in a call of three; a mod that reads 14 a block
@@ -778,7 +772,9 @@ true` has 0x400 in its code in `core_lock_codes`.
   push's exit: up to 41 stock's add; above,
   the entry gets index 25 and amount 0 (stock's empty entry, as its scene
   and performance builds give it) and core keeps {amount, code} in
-  `core_routes`, laid out as the entries. The audio interrupt adds
+  `core_routes`, laid out as the entries, and sets the track's byte in
+  `core_route_set`; a track with stock routes only leaves
+  its entries alone. The audio interrupt adds
   g × amount to each entry's word (0x4011de2a, EMAC fractional: 2 g a, high
   half); g is, for velocity, the track's engine word 39 when bit 3 of
   0x8000e53c + 4t is set, plus 0x800067c4[t], saturated (0x40120f10), and
@@ -949,9 +945,9 @@ store, and a pattern object's go with its handle. Core walks
 `"scope": "step"`.
 
 rows.s sends a copy, clear or allocation of 88 bytes or more to rows.c
-only for a follower set in `core_follow_flags` whose span it meets; the
-Overbridge packers skip it (`core_memcpy_stream`). Sending all cost about
-10 points of idle CPU on a unit.
+only for a follower set in `core_follow_flags` whose span it meets
+(0.39: step fields while any hold data, stepxio.c); the
+Overbridge packers skip it (`core_memcpy_stream`).
 
 ## Moments (0.11)
 

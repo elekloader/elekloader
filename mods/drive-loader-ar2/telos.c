@@ -40,6 +40,23 @@
  *               .store, .units, active, or a listed entry's name. With no /mods route (0.21), the
  *               computer's only way to read them; S_NOT_FOUND for a name that isn't there
  *
+ * Protocol 3 (0.25: folder backup, long names, .store and .units back; TELOS.md):
+ *   - a name field (BEGIN, SET, DELETE, READ) is 32 bytes or 64 (TL_LONG), told by the body's
+ *     length, so a name to DL_SEG_MAX bytes can be named; INFO's body gains u16 all entries (+26)
+ *   - the list holds names to DL_SEG_MAX bytes: ENTRY's indexes are the short names' (INFO +2),
+ *     the long ones follow them, and only 0F ENTRY2 gives those
+ *   - READ ".tree": the folders and files below DL_DIR to DL_DEPTH folders, a line each,
+ *     "D <path>/", "P <path>\t<entry>" (a pointer and the library entry it names), "F <path>\t<size>"
+ *   - 0C LINK path[128], entry[64]: the pointer path (its folders made) to a listed entry
+ *   - 0D UNLINK path[128]: one pointer goes, never an entry (the next boot drops an entry nothing
+ *     names: LIBRARY.md "The boot")
+ *   - 0E MKDIR path[128]: a folder, and those above it
+ *   - 0F ENTRY2 u8 index -> ENTRY's body with a 64-byte name: u8 flags, state, code, 0, u32 size,
+ *     u32 CRC, name[64], title[16]
+ *   - BEGIN of ".store" or ".units" (on ignored): the upload, its CRC and ds_decode checked at END,
+ *     waits as <name>.new, and the next boot puts it in place before reading it (boot.c
+ *     take_pending); READ and DELETE take "<name>.new" to see or drop a pending one
+ *
  * A name is 32 bytes and a title 16, NUL-padded; words big-endian. A failure's reply carries no
  * body, except S_NO_FIT: u8 code, u8 0, u16 arg, 32 bytes detail (docs/FORMAT.md, "+Drive refusal
  * codes"), the first refusal of the check.
@@ -75,7 +92,7 @@ int core_midi_din_try_send(int len, const unsigned char *msg);
 #define TL_TRANSFERS "transfers"         /* decision 1: at the top of /mods, made when missing */
 #endif
 
-#define PROTO 2                          /* 0.21: READ */
+#define PROTO 3                          /* 0.21: READ; 0.25: folders, long names, .store back */
 #define CHUNK 512
 #define READ_MAX 384                     /* READ's bytes a reply: packed to 7 bits, a reply of 8 +
                                             * 384 stays under core_midi_try_send's 512 bytes (464) */
@@ -83,6 +100,9 @@ int core_midi_din_try_send(int len, const unsigned char *msg);
 #define TL_MAX DL_MAX_MODS               /* entries listed: ENTRY's index is one byte */
 #define TL_NAME 32
 #define TL_TITLE 16
+#define TL_LONG 64                       /* protocol 3's long name field: DL_SEG_MAX + 1 */
+#define TL_PATH (DL_NAME_MAX + 1)        /* LINK, UNLINK, MKDIR's path field */
+#define TREE_MAX 16384                   /* READ .tree's text at most */
 #define REQ_MAX (CHUNK + 64)
 #define REPLY_TICKS 40                   /* a reply not sent in 2 s is dropped */
 #define UPLOAD_IDLE 200                  /* an upload with no DATA for 10 s gives the stage back */
@@ -91,7 +111,8 @@ int core_midi_din_try_send(int len, const unsigned char *msg);
 #define READ_STALL 600                   /* page.c's: a read standing still that long doesn't count */
 #define WIPE_STEP 16                     /* FORMAT: ekFS removals a tick */
 
-enum { C_INFO = 1, C_ENTRY, C_BEGIN, C_DATA, C_END, C_SET, C_DELETE, C_RESTART, C_ABORT, C_FORMAT, C_READ };
+enum { C_INFO = 1, C_ENTRY, C_BEGIN, C_DATA, C_END, C_SET, C_DELETE, C_RESTART, C_ABORT, C_FORMAT, C_READ,
+       C_LINK, C_UNLINK, C_MKDIR, C_ENTRY2 };
 enum { S_OK, S_BUSY, S_BAD, S_NO_STORE, S_EXISTS, S_DIR_FULL, S_NO_ROOM, S_ORDER, S_CRC, S_WRITE,
        S_NOT_FOUND, S_NO_UPLOAD,
        S_NO_FIT,                         /* SET: the MODS page's check refused the set (body: why) */
@@ -111,6 +132,9 @@ void dl_guard_off(void);                 /* boot.c */
 int dl_commit_file(const char *rel, const u8 *src, u32 n, int *pending);   /* route.c */
 const char *dl_status_now(void);         /* route.c: .status's text, under dl_lock; 0 for no memory */
 extern int dl_payload_held(const char *path, int dir) __attribute__((weak));
+struct ds_state;
+struct ds_state *ds_decode(const u8 *p, u32 n);   /* dstore.h: the boot's own reader of .store */
+void ds_state_free(struct ds_state *st);
 
 /* ---- small helpers ---- */
 
@@ -229,7 +253,7 @@ struct tl_ent {
 };
 
 static struct tl_ent *ix;                /* from the heap while TELOS is in use */
-static int nix;
+static int nix, nshort;                  /* nshort: the names under TL_NAME, first (ENTRY's) */
 static u8 ix_ok;                         /* built for gen and agen */
 static unsigned ix_gen, ix_agen, last_req;
 
@@ -237,13 +261,16 @@ static unsigned ix_gen, ix_agen, last_req;
 static char (*todo)[DL_NAME_MAX + 1];
 static int ntodo, ndone_sizes;
 
+static void tree_free(void);
+
 static void ix_free(void)
 {
+    tree_free();
     dl_free(ix);
     dl_free(todo);
     ix = 0;
     todo = 0;
-    nix = ntodo = ndone_sizes = 0;
+    nix = nshort = ntodo = ndone_sizes = 0;
     ix_ok = 0;
 }
 
@@ -273,7 +300,7 @@ static int ix_folder(const char *rel)
             continue;
         if (ents[i].dir)
             continue;
-        if (ends_elemod(ents[i].name) && ln < TL_NAME && nix < TL_MAX && ix_find(ents[i].name) < 0) {
+        if (ends_elemod(ents[i].name) && ln < TL_LONG && nix < TL_MAX && ix_find(ents[i].name) < 0) {
             struct tl_ent *e = &ix[nix++];
             dl_memset(e, 0, sizeof *e);
             if (lr)
@@ -382,9 +409,137 @@ static int ix_step(void)
         dl_unlock();
         return 0;
     }
+    {                                    /* the short names first, in walk order: ENTRY's */
+        int i, k;
+        for (i = 0, nshort = 0; i < nix; i++)
+            if (dl_strlen(base_of(ix[i].rel)) < TL_NAME) {
+                struct tl_ent t;
+                dl_memcpy(&t, &ix[i], sizeof t);
+                for (k = i; k > nshort; k--)
+                    dl_memcpy(&ix[k], &ix[k - 1], sizeof t);
+                dl_memcpy(&ix[nshort++], &t, sizeof t);
+            }
+    }
     ix_agen = dl_active_gen;
     ix_marks();
     ix_ok = 1;
+    return 1;
+}
+
+/* ---- READ .tree (protocol 3): the folder layout, built a folder a tick ---- */
+
+static char *tree;                       /* from the heap: the text, tree_n bytes */
+static u32 tree_n;
+static u8 tree_ok, tree_over;
+static unsigned tree_gen;
+static char (*ttodo)[DL_NAME_MAX + 1];
+static int nttodo;
+
+static void tree_free(void)
+{
+    dl_free(tree);
+    dl_free(ttodo);
+    tree = 0;
+    ttodo = 0;
+    tree_n = 0;
+    nttodo = 0;
+    tree_ok = tree_over = 0;
+}
+
+static void tree_add(const char *a, const char *b, const char *c, const char *d)
+{
+    char *at = tree + tree_n, *end = tree + TREE_MAX;
+    at = cat(at, end, a);
+    at = cat(at, end, b);
+    at = cat(at, end, c);
+    at = cat(at, end, d);
+    at = cat(at, end, "\n");
+    if (at >= end - 1)
+        tree_over = 1;
+    tree_n = (u32)(at - tree);
+}
+
+static int depth_of(const char *rel)
+{
+    int d = rel[0] != 0;
+    for (; *rel; rel++)
+        d += *rel == '/';
+    return d;                            /* folders: "" 0, "a" 1, "a/b" 2 */
+}
+
+/* one folder's lines, under dl_lock; its folders to the walk. -> 0, -1 no memory */
+static int tree_folder(const char *rel)
+{
+    struct dl_ent *ents;
+    int n, i;
+    n = dl_list_dir(rel, 0, 0);
+    ents = dl_alloc((u32)(n > 0 ? n : 1) * sizeof *ents);
+    if (!ents)
+        return -1;
+    n = dl_list_dir(rel, ents, n);
+    for (i = 0; i < n; i++) {
+        char sub[DL_NAME_MAX + 1], ent[DL_NAME_MAX + 1], num[12];
+        u32 lr = dl_strlen(rel), ln = dl_strlen(ents[i].name);
+        if (ents[i].name[0] == '.' || lr + 1 + ln > DL_NAME_MAX)
+            continue;
+        sub[0] = 0;
+        if (lr)
+            cat(cat(sub, sub + sizeof sub, rel), sub + sizeof sub, "/");
+        cat(sub + dl_strlen(sub), sub + sizeof sub, ents[i].name);
+        if (!lr && (!dl_strcmp(sub, "active") || !dl_strcmp(sub, "active.tmp")))
+            continue;
+        if (ents[i].dir) {
+            if (depth_of(sub) > DL_DEPTH)
+                continue;                /* past the MODS page's folders */
+            tree_add("D ", sub, "/", "");
+            if (nttodo < TL_MAX) {
+                char *d = ttodo[nttodo++];
+                cat(d, d + DL_NAME_MAX + 1, sub);
+            }
+        } else if (dl_lib_entry(sub, ents[i].size > 0 ? ents[i].size : -1, ent) == 1) {
+            tree_add("P ", sub, "\t", base_of(ent));
+        } else {
+            u32 v = ents[i].size > 0 ? (u32)ents[i].size : 0;
+            int k = 11;
+            num[k] = 0;
+            do
+                num[--k] = (char)('0' + v % 10);
+            while ((v /= 10) && k);
+            tree_add("F ", sub, "\t", num + k);
+        }
+    }
+    dl_free(ents);
+    return 0;
+}
+
+/* -> 1 ready, 0 more to do, -1 no memory */
+static int tree_step(void)
+{
+    if (tree_ok && tree_gen == dl_fs_gen)
+        return 1;
+    if (tree_ok || !tree || tree_gen != dl_fs_gen) {
+        tree_free();
+        tree = dl_alloc(TREE_MAX);
+        ttodo = dl_alloc(TL_MAX * sizeof *ttodo);
+        if (!tree || !ttodo) {
+            tree_free();
+            return -1;
+        }
+        tree_gen = dl_fs_gen;
+        ttodo[0][0] = 0;
+        nttodo = 1;
+        return 0;
+    }
+    if (nttodo) {
+        char rel[DL_NAME_MAX + 1];
+        int r;
+        dl_memcpy(rel, ttodo[--nttodo], sizeof rel);
+        dl_lock();
+        r = tree_folder(rel);
+        dl_unlock();
+        return r < 0 ? (tree_free(), -1) : 0;
+    }
+    tree_ok = 1;
     return 1;
 }
 
@@ -393,6 +548,7 @@ static int ix_step(void)
 static struct {
     volatile u8 active;
     u8 on;
+    u8 store;                            /* protocol 3: a .store or .units, to <name>.new */
     char rel[DL_NAME_MAX + 1];           /* the library entry it goes to, below DL_DIR */
     char link[DL_NAME_MAX + 1];          /* a new entry's pointer in TL_TRANSFERS, or "" */
     u32 size, crc, next;
@@ -452,7 +608,7 @@ static struct {
     volatile u8 state;
     u8 cmd, seq;
     int port, len;
-    u8 req[64];
+    u8 req[TL_PATH + TL_LONG];           /* LINK's, the longest */
     u8 job, on;
     int step;
 } pend;
@@ -830,24 +986,123 @@ static void copy_name(char *d, const u8 *s, int n)
 static u8 restarting;
 static unsigned restart_tick;
 
+/* a request's name field from byte `at`, `after` bytes following it: 64 bytes when the body has
+ * them (protocol 3), else 32. -> its length, or 0 for a body too short */
+static int name_field(int at, int after)
+{
+    if (pend.len >= at + TL_LONG + after)
+        return TL_LONG;
+    return pend.len >= at + TL_NAME + after ? TL_NAME : 0;
+}
+
+/* .store or .units: protocol 3 sends them back, to <name>.new */
+static int store_name(const char *name)
+{
+    return !dl_strcmp(name, DL_STORE) || !dl_strcmp(name, DL_UNITS);
+}
+
+static int pending_name(const char *name)
+{
+    return !dl_strcmp(name, DL_STORE ".new") || !dl_strcmp(name, DL_UNITS ".new");
+}
+
+/* LINK, UNLINK, MKDIR's path: below DL_DIR, no empty, dot or space-led part (so never in .lib),
+ * each part to DL_SEG_MAX bytes, to DL_DEPTH folders, and a file's ending .elemod. -> 1 good */
+static int good_path(const char *p, int file)
+{
+    int parts = 0;
+    u32 seg = 0;
+    const char *q;
+    if (!p[0] || dl_strlen(p) > DL_NAME_MAX)
+        return 0;
+    for (q = p;; q++) {
+        if (*q == '/' || !*q) {
+            if (!seg)
+                return 0;
+            parts++;
+            seg = 0;
+            if (!*q)
+                break;
+            continue;
+        }
+        if (!seg && (*q == '.' || *q == ' '))
+            return 0;
+        if (++seg > DL_SEG_MAX)
+            return 0;
+    }
+    if (file)
+        return ends_elemod(p) && parts - 1 <= DL_DEPTH && dl_strcmp(p, "active");
+    return parts <= DL_DEPTH;
+}
+
+static void make_parents(const char *rel);
+
+/* LINK, UNLINK, MKDIR (protocol 3), under dl_lock. -> a status */
+static int folder_op(u8 cmd)
+{
+    char rel[TL_PATH], name[TL_LONG], ent[DL_NAME_MAX + 1], path[DL_PATH_MAX];
+    int k, r;
+    if (pend.len < TL_PATH + (cmd == C_LINK ? TL_LONG : 0))
+        return S_BAD;
+    copy_name(rel, pend.req, TL_PATH);
+    if (!good_path(rel, cmd != C_MKDIR))
+        return S_BAD;
+    path_of(path, rel);
+    if (cmd == C_MKDIR) {
+        char sub[TL_PATH + 2];
+        sub[0] = 0;
+        cat(cat(sub, sub + sizeof sub, rel), sub + sizeof sub, "/x");
+        make_parents(sub);
+        dl_fs_gen++;
+        return dl_list_dir(rel, 0, 0) >= 0 ? S_OK : S_WRITE;
+    }
+    if (cmd == C_UNLINK) {
+        if (dl_fs_file_size(path) < 0)
+            return S_NOT_FOUND;
+        if (dl_lib_entry(rel, -1, ent) != 1)
+            return S_BAD;                /* a mod file itself, or another file: no pointer */
+        r = dl_fs_delete(path);
+        dl_fs_gen++;
+        return r ? S_WRITE : S_OK;
+    }
+    copy_name(name, pend.req + TL_PATH, TL_LONG);
+    k = ix_find(name);
+    if (k < 0)
+        return S_NOT_FOUND;
+    if (dl_fs_file_size(path) >= 0) {    /* there: fine when it already names that entry */
+        if (dl_lib_entry(rel, -1, ent) == 1 && !dl_strcmp(ent, ix[k].rel))
+            return S_OK;
+        return S_EXISTS;
+    }
+    make_parents(rel);
+    r = dl_lib_put(rel, ix[k].rel);
+    dl_fs_gen++;
+    return r ? S_WRITE : S_OK;
+}
+
 /* READ (0.21): a name's bytes from an offset, under dl_lock. The list is ready (a listed entry's
  * name reads its library file). */
 static void read_named(void)
 {
     static u8 body[BODY_MAX];
-    char name[TL_NAME], path[DL_PATH_MAX];
+    char name[TL_LONG], path[DL_PATH_MAX];
     const u8 *src = 0;
     u32 off, total = 0, k = 0;
-    int r, st = S_OK;
-    if (pend.len < 4 + TL_NAME) {
+    int r, st = S_OK, nf = name_field(4, 0);
+    if (!nf) {
         answer(S_BAD, 0, 0);
         return;
     }
     off = rd32(pend.req);
-    copy_name(name, pend.req + 4, TL_NAME);
+    copy_name(name, pend.req + 4, nf);
     path[0] = 0;
     dl_lock();
-    if (!dl_strcmp(name, ".build")) {
+    if (!dl_strcmp(name, ".tree")) {     /* protocol 3: carry_out built it */
+        src = (const u8 *)tree;
+        total = tree_n;
+        if (!tree || tree_over)
+            st = S_NO_ROOM;
+    } else if (!dl_strcmp(name, ".build")) {
         src = core_desc;
         total = rd32(core_desc + 8);
     } else if (!dl_strcmp(name, ".status")) {
@@ -856,7 +1111,7 @@ static void read_named(void)
             st = S_NO_ROOM;
         else
             total = dl_strlen((const char *)src);
-    } else if (!dl_strcmp(name, DL_STORE) || !dl_strcmp(name, DL_UNITS) || !dl_strcmp(name, "active")) {
+    } else if (store_name(name) || pending_name(name) || !dl_strcmp(name, "active")) {
         path_of(path, name);
     } else if (name[0] != '.' && (r = ix_find(name)) >= 0) {
         path_of(path, ix[r].rel);
@@ -895,9 +1150,9 @@ static void read_named(void)
 /* a request the list must be ready for: INFO, ENTRY, BEGIN, SET, DELETE, READ */
 static void carry_out(void)
 {
-    u8 body[64];
-    char name[TL_NAME];
-    int r, k;
+    u8 body[12 + TL_LONG + TL_TITLE];
+    char name[TL_LONG];
+    int r, k, nf;
     r = ix_step();
     if (r == 0)
         return;                          /* on at the next tick */
@@ -905,57 +1160,88 @@ static void carry_out(void)
         answer(S_WRITE, 0, 0);
         return;
     }
+    if (pend.cmd == C_READ && (nf = name_field(4, 0)) != 0) {
+        copy_name(name, pend.req + 4, nf);
+        if (!dl_strcmp(name, ".tree")) {
+            r = tree_step();             /* a folder a tick, as the list */
+            if (r == 0)
+                return;
+            if (r < 0) {
+                answer(S_NO_ROOM, 0, 0);
+                return;
+            }
+        }
+    }
     switch (pend.cmd) {
     case C_INFO: {
         u32 secs = dl_stage_len / 512;
-        dl_memset(body, 0, 26);
+        dl_memset(body, 0, 28);
         body[0] = PROTO;
         body[1] = 1;                     /* a store, always (decision 7: no auto-format) */
-        body[2] = (u8)(nix >> 8);
-        body[3] = (u8)nix;
+        body[2] = (u8)(nshort >> 8);     /* ENTRY's: the names under 32 bytes */
+        body[3] = (u8)nshort;
         body[4] = (u8)(TL_MAX >> 8);
         body[5] = (u8)TL_MAX;
         dl_wr32(body + 6, secs);
         dl_wr32(body + 10, secs);
         dl_wr32(body + 14, secs);
         cat((char *)body + 18, (char *)body + 26, DL_TELOS_VERSION);
-        answer(S_OK, body, 26);
+        body[26] = (u8)(nix >> 8);       /* protocol 3: every entry, ENTRY2's */
+        body[27] = (u8)nix;
+        answer(S_OK, body, 28);
         return;
     }
     case C_READ:
         read_named();
         return;
-    case C_ENTRY: {
+    case C_ENTRY:
+    case C_ENTRY2: {
         const struct tl_ent *e;
         const char *b;
         u32 q;
-        if (pend.len < 1 || pend.req[0] >= nix) {
+        int nm = pend.cmd == C_ENTRY ? TL_NAME : TL_LONG;
+        if (pend.len < 1 || pend.req[0] >= (pend.cmd == C_ENTRY ? nshort : nix)) {
             answer(S_NOT_FOUND, 0, 0);
             return;
         }
         e = &ix[pend.req[0]];
-        dl_memset(body, 0, 60);
+        dl_memset(body, 0, sizeof body);
         body[0] = e->on;
         body[1] = e->state;
         body[2] = e->code;
         dl_wr32(body + 4, e->size);
         dl_wr32(body + 8, e->crc);
         b = base_of(e->rel);
-        cat((char *)body + 12, (char *)body + 12 + TL_NAME, b);
+        cat((char *)body + 12, (char *)body + 12 + nm, b);
         for (q = 0; q < TL_TITLE - 1 && b[q] && b + q < b + dl_strlen(b) - 7; q++)
-            body[44 + q] = (u8)b[q];     /* the title: the name without .elemod */
-        answer(S_OK, body, 60);
+            body[12 + nm + q] = (u8)b[q];   /* the title: the name without .elemod */
+        answer(S_OK, body, 12 + nm + TL_TITLE);
         return;
     }
+    case C_LINK:
+    case C_UNLINK:
+    case C_MKDIR:
+        if (dl_page_busy()) {
+            answer(S_BUSY, 0, 0);
+            return;
+        }
+        dl_lock();
+        r = folder_op(pend.cmd);
+        dl_unlock();
+        answer((u8)r, 0, 0);
+        return;
     case C_BEGIN: {
         u32 size;
-        if (pend.len < 9 + TL_NAME + TL_TITLE) {
+        int st;
+        nf = name_field(9, TL_TITLE);
+        if (!nf) {
             answer(S_BAD, 0, 0);
             return;
         }
         size = rd32(pend.req);
-        copy_name(name, pend.req + 9, TL_NAME);
-        if (!size || !ends_elemod(name) || name[0] == '.' || name[0] == ' ' || base_of(name) != name) {
+        copy_name(name, pend.req + 9, nf);
+        st = store_name(name);
+        if (!size || (!st && (!ends_elemod(name) || name[0] == '.' || name[0] == ' ' || base_of(name) != name))) {
             answer(S_BAD, 0, 0);
             return;
         }
@@ -965,6 +1251,25 @@ static void carry_out(void)
         }
         if (up.active)
             up_drop();
+        if (st) {                        /* protocol 3: .store or .units back, to <name>.new */
+            if (!dl_staging_take_idle(dl_page_now(), READ_STALL)) {
+                answer(S_BUSY, 0, 0);
+                return;
+            }
+            dl_memset(up.rel, 0, sizeof up.rel);
+            dl_memset(up.link, 0, sizeof up.link);
+            cat(cat(up.rel, up.rel + sizeof up.rel, name), up.rel + sizeof up.rel, ".new");
+            up.store = 1;
+            up.size = size;
+            up.crc = rd32(pend.req + 4);
+            up.on = 0;
+            up.next = 0;
+            up.idle = 0;
+            up.active = 1;
+            answer(S_OK, 0, 0);
+            return;
+        }
+        up.store = 0;
         k = ix_find(name);
         if (k < 0 && nix >= TL_MAX) {
             answer(S_DIR_FULL, 0, 0);
@@ -994,11 +1299,22 @@ static void carry_out(void)
     case C_SET:
     case C_DELETE: {
         int on = pend.cmd == C_SET ? pend.req[0] != 0 : 0, s;
-        if (pend.len < (pend.cmd == C_SET ? 1 + TL_NAME : TL_NAME)) {
+        nf = name_field(pend.cmd == C_SET, 0);
+        if (!nf) {
             answer(S_BAD, 0, 0);
             return;
         }
-        copy_name(name, pend.req + (pend.cmd == C_SET), TL_NAME);
+        copy_name(name, pend.req + (pend.cmd == C_SET), nf);
+        if (pend.cmd == C_DELETE && pending_name(name)) {   /* protocol 3: a pending .store dropped */
+            char path[DL_PATH_MAX];
+            path_of(path, name);
+            dl_lock();
+            s = dl_fs_file_size(path) < 0 ? S_NOT_FOUND : dl_fs_delete(path) ? S_WRITE : S_OK;
+            dl_fs_gen++;
+            dl_unlock();
+            answer((u8)s, 0, 0);
+            return;
+        }
         k = ix_find(name);
         if (k < 0) {
             answer(S_NOT_FOUND, 0, 0);
@@ -1075,7 +1391,7 @@ void dl_telos_tick(void)
             for (k = 0; k < nix && dl_strcmp(ix[k].rel, end_rel); k++)
                 ;
         if (k < 0 || k >= nix || (!end_on && !ix[k].on)) {
-            answer(S_OK, 0, 0);          /* saved, and not on (or not listed: its name past 31) */
+            answer(S_OK, 0, 0);          /* saved, and not on (or not listed: its name past 63) */
             return;
         }
         pend.state = P_RUNNING;
@@ -1155,6 +1471,18 @@ static int end_upload(void)
         return S_ORDER;
     }
     c = dl_crc32(dl_stage_at, up.size);
+    if (up.store) {                      /* protocol 3: a .store or .units the boot can read, else none */
+        struct ds_state *ds = c == up.crc ? ds_decode(dl_stage_at, up.size) : 0;
+        r = c != up.crc ? S_CRC : !ds ? S_BAD : dl_commit_file(up.rel, dl_stage_at, up.size, &pending) ? S_WRITE : S_OK;
+        ds_state_free(ds);
+        if (r == S_OK)
+            dl_fs_gen++;
+        up.active = 0;
+        up.store = 0;
+        dl_unlock();
+        dl_staging_give();
+        return r;
+    }
     if (c == up.crc) {
         make_parents(up.rel);
         if (up.link[0])
@@ -1240,7 +1568,7 @@ static s32 telos_in(const unsigned char *msg, s32 len, s32 iface)
         up_drop();
         break;
     case C_INFO: case C_ENTRY: case C_BEGIN: case C_SET: case C_DELETE: case C_RESTART: case C_FORMAT:
-    case C_READ:
+    case C_READ: case C_LINK: case C_UNLINK: case C_MKDIR: case C_ENTRY2:
         if (n > (int)sizeof pend.req)
             n = sizeof pend.req;
         dl_memcpy(pend.req, req, (u32)n);

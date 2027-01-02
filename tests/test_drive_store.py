@@ -379,15 +379,6 @@ def test_keyed_fields_take_no_count_lock_or_inline():
             raise AssertionError(extra)
 
 
-if __name__ == '__main__':
-    n = 0
-    for name, fn in sorted(globals().items()):
-        if name.startswith('test_') and callable(fn):
-            fn()
-            n += 1
-    print('%d tests passed' % n)
-
-
 # ---- extension storage (core-ar2 0.28) ----------------------------------------------------------
 
 def xbase(used=None, xused=None, xgen=None, fields_spare=64, nfields=0, **kw):
@@ -429,6 +420,22 @@ def test_extension_fields_go_above_the_flashed_builds_and_a_build_that_grows_int
     q = place(grown, p.state, m)
     assert where(q)['xm/k'] == (store.SCOPE_NUM['xkit'], 8, 24) and q.generations['xkit'] == 2
     assert any('xkit storage repacked' in n for n in q.notes)
+
+
+def test_forget_data_leaves_an_extension_fields_bits_unused_until_a_repack():
+    """A forgotten parked field's extension bits stay below the low mark: the next field placed goes above them
+    (it would read the old values in every saved project), and a pinned field on them repacks the scope."""
+    b = xbase()
+    old = mod('old', f('t', 'project', 16, inline=False))
+    p = place(b, None, old)
+    assert where(p)['old/t'] == (store.SCOPE_NUM['xproject'], 16, 0)
+    st, changed = ds.forget(place(b, p.state).state, 'old')
+    assert changed and st['parked'] == [] and st['scopes']['xproject']['low'] == 16
+    new = place(b, st, mod('new', f('n', 'project', 8, inline=False)))
+    assert where(new)['new/n'] == (store.SCOPE_NUM['xproject'], 8, 16) and new.generations['xproject'] == 1
+    pin = place(b, st, mod('pin', f('n', 'project', 8, inline=False, offset=4)))
+    assert where(pin)['pin/n'] == (store.SCOPE_NUM['xproject'], 8, 4) and pin.generations['xproject'] == 2
+    assert any('xproject storage repacked' in n and 'holds or held' in n for n in pin.notes)
 
 
 def test_a_field_that_leaves_is_parked_in_the_extension_and_comes_back_with_its_values():
@@ -633,6 +640,28 @@ def test_keyed_fields_past_the_core_s_32_of_a_kind_refuse_the_last_mod():
     assert ds.fit(b, ds.Want([mod('a', f('a', 'scene', 1)), many])) == [('z', 'scene-fields', 2)]
 
 
+def test_arrays_with_an_init_round_trip_park_and_come_back():
+    """An array's or a keyed field's init reads back, live and parked; a blob has none, so one reads as none."""
+    import struct
+    import zlib
+    ms = [mod('ar', f('a', 'kit', 7, count=40, init=100)), mod('ky', f('s', 'scene', 7, init=5), f('t', 'step', 3, init=2)),
+          mod('bl', {'sym': 'b', 'scope': 'project', 'bytes': 9})]
+    p = place(kbase(), None, *ms)
+    assert ds.decode(p.bytes) == p.state
+    assert {x['sym']: x.get('init') for x in p.state['fields']} == {'a': 100, 's': 5, 't': 2, 'b': None}
+    q = place(kbase(), ds.decode(p.bytes))
+    assert ds.decode(q.bytes) == q.state and len(q.state['parked']) == 4
+    r = place(kbase(), ds.decode(q.bytes), *ms)
+    assert r.descriptors == p.descriptors and r.init_entries == p.init_entries and r.field_entries == p.field_entries
+    raw = bytearray(p.bytes)
+    at = raw.index(b'blb', ds.HEAD) - 20
+    assert raw[at + 2] == store.KIND_BLOB
+    struct.pack_into('>I', raw, at + 8, 1)
+    struct.pack_into('>I', raw, 0x0c, 0)
+    struct.pack_into('>I', raw, 0x0c, zlib.crc32(bytes(raw)) & 0xFFFFFFFF)
+    assert ds.decode(bytes(raw)) is None
+
+
 def test_a_bad_key_in_a_store_record_reads_as_none():
     """A key needs its scope's array (a sample's blob too); 5 and up are no key: the file reads as none."""
     import struct
@@ -647,3 +676,12 @@ def test_a_bad_key_in_a_store_record_reads_as_none():
         struct.pack_into('>I', bad, 0x0c, 0)
         struct.pack_into('>I', bad, 0x0c, zlib.crc32(bytes(bad)) & 0xFFFFFFFF)
         assert ds.decode(bytes(bad)) is None, kn
+
+
+if __name__ == '__main__':
+    n = 0
+    for name, fn in sorted(globals().items()):
+        if name.startswith('test_') and callable(fn):
+            fn()
+            n += 1
+    print('%d tests passed' % n)

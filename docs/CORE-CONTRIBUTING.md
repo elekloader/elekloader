@@ -94,6 +94,7 @@ The core part follows the core's conventions:
 | every OS | the site's address and stock bytes for every OS the core supports: `os`, and each of `ports` (Digitakt mk1 1.53 and 1.54, Digitone mk1 1.43 and 1.44). When you could find only one, say so in your proposal |
 | the cost | a hot site (the render, the voices) walks its table on every block: keep the empty path a few instructions, and say what you measured |
 | registers | the core part saves what it uses and gives the stock code back the registers it expects, as the existing calls do |
+| a function that returns a pointer | a mod built with either gcc must get it: `m68k-elf` reads `%d0`, `m68k-linux-gnu` reads `%a0`. On the Rytm and the A4, name it in the core's `pointers.s` and put `PTR_IN_BOTH` above its definition ([pointers.h](../mods/core/pointers.h)); assembly sets both itself. `tests/test_pointers.py` checks the SDK's headers |
 
 Ship your mod like this, with the core part in it, while the proposal is
 open. A second mod that wants the same site then meets your mod's site

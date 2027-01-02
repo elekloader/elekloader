@@ -358,6 +358,7 @@ void ext_clear(struct ext *x)
     x->mbase = 0;
     x->wover = 0;
     x->scanning = 0;
+    x->scan_due = 1;
     x->pending = 0;
     x->wvalid = 0;
     x->wstale = 0;
@@ -371,6 +372,7 @@ void ext_clear(struct ext *x)
  * still sees the last scan's; a record given meanwhile counts as named. */
 void ext_scan_begin(struct ext *x)
 {
+    x->scan_due = 0;                    /* a change from here on asks for another */
     zero(x->sused, sizeof x->sused);
     zero(x->sshared, sizeof x->sshared);
     x->sjunk = 0;
@@ -420,6 +422,7 @@ void ext_mark_shared(struct ext *x, unsigned scope, unsigned h)
         return;
     b = hbase[scope] + h;
     set(x->shared, b);
+    x->scan_due = 1;
     if (x->scanning)
         set(x->sshared, b);
 }
@@ -508,6 +511,7 @@ unsigned ext_alloc(struct ext *x, unsigned scope)
     if (x->scanning)
         set(x->sused, b);
     item(x, scope, h, 0, 0);
+    x->scan_due = 1;                    /* (0.39) a new name: the tick scans again */
     return h;
 }
 

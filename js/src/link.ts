@@ -24,6 +24,7 @@ import {
 import { PCREL, decodeColdFire, readerAt } from './isa/coldfire.ts'
 import { AttributeError, KeyError, PyException, ValueError, hex8, pyType, repr, str, truthy } from './py.ts'
 import * as desc from './desc.ts'
+import * as driveStore from './drivestore.ts'
 import * as store from './store.ts'
 import { KERNEL_ABI, KERNEL_TABLE, kernelPayload, modulePayload, placeKernels, type KernelKind, type KernelLayout,
   type KernelPayload, type RawPayload, type SharcPayload, linkRaw, rawPayload } from './sharc.ts'
@@ -180,6 +181,8 @@ export class Mod2 implements AnyMod {
   scenes = new Map<string, string>()
   blobs = new Map<string, number>()
   cold: string[] = []
+  onRequest: string[] = []                    // its "on_request" fields' syms (store.parse_on_request)
+  requests: [string, string][] = []           // its "storage_requests" (store.parse_requests)
   samples: string[] = []
   regions: Region[]
   names: string[]
@@ -196,7 +199,7 @@ export class Mod2 implements AnyMod {
     this.sha256 = raw ? sha(raw) : null
     if (!pyEq(formatOf(doc), FORMAT2)) throw new ModError(`${name}: not a format-2 .elemod file`)
     const more = new Set(['sections', 'symbols', 'exports', 'imports', 'weak', 'relocs', 'collections', 'contribute', 'copied', 'storage', 'sharc',
-      'sharc_raw', 'knobs', 'machine_knobs', 'pages', 'id_pools', 'pool_ids', 'events', 'std', 'ext_payload'])
+      'sharc_raw', 'knobs', 'machine_knobs', 'pages', 'id_pools', 'pool_ids', 'events', 'std', 'ext_payload', 'storage_requests'])
     const extra = Object.keys(doc).filter(k => !COMMON.has(k) && !more.has(k)).sort()
     if (extra.length) throw new ModError(`${name}: unknown fields ${repr(extra)}`)
     for (const k of ['id', 'version', 'target', 'sections']) if (!(k in doc)) throw new ModError(`${name}: no "${k}"`)
@@ -368,6 +371,8 @@ export class Mod2 implements AnyMod {
       this.counts = store.parseCounts(doc)
       this.blobs = store.parseBlobs(doc)
       this.cold = store.parseCold(doc)
+      this.onRequest = store.parseOnRequest(doc)
+      this.requests = store.parseRequests(doc)
     } catch (e) {
       if (e instanceof ModError) throw new ModError(`${name}: ${e.message}`)
       throw e
@@ -971,6 +976,10 @@ export type Layout = {
     owner?: [number, number]; app?: string; core?: [number, number]; hook?: number; kernels?: KernelLayout }
 }
 
+/** Whether the build took the places the unit's .store keeps (docs/DRIVE-CARRY.md): why not, and whether the lockfile
+ * knows the build it was written under. */
+export type DriveCarry = { ok: boolean; why: string; lockfile: boolean }
+
 export type Linked = {
   image: Uint8Array
   order: string[]
@@ -979,6 +988,7 @@ export type Linked = {
   layout: Layout
   store: store.Lock | null                      // a core with mod storage: the new lockfile
   storeNotes: string[]
+  driveCarry: DriveCarry | null                 // given the unit's .store (its state): whether its mod data carries over
   knobs: Map<string, [number, number]>          // mod id -> [first knob id, count], by mod id
   knobNotes: string[]
   machines: Map<string, number[]>              // mod id -> [slot, ...], by mod id
@@ -1006,9 +1016,10 @@ export function ddrFor(dev: Device, coreVersion: string): Range {
 
 /** The patched main OS, its map, tables and layout, and for a core with mod storage the new lockfile. lock: the
  * build's lockfile, or null for a new one (store.ts); drive: what the unit's +Drive keeps (drivestore.reserve), as
- * store.allocate takes it. Throws ModError. */
+ * store.allocate takes it, or its .store's state (drivestore.decode), whose places the build then takes
+ * (drivestore.carry): driveCarry says whether it did. Throws ModError. */
 export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = null,
-  sharcStream: Uint8Array | null = null, drive: store.Drive | false | null = null): Linked {
+  sharcStream: Uint8Array | null = null, unit: driveStore.State | store.Drive | false | null = null): Linked {
   if (!mods.length) throw new ModError('no mods')
   const dev = mods[0].dev, rel = mods[0].rel
   if (sha(image) !== rel.mainSha256) throw new ModError(`the stock main OS is not ${dev.name} ${rel.version}`)
@@ -1096,11 +1107,16 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
   // core-ar2 0.28: a core that imports __ext_ram keeps a field in its item's spare bits or its extension record:
   // "inline" true, false, or "prefer" (the default; store.place)
   const ext = keeps && core.imports.includes(store.EXT_SYM) && store.extSpec(dev.key, core.version) !== null
-  const where = new Map(order.flatMap(m => [...m.inline].map(([sym, w]) => [m.id + '\0' + sym, w] as [string, store.Where])))
-  const counts = order.flatMap(m => [...m.counts].map(([sym, n]) => [m.id, sym, n] as [string, string, number]))
-  const blobs = order.flatMap(m => [...m.blobs].map(([sym, n]) => [m.id, sym, n] as [string, string, number]))
+  // "on_request" fields no mod of the set asks for ("storage_requests"): not placed, their symbols 0. A build with
+  // a Drive Loader places them all: a mod loaded later may ask, and the boot can't place a flashed mod's field
+  const off = order.some(m => m.imports.includes(desc.SYM)) ? new Set<string>()
+    : store.unrequested(order.map(m => [m.id, m.onRequest, m.requests] as [string, string[], [string, string][]]))
+  const on = (mid: string, sym: string) => !off.has(mid + ' ' + sym)
+  const where = new Map(order.flatMap(m => [...m.inline].filter(([sym]) => on(m.id, sym)).map(([sym, w]) => [m.id + '\0' + sym, w] as [string, store.Where])))
+  const counts = order.flatMap(m => [...m.counts].filter(([sym]) => on(m.id, sym)).map(([sym, n]) => [m.id, sym, n] as [string, string, number]))
+  const blobs = order.flatMap(m => [...m.blobs].filter(([sym]) => on(m.id, sym)).map(([sym, n]) => [m.id, sym, n] as [string, string, number]))
   for (const [mid, sym] of [...counts, ...blobs]) where.set(mid + '\0' + sym, false)   // arrays and blobs live in the extension
-  const cold = order.flatMap(m => m.cold.map(sym => [m.id, sym] as [string, string]))
+  const cold = order.flatMap(m => m.cold.filter(sym => on(m.id, sym)).map(sym => [m.id, sym] as [string, string]))
   if (cold.length && (!core.imports.includes(store.COLD_GEO_SYMS[0]) || store.coldSpec(dev.key, core.version) === null)) {
     const users = [...new Set(cold.map(k => k[0]))].sort(cmp)
     const spec = store.coldSpec(dev.key)
@@ -1111,8 +1127,8 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     if (users.length && !ext)
       throw new ModError(`${users.join(', ')} declare${users.length === 1 ? 's' : ''} ${what} storage fields, which ${core.label()} does not keep (no extension storage)`)
   }
-  let decls: store.Decl[] = order.flatMap(m => m.storage.map(([sym, scope, bits]) => [m.id, sym, scope, bits] as store.Decl))
-  const samples = order.flatMap(m => m.samples.map(sym => [m.id, sym] as [string, string]))
+  let decls: store.Decl[] = order.flatMap(m => m.storage.filter(([sym]) => on(m.id, sym)).map(([sym, scope, bits]) => [m.id, sym, scope, bits] as store.Decl))
+  const samples = order.flatMap(m => m.samples.filter(sym => on(m.id, sym)).map(sym => [m.id, sym] as [string, string]))
   if (samples.length) {                         // core-ar2 0.30: the core keeps each slot's identity in a blob
     if (!core.imports.includes(store.SAMPLE_IDS) || store.extSpec(dev.key, core.version) === null) {
       const users = [...new Set(samples.map(k => k[0]))].sort(cmp)
@@ -1122,7 +1138,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
     blobs.push([core.id, store.SAMPLE_IDS, store.SAMPLE_IDS_BYTES])
     where.set(core.id + ' ' + store.SAMPLE_IDS, false)
   }
-  const scenes = new Map(order.flatMap(m => [...m.scenes].map(([sym, per]) => [m.id + '\0' + sym, per] as [string, string])))
+  const scenes = new Map(order.flatMap(m => [...m.scenes].filter(([sym]) => on(m.id, sym)).map(([sym, per]) => [m.id + '\0' + sym, per] as [string, string])))
   if (scenes.size) {                            // core-ar2 0.28: the core moves their elements with stock's
     const per = new Set(scenes.values())       // core-a4mk2 0.14 keeps perf (core_perf_moved) and step, no scenes
     const kept = (!per.has('scene') || core.exports.includes(store.SCENE_SYM))
@@ -1145,6 +1161,24 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
   if (decls.length && !keeps) {
     const users = [...new Set(decls.map(d => d[0]))].sort(cmp)
     throw new ModError(`${users.join(', ')} declare${users.length === 1 ? 's' : ''} mod storage, which ${core.label()} does not keep`)
+  }
+  let drive: store.Drive | false | null = null, carryNotes: string[] = [], carried = false
+  let driveCarry: DriveCarry | null = null
+  if (!driveStore.isState(unit)) drive = unit
+  else if (keeps) {                             // the unit's .store itself: its places go into the lockfile
+    if (lock !== null) store.checkLock(lock, dev.key)
+    const known = driveStore.knows(lock, unit)
+    const old = order.find(m => m.imports.includes(desc.SYM) && !m.exports.includes(desc.LAYOUT))
+    if (old) {
+      carryNotes = [`${driveStore.NO_CARRY}${old.label()} takes no places the build keeps (update it)`]
+      drive = driveStore.reserve(unit)
+    } else {
+      let got: store.Lock | null
+      ;[got, drive, carryNotes] = driveStore.carry(lock, unit, dev.key, core.version)
+      carried = got !== null
+      lock = got ?? lock
+    }
+    driveCarry = { ok: carried, why: carried ? '' : carryNotes[0].slice(driveStore.NO_CARRY.length), lockfile: known }
   }
   if (keeps) {
     if (!tables.has(store.IDS_TABLE)) throw new ModError(`${core.label()} imports ${store.GEN_SYMS[0]} but declares no table ${store.IDS_TABLE}`)
@@ -1171,17 +1205,17 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
       const users = [...new Set(ccs.map(k => k[0]))].sort(cmp)
       throw new ModError(`${users.join(', ')} give${users.length === 1 ? 's' : ''} lockable parameters CCs, which ${core.label()} does not keep (no table ${store.CCS_TABLE})`)
     }
-    const inits = order.flatMap(m => [...m.inits].map(([sym, v]) => [m.id, sym, v] as [string, string, number]))
+    const inits = order.flatMap(m => [...m.inits].filter(([sym]) => on(m.id, sym)).map(([sym, v]) => [m.id, sym, v] as [string, string, number]))
     if (inits.length && !tables.has(store.INITS_TABLE)) {
       const users = [...new Set(inits.map(k => k[0]))].sort(cmp)
       throw new ModError(`${users.join(', ')} give${users.length === 1 ? 's' : ''} storage fields an init, which ${core.label()} does not keep (no table ${store.INITS_TABLE})`)
     }
-    const handles = order.flatMap(m => m.handles.map(sym => [m.id, sym] as [string, string]))
+    const handles = order.flatMap(m => m.handles.filter(sym => on(m.id, sym)).map(sym => [m.id, sym] as [string, string]))
     if (handles.length && !tables.has(store.HANDLES_TABLE)) {
       const users = [...new Set(handles.map(k => k[0]))].sort(cmp)
       throw new ModError(`${users.join(', ')} mark${users.length === 1 ? 's' : ''} storage fields as handles, which ${core.label()} does not keep (no table ${store.HANDLES_TABLE})`)
     }
-    let pins = order.flatMap(m => [...m.offsets].map(([sym, v]) => [m.id, sym, v] as [string, string, number]))
+    let pins = order.flatMap(m => [...m.offsets].filter(([sym]) => on(m.id, sym)).map(([sym, v]) => [m.id, sym, v] as [string, string, number]))
     let placeNotes: string[] = []
     if (ext) {                                   // each field inline or in its extension record (store.place)
       ;[decls, placeNotes] = store.place(lock, decls, where, dev.key, core.id, core.version,
@@ -1189,8 +1223,8 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
       pins = store.extPins(decls, pins, core.id)
     }
     ;[newLock, storeNotes] = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive, pins,
-      tables.has(store.MOVES_TABLE), counts, blobs)
-    storeNotes = [...placeNotes, ...storeNotes]
+      tables.has(store.MOVES_TABLE), counts, blobs, carried)
+    storeNotes = [...carryNotes, ...placeNotes, ...storeNotes]
     if (store.fieldEntries(newLock, samples, scenes).length && !tables.has(store.FIELDS_TABLE))
       throw new ModError(`the mods' extension fields need ${Math.max(...newLock.fields.map(f => f.offset + f.bits))} bits of a record, past what ${core.label()} keeps (no table ${store.FIELDS_TABLE})`)
     let ids: Uint8Array[]
@@ -1208,6 +1242,15 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
       if (taken.has(nm) || LINKER_SYMS.has(nm) || EXT_PAYLOAD_SYMS.has(nm)) throw new ModError(`the storage field ${nm} has the name of a symbol a mod exports`)
     ids.forEach((data, i) => entries.get(store.IDS_TABLE)!.push([-1, '', i, core, { to: store.IDS_TABLE, order: -1, data, relocs: [], claims: [], i, linker: true }]))
   }
+  for (const k of [...off].sort(cmp)) storeSyms.set(k.split(' ')[1], 0)   // "on_request" and no mod asks for it: 0
+  {
+    const declared = new Set(order.flatMap(m => m.storage.map(([sym]) => m.id + ' ' + sym)))
+    const idsIn = new Set(order.map(m => m.id))
+    for (const m of order)                       // a request for a field the set's mod does not declare
+      for (const [a, b] of m.requests)
+        if (idsIn.has(a) && !declared.has(a + ' ' + b))
+          storeNotes.push(`${m.id} asks for the storage field ${a}:${b}, which ${a} does not declare`)
+  }
   // knob ids: each "knobs" mod's run, past the ids mods' entries name themselves
   let knobBase = new Map<string, number>(), knobNotes: string[] = []
   if (dev.paramIds && (order.some(m => m.knobs) || newLock?.knobs?.length || newLock?.freed_knobs?.length)) {
@@ -1220,6 +1263,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
   }
   // machine slots: each "machine_knobs" mod's, past the slots mods claim by number
   let machineSlots = new Map<string, number[]>(), machineNotes: string[] = []
+  let machineLock: Partial<store.Lock> = newLock ?? {}
   if (dev.machineSlots && (order.some(m => m.machines.length) || newLock?.machines?.length || newLock?.freed_machines?.length)) {
     const table = dev.machineSlots[0]
     const prefix = dev.slotClaims.find(([t]) => t === table)![3] + ':'
@@ -1227,7 +1271,8 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
       .map(nm => parseInt(nm.slice(prefix.length), 10))))
     const held: Partial<store.Lock> = newLock ?? {}
     ;[machineSlots, machineNotes] = store.machines(held, new Map(order.filter(m => m.machines.length).map(m => [m.id, m.machines])),
-      machineSlotsFor(dev, core.version), direct)
+      machineSlotsFor(dev, core.version), direct, (held as Record<string, any>)[store.DRIVE_KEY]?.machines ?? [])
+    machineLock = held
   }
   // id pools: each "pool_ids" mod's ids from the pool another mod declares
   const poolMap = new Map<string, Map<string, number[]>>(), poolNotes: string[] = []
@@ -1376,12 +1421,53 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
       `${p} 0x${m.idPools.get(p)![0].toString(16)} 0x${m.idPools.get(p)![1].toString(16)}`] as [number, number, string])),
     ...order.flatMap(m => [...m.poolIds.keys()].sort(cmp).flatMap(p => idRuns(poolMap.get(p)?.get(m.id) ?? [])
       .map(([a, b]) => [desc.CLAIM_POOL_IDS, index.get(m.id)!, `${p} 0x${a.toString(16)} 0x${b.toString(16)}`] as [number, number, string])))]
+  // the loader gives +Drive mods machine slots (F_MACHINES): each slot the flashed build leaves them, with its knobs,
+  // goes into a claim of kind 7: not one a mod claims by number, nor one the lockfile holds or keeps freed
+  const driveMachines = !!dev.machineSlots && order.some(m => m.exports.includes(desc.MACHINES))
+  let driveMachineFree: [number, number][] = []
+  if (driveMachines) {
+    const mprefix = dev.slotClaims.find(([t]) => t === dev.machineSlots![0])![3] + ':'
+    const mused = new Set(order.flatMap(m => m.names.filter(nm => nm.startsWith(mprefix) && /^[0-9]+$/.test(nm.slice(mprefix.length)))
+      .map(nm => parseInt(nm.slice(mprefix.length), 10))))
+    for (const r of [...(machineLock.machines ?? []), ...(machineLock.freed_machines ?? [])]) mused.add(r.slot)
+    driveMachineFree = [...machineSlotsFor(dev, core.version)].filter(([v]) => !mused.has(v)).sort((a, b) => a[0] - b[0])
+  }
+  // the loader gives +Drive mods the places the lockfile keeps for them (F_LAYOUT): the layout record lists every
+  // field it holds, and the freed lock codes, pool ids and machine slots
+  let driveLayout = newLock !== null && order.some(m => m.exports.includes(desc.LAYOUT))
+  if (driveLayout && (newLock!.fields.length + newLock!.freed.length > driveStore.MAX_LISTED
+    || (newLock!.freed_codes ?? []).length > driveStore.MAX_LISTED)) {
+    driveLayout = false
+    storeNotes.push(`the lockfile keeps more than ${driveStore.MAX_LISTED} places: mods on the +Drive get new ones, and what they kept built in does not carry over to them`)
+  }
+  const layoutRecord = (): { layout?: desc.DescLayout } => {
+    if (!driveLayout) return {}
+    const l = newLock!, poolKey = (r: store.PoolId) => r.pool + ' ' + r.id
+    const live = new Set((l.pool_ids ?? []).map(poolKey))
+    const cap = driveMachines ? machineSlotsFor(dev, core.version) : new Map<number, number>()
+    const busy = new Set((l.machines ?? []).map(r => r.slot))
+    if (driveMachines) {
+      const prefix = dev.slotClaims.find(([t]) => t === dev.machineSlots![0])![3] + ':'
+      for (const m of order) for (const nm of m.names)
+        if (nm.startsWith(prefix) && /^[0-9]+$/.test(nm.slice(prefix.length))) busy.add(parseInt(nm.slice(prefix.length), 10))
+    }
+    return { layout: {
+      fields: [...l.fields.map(f => ({ ...f, freed: false })), ...l.freed.map(f => ({ ...f, freed: true }))],
+      codes: l.freed_codes ?? [],
+      pool_ids: drivePools ? (l.freed_pool_ids ?? []).filter(r => !live.has(poolKey(r))).slice(-driveStore.MAX_POOL_IDS) : [],
+      machines: (l.freed_machines ?? []).filter(r => cap.has(r.slot) && !busy.has(r.slot))
+        .map(r => ({ ...r, knobs: cap.get(r.slot)! })).slice(-driveStore.MAX_MACHINES) } }
+  }
+  const machineClaims = (): [number, number, string][] => driveMachineFree.map(([v, k]) =>
+    [desc.CLAIM_MACHINE, index.get(core.id)!, `0x${v.toString(16)} 0x${k.toString(16)}`])
   const descFields = (where: Where | null): desc.DescFields => {
     const w: Where = where ?? (() => 0)
     const modules = order.map(m => ({
       name: m.id, version: m.version, flags: m.sites.length ? 1 : 0,
       kind: m === core ? desc.KIND_CORE : m.imports.includes(desc.SYM) ? desc.KIND_LOADER : desc.KIND_FLASHED,
-      exports: [...m.exports].sort(cmp).map(nm => [nm, w('sym', m, nm)] as [string, number]),
+      // its storage requests too, for the +Drive's "on_request" fields (address 0)
+      exports: [...m.exports.map(nm => [nm, w('sym', m, nm)] as [string, number]),
+        ...m.requests.map(([a, b]) => [desc.REQUEST + a + ':' + b, 0] as [string, number])].sort((x, y) => cmp(x[0], y[0])),
     }))
     const tabs = [...tables.keys()].sort(cmp).map(c => {
       const e = tables.get(c)![1], keys: [number, number][] = []
@@ -1418,7 +1504,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
         ...order.flatMap(m => m.regions.map(g => [desc.CLAIM_REGION, index.get(m.id)!,
           `0x${g.lo.toString(16)} 0x${g.hi.toString(16)} ${g.name}`] as [number, number, string])),
         ...[...core.std.keys()].sort(cmp).filter(() => stdMap).map(ev => [desc.CLAIM_STD, index.get(core.id)!, `${ev} ${core.std.get(ev)}`] as [number, number, string]),
-        ...knobClaims(), ...poolClaims()],
+        ...knobClaims(), ...poolClaims(), ...machineClaims()],
       area: [w('bss_end'), ...area, w('glob', desc.STAGING[0]), w('glob', desc.STAGING[1])],
       storage: { trailer: [w('trailer'), trailerLen], scopes },
       ext: extRecord(w),
@@ -1429,7 +1515,10 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
         | (stockShadow ? desc.F_STOCK_SHADOW : 0)
         | (driveKnobs ? desc.F_KNOBS : 0)
         | (w('glob', desc.OFFSETS) ? desc.F_OFFSETS : 0)
-        | (drivePools ? desc.F_POOLS : 0),
+        | (drivePools ? desc.F_POOLS : 0)
+        | (driveMachines ? desc.F_MACHINES : 0)
+        | (driveLayout ? desc.F_LAYOUT : 0),
+      ...layoutRecord(),
       sites: siteMap(w), prelink: (rel.prelink ?? []).map(([lo, hi, k]) => [lo, hi, k] as [number, number, number]),
       // the stock bytes of every range the flashed build writes, where the profile asks for them (driveShadow) or the
       // loader does (drive_stock_shadow): a loader on the unit copies a mod's stock parts from the running OS, and lays
@@ -1859,7 +1948,7 @@ export function link(mods: Mod2[], image: Uint8Array, lock: store.Lock | null = 
   for (const [p, got] of poolMap) for (const [id, ids] of got) ids.forEach((v, i) => map.set(`${id}:${POOL}${p}+${i}`, v))
   const pagesOut = new Map([...pageBase].sort((a, b) => cmp(a[0], b[0])).map(([id, b]) => [id, [b, order.find(m => m.id === id)!.pages] as [number, number]]))
   for (const [id, b] of pageBase) map.set(`${id}:${PAGES}`, b)
-  return { image: img, order: order.map(m => m.label()), map, tables: outTables, layout, store: newLock, storeNotes, knobs: knobsOut, knobNotes,
+  return { image: img, order: order.map(m => m.label()), map, tables: outTables, layout, store: newLock, storeNotes, driveCarry, knobs: knobsOut, knobNotes,
     machines: machineSlots, machineNotes, poolIds: poolMap, poolNotes, pages: pagesOut,
     sharcStream: dspStream, sharcStored: dspStored }
 }

@@ -37,7 +37,7 @@ import sys
 import threading
 import time
 
-from . import devices, elemod, formats, link, patch
+from . import devices, drive_store, elemod, formats, link, patch, store
 
 APP = 'elekloader'
 
@@ -165,6 +165,11 @@ def one_core(descs, paths):
 
 # ---- the logic ----------------------------------------------------------------------
 
+def has_drive(dev):
+    """Does the device's TELOS keep mods on the +Drive, with their data's places in /mods/.store (the Drive Loaders)?"""
+    return dev is not None and bool(dev.drive_knobs)
+
+
 class LoaderModel:
     def __init__(self, stock=None, library=LIBRARY, also=(), settings=SETTINGS):
         self.lock = threading.Lock()
@@ -176,6 +181,7 @@ class LoaderModel:
         self.profiles = self.settings.get('profiles') or {}
         self.profile = self.settings.get('profile')
         self.converter = None           # a key of the device's converters: builds for that one
+        self.drives = {}                # {store_name(): (its path, the unit's .store's state)}, for the next build
         self.set_stock(stock or self.settings.get('stock'))
 
     # the stock firmware
@@ -302,8 +308,16 @@ class LoaderModel:
             return self.dev.for_converter(self.converter, self.rel)
         return self.dev
 
-    def check(self, paths):
-        """-> {'ok', 'headline', 'problems', 'status': {path: (state, text)}, ...}."""
+    def check(self, paths, lock=None, drive=None):
+        """-> {'ok', 'headline', 'problems', 'status': {path: (state, text)}, ...}. lock, drive: the
+        mod-storage lockfile and the unit's .store (its state) the build would take; None for this
+        profile's own. On a device with a Drive Loader also 'drive_new', the titles of the mods with
+        a storage field that is new in the build by its lockfile (what a mod saved loaded from the
+        +Drive, this one or another whose bits the field takes, needs the .store), 'drive_lock',
+        whether there is a lockfile, and 'drive_carry', what the link says of the .store given
+        (link.link), or None."""
+        lock = self.store_lock() if lock is None else lock
+        drive = self.drive_state() if drive is None else drive
         descs = {p: self.describe(p) for p in paths}
         status = {}
         if not self.stock['ok']:
@@ -363,7 +377,7 @@ class LoaderModel:
                             'order': [m.label() for m in mods], 'status': status,
                             'blob': len(img) - len(self.img),
                             'sites': sum(len(m.sites) for m in mods)}
-                L = link.link(mods, self.img, self.store_lock(),
+                L = link.link(mods, self.img, lock, drive=drive,
                               sharc_stream=self.sharc_stream() if any(m.sharc or m.sharc_raw for m in v2) else None)
             except (OSError, elemod.ModError) as e:
                 lines = [x.strip() for x in str(e).split('\n')[1:]] or [str(e)]
@@ -386,7 +400,12 @@ class LoaderModel:
         for p in paths:
             status[p] = ('ok', 'Enabled')
         lay = L.layout
-        return {'ok': True, 'format': 2, 'ms': round(1000 * (time.time() - t)), 'status': status,
+        more = {}
+        if has_drive(self.dev):
+            new = store.gained(lock, L.store)
+            more = {'drive_new': [m.doc.get('title', m.id) for m in v2 if m.id != 'core' and m.id in new],
+                    'drive_lock': lock is not None, 'drive_carry': L.drive_carry}
+        return {'ok': True, 'format': 2, **more, 'ms': round(1000 * (time.time() - t)), 'status': status,
                 'order': L.order, 'load_order': {p: order.get(descs[p]['label']) for p in paths},
                 'ram': (lay['bss'][1] - lay['ddr'][0], lay['ddr_size']),
                 'fast': (lay['fast'][1] - lay['fast'][0], lay['fast_size']),
@@ -394,30 +413,84 @@ class LoaderModel:
 
     def store_lock(self):
         """The mod-storage lockfile kept for this profile and device, or None."""
-        return self.settings.get('stores', {}).get('%s %s' % (self.profile, self.store_key()))
+        return self.settings.get('stores', {}).get(self.store_name())
+
+    def store_name(self):
+        return '%s %s' % (self.profile, self.store_key())
 
     def store_key(self):
         """The device a lockfile is kept for: a converter's build is another unit."""
         return self.converter or (self.dev.key if self.dev else '')
 
+    # the mod data the unit's Drive Loader keeps places for (docs/DRIVE-CARRY.md)
+    def drive_state(self):
+        """The unit's .store given for this profile's next build: its state, or None."""
+        return self.drives.get(self.store_name(), (None, None))[1]
+
+    def read_drive(self, path):
+        """The unit's /mods/.store, for this profile's next build; None drops it. Its .units is read with it
+        when it is beside it (`elekloader mods get .units`). -> the ids of the mods it keeps data of.
+        Raises patch.PatchError."""
+        if not path:
+            self.drives.pop(self.store_name(), None)
+            return []
+        root, ext = path[:-len('.store')], path[-len('.store'):].lower()
+        if path.lower().endswith('.units'):
+            raise patch.PatchError('%s is the loader\'s .units: choose its .store, and keep .units beside it'
+                                   % os.path.basename(path))
+        units = root + '.units' if ext == '.store' and os.path.isfile(root + '.units') else None
+        state = patch.read_drive_state(path, units)
+        self.drives[self.store_name()] = (path, state)
+        return drive_store.mods_of(state)
+
+    def drive_words(self, r):
+        """What the window says of the +Drive's mod data after a check -> (kind, text), or None: 'ok' and 'warn' for a
+        .store given, 'hint' for mods new to the build that may have run from the +Drive."""
+        path = self.drives.get(self.store_name(), (None, None))[0]
+        lost = 'What mods saved while they ran from the +Drive reads as defaults in this build, and is gone ' \
+               'from a project once it is saved again.'
+        if path:
+            c = r.get('drive_carry')
+            if not c:
+                return 'hint', 'The unit\'s .store: %s.' % os.path.basename(path)
+            if c['ok']:
+                return 'ok', 'Mod data carries over: this build keeps what the unit\'s +Drive mods saved (%s).' \
+                    % os.path.basename(path)
+            return 'warn', 'Mod data does not carry over: %s. %s%s' % (
+                c['why'], lost, '' if c['lockfile'] else
+                ' To keep it, build with the profile that built the firmware on the unit: it has the lockfile.')
+        new = r.get('drive_new')
+        if not new:
+            return None
+        if r['drive_lock']:
+            return 'hint', 'New project data in this build: %s. If you ran any mods from the +Drive, choose the ' \
+                'unit\'s .store, so what they saved stays.' % ', '.join(new)
+        return 'hint', 'This profile has built nothing yet, so it has no lockfile. If you ran any mods from the +Drive, ' \
+            'build with the profile that built the firmware on the unit, and its .store: without both, what they ' \
+            'saved does not carry over.'
+
     def build(self, paths, version, out_path):
         """Build, verify and write out_path (+ .json, + .map.json). -> facts.
         A core with mod storage takes this profile's lockfile, which is kept
-        again after the build."""
+        again after the build, and the unit's .store (read_drive), whose places
+        that lockfile then holds: it is done with."""
+        name = self.store_name()
         with self.lock:
             outputs, man = patch.build(self.stock['path'], paths, version or None,
-                                       log=lambda *a: None, lock=self.store_lock(), converter=self.converter)
+                                       log=lambda *a: None, lock=self.store_lock(), drive=self.drive_state(),
+                                       converter=self.converter)
         written = patch.save(outputs, man, out_path)
         if man.get('store') is not None:
-            self.settings.setdefault('stores', {})['%s %s' % (self.profile, self.store_key())] = man['store']
+            self.settings.setdefault('stores', {})[name] = man['store']
             self.save_settings()
+            self.drives.pop(name, None)
         f = man['output']
         return {'path': out_path, 'written': written, 'sha256': f['sha256'], 'bytes': f['bytes'],
                 'version': man['version'], 'flash_end': f['flash_end'],
                 'headroom': f['flash_headroom'], 'gap': f['main'].get('inplace_min_gap'),
                 'inplace': f['main'].get('inplace', ''),
                 'mods': [m['id'] + ' ' + m['version'] for m in man['mods']],
-                'untouched': f['untouched']}
+                'untouched': f['untouched'], 'drive_carry': man.get('drive_carry')}
 
     # settings: the stock file, and profiles (named sets of enabled mod files)
     def _load_settings(self):
@@ -586,6 +659,15 @@ class LoaderWindow:
         self.c_body.tag_configure('m', foreground=C['muted'])
         self.c_body.pack(fill='x')
         self.c_body.configure(state='disabled')
+        # the unit's .store (a device with a Drive Loader, when there is something to say: _show_drive)
+        self.drv = tk.Frame(chk, background=C['panel'])
+        self.drv_drop = ttk.Button(self.drv, text='Without it', style='Tool.TButton', command=lambda: self._take_drive(None))
+        self.drv_pick = ttk.Button(self.drv, text='Choose the unit\'s .store...', style='Tool.TButton', command=self.choose_drive)
+        self.drv_pick.pack(side='right')
+        self.drv_text = tk.Label(self.drv, font=(FONT, 9), bg=C['panel'], anchor='w', justify='left')
+        self.drv_text.pack(side='left', fill='x', expand=True)
+        self.drv.bind('<Configure>', lambda e: self.drv_text.configure(
+            wraplength=max(200, e.width - self.drv_pick.winfo_reqwidth() - self.drv_drop.winfo_reqwidth() - 24)))
 
         # the footer: budgets, version, build
         # (the build button first, so a narrow window squeezes the budgets, not it)
@@ -1028,6 +1110,40 @@ class LoaderWindow:
             t.insert('end', text, tag)
         lines = sum(max(1, len(x[0]) // 150 + x[0].count('\n')) for x in body) or 1
         t.configure(state='disabled', height=max(1, min(6, lines)))
+        self._show_drive(r)
+
+    # -- the unit's .store ----------------------------------------------------------------------
+    def _show_drive(self, r):
+        words = self.model.drive_words(r)
+        self.drv_drop.pack_forget()
+        self.drv_pick.pack_forget()
+        if words is None:
+            self.drv.pack_forget()
+            return
+        self.drv_text.configure(text=words[1], fg=C[{'hint': 'muted'}.get(words[0], words[0])])
+        given = self.model.drive_state() is not None
+        if given or r.get('drive_lock'):            # without a lockfile a .store does nothing
+            self.drv_pick.pack(side='right', before=self.drv_text)
+        if given:
+            self.drv_drop.pack(side='right', padx=(0, 6), before=self.drv_text)
+        self.drv.pack(fill='x', padx=12, pady=(4, 0))
+
+    def choose_drive(self):
+        from tkinter import filedialog
+        p = filedialog.askopenfilename(
+            parent=self.win, title='The unit\'s .store: Save mod data in the web page\'s TELOS view, or '
+            '"elekloader mods get .store"', filetypes=[('The Drive Loader\'s .store', '*.store .store'), ('Any file', '*')])
+        if p:
+            self._take_drive(p)
+
+    def _take_drive(self, path):
+        from tkinter import messagebox
+        try:
+            self.model.read_drive(path)
+        except patch.PatchError as e:
+            messagebox.showerror('elekloader', str(e), parent=self.win)
+            return
+        self.changed()
 
     # -- the build ------------------------------------------------------------------------------
     def build(self):
@@ -1076,6 +1192,7 @@ class LoaderWindow:
                                  parent=self.win)
             return
         self._done_dialog(r)
+        self.changed()                  # the lockfile is this build's now, and a .store given is done with
 
     def _done_dialog(self, r):
         tk, ttk = self.tk, self.ttk
@@ -1096,6 +1213,9 @@ class LoaderWindow:
              if r['gap'] is not None else 'depacks to the patched image (%s)' % r['inplace']),
             ('Flash', 'ends %s, %.1f MB to spare' % (r['flash_end'], r['headroom'] / 1048576.0)),
         ]
+        if r.get('drive_carry'):
+            lines.insert(1, ('Mod data', 'carries over from the unit\'s .store' if r['drive_carry']['ok']
+                             else 'does not carry over: ' + r['drive_carry']['why']))
         g = tk.Frame(w, background=C['panel'])
         g.pack(fill='x', padx=18, pady=10)
         for i, (k, v) in enumerate(lines):

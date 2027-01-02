@@ -176,7 +176,7 @@ def test_patch_reads_the_store_as_mods_get_saves_it():
             patch.read_drive_store(raw)
             raise AssertionError('a cut .store')
         except patch.PatchError as e:
-            assert '--drive-store none' in str(e)
+            assert 'is not a .store or .units the Drive Loader wrote' in str(e)
 
 
 # ---- the Analog Four MKII: lock codes per track kind ---------------------------------------------------------

@@ -13,6 +13,7 @@
 
 #include <stdint.h>
 #include "analog-rytm-mk2/usbmix.h"
+#include "../core/pointers.h"
 
 #ifndef USB_MIX_INSN                   /* the host test gives its own */
 #define USB_MIX_INSN ((const volatile uint16_t *)0x4010edae)   /* move.l #imm,%d6 */
@@ -70,6 +71,7 @@ int32_t core_usb_mix_factor(void)
     return usb_mix_held ? held_factor : CORE_USB_MIX_UNITY;
 }
 
+const void *core_usb_mix_holder(void) PTR_IN_BOTH(core_usb_mix_holder);
 const void *core_usb_mix_holder(void)
 {
     return holder;

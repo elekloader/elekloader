@@ -5,7 +5,7 @@
 // accounts or storage. `worker` starts the kit's worker from the site, for example
 //   () => new Worker(new URL('elekloader/kit/worker.js', document.baseURI), { type: 'module' })
 // or, through a bundler, new Worker(new URL('…/kit/worker.ts', import.meta.url), { type: 'module' }).
-import type { Added, Answer, BuildResult, Call, Check, Mod, Ready, Stock, VersionField } from './protocol.ts'
+import type { Added, Answer, BuildResult, Call, Check, DriveFiles, DriveRead, Keep, Mod, Ready, Stock, VersionField } from './protocol.ts'
 
 export type BuilderOptions = {
   /** Where the site serves the catalog and its files (absolute, or relative to the page). */
@@ -64,10 +64,14 @@ export function createBuilder(options: BuilderOptions) {
     mods() { return call<Mod[]>('mods') },
     /** Tick a mod, with what it requires: the paths ticked after. */
     tick(enabled: readonly string[], path: string) { return call<string[]>('tick', { enabled, path }) },
-    check(enabled: readonly string[]) { return call<Check>('check', { enabled }) },
+    /** What the unit's .store keeps, or why it is refused. */
+    readDrive(drive: DriveFiles) { return call<DriveRead>('read_drive', { drive }) },
+    check(enabled: readonly string[], keep: Keep = {}) { return call<Check>('check', { enabled, ...keep }) },
     /** What is wrong with an OS version field, if anything, and a file name for the build. */
     version(version: string, enabled: readonly string[]) { return call<VersionField>('version', { version, enabled }) },
-    build(enabled: readonly string[], version: string, name: string, log?: (line: string) => void) { return call<BuildResult>('build', { enabled, version, name }, undefined, log) },
+    build(enabled: readonly string[], version: string, name: string, log?: (line: string) => void, keep: Keep = {}) {
+      return call<BuildResult>('build', { enabled, version, name, ...keep }, undefined, log)
+    },
     /** Stops the worker; the builder cannot be used after. */
     dispose() { closed = true; fail('The builder was closed.') },
   }

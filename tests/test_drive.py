@@ -39,7 +39,7 @@ STD = {'ev_boot': 'ev_x', 'ev_tick': 'ev_tick', 'ev_closed': 'core_handles'}
 
 def flashed(B, pad=0, store=False, stage_top=False, payload_skip=False, abs16=False, std_map=False,
             collections=False, claims=False, stock_shadow=False, ext=False, cold=False, keyed=False,
-            offsets=False):
+            offsets=False, layout=False):
     core = B.core(collections={'ev_tick': {'entry': 4}, 'ev_draw': {'entry': 4},
                                'ev_x': {'entry': 4, 'spare': 1}, 'core_handles': {'entry': 4}})
     core['symbols']['core_zero'] = ['.boot', 0]
@@ -109,6 +109,9 @@ def flashed(B, pad=0, store=False, stage_top=False, payload_skip=False, abs16=Fa
     if offsets:                                 # and its boot allocator places a field's "offset"
         loader['symbols'][desc.OFFSETS] = ['abs', 1]
         loader['exports'].append(desc.OFFSETS)
+    if layout:                                  # and takes back the places the build keeps (the layout record)
+        loader['symbols'][desc.LAYOUT] = ['abs', 1]
+        loader['exports'].append(desc.LAYOUT)
     return [core, loader, fa]
 
 
@@ -503,10 +506,12 @@ TELOS_CODES = {'site', 'flashed', 'early', 'stock', 'region', 'outside'}   # tes
 KNOB_CODES = {'ids'}                                                # test_drive_knobs.py has its
 PAYLOAD_CODES = {'payloads'}                                        # test_drive_payload_skip.py has its
 POOL_CODES = {'pool'}                                               # test_drive_pools.py has its
+MACHINE_CODES = {'machines'}                                        # test_drive_machines.py has its
 
 
 def test_every_code_has_a_fixture():
-    host = set(drive.CODE) - set(drive.BOOT_ONLY) - {'ok'} - TELOS_CODES - KNOB_CODES - PAYLOAD_CODES - POOL_CODES
+    host = set(drive.CODE) - set(drive.BOOT_ONLY) - {'ok'} - TELOS_CODES - KNOB_CODES - PAYLOAD_CODES - POOL_CODES \
+        - MACHINE_CODES
     assert host == set(ROWS), sorted(host ^ set(ROWS))
 
 

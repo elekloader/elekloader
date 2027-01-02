@@ -57,9 +57,12 @@ state zeroed on a machine change, examples/sdk-sine, several synths and
 filters side by side, and an overrun that mutes only its machine. Its
 knob arithmetic check needs nothing.
 
-The **tests** workflow runs `test_units.py`, `test_link_refusals.py` and the
-TypeScript engine's tests (`node --test "js/test/*.test.ts"`) on every pull
-request and every push to `main`. The suites that need stock files do not run
+The **tests** workflow runs `test_units.py`, `test_link_refusals.py`, the
+TypeScript engine's tests (`node --test "js/test/*.test.ts"`) and
+`test_web.mjs`, on a site with the latest release's cores and no shop mods,
+on every pull request and every push to `main`. `test_web.mjs` runs
+`test_units.py` in Pyodide with only the files it copies in: when a unit test
+reads a new one, add it to the list there. The suites that need stock files do not run
 there, so say in the pull request which of them you ran.
 
 ```bash

@@ -49,14 +49,17 @@ may ask for n of them with `"pool_ids": {"name": n}`: the linker gives each a st
 abs16) is written as the i-th id, not as a sum. With a loader that exports `drive_id_pools`, the
 descriptor names each pool and the ids flashed mods hold (claims of kinds 5 and 6), and the boot
 linker gives +Drive mods the others; a build given the unit's /mods/.store (`drive`) gives new ids
-past the +Drive's.
+past the +Drive's. With a loader that exports `drive_machines`, the descriptor names the machine slots
+the flashed build leaves (claims of kind 7: not claimed by number, not held or kept freed in the
+lockfile), and the boot linker gives +Drive mods' "machine_knobs" those; a build given the unit's
+/mods/.store gives new slots past the +Drive's.
 """
 import base64
 import binascii
 import hashlib
 import struct
 
-from . import desc, dsp, sharc, store, syx
+from . import desc, drive_store, dsp, sharc, store, syx
 from .elemod import (ModError, sha, _int, _hex, common_checks, insn_check, overlaps, summarize,
                     parse_converter, parse_needs_core, parse_parts, parse_resources, parse_sites,
                     parts_bytes, resolve_target, format_of, version_key,
@@ -192,7 +195,7 @@ class Mod2:
         extra = set(doc) - COMMON - {'sections', 'symbols', 'exports', 'imports', 'weak',
                                      'relocs', 'collections', 'contribute', 'copied', 'storage', 'sharc',
                                      'sharc_raw', 'knobs', 'machine_knobs', 'pages', 'id_pools', 'pool_ids',
-                                     'events', 'std', 'ext_payload'}
+                                     'events', 'std', 'ext_payload', 'storage_requests'}
         if extra:
             raise ModError('%s: unknown fields %s' % (name, sorted(extra)))
         for k in ('id', 'version', 'target', 'sections'):
@@ -377,6 +380,8 @@ class Mod2:
             self.counts = store.parse_counts(doc)
             self.blobs = store.parse_blobs(doc)
             self.cold = store.parse_cold(doc)
+            self.on_request = store.parse_on_request(doc)
+            self.requests = store.parse_requests(doc)
         except ModError as e:
             raise ModError('%s: %s' % (name, e))
         self.copied = [(_int(c['lo'], name), _int(c['hi'], name), _int(c['to'], name))
@@ -1035,7 +1040,9 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     ...]}) and .machine_notes for their "machine_knobs"; .pool_ids ({pool: {mod id: [id, ...]}})
     and .pool_notes for their "pool_ids"; .pages ({mod id: [first id, count]}). lock: the
     build's lockfile, or None for a new one (elekloader/store.py); drive: what
-    the unit's +Drive keeps (drive_store.reserve), as store.allocate takes it.
+    the unit's +Drive keeps (drive_store.reserve), as store.allocate takes it, or its .store's state
+    (drive_store.decode), whose places the build then takes (drive_store.carry): then .drive_carry says whether it
+    did ({'ok', 'why': the reason it did not, 'lockfile': whether the lockfile knows the .store's build}).
     Raises ModError."""
     if not mods:
         raise ModError('no mods')
@@ -1128,11 +1135,18 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     # core-ar2 0.28: a core that imports __ext_ram keeps a field in its item's spare bits or its extension
     # record: "inline" true, false, or "prefer" (the default; store.place)
     ext = keeps and store.EXT_SYM in core.imports and store.ext_spec(dev.key, core.version) is not None
-    where = {(m.id, sym): w for m in order for sym, w in (getattr(m, 'inline', None) or {}).items()}
-    counts = {(m.id, sym): n for m in order for sym, n in (getattr(m, 'counts', None) or {}).items()}
-    blobs = {(m.id, sym): n for m in order for sym, n in (getattr(m, 'blobs', None) or {}).items()}
+    # "on_request" fields no mod of the set asks for ("storage_requests"): not placed, their symbols 0. A build with
+    # a Drive Loader places them all: a mod loaded later may ask, and the boot can't place a flashed mod's field
+    off = set() if any(desc.SYM in m.imports for m in order) else store.unrequested(
+        [(m.id, getattr(m, 'on_request', None) or (), getattr(m, 'requests', None) or ()) for m in order])
+    where = {(m.id, sym): w for m in order for sym, w in (getattr(m, 'inline', None) or {}).items()
+             if (m.id, sym) not in off}
+    counts = {(m.id, sym): n for m in order for sym, n in (getattr(m, 'counts', None) or {}).items()
+              if (m.id, sym) not in off}
+    blobs = {(m.id, sym): n for m in order for sym, n in (getattr(m, 'blobs', None) or {}).items()
+             if (m.id, sym) not in off}
     where.update({k: False for k in list(counts) + list(blobs)})    # arrays and blobs live in the extension
-    cold = [(m.id, sym) for m in order for sym in (getattr(m, 'cold', None) or ())]
+    cold = [(m.id, sym) for m in order for sym in (getattr(m, 'cold', None) or ()) if (m.id, sym) not in off]
     if cold and (store.COLD_GEO_SYMS[0] not in core.imports or store.cold_spec(dev.key, core.version) is None):
         users = sorted({k[0] for k in cold})
         spec = store.cold_spec(dev.key)
@@ -1144,8 +1158,8 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
         if users and not ext:
             raise ModError('%s declare%s %s storage fields, which %s does not keep (no extension storage)'
                            % (', '.join(users), 's' if len(users) == 1 else '', what, core.label()))
-    decls = [(m.id, sym, scope, bits) for m in order for sym, scope, bits in m.storage]
-    samples = [(m.id, sym) for m in order for sym in (getattr(m, 'samples', None) or ())]
+    decls = [(m.id, sym, scope, bits) for m in order for sym, scope, bits in m.storage if (m.id, sym) not in off]
+    samples = [(m.id, sym) for m in order for sym in (getattr(m, 'samples', None) or ()) if (m.id, sym) not in off]
     if samples:                                 # core-ar2 0.30: the core keeps each slot's identity in a blob
         if store.SAMPLE_IDS not in core.imports or store.ext_spec(dev.key, core.version) is None:
             users = sorted({k[0] for k in samples})
@@ -1154,7 +1168,8 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
         decls.append((core.id, store.SAMPLE_IDS, 'project', 8))
         blobs[(core.id, store.SAMPLE_IDS)] = store.SAMPLE_IDS_BYTES
         where[(core.id, store.SAMPLE_IDS)] = False
-    scenes = {(m.id, sym): per for m in order for sym, per in (getattr(m, 'scenes', None) or {}).items()}
+    scenes = {(m.id, sym): per for m in order for sym, per in (getattr(m, 'scenes', None) or {}).items()
+              if (m.id, sym) not in off}
     if scenes:                                  # core-ar2 0.28: the core moves their elements with stock's
         per = set(scenes.values())                # core-a4mk2 0.14 keeps perf (core_perf_moved) and step, no scenes
         kept = ('scene' not in per or store.SCENE_SYM in core.exports) and \
@@ -1173,11 +1188,25 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
             if n > store.MAX_SCENE_FIELDS:
                 raise ModError('the mods declare %d %s-scope storage fields; %s keeps at most %d'
                                % (n, per, core.label(), store.MAX_SCENE_FIELDS))
-    new_lock, store_notes, store_syms = None, [], {}
+    new_lock, store_notes, store_syms, carry_notes, carried, drive_carry = None, [], {}, [], False, None
     if decls and not keeps:
         users = sorted({d[0] for d in decls})
         raise ModError('%s declare%s mod storage, which %s does not keep'
                        % (', '.join(users), 's' if len(users) == 1 else '', core.label()))
+    if keeps and drive_store.is_state(drive):       # the unit's .store itself: its places go into the lockfile
+        loaders = [m for m in order if desc.SYM in m.imports]
+        if lock is not None:
+            store.check_lock(lock, dev.key)
+        known = drive_store.knows(lock, drive)
+        if any(desc.LAYOUT not in m.exports for m in loaders):
+            old = next(m for m in loaders if desc.LAYOUT not in m.exports)
+            carry_notes = [drive_store.NO_CARRY + '%s takes no places the build keeps (update it)' % old.label()]
+            drive = drive_store.reserve(drive)
+        else:
+            got, drive, carry_notes = drive_store.carry(lock, drive, dev.key, core.version)
+            carried, lock = got is not None, lock if got is None else got
+        drive_carry = {'ok': carried, 'why': '' if carried else carry_notes[0][len(drive_store.NO_CARRY):],
+                       'lockfile': known}
     if keeps:
         if store.IDS_TABLE not in tables:
             raise ModError('%s imports %s but declares no table %s'
@@ -1207,17 +1236,17 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
             raise ModError('%s give%s lockable parameters CCs, which %s does not keep (no table %s)'
                            % (', '.join(sorted({k[0] for k in ccs})), 's' if len({k[0] for k in ccs}) == 1
                               else '', core.label(), store.CCS_TABLE))
-        inits = {(m.id, sym): v for m in order for sym, v in m.inits.items()}
+        inits = {(m.id, sym): v for m in order for sym, v in m.inits.items() if (m.id, sym) not in off}
         if inits and store.INITS_TABLE not in tables:
             users = sorted({k[0] for k in inits})
             raise ModError('%s give%s storage fields an init, which %s does not keep (no table %s)'
                            % (', '.join(users), 's' if len(users) == 1 else '', core.label(), store.INITS_TABLE))
-        handles = [(m.id, sym) for m in order for sym in m.handles]
+        handles = [(m.id, sym) for m in order for sym in m.handles if (m.id, sym) not in off]
         if handles and store.HANDLES_TABLE not in tables:
             users = sorted({k[0] for k in handles})
             raise ModError('%s mark%s storage fields as handles, which %s does not keep (no table %s)'
                            % (', '.join(users), 's' if len(users) == 1 else '', core.label(), store.HANDLES_TABLE))
-        pins = {(m.id, sym): v for m in order for sym, v in m.offsets.items()}
+        pins = {(m.id, sym): v for m in order for sym, v in m.offsets.items() if (m.id, sym) not in off}
         place_notes = []
         if ext:                                     # each field inline or in its extension record (store.place)
             decls, place_notes = store.place(lock, decls, where, dev.key, core.id, core.version, locks=locks,
@@ -1226,8 +1255,8 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
                                              cold=cold)
             pins = store.ext_pins(decls, pins, core.id)
         new_lock, store_notes = store.allocate(lock, decls, dev.key, core.version, locks, ccs, inits, cvs, drive,
-                                               pins, store.MOVES_TABLE in tables, counts, blobs)
-        store_notes = place_notes + store_notes
+                                               pins, store.MOVES_TABLE in tables, counts, blobs, carried)
+        store_notes = carry_notes + place_notes + store_notes
         wide = store.field_entries(new_lock, samples, scenes)
         if wide and store.FIELDS_TABLE not in tables:
             raise ModError("the mods' extension fields need %d bits of a record, past what %s keeps (no table %s)"
@@ -1255,6 +1284,15 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
                 raise ModError('the storage field %s has the name of a symbol a mod exports' % nm)
         for i, data in enumerate(ids):
             entries[store.IDS_TABLE].append((-1, '', i, core, {'data': data, 'relocs': [], 'linker': True}))
+    for _mid, sym in sorted(off):                   # "on_request" and no mod asks for it: not placed, 0
+        store_syms[sym] = 0
+    declared = {(m.id, sym) for m in order for sym, _scope, _bits in m.storage}
+    ids_in = {m.id for m in order}
+    for m in order:                                 # a request for a field the set's mod does not declare
+        for k in getattr(m, 'requests', None) or ():
+            if k[0] in ids_in and k not in declared:
+                store_notes.append('%s asks for the storage field %s:%s, which %s does not declare'
+                                   % (m.id, k[0], k[1], k[0]))
     # knob ids: each "knobs" mod's run, past the ids mods' entries name themselves
     knob_base, knob_notes = {}, []
     if dev.param_ids and (any(m.knobs for m in order) or (new_lock or {}).get('knobs')
@@ -1269,6 +1307,7 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
             raise ModError('the linked mods break a rule:\n  ' + '\n  '.join(bad))
     # machine slots: each "machine_knobs" mod's, past the slots mods claim by number
     machine_slots, machine_notes = {}, []
+    machine_lock = new_lock if new_lock is not None else {}
     if dev.machine_slots and (any(m.machines for m in order) or (new_lock or {}).get('machines')
                               or (new_lock or {}).get('freed_machines')):
         table = dev.machine_slots[0]
@@ -1277,7 +1316,9 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
                   if nm.startswith(prefix) and nm[len(prefix):].isdigit()}
         held = new_lock if new_lock is not None else {}
         machine_slots, machine_notes = store.machines(held, {m.id: m.machines for m in order if m.machines},
-                                                      dev.machine_slots_for(core.version), direct)
+                                                      dev.machine_slots_for(core.version), direct,
+                                                      avoid=held.get(store.DRIVE_KEY, {}).get('machines', ()))
+        machine_lock = held
     # id pools: each "pool_ids" mod's ids from the pool another mod declares
     pool_map, pool_notes = {}, []
     pools = {p: m.id_pools[p] for m in order for p in m.id_pools}
@@ -1387,6 +1428,42 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
     # the loader gives +Drive mods ids from id pools (F_POOLS): each pool and its +Drive range go into
     # claims of kind 5, the ids flashed mods hold into claims of kind 6
     drive_id_pools = any(desc.POOLS in m.exports for m in order)
+    # the loader gives +Drive mods machine slots (F_MACHINES): each slot the flashed build leaves them, with its
+    # knobs, goes into a claim of kind 7: not one a mod claims by number, nor one the lockfile holds or keeps freed
+    drive_machines = bool(dev.machine_slots and any(desc.MACHINES in m.exports for m in order))
+    drive_machine_free = []
+    if drive_machines:
+        mprefix = next(p for t, _at, _n, p in dev.slot_claims if t == dev.machine_slots[0]) + ':'
+        mused = {int(nm[len(mprefix):]) for m in order for nm in m.names
+                 if nm.startswith(mprefix) and nm[len(mprefix):].isdigit()}
+        mused |= {r['slot'] for k in ('machines', 'freed_machines') for r in machine_lock.get(k, [])}
+        drive_machine_free = sorted((v, k) for v, k in dev.machine_slots_for(core.version).items() if v not in mused)
+
+    # the loader gives +Drive mods the places the lockfile keeps for them (F_LAYOUT): the layout record lists every
+    # field it holds, and the freed lock codes, pool ids and machine slots
+    drive_layout = new_lock is not None and any(desc.LAYOUT in m.exports for m in order)
+    if drive_layout and (len(new_lock['fields']) + len(new_lock['freed']) > drive_store.MAX_LISTED
+                         or len(new_lock.get('freed_codes', [])) > drive_store.MAX_LISTED):
+        drive_layout = False
+        store_notes.append('the lockfile keeps more than %d places: mods on the +Drive get new ones, and what they kept '
+                           'built in does not carry over to them' % drive_store.MAX_LISTED)
+
+    def layout_record():
+        if not drive_layout:
+            return {}
+        live = {(r['pool'], r['id']) for r in new_lock.get('pool_ids', [])}
+        cap = dev.machine_slots_for(core.version) if drive_machines else {}
+        busy = {r['slot'] for r in new_lock.get('machines', [])}
+        if drive_machines:
+            busy |= {int(nm[len(mprefix):]) for m in order for nm in m.names
+                     if nm.startswith(mprefix) and nm[len(mprefix):].isdigit()}
+        return {'layout': {
+            'fields': [dict(f, freed=False) for f in new_lock['fields']] + [dict(f, freed=True) for f in new_lock['freed']],
+            'codes': new_lock.get('freed_codes', []),
+            'pool_ids': [r for r in new_lock.get('freed_pool_ids', []) if (r['pool'], r['id']) not in live]
+            [-drive_store.MAX_POOL_IDS:] if drive_id_pools else [],
+            'machines': [dict(r, knobs=cap[r['slot']]) for r in new_lock.get('freed_machines', [])
+                         if r['slot'] in cap and r['slot'] not in busy][-drive_store.MAX_MACHINES:]}}
 
     # core-ar2 0.28: the descriptor's extension record (ABI 1.4): where the extension's RAM is, what the flashed
     # layout takes there, and each extension scope's used bits and generation, for the Drive Loader to grow it
@@ -1413,7 +1490,10 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
         mods = [{'name': m.id, 'version': m.version, 'flags': 1 if m.sites else 0,
                  'kind': desc.KIND_CORE if m is core else desc.KIND_LOADER if desc.SYM in m.imports
                  else desc.KIND_FLASHED,
-                 'exports': sorted((nm, w('sym', m, nm)) for nm in m.exports)} for m in order]
+                 'exports': sorted([(nm, w('sym', m, nm)) for nm in m.exports]
+                                   # its storage requests, for the +Drive's "on_request" fields (address 0)
+                                   + [(desc.REQUEST + '%s:%s' % k, 0) for k in getattr(m, 'requests', None) or ()])}
+                for m in order]
         tabs = []
         for c in sorted(tables):
             keys = []
@@ -1464,7 +1544,8 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
                     for m in order for p in sorted(m.id_pools)]
                    + [(desc.CLAIM_POOL_IDS, index[m.id], '%s %#x %#x' % (p, a, b)) for m in order
                       for p in sorted(m.pool_ids) for a, b in _runs(pool_map.get(p, {}).get(m.id, []))]
-                   if drive_id_pools else []),
+                   if drive_id_pools else [])
+                + [(desc.CLAIM_MACHINE, index[core.id], '%#x %#x' % vk) for vk in drive_machine_free],
                 'area': (w('bss_end'),) + area
                          + (w('glob', desc.STAGING[0]), w('glob', desc.STAGING[1])),
                 'storage': {'trailer': (w('trailer'), trailer_len), 'scopes': scopes},
@@ -1478,7 +1559,9 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
                          | (desc.F_STOCK_SHADOW if stock_shadow else 0)
                          | (desc.F_KNOBS if drive_knobs else 0)
                          | (desc.F_OFFSETS if w('glob', desc.OFFSETS) else 0)
-                         | (desc.F_POOLS if drive_id_pools else 0),
+                         | (desc.F_POOLS if drive_id_pools else 0)
+                         | (desc.F_MACHINES if drive_machines else 0)
+                         | (desc.F_LAYOUT if drive_layout else 0), **layout_record(),
                 'sites': site_map(w), 'prelink': [(lo, hi, k) for lo, hi, k, _what in rel.prelink],
                 # the stock bytes of every range the flashed build writes, where the profile asks for
                 # them (drive_shadow) or the loader does (drive_stock_shadow): a loader on the unit
@@ -1829,7 +1912,7 @@ def link(mods, image, lock=None, *, sharc_stream=None, drive=None):
             info.update(owner=list(payload['owner']), app=sharc_mods[0].id)
             if payload['entries'] is not None:
                 info.update(core=list(core.sharc['owner']), hook=rel.sharc['hook'][0])
-    out.store, out.store_notes = new_lock, store_notes
+    out.store, out.store_notes, out.drive_carry = new_lock, store_notes, drive_carry
     if with_desc:
         out.layout['desc'] = [desc_at, desc_at + desc_len]
     if ext_pay_mod is not None:
