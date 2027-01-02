@@ -254,6 +254,30 @@ class Unit(unittest.TestCase):
         self.assertEqual(out[1], "FORGOT %08x" % nid)
         self.assertEqual(out[2], "CAT " + pm.entry_encode(8, nid, RUN).hex())
 
+    def test_the_layout_before_a_repack_is_indexed(self):
+        # the loader repacked at the last boot and no project was saved since: the boot of a build that took the
+        # repack over indexes that layout, with no file; the sweep and a slot's image leave it so
+        ran = layout(0x3333, [], ids=[0x3000], gens={'sound': 2})
+        now = layout(0x1111, LIVE['fields'], ids=[0x3333], gens={'sound': 2}, fgen=2)
+        old = layout(0x4444, [])
+        files = [(".projects/legacy", b"00001111\n"), (".projects/known", pm.known_index([old]))]
+        def run(prev, live, *lines, files=files):
+            text = ["lay " + ds.encode(live).hex(), "run " + run_words(RUN), "prev " + ds.encode(prev).hex()]
+            text += ["put %s %s" % (n, b.hex()) for n, b in files]
+            return subprocess.run([self.exe], input="\n".join(text + list(lines)) + "\n", capture_output=True, text=True,
+                                  check=True).stdout.splitlines()
+        want = "CAT " + pm.known_index([old, ran]).hex()
+        self.assertEqual(run(ran, now, "boot", "ticks 130", "cat .projects/known", "ls"),
+                         ["BOOT 1 2 0", want, "LS known legacy"])
+        self.assertEqual(run(ran, now, "boot", "core 2 0x3000", "load")[1], "ASK 0 guarded=0")
+        # saved under too, and its slot gone since: the file goes, the record stays
+        filed = files[:1] + [(".projects/known", pm.known_index([old, ran])), (".projects/L00003333", ds.encode(ran))]
+        self.assertEqual(run(now, now, "boot", "ticks 130", "cat .projects/known", "ls", files=filed)[1:],
+                         [want, "LS known legacy"])
+        # the loader's own repack: the layout before it; and none where only the set changed
+        self.assertEqual(run(old, ran, "boot", "cat .projects/known", files=files[:1])[1], "CAT " + pm.known_index([old]).hex())
+        self.assertEqual(run(OLD, LIVE, "boot", "cat .projects/known")[1], "CAT " + pm.known_index([old]).hex())
+
     def test_forget_with_a_full_history(self):
         # 15 ancestors fill the live list: FORGET DATA's new ID still counts as live, so a project saved
         # right after it loads with no prompt

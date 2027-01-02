@@ -37,5 +37,6 @@ given that `.store` keeps them free ([DRIVE.md](DRIVE.md), "+Drive storage", "A 
 - **Kept.** The ids and the freed ids (the latest 512) go into
   `/mods/.store` (the header's flags bit 0, after the knob runs, in any
   format that has them: [DRIVE-BYTES.md](DRIVE-BYTES.md), "/mods/.store"); ids whose pool
-  is gone are freed. A link that never settles keeps the old ones; FORGET
+  is gone are freed. With `F_LAYOUT` a mod's id kept by the build's
+  lockfile comes back too ([DRIVE-CARRY.md](DRIVE-CARRY.md)). A link that never settles keeps the old ones; FORGET
   DATA keeps them too.

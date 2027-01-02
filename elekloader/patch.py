@@ -35,9 +35,10 @@ OLD.syx takes it out of an earlier build when the lockfile is lost.
 
 A unit with the Drive Loader keeps its +Drive mods' storage in /mods/.store
 (docs/DRIVE.md, "+Drive storage"). --drive-store FILE reads that file
-(`elekloader mods get .store`), and the build keeps the lock codes and CCs
-it holds free and says which scopes the loader repacks at the next boot. The
-lockfile keeps it for later builds, until another .store replaces it, or
+(`elekloader mods get .store`), and a mod now built in keeps the places, codes
+and ids the loader gave it, so its saved data stays (docs/DRIVE-CARRY.md); the
+build keeps the other lock codes and CCs it holds free and says which scopes
+the loader repacks at the next boot. The lockfile keeps it for later builds, until another .store replaces it, or
 --drive-store none drops it. A loader with per-project mods keeps the CCs in
 /mods/.units instead (mods/drive-loader-ar2/PROJECTS.md, "The files"): give that file
 too with --drive-units FILE (`elekloader mods get .units`).
@@ -52,7 +53,7 @@ import os
 import sys
 import time
 
-from . import container, devices, drive_store, elemod, formats, link, store
+from . import container, desc, devices, drive_store, elemod, formats, link, store
 from .elemod import sha
 
 
@@ -65,7 +66,10 @@ def build(stock_path, mod_paths, version=None, check_only=False, log=print, lock
     """-> (outputs {'syx': bytes[, 'bin': bytes]} or None, manifest dict).
     lock: the mod-storage lockfile (a dict), or None for a new one; the new
     one is the manifest's 'store'. drive: what the unit's +Drive keeps
-    (read_drive_store), None to keep the lockfile's, False to drop it.
+    (read_drive_state), None to keep the lockfile's, False to drop it; given one, the
+    manifest's 'drive_carry' says whether its mod data carries over (link.link). With drive None, a
+    lockfile and a Drive Loader, its 'drive_new' has the titles of the mods with a field new to the
+    lockfile (store.gained), if any.
     converter: a key of the device's converters ('taktone'): a build for
     it, its needs checked (Device.for_converter). Raises PatchError."""
     try:
@@ -100,6 +104,11 @@ def build(stock_path, mod_paths, version=None, check_only=False, log=print, lock
             raise PatchError(str(e))
         mods = elemod.with_device(mods, dev)
         log('for %s: %s' % (dev.converter.name, dev.converter.convert))
+    dev_conv = dev.converter.key if hasattr(dev.converter, 'key') else dev.converter
+    for m in mods:
+        if m.converter and m.converter != dev_conv:
+            raise PatchError('%s: requires converter %r (target is %s)'
+                             % (m.label(), m.converter, dev_conv or 'stock'))
     v2 = [m for m in mods if isinstance(m, link.Mod2)]
     linked = None
     try:
@@ -148,6 +157,13 @@ def build(stock_path, mod_paths, version=None, check_only=False, log=print, lock
             man['store'] = linked.store
             for n in linked.store_notes:
                 log('storage: ' + n)
+        if linked.drive_carry is not None:
+            man['drive_carry'] = linked.drive_carry
+        if lock is not None and drive is None and any(desc.SYM in m.imports for m in v2):
+            new = store.gained(lock, linked.store)
+            new = [m.doc.get('title', m.id) for m in v2 if m.id != 'core' and m.id in new]
+            if new:
+                man['drive_new'] = new
         if linked.knobs:
             man['knobs'] = linked.knobs
         for n in linked.knob_notes:
@@ -265,18 +281,24 @@ def _read_store_file(path):
             raise PatchError('%s: %s' % (path, e))
     if drive_store.decode(raw) is None:
         raise PatchError('%s is not a .store or .units the Drive Loader wrote (its magic, format, size or CRC); '
-                         'the loader places afresh from such a file: give --drive-store none' % path)
+                         'the loader places afresh from such a file' % path)
     return raw
 
 
-def read_drive_store(path, units=None):
+def read_drive_state(path, units=None):
     """The unit's /mods/.store (as `elekloader mods get .store` writes it, or in its data container), and
-    its /mods/.units when the loader keeps one (per-project layouts) -> what the +Drive keeps
-    (drive_store.reserve). Raises PatchError."""
+    its /mods/.units when the loader keeps one (per-project layouts) -> what the +Drive keeps, its state
+    (drive_store.decode), for build(drive=...). Raises PatchError."""
     raw = _read_store_file(path)
     if units:
         raw = drive_store.merge_units(raw, _read_store_file(units))
-    return drive_store.reserve(drive_store.decode(raw))
+    return drive_store.decode(raw)
+
+
+def read_drive_store(path, units=None):
+    """read_drive_state's, as drive_store.reserve sums it up: a build given this keeps its codes, CCs, ids and slots
+    off the +Drive's, and takes none of its places."""
+    return drive_store.reserve(read_drive_state(path, units))
 
 
 def default_lockfile(stock_path, out, converter=None):
@@ -288,6 +310,15 @@ def default_lockfile(stock_path, out, converter=None):
     except (OSError, devices.UnknownFirmware, formats.FormatError):
         return None
     return os.path.join(os.path.dirname(os.path.abspath(out)), (converter or dev.key) + '.lock.json')
+
+
+def warn_drive_new(man):
+    """Say what a build without the unit's .store may cost the +Drive's mods (docs/DRIVE-CARRY.md)."""
+    if man.get('drive_new'):
+        print('WARNING: new project data in this build: %s. If you ran any mods from the +Drive, do not flash it: '
+              'what they saved may read as empty. Build again with the unit\'s .store and .units (--drive-store, '
+              '--drive-units) and the lockfile from before this build (--lockfile-from the .syx on the unit, with '
+              '--lockfile naming a new file).' % ', '.join(man['drive_new']))
 
 
 def main(argv=None):
@@ -305,8 +336,8 @@ def main(argv=None):
     ap.add_argument('--lockfile-from', metavar='OLD', help='when the lockfile does not exist: '
                     'take it from this earlier build (.syx)')
     ap.add_argument('--drive-store', metavar='FILE', help='the unit\'s /mods/.store (elekloader mods get '
-                    '.store): keep the lock codes and CCs its +Drive mods hold free; "none" drops the '
-                    'lockfile\'s')
+                    '.store): keep the mod data its +Drive mods saved, and their lock codes and CCs '
+                    'free; "none" drops the lockfile\'s')
     ap.add_argument('--drive-units', metavar='FILE', help='with --drive-store: the unit\'s /mods/.units '
                     '(elekloader mods get .units), which holds the CCs on a loader with per-project mods')
     ap.add_argument('--converter', metavar='KEY', help='build for a converter to another product: '
@@ -351,12 +382,13 @@ def main(argv=None):
         drive = False
     elif a.drive_store:
         try:
-            drive = read_drive_store(a.drive_store, a.drive_units)
+            drive = read_drive_state(a.drive_store, a.drive_units)
         except PatchError as e:
-            print('REFUSED: %s' % e)
+            print('REFUSED: %s (--drive-store none builds without it)' % e)
             return 1
+        held = drive_store.reserve(drive)
         print('READ the +Drive\'s .store (layout ID %s) from %s: %d lock codes, %d CCs'
-              % (drive['id'], a.drive_store, store.drive_codes(drive), len(drive['ccs'])))
+              % (held['id'], a.drive_store, store.drive_codes(held), len(held['ccs'])))
     try:
         outputs, man = build(a.stock, a.mod, a.version, a.check, lock=lock, drive=drive, converter=a.converter)
     except PatchError as e:
@@ -364,6 +396,7 @@ def main(argv=None):
         return 1
     if a.check:
         print('OK: the mods combine (nothing written)')
+        warn_drive_new(man)
         return 0
     for p in save(outputs, man, a.out):
         print('WROTE %s' % p)
@@ -377,6 +410,7 @@ def main(argv=None):
     if man.get('converter'):
         t = man['converter']
         print('NEXT for %s: %s (%s)' % (t['name'], t['convert'], t['url']))
+    warn_drive_new(man)
     return 0
 
 

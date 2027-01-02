@@ -156,6 +156,38 @@ int main(void)
 #endif
     }
 #endif
+#ifdef DS_MAX_LISTED
+    b.has_lay = num();                   /* the layout record: its fields, then its freed lock codes */
+    if (b.has_lay) {
+        static struct ds_field lf[DS_MAX_LISTED];
+        static struct ds_tag lc[256];
+        b.nlf = num();
+        for (i = 0; i < b.nlf; i++) {
+            lf[i].scope = (u8)num();
+            lf[i].home = (u8)num();
+            lf[i].off = num();
+            lf[i].bits = (u8)num();
+            lf[i].init = num();
+            lf[i].kind = (u8)num();
+            lf[i].more = num();
+            lf[i].mod = hexstr();
+            lf[i].sym = hexstr();
+        }
+        b.lf = lf;
+        b.nlc = num();
+        for (i = 0; i < b.nlc; i++) {
+            lc[i].v = (u8)num();
+#ifdef DS_KINDS
+            lc[i].kind = (u8)num();
+#else
+            num();
+#endif
+            lc[i].mod = hexstr();
+            lc[i].sym = hexstr();
+        }
+        b.lc = lc;
+    }
+#endif
     n = num();
     for (i = 0; i < n; i++) {
         w[i].mod = hexstr();

@@ -22,8 +22,8 @@ rest of the allocator is [DRIVE.md](DRIVE.md), "+Drive storage".
   payload in a record (an array longer than one starts a payload), or on a
   field's `"offset"` earlier in the set (mods in id order).
 - **Repacked.** A new offset on an item's bits from the low mark up (a
-  field holds or held them), or on a record's bits a kept or parked field
-  holds, repacks the scope: a new generation, its parked fields dropped. A
+  field holds or held them), or on a record's bits below its low mark
+  (likewise: a forgotten field's stay unused), repacks the scope: a new generation, its parked fields dropped. A
   field whose `"offset"` changes moves there, and its data is dropped.
 
 Tests: the "offset" runs of `js/test/drivestore-vectors.json`, the random

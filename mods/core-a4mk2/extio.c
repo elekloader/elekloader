@@ -165,6 +165,7 @@ static void follow(void)
     core_ext_follow = ready && live && !loading;
 }
 
+#ifndef CORE_HOST                              /* tests/core_*_extio_host.c: no interrupts there */
 static unsigned short irq_mask(void)
 {
     unsigned short sr;
@@ -176,6 +177,10 @@ static void irq_restore(unsigned short sr)
 {
     __asm__ volatile("move.w %0,%%sr" : : "d"(sr) : "memory");
 }
+#else
+static unsigned short irq_mask(void) { return 0; }
+static void irq_restore(unsigned short sr) { (void)sr; }
+#endif
 
 static int io_read(void *c, unsigned s, unsigned char *b)
 {
@@ -698,38 +703,16 @@ static void cold_finish(int boot, int slot, unsigned id, unsigned count)
     core_ext_cold_bad = C.bad;
 }
 
-/* After a project load that worked (st_proj_load, before ev_project; the
- * stored project already holds the loaded image's stamp): boot, the boot's
- * load (the working extension beside the state slot stock read, else the
- * other one); slot, a LOAD PROJECT's slot (0..127, its extension), else -1:
- * a load from another source (a recall, which leaves no active slot, a
- * file), which keeps the records when the stamp is the one they are under
- * and has none otherwise. A project with no stamp (saved before 0.14, or
- * with no extension fields) gets a new ID now. A device failure leaves
- * every record at defaults and writes no extension. */
-void core_ext_finish(int boot, int slot)
+/* core_ext_finish's load, under the lock, for a project the guard leaves
+ * alone: its records from where its stamp says, else at defaults */
+static void ext_start(int boot, int slot)
 {
     unsigned id, count;
     int r, b;
-    if (!ready)
-        return;
-    if (core_store_guarded()) {          /* (0.12) a layout this build can't read: no extension */
-        lock();
-        ext_clear(&X);
-        C.live = 0;                      /* (0.15) no cold reads or writes either */
-        cur_id = cur_count = 0;
-        live = 0;
-        follow();
-        log_replay(0);
-        unlock();
-        return;
-    }
-    lock();
     id = core_store_get((unsigned)core_x_id, 0, 0);
     count = core_store_get((unsigned)core_x_count, 0, 0);
     if (!boot && slot < 0 && live && id && id == cur_id && count == cur_count) {
         log_replay(1);                   /* the same project's records: kept */
-        unlock();
         return;
     }
     if (live)
@@ -775,6 +758,48 @@ void core_ext_finish(int boot, int slot)
     log_replay(1);                       /* fields the load wrote (ev_store_adopt), after its conversions */
     if (r != EXT_FAILED)
         ext_restage(&X, &io, work_sector(), id, count);   /* drained by the drain task, header last */
+}
+
+/* After a project load that worked (st_proj_load, before ev_project; the
+ * stored project already holds the loaded image's stamp): boot, the boot's
+ * load (the working extension beside the state slot stock read, else the
+ * other one); slot, a LOAD PROJECT's slot (0..127, its extension), else -1:
+ * a load from another source (a recall, which leaves no active slot, a
+ * file), which keeps the records when the stamp is the one they are under
+ * and has none otherwise. A project with no stamp (saved before 0.14, or
+ * with no extension fields) gets a new ID now. A device failure leaves
+ * every record at defaults and writes no extension. */
+void core_ext_finish(int boot, int slot)
+{
+    if (!ready)
+        return;
+    if (core_store_guarded()) {          /* (0.12) a layout this build can't read: no extension */
+        lock();
+        ext_clear(&X);
+        C.live = 0;                      /* (0.15) no cold reads or writes either */
+        cur_id = cur_count = 0;
+        live = 0;
+        follow();
+        log_replay(0);
+        unlock();
+        return;
+    }
+    lock();
+    ext_start(boot, slot);
+    unlock();
+}
+
+/* The guard lifted (core_store_guard(0), after stored_clear): a project the
+ * guard's load left with no extension starts it as that load would have
+ * unguarded (boot and slot as it had them), so its fields take writes
+ * again. One the guard was put on later (live) keeps its records. UI task. */
+void core_ext_unguard(int boot, int slot)
+{
+    if (!ready || core_store_guarded())
+        return;
+    lock();
+    if (!live)
+        ext_start(boot, slot);
     unlock();
 }
 

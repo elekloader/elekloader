@@ -42,7 +42,10 @@ mod.json:
      "storage": [{"sym", "scope", "bits"}],          mod storage (core-ar2 0.2): fields the
                                                      linker places from the lockfile; "lock":
                                                      true on a sound field gives it a lock
-                                                     code (core-ar2 0.8)
+                                                     code (core-ar2 0.8); "on_request": true
+                                                     places it only while a mod asks for it
+     "storage_requests": ["smpl:smpl_tempo"],        "on_request" fields of other mods this
+                                                     mod asks the linker to place
      "knobs": 4,                                      knob ids (core-ar2 0.13): the linker gives
                                                      the mod 4 ids from 555 up; __knobs is the
                                                      first (`.short __knobs + 2` in a const
@@ -108,6 +111,7 @@ becomes an ordinary site over those zeros, and its labels become absolute
 symbols, so nothing new is needed to load it.
 """
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -300,7 +304,7 @@ def for_release(mod, dev, rel):
 # kept when "exports" leaves them out
 KEPT = desc.AREA_SYMS + desc.STAGING + (desc.STAGE_TOP, desc.PAYLOAD_SKIP, desc.ABS16, desc.STD_MAP,
                                         desc.COLLECTIONS, desc.CLAIMS, desc.STOCK_SHADOW, desc.KNOBS,
-                                        desc.OFFSETS)
+                                        desc.OFFSETS, desc.POOLS, desc.MACHINES, desc.LAYOUT)
 KEPT_PREFIX = 'sdk_alpha_registration_'
 
 
@@ -445,8 +449,21 @@ def build(mdir, stock_path, out_dir=None, extra=None):
             fh.write('        .section .run, "ax"\n        .globl  str_name\n'
                      'str_name: .asciz "%s %s"\n        .balign 2\n' % (mod['name_string'], version))
         srcs.append(p)
+    ext_payload_bytes = None
+    if mod.get('ext_payload') is not None:
+        ep_spec = mod['ext_payload']
+        if not isinstance(ep_spec, str) or not ep_spec:
+            raise BuildError('mod.json: "ext_payload" is a file path')
+        ep_path = os.path.join(mdir, ep_spec)
+        try:
+            with open(ep_path, 'rb') as fh:
+                ext_payload_bytes = fh.read()
+        except OSError as e:
+            raise BuildError('ext_payload: %s' % e) from e
+        if not ext_payload_bytes:
+            raise BuildError('ext_payload: %s is empty' % ep_spec)
     if not srcs and not mod.get('sites') and not extra.get('sites') and not mod.get('fixed') \
-            and not mod.get('dsp') and sharc_doc is None and raw_doc is None:
+            and not mod.get('dsp') and sharc_doc is None and raw_doc is None and ext_payload_bytes is None:
         raise BuildError('mod.json names no sources and no sites: nothing to build')
     defs = []
     for k, v in mod.get('defsym', {}).items():
@@ -754,6 +771,8 @@ def build(mdir, stock_path, out_dir=None, extra=None):
         doc['machine_knobs'] = mod['machine_knobs']
     if mod.get('pages'):                    # page ids the linker gives out (link.py)
         doc['pages'] = mod['pages']
+    if mod.get('storage_requests'):         # "on_request" fields of other mods it asks for (store.parse_requests)
+        doc['storage_requests'] = mod['storage_requests']
     for k in ('id_pools', 'pool_ids'):      # id pools: a mod's to hand out, a mod's ids from one (link.py)
         if mod.get(k):
             doc[k] = mod[k]
@@ -761,6 +780,11 @@ def build(mdir, stock_path, out_dir=None, extra=None):
         doc['events'] = mod['events']
     if mod.get('std'):                      # a core's map: standard event -> its table
         doc['std'] = mod['std']
+    if mod.get('converter') is not None:
+        doc['converter'] = mod['converter']
+    if ext_payload_bytes is not None:
+        doc['ext_payload'] = base64.b64encode(ext_payload_bytes).decode('ascii')
+        doc['build']['ext_payload_sha256'] = sha(ext_payload_bytes)
     raw = (json.dumps(doc, indent=1) + '\n').encode()
     try:
         m = link.Mod2(json.loads(raw), mid)                # the loader's own validation

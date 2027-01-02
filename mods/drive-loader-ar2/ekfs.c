@@ -4,6 +4,33 @@
 
 #include "ekfs.h"
 
+#ifdef DL_HOST
+/* tests/drive_ekfs_ar2_host.c: stock's calls made up, with stock's own arguments */
+void ekh_str_new(void *s, const char *text, void *alloc);
+void ekh_str_del(void *s);
+void ekh_file_new(void *f, void *path, int write);
+void ekh_file_del(void *f);
+int ekh_file_read(void *f, void *buf, unsigned n);
+int ekh_file_size(void *f);
+int ekh_delete(const char *path);
+int ekh_rmdir(const char *path);
+void ekh_dir_new(void *d, const char *path, int recurse);
+void ekh_dir_del(void *d);
+int ekh_dir_count(void *d);
+void ekh_sp_release(void *ctrl);
+#define STR_NEW ekh_str_new
+#define STR_DEL ekh_str_del
+#define FILE_NEW ekh_file_new
+#define FILE_DEL ekh_file_del
+#define FILE_READ ekh_file_read
+#define FILE_SIZE ekh_file_size
+#define FS_DELETE ekh_delete
+#define FS_RMDIR ekh_rmdir
+#define DIR_NEW ekh_dir_new
+#define DIR_DEL ekh_dir_del
+#define DIR_COUNT ekh_dir_count
+#define SP_RELEASE ekh_sp_release
+#else
 /* std::string (copy-on-write, one pointer): ctor from a C string, dtor */
 #define STR_NEW ((void (*)(void *, const char *, void *))0x401bcff0)
 #define STR_DEL ((void (*)(void *))0x401bb540)
@@ -11,16 +38,17 @@
 #define FILE_NEW ((void (*)(void *, void *, int))0x4007dcfa)    /* (file, &path, 0 read / 1 write) */
 #define FILE_DEL ((void (*)(void *))0x4007d956)                 /* closes when open */
 #define FILE_READ ((int (*)(void *, void *, unsigned))0x4007d822)
-#define FILE_NODE ((void *(*)(void *))0x4007d9d2)
-#define NODE_SIZE ((int (*)(void *))0x4007d9ec)                 /* data size, without the header */
+#define FILE_SIZE ((int (*)(void *))0x4007d9ec)                 /* (file): the data's size, without the header; it
+                                                                 * reads the node's number at +8 itself */
 #define FS_DELETE ((int (*)(const char *))0x4007da78)
 #define FS_RMDIR ((int (*)(const char *))0x4007bef8)     /* 0, or -1: an empty folder only (SAMPLES' DELETE DIR, 0x400e77b2) */
 /* a Directory object (0x130 bytes) and its children (route.c's listing before 0.21) */
 #define DIR_NEW ((void (*)(void *, const char *, int))0x4007ed48)
 #define DIR_DEL ((void (*)(void *))0x4007ee02)
 #define DIR_COUNT ((int (*)(void *))0x4007e1bc)
-#define DIR_CHILD 0x4007e794                   /* (dir, i) -> %a0: shared_ptr {node, ctrl} */
 #define SP_RELEASE ((void (*)(void *))0x40170bd8)     /* (&ctrl) */
+#endif
+#define DIR_CHILD 0x4007e794                   /* (dir, i) -> %a0: shared_ptr {node, ctrl} */
 #define NODE_KIND 4                            /* u16, 1: a folder */
 #define NODE_NAME 0x14
 
@@ -56,10 +84,7 @@ int ek_read(ek_file *f, void *buf, unsigned n)
 
 int ek_size(ek_file *f)
 {
-    void *node;
-    if (!f->raw[F_OPEN] || !(node = FILE_NODE(f)))
-        return -1;
-    return NODE_SIZE(node);
+    return f->raw[F_OPEN] ? FILE_SIZE(f) : -1;
 }
 
 void ek_close(ek_file *f)

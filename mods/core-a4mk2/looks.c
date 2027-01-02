@@ -31,6 +31,7 @@
  * drawn. An id without an entry is
  * unchanged (record 0). */
 #include <stdint.h>
+#include "../core/pointers.h"
 
 #define UIRECS ((uint8_t *)0x41856c44)  /* stock's UI records, 84 bytes an id */
 #define UIREC_SIZE 84
@@ -60,6 +61,7 @@ static const struct core_knob_look *look_of(int32_t id)
 }
 
 /* a stock id's own UI record, record 0 for any other (stock's lookup) */
+const void *core_knob_stock_ui(int32_t id) PTR_IN_BOTH(core_knob_stock_ui);
 const void *core_knob_stock_ui(int32_t id)
 {
     return UIRECS + UIREC_SIZE * ((uint32_t)id < STOCK_IDS ? id : 0);

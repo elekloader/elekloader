@@ -11,8 +11,9 @@ import * as formats from './formats.ts'
 import { type Mod2, ddrFor, link } from './link.ts'
 import { apply, type Mod } from './elemod.ts'
 import { basename, build as patchBuild, dirname, loadAny, save } from './patch.ts'
-import { PyException, truthy } from './py.ts'
-import type { Lock } from './store.ts'
+import { PyException, repr, truthy } from './py.ts'
+import type { State as DriveState } from './drivestore.ts'
+import { type Lock, gained } from './store.ts'
 
 /** Python's OSError: a file that is not there. */
 export class OSError_ extends PyException {}
@@ -157,6 +158,10 @@ export const NAME_MAX_IDS = 96
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 
+/** Does the device's TELOS keep mods on the +Drive, with their data's places in /mods/.store (the Drive Loaders)?
+ * gui.has_drive. */
+export const hasDrive = (dev: Device | null): boolean => !!dev?.driveKnobs
+
 export class LoaderModel {
   store: Store
   library: string
@@ -245,10 +250,13 @@ export class LoaderModel {
       throw e
     }
     const cat = get(m.doc, 'category')
+    const badge = m.converter === 'taktone' && m.names.includes('cpu2') ? 'Taktone only \u00b7 uses CPU 2' : null
     const d: Desc = {
       ...base, id: m.id, version: m.version, label: m.label(), for_device: m.dev.key,
       for_label: `${m.dev.name} ${m.rel.version}`,
-      fits: this.dev !== null && m.dev.key === this.dev.key && m.rel === this.rel,
+      converter: m.converter, badge,
+      fits: this.dev !== null && m.dev.key === this.dev.key && m.rel === this.rel
+        && (!m.converter || m.converter === this.converter),
       title: get(m.doc, 'title', m.id), description: get(m.doc, 'description', ''),
       category: truthy(cat) ? cat : (m.format !== 2 ? 'Whole build' : ''),
       author: get(m.doc, 'author', ''), license: get(m.doc, 'license', ''), sha256: m.sha256,
@@ -294,8 +302,11 @@ export class LoaderModel {
     return this.dev
   }
 
-  /** -> {ok, headline, problems, status: {path: [state, text]}, ...}. */
-  check(paths: string[]): Record<string, any> {
+  /** -> {ok, headline, problems, status: {path: [state, text]}, ...}. lock, drive: the mod-storage lockfile and the
+   * unit's .store (its state) the build would take. On a device with a Drive Loader also drive_new, the titles of the
+   * mods with a storage field that is new in the build by its lockfile, drive_lock, whether there is one, and drive_carry,
+   * what the link says of the .store given, or null (gui.LoaderModel.check). */
+  check(paths: string[], lock: Lock | null = null, drive: DriveState | null = null): Record<string, any> {
     const descs = new Map(paths.map(p => [p, this.describe(p)]))
     const status: Record<string, [string, string]> = {}
     if (!this.stock.ok) {
@@ -311,10 +322,24 @@ export class LoaderModel {
     }
     const other = paths.filter(p => !descs.get(p)!.fits)
     if (other.length) {
-      for (const p of other) status[p] = ['warn', 'For ' + (descs.get(p)!.for_label ?? '?')]
+      const problems: string[] = []
+      let convOnly = true
+      for (const p of other) {
+        const d = descs.get(p)!
+        if (d.converter && d.converter !== this.converter && this.dev !== null
+            && d.for_device === this.dev.key && d.for_label === `${this.dev.name} ${this.rel!.version}`) {
+          const c = d.converter as string
+          const cname = this.dev.converters?.[c]?.name ?? c
+          status[p] = ['warn', 'For ' + cname]
+          problems.push(`${d.label}: requires converter ${repr(c)} (target is ${this.converter ?? 'stock'})`)
+        } else {
+          convOnly = false
+          status[p] = ['warn', 'For ' + (d.for_label ?? '?')]
+          problems.push(`${d.label} is made for ${d.for_label ?? '?'}; your stock firmware is ${this.dev!.name} ${this.rel!.version}`)
+        }
+      }
       return {
-        ok: false, headline: 'Made for other firmware', status,
-        problems: other.map(p => `${descs.get(p)!.label} is made for ${descs.get(p)!.for_label ?? '?'}; your stock firmware is ${this.dev!.name} ${this.rel!.version}`),
+        ok: false, headline: convOnly ? 'Requires a converter' : 'Made for other firmware', status, problems,
       }
     }
     if (!paths.length) return { ok: false, headline: 'No mods enabled', problems: [], status, empty: true }
@@ -337,8 +362,8 @@ export class LoaderModel {
           blob: img.length - this.img!.length, sites: mods.reduce((n, m) => n + m.sites.length, 0),
         }
       }
-      L = link(mods as Mod2[], this.img!, null,
-        v2.some(m => (m as Mod2).sharc || (m as Mod2).sharcRaw) ? this.sharcStream() : null)
+      L = link(mods as Mod2[], this.img!, lock,
+        v2.some(m => (m as Mod2).sharc || (m as Mod2).sharcRaw) ? this.sharcStream() : null, drive)
     } catch (e) {
       if (!(e instanceof ModError) && !(e instanceof OSError_)) throw e
       const lines0 = e.message.split('\n').slice(1).map(x => x.trim())
@@ -358,8 +383,15 @@ export class LoaderModel {
     const lay = L.layout
     const loadOrder: Record<string, number | null> = {}
     for (const p of paths) loadOrder[p] = order.get(descs.get(p)!.label) ?? null
+    const more: Record<string, any> = {}
+    if (hasDrive(this.dev)) {
+      const fresh = gained(lock, L.store)
+      more.drive_new = (mods as Mod2[]).filter(m => m.id !== 'core' && fresh.has(m.id)).map(m => get(m.doc, 'title', m.id))
+      more.drive_lock = lock !== null
+      more.drive_carry = L.driveCarry
+    }
     return {
-      ok: true, format: 2, ms: Math.round(now() - t), status, order: L.order, load_order: loadOrder,
+      ok: true, format: 2, ...more, ms: Math.round(now() - t), status, order: L.order, load_order: loadOrder,
       ram: [lay.bss[1] - lay.ddr[0], lay.ddr_size], fast: [lay.fast[1] - lay.fast[0], lay.fast_size],
       blob: lay.blob_len, sites: mods.reduce((n, m) => n + m.sites.length, 0),
     }
@@ -367,9 +399,9 @@ export class LoaderModel {
 
   /** Build, verify and write outPath (+ .json, + .map.json) into the store. -> facts and the files. */
   async build(paths: string[], version: string | null, outPath: string, log: (line: string) => void = () => {},
-    lock: Lock | null = null) {
+    lock: Lock | null = null, drive: DriveState | null = null) {
     const [outputs, man] = await patchBuild({ path: this.stock.path, data: this.store.read(this.stock.path) },
-      paths.map(p => ({ path: p, data: this.store.read(p) })), version || null, false, log, lock, this.converter)
+      paths.map(p => ({ path: p, data: this.store.read(p) })), version || null, false, log, lock, this.converter, drive)
     const files = save(outputs!, man, outPath)
     for (const f of files) this.store.write(f.path, f.data)
     const f = man.output

@@ -16,6 +16,7 @@
  */
 
 #include <stdint.h>
+#include "../core/pointers.h"
 
 /* the live project (the project model's vtable +0x28 returns it): its name
  * the first 16 bytes, which the file save (0x4001141e) copies to the
@@ -60,6 +61,7 @@ static void irq_restore(unsigned short sr)
 }
 
 /* the live project's name: 16 bytes, not always zero-terminated */
+const char *core_project_name(void) PTR_IN_BOTH(core_project_name);
 const char *core_project_name(void)
 {
     return PROJECT_NAME;
@@ -79,11 +81,13 @@ int core_current_kit(void)
 
 /* live kit k (0..127) as edited, the item core_handle_fields passes first
  * for it; 0 out of range */
+void *core_kit_item(int k) PTR_IN_BOTH(core_kit_item);
 void *core_kit_item(int k)
 {
     return (unsigned)k < 128 ? LIVE_KITS + LIVE_KIT_SIZE * k : 0;
 }
 
+void *core_current_kit_item(void) PTR_IN_BOTH(core_current_kit_item);
 void *core_current_kit_item(void)
 {
     return core_kit_item(core_current_kit());
@@ -116,6 +120,7 @@ unsigned core_mutes(void)
 
 /* the current track's sound in the current kit; 0 on the FX and CV tracks
  * (their parameters are the kit's) */
+void *core_current_sound_item(void) PTR_IN_BOTH(core_current_sound_item);
 void *core_current_sound_item(void)
 {
     unsigned char *kit = core_current_kit_item();
@@ -135,11 +140,13 @@ int core_current_pattern(void)
 
 /* live pattern p (0..127), the item core_handle_fields passes for it; 0 out
  * of range */
+void *core_pattern_item(int p) PTR_IN_BOTH(core_pattern_item);
 void *core_pattern_item(int p)
 {
     return (unsigned)p < 128 ? LIVE_PATTERNS + LIVE_PATTERN_SIZE * p : 0;
 }
 
+void *core_current_pattern_item(void) PTR_IN_BOTH(core_current_pattern_item);
 void *core_current_pattern_item(void)
 {
     return core_pattern_item(core_current_pattern());

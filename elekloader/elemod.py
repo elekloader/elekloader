@@ -172,6 +172,16 @@ def parse_needs_core(doc, name):
     return v
 
 
+def parse_converter(doc, name):
+    """-> the converter key a mod is restricted to (e.g. 'taktone'), or None."""
+    v = doc.get('converter')
+    if v is None:
+        return None
+    if not isinstance(v, str) or not v.strip():
+        raise ModError('%s: "converter" is a non-empty string' % name)
+    return v
+
+
 def version_key(v):
     """A version as it sorts: its runs of digits as numbers (2.10 after 2.9), the
     rest as text, digits first (2.0 before 2.0a before 2.1)."""
@@ -216,7 +226,7 @@ def load_any(path):
 
 
 COMMON = {'elemod', 'dtmod', 'id', 'version', 'title', 'description', 'category', 'author', 'license',
-          'target',
+          'target', 'converter',
           'sites', 'resources', 'requires', 'conflicts', 'build', 'signature', 'notes'}
 
 
@@ -236,6 +246,7 @@ class Mod:
             raise ModError('%s: unknown fields %s' % (name, sorted(extra)))
         self.id, self.version = str(doc['id']), str(doc['version'])
         self.dev, self.rel = resolve_target(doc, name)
+        self.converter = parse_converter(doc, name)
         ev = doc.get('ele3_version')        # the version the unit shows (any device)
         if ev is not None:
             n = len(ev.encode('ascii', 'replace')) if isinstance(ev, str) else -1
@@ -363,6 +374,11 @@ def common_checks(mods, image, spans):
     if bad and bad[0].startswith('the mods are for different firmware'):
         return bad
     dev = mods[0].dev
+    dev_conv = dev.converter.key if hasattr(dev.converter, 'key') else dev.converter
+    for m in mods:
+        if m.converter and m.converter != dev_conv:
+            bad.append('%s: requires converter %r (target is %s)'
+                       % (m.label(), m.converter, dev_conv or 'stock'))
     for m in mods:
         for s in m.sites:
             for lo, hi, why in dev.protected:
@@ -470,6 +486,11 @@ def apply(mods, image):
     if bad:
         raise ModError('the mods do not combine:\n  ' + '\n  '.join(bad))
     dev = mods[0].dev
+    dev_conv = dev.converter.key if hasattr(dev.converter, 'key') else dev.converter
+    for m in mods:
+        if m.converter and m.converter != dev_conv:
+            bad.append('%s: requires converter %r (target is %s)'
+                       % (m.label(), m.converter, dev_conv or 'stock'))
     img = bytearray(image)
     for m in mods:
         for s in m.sites:

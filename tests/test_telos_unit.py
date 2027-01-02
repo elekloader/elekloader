@@ -122,5 +122,11 @@ class TelosModsTest(unittest.TestCase):
         self.assertNotIn('a.elemod', u.files)
 
 
+class ActiveNames(unittest.TestCase):
+    def test_names_with_spaces_and_comments(self):
+        raw = b'# chosen over TELOS\n.lib/~T a b.elemod 0123abcd\n.lib/kick.elemod DEADBEEF\n\n'
+        self.assertEqual(T.active_names(raw), ['~T a b.elemod', 'kick.elemod'])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -5,7 +5,6 @@
 | _stock body re-emits before jumping back in.
         .text
         .globl  core_span_site
-        .globl  core_sound_rows_site
         .align  2
 
 | 0x4011bf44(STA, END, frames) -> %d0 the start frame, %d1 the end frame,
@@ -110,23 +109,6 @@ core_span_site:
 9:      move.l  %d3,-(%sp)                      | stock's first two instructions
         move.l  #0x44444444,%d3
         jmp     0x4011bf4c
-
-| 0x400ef184, in the sound setup menu's constructor 0x400eef2e: the call
-| that adds row 1 (0x400727f2(view, row)) and the stack clean-up after it
-| (6 bytes). Core adds the row, then the mods' rows (core_sound_rows_add),
-| and cleans up the stack as stock does.
-core_sound_rows_site:
-        move.l  8(%sp),-(%sp)                   | the row
-        move.l  8(%sp),-(%sp)                   | the view
-        jsr     (%a5)
-        addq.l  #8,%sp
-        move.l  4(%sp),-(%sp)                   | the view
-        move.l  %a5,-(%sp)                      | the add routine
-        jsr     core_sound_rows_add
-        addq.l  #8,%sp
-        movea.l (%sp)+,%a0
-        lea     0x20(%sp),%sp
-        jmp     (%a0)
 
 | (0.34) the rate: 0x4011c686 in 0x4011c1e0's loop over the voices
 | (6 bytes: the step's last scaling and the move to the voice's record),

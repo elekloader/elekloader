@@ -118,3 +118,23 @@ drive_payload_abi:
 | The boot allocator places a storage field's "offset" (F_OFFSETS; dstore.c, DS_W_OFFSET).
         .globl  drive_offsets
         .set    drive_offsets, 1
+| the build descriptor's flags bit 11: +Drive mods take back the places the build's lockfile keeps for them, which
+| the descriptor's layout record lists (dlink.c o_layout, dstore.c home_of)
+        .globl  drive_layout
+        .set    drive_layout, 1
+| drive_payload_at(i) and drive_payload_find(id) for mods built with either gcc: the pointer in %d0 and %a0 (payload.c)
+        .text
+        .align  2
+        .globl  drive_payload_at, drive_payload_find
+drive_payload_at:
+        move.l  4(%sp),-(%sp)
+        jsr     drive_payload_at_in_d0
+        addq.l  #4,%sp
+        movea.l %d0,%a0
+        rts
+drive_payload_find:
+        move.l  4(%sp),-(%sp)
+        jsr     drive_payload_find_in_d0
+        addq.l  #4,%sp
+        movea.l %d0,%a0
+        rts

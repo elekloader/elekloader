@@ -39,7 +39,17 @@ def test_ar2_store_test_folder():
     assert r.returncode == 0 and r.stdout.rstrip().endswith('PASSED'), r.stdout
 
 
+def test_ar2_ekfs_size():
+    """ekfs.c's file size, which the move copies by: stock's size call given the File object."""
+    with tempfile.TemporaryDirectory() as work:
+        exe = os.path.join(work, 'ar2ekfs')
+        subprocess.run(['cc', '-O1', '-Wall', '-DDL_HOST', '-I', SRC, '-o', exe,
+                        os.path.join(HERE, 'drive_ekfs_ar2_host.c'), os.path.join(SRC, 'ekfs.c')], check=True)
+        r = subprocess.run([exe], capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout.rstrip().endswith('PASSED'), r.stdout
+
+
 if __name__ == '__main__':
-    for t in (test_ar2_store, test_ar2_store_test_folder):
+    for t in (test_ar2_store, test_ar2_store_test_folder, test_ar2_ekfs_size):
         t()
         print('ok', t.__name__)

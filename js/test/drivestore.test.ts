@@ -14,7 +14,8 @@ const V0 = JSON.parse(readFileSync(new URL('./drivestore-vectors.json', import.m
 const A4 = JSON.parse(readFileSync(new URL('./drivestore-a4-vectors.json', import.meta.url), 'utf8'))
 
 const base = (j: any) => new ds.Base(j.device, j.scopes, j.flashed_id, j.ancestors, j.codes, j.ccs, j.inits, j.room, 0,
-  j.live_dst ?? false, 'core', j.ext ?? null, j.nfields ?? 0, j.cold ?? null, j.keeps ?? [], j.flashed_keys ?? null)
+  j.live_dst ?? false, 'core', j.ext ?? null, j.nfields ?? 0, j.cold ?? null, j.keeps ?? [], j.flashed_keys ?? null,
+  j.requests ?? [])
 
 test('the allocator: drive_store.py\'s placements, bytes and notes, step by step', () => {
   for (const [V, run] of [...V0.runs.map((r: any) => [V0, r]), ...A4.runs.map((r: any) => [A4, r])]) {
@@ -23,7 +24,7 @@ test('the allocator: drive_store.py\'s placements, bytes and notes, step by step
       const want = run.results[i], what = `${run.name}, step ${i + 1}`
       const b = base(bj)
       if (op === 'fit') {
-        assert.deepEqual({ fit: ds.fit(b, new ds.Want(arg.map((k: string) => V.mods[k]))) }, want, what)
+        assert.deepEqual({ fit: ds.fit(b, new ds.Want(arg.map((k: string) => V.mods[k]), b.requests)) }, want, what)
       } else if (op === 'forget') {
         const [s, changed] = ds.forget(st!, arg)
         st = s
@@ -31,7 +32,7 @@ test('the allocator: drive_store.py\'s placements, bytes and notes, step by step
       } else {
         let p: ds.Placed
         try {
-          p = ds.allocate(b, st, new ds.Want(arg.map((k: string) => V.mods[k])))
+          p = ds.allocate(b, st, new ds.Want(arg.map((k: string) => V.mods[k]), b.requests))
         } catch (e) {
           assert.ok(e instanceof ModError, what)
           assert.deepEqual({ error: (e as Error).message }, want, what)

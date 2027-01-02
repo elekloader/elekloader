@@ -41,8 +41,31 @@ core_seq_exit_site:
 | (0x4011fb66), where a due entry of track %d2's queue slot %d6 is taken to
 | play (6 bytes: the entry's address made in %a3, and %d1 set to 1). Core notes which
 | slot the track's trig came from (core_trig_step), then does the same.
+| A trig the clock queued (the usual one) is taken here, in %d1 and %a3, both
+| set below anyway; any other goes to core_seq_take.
+        .balign 16
 core_seq_take_site:
-        lea     -16(%sp),%sp
+        moveq   #12,%d1
+        cmp.l   %d2,%d1
+        bcs.s   1f
+        moveq   #3,%d1
+        cmp.l   %d6,%d1
+        bcs.s   1f
+        move.l  %d2,%d1
+        lsl.l   #2,%d1
+        add.l   %d6,%d1
+        lea     core_seq_queued,%a3
+        lea     (%a3,%d1.l*4),%a3
+        move.l  (%a3),%d1
+        beq.s   1f
+        clr.l   (%a3)
+        lea     core_seq_taken,%a3
+        move.l  %d1,(%a3,%d2.l*4)
+        movea.l %d5,%a3
+        adda.l  %d4,%a3
+        moveq   #1,%d1
+        rts
+1:      lea     -16(%sp),%sp
         movem.l %d0-%d1/%a0-%a1,(%sp)
         move.l  %d6,-(%sp)
         move.l  %d2,-(%sp)

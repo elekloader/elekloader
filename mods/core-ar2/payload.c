@@ -15,6 +15,7 @@
  */
 
 #include <stdint.h>
+#include "../core/pointers.h"
 
 struct core_payload_entry {
     uint32_t id;
@@ -26,6 +27,7 @@ extern const struct core_payload_entry core_payloads[];   /* ends with a zero en
 
 /* the payload with this id: its address, and its length in *len (if len is
  * not 0); 0 and *len = 0 when no mod in the build carries one */
+const void *core_payload(uint32_t id, uint32_t *len) PTR_IN_BOTH(core_payload);
 const void *core_payload(uint32_t id, uint32_t *len)
 {
     const struct core_payload_entry *e;

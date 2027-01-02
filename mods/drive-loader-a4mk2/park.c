@@ -116,9 +116,9 @@ static int walk_next(struct walk *w, struct rec *r)
         ls = p[17];
         if (sc < 1 || (sc > 2 * DL_STORE_SCOPES && !(w->cold && cs)) || r->bits < 1 || r->bits > MAX_BITS ||
             (r->bits < 32 && dl_rd32(p + 8) >> r->bits) || kind > 3 || (kind != 0) != (more != 0) ||
-            (kind && (sc <= DL_STORE_SCOPES || dl_rd32(p + 8))) || (kind == 3) != cs ||
-            ((kind == 2 || kind == 3) && (r->bits != 8 || more > 1u << 21)) || (kind == 3 && dl_rd32(p + 4) % 8) ||
-            (kind == 1 && more > 1u << 16))
+            (kind && sc <= DL_STORE_SCOPES) || (kind == 3) != cs ||
+            ((kind == 2 || kind == 3) && (r->bits != 8 || dl_rd32(p + 8) || more > 1u << 21)) ||
+            (kind == 3 && dl_rd32(p + 4) % 8) || (kind == 1 && more > 1u << 16))
             return -1;
         /* an extension or cold field's bits count in its item's scope */
         r->scope = (u8)(sc == SC_CPROJECT ? 6 : sc == SC_CGLOBAL ? 3 : sc > DL_STORE_SCOPES ? sc - DL_STORE_SCOPES : sc);

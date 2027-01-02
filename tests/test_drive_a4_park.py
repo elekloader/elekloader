@@ -58,7 +58,7 @@ def far_state(cold=True):
     far = store.XSCOPES + (store.CSCOPES if cold else ())
     st['scopes'].update({s: {'fgen': 1, 'gen': 1, 'low': 0} for s in far})
     st['knobs'], st['freed_knobs'], st['next_knob'] = [], [], 0
-    st['parked'] += [field('~T xa', 'wide', 'xsound', 0, 9), dict(field('~T xa', 'arr', 'xkit', 64, 3), count=40)]
+    st['parked'] += [field('~T xa', 'wide', 'xsound', 0, 9), dict(field('~T xa', 'arr', 'xkit', 64, 3, 5), count=40)]
     if cold:
         st['parked'] += [dict(field('~T cold', 'cp', 'cproject', 800, 8), bytes=5300),
                          dict(field('~T cold', 'cg', 'cglobal', 0, 8), bytes=100)]

@@ -184,7 +184,9 @@ int32_t core_sample_rate_set(int32_t track, int32_t mode, int32_t value);
 
 /* ---- core_sound_rows ------------------------------------------------------
  * A core_sound_rows entry is a function core calls as the sound setup menu
- * is built (at boot), after its MACHINE row, in the entries' order: it
+ * is built (each time stock builds it; from 0.37 through the menu rows,
+ * menus.h, before core_menu_rows' entries for the same place), after its
+ * MACHINE row, in the entries' order: it
  * returns a row to add, a 0x54-byte item made with stock's item
  * constructor (0x40072fbc, as smpl-machines' SMPL MACH row is), or 0 for
  * none. A mod with two rows gives two entries. */

@@ -1,18 +1,17 @@
 {
  "id": "voices",
- "version": "0.1",
+ "version": "0.2",
  "title": "Digital voices",
  "category": "Framework",
  "license": "GPL-2.0-or-later",
  "author": "repeat98, npp1993, irpina",
- "description": "Digital voices for the Analog Rytm MKII, with Modwerk's Rytm base's names, so Modwerk's voice machines (analog-bd, mono-synth, rave-stab) link on core-ar2. A machine in a hidden slot (core_machines) that makes its sound in software declares a record in mw_voices (modwerk/voice.h) and calls mw_voice_run from its engine; this mod does the rest on every physical voice: the trig, the knobs, the stream into the voice's own filter, amp and overdrive, the end of a hit, up to eight types stepped by a tap of one encoder, the SYNTH page's dials and a CPU meter. It also gives ev_sound_applied (each sound applied to a track) and mw_machine_sections (the section a hidden slot's machine sorts under in the machine list, SY machines after stock's). On its own it changes nothing the unit does.",
+ "description": "Digital voices for the Analog Rytm MKII, with Modwerk's Rytm base's names, so Modwerk's voice machines (analog-bd, mono-synth, rave-stab) link on core-ar2. A machine in a hidden slot (core_machines) that makes its sound in software declares a record in mw_voices (modwerk/voice.h) and calls mw_voice_run from its engine; this mod does the rest on every physical voice: the trig, the knobs, the stream into the voice's own filter, amp and overdrive, the end of a hit, up to eight types stepped by a tap of one encoder, the SYNTH page's dials and a CPU meter. It also gives ev_sound_applied (each sound applied to a track) and mw_machine_sections (the section a hidden slot's machine sorts under in the machine list, SY machines after stock's), a table it hands to core-ar2's core_machine_sections (0.2; core 0.40 holds the list's sites). On its own it changes nothing the unit does.",
  "device": "analog-rytm-mk2",
  "os": "1.74",
  "requires": ["core"],
- "resources": {"core": "0.13"},
- "sources": ["voice.c", "voice.s", "sections.c"],
+ "resources": {"core": "0.40"},
+ "sources": ["voice.c", "voice.s"],
  "cflags": [
-  "-DMACHINE_SECTION_AT=0x40257d70",
   "-DIS_KEY_HELD_AT=0x40081c28",
   "-DPROJECT_SINGLETON_AT=0x4017fa0a",
   "-DTRACK_INDEX_OF_AT=0x400b693e",
@@ -38,10 +37,7 @@
   "-DPARAM_INFO_AT=0x419a4888"
  ],
  "sites": [
-  {"addr": "0x4011f654", "stock": "41f98000ea0c", "op": "jsr", "target": "mw_voice_applied_gate"},
-  {"addr": "0x400df664", "stock": "7221202f0004", "op": "jmp", "target": "mw_section_of"},
-  {"addr": "0x400bdc5e", "stock": "4e56ffdc48d70c04", "op": "jmp", "target": "mw_section_before"},
-  {"addr": "0x400bde1c", "stock": "4e56ffdc48d70c04", "op": "jmp", "target": "mw_section_before"}
+  {"addr": "0x4011f654", "stock": "41f98000ea0c", "op": "jsr", "target": "mw_voice_applied_gate"}
  ],
  "storage": [
   {"sym": "mw_voice_type", "scope": "sound", "bits": 3}
@@ -57,6 +53,7 @@
   {"event": "ev_render_out", "fn": "mw_voice_render_out", "order": 50}
  ],
  "contribute": [
-  {"to": "core_params", "order": 10, "data": "00000000", "relocs": [[0, "abs32", "sym:mw_voice_params", 0]]}
+  {"to": "core_params", "order": 10, "data": "00000000", "relocs": [[0, "abs32", "sym:mw_voice_params", 0]]},
+  {"to": "core_machine_sections", "order": 50, "data": "00000000", "relocs": [[0, "abs32", "sym:mw_machine_sections", 0]]}
  ]
 }

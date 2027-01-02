@@ -51,7 +51,8 @@ void pj_layout_name(char *out, u32 id);
 /* ---- the known index: DL_DIR/.projects/known ------------------------------------------------
  * +0 "DLKN", u16 format 1, u16 layouts, +8 u32 size, +12 u32 CRC-32 (this word 0), then per layout:
  * u32 ID, u32 flashed ID, u8 ancestors, u8 sound generation, u8 kit generation, u8 0, u16 fields,
- * u16 0, the ancestors (u32 each), then its sound and kit fields, live then parked, as .store's field
+ * u8 and u8 the flashed
+ * build's sound and kit generations (0 from a loader before 0.13), the ancestors (u32 each), then its sound and kit fields, live then parked, as .store's field
  * records (u8 scope, u8 bits, u16 offset, u32 init, u8 and u8 the names' lengths, u16 0, the names,
  * zeros to 4). An empty index is 16 bytes. */
 /* index + the layout whose .store bytes are lay (its record replacing one of its ID) -> a new index
@@ -63,6 +64,7 @@ u8 *pj_known_drop(const u8 *index, u32 nindex, u32 id, u32 *len);
 int pj_known_count(const u8 *index, u32 nindex);
 
 /* ---- the converter's table (built at boot against the live layout) -------------------------- */
+#define PJ_MASK 16                       /* an item's mod bits, at most */
 struct pj_move {
     u16 src, dst;                        /* bit offsets, most significant first */
     u8 bits;
@@ -71,26 +73,27 @@ struct pj_layout {
     u32 id, flashed;
     u32 anc[DS_MAX_IDS];
     u8 nanc, gen[2];                     /* [0] sound, [1] kit */
+    u8 moved;                            /* the loader had repacked one: same_places (proj.c) needs the record */
     u16 nmv[2];
     struct pj_move *mv[2];
+    u8 keep[2][PJ_MASK];                 /* the flashed build's bits that stay where they are */
 };
 struct pj_table {
     u32 n;
     struct pj_layout *l;                 /* from the heap */
-    u32 live_flashed;
-    u32 used[2];                         /* the flashed build's used bits: sound, kit */
 };
 /* the index's layouts, each field matched against the live layout's (live is its .store bytes:
- * fields or parked, by scope, mod id, symbol, bits and init) -> 0, or -1 (a bad file, no memory).
- * used: dl_store_used's sound and kit. */
+ * fields or parked, by scope, mod id, symbol, bits and init; else a place the flashed build lists) -> 0, or -1 (a
+ * bad file, no memory). fl: dl_store_flashed. */
 int pj_table_build(struct pj_table *t, const u8 *index, u32 nindex, const u8 *live, u32 nlive,
-                   const u32 used[2]);
+                   const struct ds_flashed *fl);
 void pj_table_free(struct pj_table *t);
 /* the layout an item of (id, gen) in scope (STORE_SOUND 1, STORE_KIT 2) was written by: one whose ID
  * or an ancestor's is id, with that generation. -> its index, or -1 */
 int pj_table_find(const struct pj_table *t, int scope, u32 id, u32 gen);
 /* the converter (ev_store_adopt): bits (sound PJ_SOUND_BYTES, kit PJ_KIT_BYTES, most significant bit first) moved to
- * the live layout's places in place, the flashed build's bits kept when the flashed IDs match,
+ * the live layout's places in place, the flashed build's bits kept when the flashed IDs match
+ * (or its layout record lists them and the layout's flashed ID is an ancestor of the live one, not repacked since),
  * everything else zeroed; mask (or 0) gets a 1 for each live bit the conversion wrote, so the
  * adopt handler sets only those. -> 1 converted, 0 not known (bits unchanged). RAM only. */
 int pj_convert(const struct pj_table *t, int scope, u32 id, u32 gen, u8 *bits, u8 *mask);
