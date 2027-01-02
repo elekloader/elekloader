@@ -85,7 +85,7 @@ the same pull requests as the code.
   (twelve reverbs).
 - **Examples to start from** ([examples/](../examples)):
   - `hello-marker`, one C function on the draw event that puts a small square
-    in the corner of every screen; `hello-marker-{dt2,dn2,ot,ar2,a4}` are the
+    in the corner of every screen; `hello-marker-dt2`, `-dn2`, `-ot`, `-ar2`, `-a4` are the
     same for other devices;
   - `hooks-check-ar2`, which subscribes to every event core-ar2 has and
     shows what it counts

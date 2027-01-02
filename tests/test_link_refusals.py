@@ -1529,7 +1529,7 @@ def test_octatrack_fixtures():
 
 
 def test_digitakt_fixtures():
-    assert run_rows('digitakt-mk1') == 5
+    assert run_rows('digitakt-mk1') == 6
 
 
 def test_analog_rytm_fixtures():
