@@ -25,6 +25,7 @@
 #include "analog-rytm-mk2/machines.h"
 #include "analog-rytm-mk2/smpl.h"
 #include "analog-rytm-mk2/lock.h"     /* core_param_value: knob C's own value */
+#include "../core/pointers.h"
 
 #define FIRST_REC 39                    /* the SMPL page's records: sound indices 17..24 */
 #define LAST_REC 46
@@ -44,6 +45,25 @@
                                          * may draw on another range: TUN's is +-24) */
 
 STORE_FIELD(smpl_choice);
+/* (0.8) the slots' tempos: sample scope, 16 bits, stock's 1/120 BPM, 0 none.
+ * "on_request": placed only in a build with a Drive Loader, or in a build or
+ * +Drive set where a mod's mod.json asks for it ("storage_requests": ["smpl-machines:smpl_tempo"]); otherwise
+ * the symbol is 0 and nothing may read or write it. */
+STORE_FIELD(smpl_tempo);
+/* the field's descriptor, through an empty asm: the compiler takes an
+ * object's address as never 0 and would fold the "not placed" test away
+ * (core-ar2 copies core_lfo_dst's to a variable for the same reason) */
+static unsigned tempo_field(void)
+{
+    unsigned f = STORE(smpl_tempo);
+    __asm__("" : "+r"(f));
+    return f;
+}
+#define TEMPO_PLACED (tempo_field() != 0)
+#define TEMPO_MIN 3600                  /* 30.0 BPM */
+#define TEMPO_MAX 36000                 /* 300.0 BPM */
+#define SLOT_FIRST 1                    /* project sample slots 1..127; element slot - 1 */
+#define SLOT_LAST 127
 
 /* knob C: SMP's word (index 19), the sample stock plays, unless the machine
  * asks for a value of its own (SMPL_OWN_C) and the companion smpl-knob-c is
@@ -62,6 +82,7 @@ static int own_c(const struct smpl_machine *m)
 extern const struct smpl_machine *const smpl_machines[];   /* zero-terminated */
 extern const struct smpl_group *const smpl_groups[];       /* zero-terminated, by (order, mod id) */
 extern uint32_t (*const smpl_tempo_srcs[])(int32_t slot); /* zero-terminated: mods' slot tempo lookups */
+extern void (*const smpl_tempo_watch[])(int32_t slot);    /* zero-terminated (0.8): told after each tempo set */
 
 /* the voice each track plays on: BD SD RS CP BT LT MT HT CH OH CY CB */
 static const uint8_t track_voice[12] = {0, 2, 7, 7, 1, 3, 5, 5, 4, 4, 6, 6};
@@ -175,6 +196,7 @@ static const struct smpl_machine *current_machine(void)
 
 /* exported (smpl.h): the machine a sound item runs as the UI sees it (its
  * stored choice), whatever the audio side plays yet */
+const struct smpl_machine *smpl_sound_machine(const void *sound) PTR_IN_BOTH(smpl_sound_machine);
 const struct smpl_machine *smpl_sound_machine(const void *sound)
 {
     return sound ? machine_of((const unsigned char *)sound, track_of((const unsigned char *)sound)) : 0;
@@ -351,17 +373,50 @@ void smpl_quiet(int32_t voice, int32_t blocks)
     }
 }
 
+/* exported (smpl.h, 0.8): 1 when this build keeps slot tempos (smpl_tempo
+ * placed: a mod asked for it), else 0 */
+int smpl_tempo_kept(void)
+{
+    return TEMPO_PLACED;
+}
+
+static int slot_ok(int32_t slot)
+{
+    return slot >= SLOT_FIRST && slot <= SLOT_LAST;
+}
+
 /* exported (smpl.h): a project sample slot's tempo in stock's 1/120 BPM
- * (14400 is 120.0), from the lookups mods add to smpl_tempo_srcs: the first
- * that knows one, in the table's order; 0 when none does. smpl-machines
- * works out nothing itself. */
+ * (14400 is 120.0): the one kept in smpl_tempo (0.8) when it is placed and
+ * the slot has one; else from the lookups mods add to smpl_tempo_srcs: the
+ * first that knows one, in the table's order; 0 when none does.
+ * smpl-machines works out nothing itself. */
 uint32_t smpl_slot_tempo(int32_t slot)
 {
     uint32_t (*const *f)(int32_t) = smpl_tempo_srcs;
     uint32_t t;
+    if (TEMPO_PLACED && slot_ok(slot)
+        && (t = core_store_get_at(tempo_field(), 0, 0, (unsigned)(slot - 1))) != 0)
+        return t;
     for (; *f; f++)
         if ((t = (*f)(slot)) != 0)
             return t;
+    return 0;
+}
+
+/* exported (smpl.h, 0.8): keep tempo (3600..36000, or 0 to clear) for
+ * slot (1..127), then tell smpl_tempo_watch. 0 done; -1 not kept (field not
+ * placed, the project's mod data guarded) or out of range. Writes only: the
+ * caller marks the project edited (core_project_edited) if it wants to. UI
+ * task only. */
+int smpl_slot_tempo_set(int32_t slot, uint32_t tempo)
+{
+    void (*const *w)(int32_t) = smpl_tempo_watch;
+    if (!TEMPO_PLACED || !slot_ok(slot) || core_store_guarded()
+        || (tempo != 0 && (tempo < TEMPO_MIN || tempo > TEMPO_MAX)))
+        return -1;
+    core_store_set_at(tempo_field(), 0, 0, (unsigned)(slot - 1), tempo);
+    for (; *w; w++)
+        (*w)(slot);
     return 0;
 }
 
@@ -516,6 +571,7 @@ static void enow_bump(void)
     enow_gen = g ? g : 1;
 }
 
+const struct smpl_machine *smpl_track_machine(int32_t track) PTR_IN_BOTH(smpl_track_machine);
 const struct smpl_machine *smpl_track_machine(int32_t track)
 {
     int e = (uint32_t)track < 12 ? entry_now((unsigned)track) : 0;
@@ -525,6 +581,7 @@ const struct smpl_machine *smpl_track_machine(int32_t track)
 /* (0.5) the sound track t plays now, as smpl_track_machine sees it:
  * the one the audio side put on it while its SRC machine is the one
  * playing, else the current kit's; 0 none */
+const unsigned char *smpl_track_sound(int32_t track) PTR_IN_BOTH(smpl_track_sound);
 const unsigned char *smpl_track_sound(int32_t track)
 {
     const unsigned char *s, *kit;
@@ -1053,7 +1110,7 @@ int32_t smpl_choose(int32_t track, const struct smpl_machine *m)
     return 0;
 }
 
-/* gate.s, around stock's SRC machine setter 0x400bd1ba (sound, machine,
+/* Around stock's SRC machine setter 0x400bd1ba (sound, machine,
  * track, flag), whose callers are the SRC machine's stepper, its list, MIDI
  * CC 15 and NRPN, a page's paste and clear, and Overbridge. sound is an
  * object whose vtable +0x28 answers the live sound item (stock writes the
@@ -1084,6 +1141,22 @@ void smpl_src_after(void *sound, int32_t track, int32_t before)
     after = machine_of(s, (int)track);
     if (index_of(after) + 1 != before)
         write_defaults(s, (int)track, after);
+}
+
+/* (0.7) core-ar2 0.37's ev_machine_set, around stock's SRC machine setter
+ * (0x400bd1ba): the SMPL machine the sound ran before, then its defaults
+ * written if the setter changed it. */
+static int32_t src_before = -1;
+
+void smpl_machine_set(uint32_t pre, void *sound, int32_t machine, int32_t track)
+{
+    (void)machine;
+    if (pre)
+        src_before = smpl_src_before(sound, track);
+    else {
+        smpl_src_after(sound, track, src_before);
+        src_before = -1;
+    }
 }
 
 static void choice_turn(int delta)

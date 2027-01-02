@@ -42,7 +42,8 @@ def known_record(st):
     ids = st['ids'][:MAX_IDS]
     fields = [f for f in st['fields'] + st['parked'] if f['scope'] in ('sound', 'kit')]
     rec = struct.pack('>IIBBBBHH', st['id'], st['flashed_id'], len(ids), st['scopes']['sound']['gen'],
-                      st['scopes']['kit']['gen'], 0, len(fields), 0)
+                      st['scopes']['kit']['gen'], 0, len(fields),
+                      st['scopes']['sound']['fgen'] << 8 | st['scopes']['kit']['fgen'])
     rec += b''.join(struct.pack('>I', i) for i in ids)
     return rec + b''.join(_field_rec(f) for f in fields)
 
@@ -62,9 +63,14 @@ def _bits_get(b, o):
     return b[o >> 3] >> (7 - (o & 7)) & 1
 
 
-def convert(known, live, used, scope, item_id, gen, bits):
+def _rec_key(f):
+    return f['scope'], f['mod'], f['sym'], f['bits'], f.get('init', 0)
+
+
+def convert(known, live, used, scope, item_id, gen, bits, listed=None, fgen=None, build=()):
     """known: [state] (the index's layouts), live: the live state, used: the flashed build's used bits by
-    scope -> (the converted bytes, the mask of live bits written), or None for an item no known layout
+    scope; listed: the sound and kit fields its layout record lists (None: a build without it), fgen its generations
+    by scope, build its layout ID and ancestors -> (the converted bytes, the mask of live bits written), or None for an item no known layout
     wrote"""
     n = BYTES[scope]
     for L in known:
@@ -74,20 +80,33 @@ def convert(known, live, used, scope, item_id, gen, bits):
     else:
         return None
     out, mask = bytearray(n), bytearray(n)
-    if L['flashed_id'] == live['flashed_id']:
-        for i in range(min(used[scope], 8 * n)):
-            mask[i >> 3] |= 0x80 >> (i & 7)
-            if _bits_get(bits, i):
-                out[i >> 3] |= 0x80 >> (i & 7)
-    places = {}
+    same = L['flashed_id'] == live['flashed_id']
+    # the flashed build's bits: listed, or (no record) all below its mark; they stay when L was placed on the same build,
+    # or on an ancestor of it that no repack separates, less those a field of L was on
+    own = set(range(used[scope])) if listed is None else {
+        f['offset'] + i for f in listed if f['scope'] == scope for i in range(f['bits'])}
+    # the flashed generations whose places are the live build's: its own, those under a loader's repack it took over,
+    # and those under one that a build before it took over
+    gens = {fgen[scope]} if listed is not None else set()
+    for _ in known:
+        for M in known:
+            m, to = M['scopes'][scope], fgen and fgen[scope]
+            if m['fgen'] and m['gen'] in gens and (M['id'] in build or m['gen'] == to == live['scopes'][scope]['gen']
+                                                   and M['id'] in live['ids']):
+                gens = gens | {m['fgen']}
+    older = listed is not None and (L['flashed_id'] in live['ids'] or L['flashed_id'] in build) and L['scopes'][scope]['fgen'] in gens
+    if not same:
+        own -= {f['offset'] + i for f in L['fields'] + L['parked'] if f['scope'] == scope for i in range(f['bits'])}
+    kept = {i for i in own if i < 8 * n} if same or older else set()
+    places = {_rec_key(f): f['offset'] for f in listed or () if f['mod']}   # of several the newest, after the live ones
     for f in live['parked'][::-1] + live['fields'][::-1]:      # the first match in fields then parked wins
         places[(f['scope'], f['mod'], f['sym'], f['bits'], f.get('init', 0))] = f['offset']
-    for f in L['fields'] + L['parked']:
-        if f['scope'] != scope:
-            continue
-        to = places.get((f['scope'], f['mod'], f['sym'], f['bits'], f.get('init', 0)))
-        if to is None:
-            continue
+    moves = [(f, places[_rec_key(f)]) for f in L['fields'] + L['parked'] if f['scope'] == scope and _rec_key(f) in places]
+    for i in kept - {to + i for f, to in moves for i in range(f['bits'])}:
+        mask[i >> 3] |= 0x80 >> (i & 7)
+        if _bits_get(bits, i):
+            out[i >> 3] |= 0x80 >> (i & 7)
+    for f, to in moves:
         for i in range(f['bits']):
             a, b = f['offset'] + i, to + i
             if a < 8 * n and b < 8 * n:

@@ -15,6 +15,7 @@ import * as store from './store.ts'
 import type { Build } from './drive.ts'
 import { crc32 } from './zip.ts'
 import { repr } from './py.ts'
+import * as desc from './desc.ts'
 
 export const MAGIC = 'DLST'
 export const FORMAT = 1
@@ -35,11 +36,15 @@ const FAR = [...XSCOPES, ...CSCOPES]            // the scopes outside the item's
 export const MAX_KNOB_RUNS = 512   // knob runs, and again freed runs, a .store keeps (dstore.h)
 export const FLAG_POOLS = 1                     // the header's flags bit 0: the +Drive mods' pool ids after the knob runs
 export const MAX_POOL_IDS = 512    // pool ids, and again freed ones, a .store keeps (dstore.h)
+export const FLAG_MACHINES = 2                  // the header's flags bit 1: the +Drive mods' machine slots
+export const MAX_LISTED = 1024     // the fields, and the codes, a layout record lists (dstore.h)
+export const MAX_MACHINES = 64     // machine slots, and again freed ones, a .store keeps (dstore.h)
 const KINDS = ['synth', 'fx', 'cv']             // format 2's kind numbers 1..3
 const HEAD = 0x28
 const SCOPE_REC = 8
 const MAX_IDS = 15                              // the last 15 live IDs before this one
 const MAX_ANCESTORS = 15
+const KEEP_OWN = 7                              // carry: the lockfile's earlier IDs kept before .store's
 const MAX_INITS = 63
 const MAX_BITS = 32
 const ID_HASH = 'ELKDRIVE'                      // the layout ID's hash starts with these bytes
@@ -70,21 +75,24 @@ const bump = (g: number) => (g >= 255 ? 1 : g + 1)
 
 export type Field = { mod: string; sym: string; scope: string; offset: number; bits: number; init?: number
   count?: number; bytes?: number         // core-ar2 0.28: an array's elements, a blob's bytes
-  key?: string }                         // a keyed field's key (KEYS)
+  key?: string                           // a keyed field's key (KEYS)
+  home?: boolean }                       // on a place the flashed build keeps for it: not in .store
 type NewField = { mod: string; sym: string; scope: string | null; offset: number | null; bits: number; init?: number
-  count?: number; bytes?: number; key?: string }
+  count?: number; bytes?: number; key?: string; home?: boolean }
 export type Ext = { used: Record<string, number>; gen: Record<string, number>; ram: number; bytes: number; sectors: number }
 export type Cold = { used: Record<string, number>; gen: Record<string, number> }   // core-ar2 0.29
 type WantF = { scope: string; bits: number; init: number; count?: number; bytes?: number; key?: string; mode: store.Where; far: string; pin?: number }
 export type Code = { mod: string; sym: string; code: number; kind?: string }
 export type Cc = { mod: string; sym: string; cc: number }
-export type ScopeState = { fgen: number; gen: number; low: number }
+/** listed: the bits from low up the build listed for named fields when the state was written (Base.namedBits). */
+export type ScopeState = { fgen: number; gen: number; low: number; listed?: number }
 export type State = {
   flashed_id: number; id: number; ids: number[]; scopes: Record<string, ScopeState>
   next_code: number | Record<string, number>
   fields: Field[]; parked: Field[]; codes: Code[]; freed_codes: Code[]; ccs: Cc[]; freed_ccs: Cc[]
   knobs?: store.Knob[]; freed_knobs?: store.Knob[]; next_knob?: number   // formats 3 and 4: the +Drive mods' knob runs
   pool_ids?: store.PoolId[]; freed_pool_ids?: store.PoolId[]             // flags bit 0: the +Drive mods' pool ids
+  machines?: store.Machine[]; freed_machines?: store.Machine[]           // flags bit 1: the +Drive mods' machine slots
 }
 
 // ---- what the flashed build gives ----------------------------------------------------------------------------
@@ -112,13 +120,23 @@ export class Base {
   cold: Cold | null                             // core-ar2 0.29: the descriptor's cold rows
   keeps: Set<string>                            // the keyed scopes the core keeps for loaded mods too (KEEP_SYMS)
   flashedKeys: Record<string, number> | null    // flashed core_ext_fields entries of each key; null where not known
+  /** the flashed modules' storage requests (their '?mod:sym' exports): a +Drive mod's "on_request" field they name is
+   *  placed as if a +Drive mod asked for it */
+  requests: [string, string][]
+  /** what the build's lockfile keeps, from the descriptor's layout record (ABI 1.5): a +Drive field takes the place
+   *  the lockfile kept for it, and the bits between the listed fields are free. null without: all below the used
+   *  mark is taken */
+  layout: desc.DescLayout | null
 
   constructor(device: string, scopes: Record<string, [number, number, number]>, flashedId: number | null,
     ancestors: number[] = [], codes: [number, number][] | null = [], ccs: [number, number][] | null = [], inits = 0,
     room: Record<string, number | null> | null = null, ncodes = 0, liveDst = false, core = 'core',
     ext: Ext | null = null, nfields = 0, cold: Cold | null = null, keeps: Iterable<string> = [],
-    flashedKeys: Record<string, number> | null = null) {
+    flashedKeys: Record<string, number> | null = null, requests: Iterable<[string, string]> = [],
+    layout: desc.DescLayout | null = null) {
     this.device = device
+    this.layout = layout
+    this.requests = [...requests].map(([a, b]) => [a, b] as [string, string])
     this.keeps = new Set(ext === null ? [] : keeps)
     this.flashedKeys = flashedKeys === null ? null : { ...flashedKeys }
     this.ext = ext === null ? null : { used: { ...ext.used }, gen: { ...ext.gen }, ram: ext.ram ?? 0, bytes: ext.bytes ?? 0,
@@ -146,6 +164,24 @@ export class Base {
     return this.scopes[s]
   }
 
+  /** The spans of an item scope the flashed build's listed fields take, live and freed, sorted; without a layout
+   *  record, everything below the used mark. drive_store.Base.listed. */
+  listed(s: string): [number, number][] {
+    if (this.layout === null) return this.scopes[s][1] ? [[0, this.scopes[s][1]]] : []
+    return spans(this.layout.fields.filter(f => f.scope === s))
+  }
+
+  /** The bits of an item scope no flashed field takes. */
+  freeBits(s: string): number {
+    const room = this.scopes[s][0]
+    return room - this.listed(s).reduce((n, [a, b]) => n + Math.max(0, Math.min(b, room) - a), 0)
+  }
+
+  /** How many bits of an item scope from low up the build lists for named fields. drive_store.Base.named_bits. */
+  namedBits(s: string, low: number): number {
+    return namedFrom(this.layout!.fields.filter(f => f.scope === s), low)
+  }
+
   /** The scopes outside the items' bytes this build keeps: the extension's, then the cold ones. */
   farScopes(): string[] { return [...(this.ext !== null ? XSCOPES : []), ...(this.cold !== null ? CSCOPES : [])] }
 
@@ -156,7 +192,7 @@ export class Base {
   /** A flashed core_lock_codes entry's kind (core-a4mk2's lock.c kind_of_entry), null without kinds. */
   entryKind(d: number, c: number): string | null {
     if (!this.kinds.length) return null
-    return d >>> 28 === 1 ? 'synth' : (c & store.CV_FLAG) !== 0 ? 'cv' : 'fx'
+    return d >>> 28 === 1 || d >>> 28 === 7 ? 'synth' : (c & store.CV_FLAG) !== 0 ? 'cv' : 'fx'
   }
 
   /** The flashed build's codes of a kind. */
@@ -219,7 +255,11 @@ export class Base {
       ccs === null && tab(store.CCS_TABLE) === undefined ? [] : ccs, inits, room, ct?.count ?? 0,
       ex.has(LFO_DSTS), build.modules[0]?.name ?? 'core',
       ext, tab(store.FIELDS_TABLE)?.count ?? 0, cold, KEYS.filter(k => (KEEP_SYMS[k] ?? []).some(x => ex.has(x))),
-      fe === null ? null : Object.fromEntries(KEYS.map(k => [k, 0])))
+      fe === null ? null : Object.fromEntries(KEYS.map(k => [k, 0])),
+      [...ex].filter(x => x.startsWith(desc.REQUEST) && x.includes(':')).map(x => {
+        const i = x.indexOf(':')
+        return [x.slice(desc.REQUEST.length, i), x.slice(i + 1)] as [string, string]
+      }), build.layout)
   }
 }
 
@@ -236,10 +276,17 @@ export class Want {
   cold = new Set<string>()                      // core-ar2 0.29: the cold blobs ("cold": true)
   keys = new Map<string, string>()              // the keyed fields: 'scene', 'perf', 'sample' or 'step'
   pins = new Map<string, number>()              // the fields with an "offset": their first bit
+  flashedRequests: [string, string][] = []      // the flashed build's storage requests (Base.requests)
+  onRequest = new Set<string>()                 // the "on_request" fields
+  asks = new Map<string, Set<string>>()         // each mod's requests
 
-  constructor(mods: Record<string, any>[] = []) {
+  /** mods: mod documents ("id", "storage" and "storage_requests"), any order; requests: the flashed build's storage
+   *  requests (Base.requests). An "on_request" field no mod of the set and no flashed module asks for is left out, as
+   *  if not declared (so a placed one parks). */
+  constructor(mods: Record<string, any>[] = [], requests: Iterable<[string, string]> = []) {
     const sorted = [...mods].sort((a, b) => cmpStr(a.id, b.id))
     this.mods = sorted.map(m => m.id)
+    this.flashedRequests = [...requests].map(([a, b]) => [a, b] as [string, string])
     for (let m of sorted) {
       const mid = m.id as string
       // sample, scene, perf and step fields, as the arrays and blobs the flashed linker lays them out as
@@ -262,14 +309,34 @@ export class Want {
       for (const [s, v] of store.parseInline(m)) this.inline.set(K(mid, s), v)
       for (const [s, v] of store.parseCounts(m)) this.counts.set(K(mid, s), v)
       for (const [s, v] of store.parseBlobs(m)) this.blobs.set(K(mid, s), v)
+      for (const s of store.parseOnRequest(m)) this.onRequest.add(K(mid, s))
+      this.asks.set(mid, new Set(store.parseRequests(m).map(([a, b]) => K(a, b))))
     }
+    this.dropUnrequested()
+  }
+
+  /** Leave out the "on_request" fields of this set that nothing asks for (store.unrequested). */
+  dropUnrequested(): void {
+    const asked = new Set(this.flashedRequests.map(([a, b]) => K(a, b)))
+    for (const v of this.asks.values()) for (const k of v) asked.add(k)
+    const off = new Set([...this.onRequest].filter(k => !asked.has(k)))
+    if (!off.size) return
+    const on = (k: string) => !off.has(k)
+    this.decls = this.decls.filter(d => on(K(d[0], d[1])))
+    for (const name of ['locks', 'ccs', 'lfos', 'rough', 'routes', 'handles', 'cvs', 'cold'] as const)
+      this[name] = new Set([...this[name]].filter(on))
+    for (const name of ['inits', 'inline', 'counts', 'blobs', 'keys', 'pins'] as const)
+      (this as any)[name] = new Map([...(this as any)[name]].filter(([k]: [string]) => on(k)))
+    for (const k of off) this.onRequest.delete(k)
   }
 
   /** The same declarations, of the given mods only. */
   of(mods: string[]): Want {
-    const w = new Want(), keep = new Set(mods)
+    const w = new Want([], this.flashedRequests), keep = new Set(mods)
     const mine = (k: string) => keep.has(unK(k)[0])
     w.mods = this.mods.filter(m => keep.has(m))
+    w.onRequest = new Set([...this.onRequest].filter(mine))
+    w.asks = new Map([...this.asks].filter(([m]) => keep.has(m)).map(([m, v]) => [m, new Set(v)]))
     w.decls = this.decls.filter(d => keep.has(d[0]))
     for (const name of ['locks', 'ccs', 'lfos', 'rough', 'routes', 'handles', 'cvs', 'cold'] as const)
       w[name] = new Set([...this[name]].filter(mine))
@@ -279,6 +346,7 @@ export class Want {
     w.blobs = new Map([...this.blobs].filter(([k]) => mine(k)))
     w.keys = new Map([...this.keys].filter(([k]) => mine(k)))
     w.pins = new Map([...this.pins].filter(([k]) => mine(k)))
+    w.dropUnrequested()                         // a requester left out takes its requests with it
     return w
   }
 
@@ -351,21 +419,30 @@ function withCore(base: Base, want: Want): Want {
 const X = (s: string) => 'x' + s
 const keyOf = (f: { mod: string; sym: string }) => K(f.mod, f.sym)
 const byKey = (a: { mod: string; sym: string }, b: { mod: string; sym: string }) => cmpKey([a.mod, a.sym], [b.mod, b.sym])
+const bySpan = (a: [number, number], b: [number, number]) => a[0] - b[0] || a[1] - b[1]
 const spans = (fs: Field[]): [number, number][] =>
-  fs.map(f => [f.offset, f.offset + store.span(f)] as [number, number]).sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  fs.map(f => [f.offset, f.offset + store.span(f)] as [number, number]).sort(bySpan)
+/** How many bits from low up the named ones of fs take. */
+const namedFrom = (fs: Field[], low: number) => spans(fs.filter(f => f.mod !== ''))
+  .reduce((n, [a, b]) => n + (b > low ? b - Math.max(a, low) : 0), 0)
+/** What a field is and where it is. drive_store._fkey. */
+const fkey = (f: Field) => [f.mod, f.sym, f.scope, f.offset, f.bits, f.init ?? 0, f.count ?? 0, f.bytes ?? 0].join('\0')
+const ckey = (c: Code) => [c.kind ?? '', c.code, c.mod, c.sym].join('\0')
+const overlap = (sp: [number, number][]) => sp.some((q, i) => i > 0 && q[0] < sp[i - 1][1])
 
 /** Does a placed field need a core_ext_fields entry? drive_store._wide. */
 function isWide(f: { scope: string | null; offset: number | null; count?: number; bytes?: number }): boolean {
   return CSCOPES.includes(f.scope!) || XSCOPES.includes(f.scope!) && (f.offset! >= store.WIDE || !!f.count || !!f.bytes)
 }
 
-/** Place fields of an extension scope above the flashed build's used bits, clear of held: first the pinned ones at
+/** Place fields of an extension scope above the flashed build's used bits and the low mark low (bits any field
+ * holds or held: a forgotten field's stay unused until a repack), clear of held: first the pinned ones at
  * their offsets, then the others in order. -> the end bit, or null where a pinned field's bits are taken.
  * drive_store._xpack. */
 function xpack(base: Base, xs: string, fs: NewField[], held: Field[] = [], pins: Map<string, number> = new Map(),
-  room: number = base.info(xs)[0]): number | null {
+  room: number = base.info(xs)[0], low = 0): number | null {
   const used = base.info(xs)[1]
-  const taken: [number, number][] = [[0, used], ...spans(held)]
+  const taken: [number, number][] = [[0, Math.max(used, low)], ...spans(held)]
   let end = Math.max(used, ...taken.map(([, b]) => b))
   for (const f of [...fs.filter(f => pins.has(keyOf(f))), ...fs.filter(f => !pins.has(keyOf(f)))]) {
     let at: number | null
@@ -397,21 +474,23 @@ function pinnedScope(base: Base, w: Want, d: [string, string, string, number]): 
   const k = K(d[0], d[1]), scope = d[2], m = w.mode(k, base.ext !== null)
   if (m === true) return scope
   if (m === false) return w.far(k, scope)
-  const [room, used] = base.scopes[scope]
-  return used <= w.pins.get(k)! && w.pins.get(k)! + d[3] <= room ? scope : w.far(k, scope)
+  const lo = w.pins.get(k)!, hi = lo + d[3]
+  return hi <= base.scopes[scope][0] && !base.listed(scope).some(([a, b]) => a < hi && lo < b) ? scope : w.far(k, scope)
 }
 
 /** The first field with an "offset" whose bits are not all there for it. -> [its key, the bits that clash], or null.
  * drive_store._pin_clash. */
-function pinClash(base: Base, w: Want): [string, number] | null {
+function pinClash(base: Base, w: Want, homes: Map<string, Field>): [string, number] | null {
   const taken: Record<string, [number, number][]> = {}
   for (const d of w.decls) {
     const k = K(d[0], d[1])
-    if (!w.pins.has(k)) continue
+    if (!w.pins.has(k) || homes.has(k)) continue
     const s = pinnedScope(base, w, d), f = w.shape(k, d[3])
     const [room, used] = base.info(s)
     const lo = w.pins.get(k)!, n = store.span(f), hi = lo + n
-    let bad = Math.min(n, Math.max(0, used - lo) + Math.max(0, hi - room))
+    const under = SCOPES.includes(s) ? base.listed(s).reduce((t, [a, b]) => t + Math.max(0, Math.min(hi, b) - Math.max(lo, a)), 0)
+      : Math.max(0, used - lo)
+    let bad = Math.min(n, under + Math.max(0, hi - room))
     const page = f.bytes ? null : store.pageOf(s)
     if (bad || !page) { /* as it is */ }
     else if (n <= page && Math.floor(lo / page) !== Math.floor((hi - 1) / page)) bad = hi - Math.floor((hi - 1) / page) * page
@@ -425,10 +504,12 @@ function pinClash(base: Base, w: Want): [string, number] | null {
 
 /** A scope's inline fields around pinned ones, from top down: pinned [offset, bits] stay; each of musts, then each
  * of prefs, at the highest bits below top clear of those placed, a pref only at or above used. -> [musts' offsets,
- * prefs' offsets (null: no room), the lowest bit]. drive_store._top_place. */
-function topPlace(top: number, used: number, pinned: [number, number][], musts: number[], prefs: number[]):
-  [number[], (number | null)[], number] {
-  const taken: [number, number][] = pinned.map(([a, n]) => [a, a + n])
+ * prefs' offsets (null: no room), the lowest bit]. listed: the flashed build's spans (Base.listed with a layout
+ * record), which stay clear too and don't count in the lowest bit. drive_store._top_place. */
+function topPlace(top: number, used: number, pinned: [number, number][], musts: number[], prefs: number[],
+  listed: [number, number][] = []): [number[], (number | null)[], number] {
+  const ours: [number, number][] = pinned.map(([a, n]) => [a, a + n])
+  const taken = [...listed, ...ours]
   const fit = (n: number) => {
     let at = top - n
     for (;;) {
@@ -438,33 +519,68 @@ function topPlace(top: number, used: number, pinned: [number, number][], musts: 
     }
   }
   const mo: number[] = [], po: (number | null)[] = []
-  for (const n of musts) { const at = fit(n); mo.push(at); taken.push([at, at + n]) }
+  for (const n of musts) { const at = fit(n); mo.push(at); taken.push([at, at + n]); ours.push([at, at + n]) }
   for (const n of prefs) {
     const at = fit(n)
     po.push(at >= used ? at : null)
-    if (at >= used) taken.push([at, at + n])
+    if (at >= used) { taken.push([at, at + n]); ours.push([at, at + n]) }
   }
-  return [mo, po, Math.min(top, ...taken.map(([a]) => a))]
+  return [mo, po, Math.min(top, ...ours.map(([a]) => a))]
+}
+
+/** Where an item scope's +Drive fields start and what they go around: [the used mark, no spans], or with a layout
+ * record [0, the listed spans]. drive_store._around. */
+const around_ = (base: Base, s: string): [number, [number, number][]] =>
+  base.layout === null ? [base.scopes[s][1], []] : [0, base.listed(s)]
+
+/** The fields of w the flashed build's lockfile keeps a place for: a freed field of the same mod, name and shape, where
+ * the field may go; of several, the newest. -> key -> the listed field. drive_store._homes. */
+function homesOf(base: Base, w: Want): Map<string, Field> {
+  const out = new Map<string, Field>()
+  if (base.layout === null) return out
+  const freed = new Map<string, Field[]>()
+  for (const f of base.layout.fields)
+    if (f.freed && f.mod !== '') {
+      if (!freed.has(keyOf(f))) freed.set(keyOf(f), [])
+      freed.get(keyOf(f))!.push(f)
+    }
+  const dst = base.dstFields(w.decls, w.lfos), dstK = new Set(dst.map(d => d.join('\0')))
+  for (const d of [...w.decls, ...dst]) {
+    const [mid, sym, scope, bits] = d, k = K(mid, sym)
+    const mode = dstK.has(d.join('\0')) ? true : w.mode(k, base.ext !== null)
+    for (const f of freed.get(k) ?? []) {
+      if (store.baseScope(f.scope) !== scope || f.bits !== bits || (f.init ?? 0) !== (w.inits.get(k) ?? 0)
+        || (f.count ?? 0) !== (w.counts.get(k) ?? 0) || (f.bytes ?? 0) !== (w.blobs.get(k) ?? 0)
+        || !base.allScopes().includes(f.scope) || CSCOPES.includes(f.scope) !== w.cold.has(k)
+        || (w.pins.has(k) && w.pins.get(k) !== f.offset)
+        || (mode !== store.PREFER && mode !== SCOPES.includes(f.scope))) continue
+      out.set(k, f)
+    }
+  }
+  return out
 }
 
 /** Each field's scope in a fresh placement of w; low gets the lowest bit of a scope with pinned fields.
  * drive_store._fresh_scopes. */
 function freshScopes(base: Base, w: Want, low: Record<string, number> | null = null): Map<string, string> {
   const ext = base.ext !== null, out = new Map<string, string>(), free: Record<string, number> = {}
-  const extra = base.dstFields(w.decls, w.lfos)
-  const by = [...w.decls].sort((a, b) => cmpKey([a[0], a[1]], [b[0], b[1]]))
-  const pinned = new Map(w.decls.filter(d => w.pins.has(K(d[0], d[1]))).map(d => [K(d[0], d[1]), pinnedScope(base, w, d)]))
+  const homes = homesOf(base, w)                // on places the flashed build keeps: the others go around them
+  const decls = w.decls.filter(d => !homes.has(K(d[0], d[1])))
+  const extra = base.dstFields(w.decls, w.lfos).filter(d => !homes.has(K(d[0], d[1])))
+  const by = [...decls].sort((a, b) => cmpKey([a[0], a[1]], [b[0], b[1]]))
+  const pinned = new Map(decls.filter(d => w.pins.has(K(d[0], d[1]))).map(d => [K(d[0], d[1]), pinnedScope(base, w, d)]))
   const around = new Map<string, boolean>()
   for (const s of SCOPES) {
     const [room, used] = base.scopes[s]
     free[s] = room - used - extra.filter(d => d[2] === s).reduce((n, d) => n + d[3], 0)
-      - w.decls.filter(d => d[2] === s && w.mode(K(d[0], d[1]), ext) === true).reduce((n, d) => n + d[3], 0)
-    if ([...pinned.values()].includes(s)) {
-      const musts = [...w.decls.filter(d => d[2] === s && !pinned.has(K(d[0], d[1])) && w.mode(K(d[0], d[1]), ext) === true),
+      - decls.filter(d => d[2] === s && w.mode(K(d[0], d[1]), ext) === true).reduce((n, d) => n + d[3], 0)
+    if ([...pinned.values()].includes(s) || base.layout !== null) {
+      const musts = [...decls.filter(d => d[2] === s && !pinned.has(K(d[0], d[1])) && w.mode(K(d[0], d[1]), ext) === true),
         ...extra.filter(d => d[2] === s)].sort((a, b) => cmpKey([a[0], a[1]], [b[0], b[1]]))
       const prefs = by.filter(d => d[2] === s && !pinned.has(K(d[0], d[1])) && w.mode(K(d[0], d[1]), ext) === store.PREFER)
-      const [, po, lo] = topPlace(room, used, w.decls.filter(d => pinned.get(K(d[0], d[1])) === s)
-        .map(d => [w.pins.get(K(d[0], d[1]))!, d[3]] as [number, number]), musts.map(d => d[3]), prefs.map(d => d[3]))
+      const [floor, listed] = around_(base, s)
+      const [, po, lo] = topPlace(room, floor, decls.filter(d => pinned.get(K(d[0], d[1])) === s)
+        .map(d => [w.pins.get(K(d[0], d[1]))!, d[3]] as [number, number]), musts.map(d => d[3]), prefs.map(d => d[3]), listed)
       prefs.forEach((d, i) => around.set(K(d[0], d[1]), po[i] !== null))
       if (low) low[s] = lo
     }
@@ -478,6 +594,7 @@ function freshScopes(base: Base, w: Want, low: Record<string, number> | null = n
     else if (bits <= free[scope]) { out.set(k, scope); free[scope] -= bits }
     else out.set(k, X(scope))
   }
+  for (const [k, f] of homes) out.set(k, f.scope)
   return out
 }
 
@@ -485,14 +602,15 @@ function freshScopes(base: Base, w: Want, low: Record<string, number> | null = n
  * drive_store._ext_need. */
 function extNeed(base: Base, w: Want): [number, number] {
   if (base.ext === null) return [0, 0]
-  const sc = freshScopes(base, w)
+  const sc = freshScopes(base, w), homes = homesOf(base, w)
   const fs: Record<string, NewField[]> = Object.fromEntries(XSCOPES.map(xs => [xs, []]))
   for (const [mid, sym, , bits] of [...w.decls].sort((a, b) => cmpKey([a[0], a[1]], [b[0], b[1]]))) {
     const xs = sc.get(K(mid, sym))!
-    if (XSCOPES.includes(xs)) fs[xs].push({ ...w.shape(K(mid, sym), bits), mod: mid, sym, scope: xs, offset: null })
+    if (XSCOPES.includes(xs) && !homes.has(K(mid, sym))) fs[xs].push({ ...w.shape(K(mid, sym), bits), mod: mid, sym, scope: xs, offset: null })
   }
-  const cold = [...sc.values()].filter(v => CSCOPES.includes(v)).length   // core-ar2 0.29: a cold blob's entry
-  const wide0 = XSCOPES.reduce((n, xs) => n + fs[xs].filter(f => f.count || f.bytes).length, 0) + cold
+  const fixed = [...sc.values()].filter(v => CSCOPES.includes(v)).length   // core-ar2 0.29: a cold blob's entry
+    + [...homes.values()].filter(f => XSCOPES.includes(f.scope) && isWide(f)).length
+  const wide0 = XSCOPES.reduce((n, xs) => n + fs[xs].filter(f => f.count || f.bytes).length, 0) + fixed
   let ends: Record<string, number>
   try {
     ends = Object.fromEntries(XSCOPES.map(xs => [xs, xpack(base, xs, fs[xs], [], w.pins)!]))
@@ -501,7 +619,7 @@ function extNeed(base: Base, w: Want): [number, number] {
     throw e
   }
   const g = extGeo(base, ends)
-  return [g ? g.sectors : 0, XSCOPES.reduce((n, xs) => n + fs[xs].filter(f => isWide(f)).length, 0) + cold]
+  return [g ? g.sectors : 0, XSCOPES.reduce((n, xs) => n + fs[xs].filter(f => isWide(f)).length, 0) + fixed]
 }
 
 // ---- the room ------------------------------------------------------------------------------------------------
@@ -522,26 +640,32 @@ const DST_SYMS: string[] = [store.LOCK_DST, store.FX_LOCK_DST]
 const dstSym = (scope: string) => scope === 'sound' ? store.LOCK_DST : store.FX_LOCK_DST
 
 function needs(base: Base, w: Want): [string, number, number, (k: string) => boolean][] {
-  const clash = pinClash(base, w)
+  const homes = homesOf(base, w)                // no room of its scope; still its table entries and its code
+  const clash = pinClash(base, w, homes)
   if (clash) return [['offset', clash[1], 0, k => k === clash[0]]]   // a field's "offset" not all there: first
   const out: [string, number, number, (k: string) => boolean][] = []
-  const extra = base.dstFields(w.decls, w.lfos)
+  const extra = base.dstFields(w.decls, w.lfos).filter(d => !homes.has(K(d[0], d[1])))
   const low: Record<string, number> = {}
   const sc = freshScopes(base, w, low)
   for (const s of SCOPES) {
     const [room, used] = base.scopes[s]
-    const mine = new Set(w.decls.filter(d => sc.get(K(d[0], d[1])) === s).map(d => K(d[0], d[1])))
+    const mine = new Set(w.decls.filter(d => sc.get(K(d[0], d[1])) === s && !homes.has(K(d[0], d[1]))).map(d => K(d[0], d[1])))
     const more = extra.filter(d => d[2] === s).reduce((n, d) => n + d[3], 0)
     let n = w.decls.filter(d => mine.has(K(d[0], d[1]))).reduce((t, d) => t + d[3], 0) + more
+    if (base.layout !== null) {                 // around the listed fields: short when one found no gap
+      const have = base.freeBits(s)
+      out.push([s, low[s] < 0 ? Math.max(n, have + 1) : n, have, k => mine.has(k)])
+      continue
+    }
     if (s in low) n = room - low[s]             // pinned fields: the others around them, down to the lowest bit
     out.push([s, n, room - used, k => mine.has(k)])
   }
   if (base.ext !== null) {                      // core-ar2 0.28: a project's extension, then its table's entries
-    const xmine = new Set([...sc].filter(([, v]) => XSCOPES.includes(v)).map(([k]) => k))
+    const xmine = new Set([...sc].filter(([k, v]) => XSCOPES.includes(v) && !homes.has(k)).map(([k]) => k))
     const [sectors, wide] = extNeed(base, w)
     out.push(['extension', sectors, base.ext.sectors, k => xmine.has(k)])
     for (const cs of base.cold !== null ? CSCOPES : []) {   // core-ar2 0.29: each cold scope's part, in bits
-      const cmine = new Set([...sc].filter(([, v]) => v === cs).map(([k]) => k))
+      const cmine = new Set([...sc].filter(([k, v]) => v === cs && !homes.has(k)).map(([k]) => k))
       let n = [...cmine].reduce((t, k) => t + 8 * w.blobs.get(k)!, 0)
       if ([...cmine].some(k => w.pins.has(k))) {   // pinned blobs: where the packing ends
         const fs = [...cmine].sort((a, b) => cmpKey(unK(a), unK(b))).map(k =>
@@ -646,18 +770,20 @@ const codeOrder = (a: Code, b: Code) => (a.kind ? KINDS.indexOf(a.kind) : 0) - (
 
 /** The state -> /mods/.store's bytes (format 2 for a state with codes per track kind). drive_store.encode. */
 export function encode(st: State): Uint8Array {
+  st = { ...st, fields: st.fields.filter(f => !f.home) }   // the flashed build keeps those places
   const o = new Out(), kd = kinded(st), nc = st.next_code as any
   const pooled = !!(st.pool_ids?.length || st.freed_pool_ids?.length)
+  const machined = !!(st.machines?.length || st.freed_machines?.length)
   const ext = hasExt(st)
   const cold = hasCold(st)
   if (cold && !ext) throw new Error('a .store with cold scopes keeps the extension scopes')
-  const kn = !!(st.knobs?.length || st.freed_knobs?.length || st.next_knob) || ext || pooled
+  const kn = !!(st.knobs?.length || st.freed_knobs?.length || st.next_knob) || ext || pooled || machined
   for (const c of [...MAGIC]) o.u8(c.charCodeAt(0))
-  o.u16(cold ? (kd ? FORMAT_COLD_KINDS : FORMAT_COLD) : ext ? (kd ? FORMAT_EXT_KINDS : FORMAT_EXT) : kn ? (kd ? FORMAT_KNOBS : FORMAT_ONE_KNOBS) : kd ? FORMAT_KINDS : FORMAT); o.u16(pooled ? FLAG_POOLS : 0); o.u32(0); o.u32(0)
+  o.u16(cold ? (kd ? FORMAT_COLD_KINDS : FORMAT_COLD) : ext ? (kd ? FORMAT_EXT_KINDS : FORMAT_EXT) : kn ? (kd ? FORMAT_KNOBS : FORMAT_ONE_KNOBS) : kd ? FORMAT_KINDS : FORMAT); o.u16((pooled ? FLAG_POOLS : 0) | (machined ? FLAG_MACHINES : 0)); o.u32(0); o.u32(0)
   o.u32(st.flashed_id); o.u32(st.id); o.u8(kd ? nc.synth : nc); o.u8(st.ids.length)
   for (const n of [st.fields.length, st.parked.length, st.codes.length, st.freed_codes.length, st.ccs.length, st.freed_ccs.length]) o.u16(n)
   o.u8(kd ? nc.fx : 0); o.u8(kd ? nc.cv : 0)
-  for (const s of [...SCOPES, ...farOf(st)]) { const sc = st.scopes[s]; o.u8(sc.fgen); o.u8(sc.gen); o.u16(0); o.u32(sc.low) }
+  for (const s of [...SCOPES, ...farOf(st)]) { const sc = st.scopes[s]; o.u8(sc.fgen); o.u8(sc.gen); o.u16(sc.listed ?? 0); o.u32(sc.low) }
   for (const i of st.ids) o.u32(i)
   for (const f of [...st.fields, ...st.parked]) {
     const [m, s] = names(f.mod, f.sym)
@@ -692,6 +818,15 @@ export function encode(st: State): Uint8Array {
       o.u16(r.id); o.u16(r.index); o.u8(p.length); o.u8(m.length); o.u16(0); o.bytes(p); o.bytes(m); o.pad()
     }
   }
+  if (machined) {
+    const held = st.machines ?? [], freed = st.freed_machines ?? []
+    o.u16(held.length); o.u16(freed.length)
+    for (const r of [...held, ...freed]) {
+      const m = ub(r.mod)
+      if (!m.length || m.length > NAME_MAX) throw new ModError(`.store: a name of 1 to ${NAME_MAX} bytes`)
+      o.u8(r.slot); o.u8(r.index); o.u8(r.knobs); o.u8(m.length); o.bytes(m); o.pad()
+    }
+  }
   const raw = new Uint8Array(o.b)
   const v = new DataView(raw.buffer)
   v.setUint32(8, raw.length)
@@ -711,7 +846,7 @@ export function decode(raw: Uint8Array | null): State | null {
         && fmt !== FORMAT_COLD && fmt !== FORMAT_EXT_KINDS && fmt !== FORMAT_COLD_KINDS)
       || v.getUint32(8) !== raw.length) return null
     const flags = v.getUint16(6)
-    if ((flags & ~FLAG_POOLS) || ((flags & FLAG_POOLS) && (fmt === FORMAT || fmt === FORMAT_KINDS))) return null
+    if ((flags & ~(FLAG_POOLS | FLAG_MACHINES)) || (flags && (fmt === FORMAT || fmt === FORMAT_KINDS))) return null
     const ext = fmt === FORMAT_EXT || fmt === FORMAT_COLD || fmt === FORMAT_EXT_KINDS || fmt === FORMAT_COLD_KINDS
     const cold = fmt === FORMAT_COLD || fmt === FORMAT_COLD_KINDS
     const scopes = [...SCOPES, ...(ext ? XSCOPES : []), ...(cold ? CSCOPES : [])]
@@ -726,7 +861,9 @@ export function decode(raw: Uint8Array | null): State | null {
     let at = HEAD
     for (const s of scopes) {
       if (at + SCOPE_REC > raw.length) return null
-      st.scopes[s] = { fgen: raw[at], gen: raw[at + 1], low: v.getUint32(at + 4) }; at += SCOPE_REC
+      st.scopes[s] = { fgen: raw[at], gen: raw[at + 1], low: v.getUint32(at + 4) }
+      if (v.getUint16(at + 2)) st.scopes[s].listed = v.getUint16(at + 2)
+      at += SCOPE_REC
     }
     if (at + 4 * nids > raw.length) return null
     for (let i = 0; i < nids; i++) { st.ids.push(v.getUint32(at)); at += 4 }
@@ -750,9 +887,9 @@ export function decode(raw: Uint8Array | null): State | null {
         at = next
         const scope = SCOPE_OF[sn]
         if (scope === undefined || !scopes.includes(scope) || !(bits >= 1 && bits <= MAX_BITS) || init >= 2 ** bits || kind > 3
-          || (kind !== 0) !== (more !== 0) || (kind && ((SCOPES as readonly string[]).includes(scope) || init))
+          || (kind !== 0) !== (more !== 0) || (kind && (SCOPES as readonly string[]).includes(scope))
           || (kind === store.KIND_COLD) !== CSCOPES.includes(scope)
-          || ((kind === store.KIND_BLOB || kind === store.KIND_COLD) && (bits !== 8 || more > store.MAX_BLOB))
+          || ((kind === store.KIND_BLOB || kind === store.KIND_COLD) && (bits !== 8 || init || more > store.MAX_BLOB))
           || (kind === store.KIND_ARRAY && more > store.MAX_COUNT)) return null
         const key = kn >= 1 && kn <= KEYS.length ? KEYS[kn - 1] : undefined
         if (kn && (key === undefined || !KEY_SCOPE[key].includes(scope) || !(kind === store.KIND_ARRAY
@@ -816,6 +953,22 @@ export function decode(raw: Uint8Array | null): State | null {
         }
       }
     }
+    if (flags & FLAG_MACHINES) {
+      if (at + 4 > raw.length) return null
+      const nh = v.getUint16(at), nfr = v.getUint16(at + 2)
+      at += 4
+      if (nh > MAX_MACHINES || nfr > MAX_MACHINES) return null
+      st.machines = []; st.freed_machines = []
+      for (const [list, n] of [[st.machines, nh], [st.freed_machines, nfr]] as const) {
+        for (let i = 0; i < n; i++) {
+          if (at + 4 > raw.length) return null
+          const slot = raw[at], index = raw[at + 1], knobs = raw[at + 2], lm = raw[at + 3]
+          if (!lm || at + 4 + lm > raw.length) return null
+          list.push({ mod: utf8d.decode(raw.subarray(at + 4, at + 4 + lm)), index, slot, knobs })
+          at += 4 + Math.ceil(lm / 4) * 4
+        }
+      }
+    }
     if (at !== raw.length) return null
     return st
   } catch (e) {
@@ -828,12 +981,14 @@ const copy = (st: State): State => JSON.parse(JSON.stringify(st))
 
 /** The state (decode()'s) -> what the +Drive keeps, as a build's lockfile keeps it (store.ts, "drive"): the live layout
  * ID, each scope's low mark, and the codes and CCs its fields and parked fields hold (the codes by track kind for a state
- * with codes per track kind). drive_store.reserve. */
+ * with codes per track kind), and where it holds any, the pool ids and machine slots its mods hold and freed.
+ * drive_store.reserve. */
 export function reserve(st: State): store.Drive {
   const uniq = (v: number[]) => [...new Set(v)].sort((a, b) => a - b)
   const held = [...st.codes, ...st.freed_codes]
   const pools = new Map<string, number[]>()
   for (const r of [...st.pool_ids ?? [], ...st.freed_pool_ids ?? []]) { if (!pools.has(r.pool)) pools.set(r.pool, []); pools.get(r.pool)!.push(r.id) }
+  const slots = [...st.machines ?? [], ...st.freed_machines ?? []].map(r => r.slot)
   return {
     id: '0x' + (st.id >>> 0).toString(16).padStart(8, '0'),
     low: Object.fromEntries(store.SCOPES.map(s => [s, st.scopes[s].low])),
@@ -841,6 +996,7 @@ export function reserve(st: State): store.Drive {
       : uniq(held.map(c => c.code)),
     ccs: uniq([...st.ccs, ...st.freed_ccs].map(c => c.cc)),
     ...(pools.size ? { pool_ids: Object.fromEntries([...pools.keys()].sort().map(p => [p, uniq(pools.get(p)!)])) } : {}),
+    ...(slots.length ? { machines: uniq(slots) } : {}),
   }
 }
 
@@ -886,8 +1042,12 @@ export function mergeUnits(lay: Uint8Array | null, units: Uint8Array | null): Ui
 
 // ---- the layout ID -------------------------------------------------------------------------------------------
 
-/** The live layout ID. drive_store.layout_id. */
+/** The live layout ID. A field on a place the flashed build keeps for it, and a lock code it keeps for its field, are
+ * the flashed layout's own: neither is hashed. drive_store.layout_id. */
 export function layoutId(st: State, base: Base): number {
+  const own = new Set((base.layout?.codes ?? []).map(ckey))
+  st = { ...st, fields: st.fields.filter(f => !f.home), codes: st.codes.filter(c => !own.has(ckey(c))),
+    freed_codes: st.freed_codes.filter(c => !own.has(ckey(c))) }
   const empty = !(st.fields.length || st.parked.length || st.codes.length || st.freed_codes.length)
   const xs_ = XSCOPES.filter(xs => xs in st.scopes)
   const xmoved = base.ext !== null && xs_.some(xs => st.scopes[xs].gen !== base.ext!.gen[xs])
@@ -942,6 +1102,7 @@ export class Placed {
     this.state = st; this.notes = notes; this.id = st.id; this.core = base.core
     const anc: number[] = [], seen = new Set([this.id])
     for (const a of [...st.ids, base.flashedId!, ...base.ancestors]) if (a && !seen.has(a)) { seen.add(a); anc.push(a) }
+    if (anc.indexOf(base.flashedId!) >= MAX_ANCESTORS) anc[MAX_ANCESTORS - 1] = base.flashedId!   // a long list keeps the flashed ID
     this.ancestors = anc.slice(0, MAX_ANCESTORS)
     this.generations = Object.fromEntries([...SCOPES, ...farOf(st)].map(s => [s, st.scopes[s].gen]))
     const inited = st.fields.filter(f => f.init)
@@ -1023,6 +1184,13 @@ export class Placed {
   }
 }
 
+/** Did a build with these layout IDs, newest first, take the places of the state or of an earlier one of the same flashed
+ * build's? It then knows a live ID newer than that build's own (carry). */
+function tookOver(ids: number[], st: State): boolean {
+  const n = ids.indexOf(st.flashed_id)
+  return n < 0 ? ids.includes(st.id) : ids.slice(0, n).some(i => i === st.id || st.ids.includes(i))
+}
+
 function heldOk(held: Field[], low: number, room: number, used: number): boolean {
   const spans = held.map(f => [f.offset, f.offset + f.bits]).sort((a, b) => a[0] - b[0] || a[1] - b[1])
   return spans.every(([a, b]) => used <= a && b <= room && low <= a) && spans.every((s, i) => i === 0 || s[0] >= spans[i - 1][1])
@@ -1068,6 +1236,16 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
     st.parked = st.parked.filter(f => !XSCOPES.includes(f.scope))
     for (const xs of XSCOPES) delete st.scopes[xs]
   }
+  const homes = homesOf(base, want)
+  const took: Record<string, number> = Object.fromEntries(SCOPES.map(s => [s, 0]))   // the bits of .store's fields the flashed build lists now
+  if (base.layout !== null) {
+    const at = new Set(base.layout.fields.map(fkey))
+    for (const list of ['fields', 'parked'] as const) {
+      for (const f of st[list].filter(f => at.has(fkey(f))))
+        if (f.scope in took && f.offset + f.bits > st.scopes[f.scope].low) took[f.scope] += f.bits
+      st[list] = st[list].filter(f => !at.has(fkey(f)))   // the flashed build keeps that place itself: homes gives it back
+    }
+  }
   const wantF = new Map<string, WantF>()
   const dst = base.dstFields(want.decls, want.lfos)
   const dstK = new Set(dst.map(d => K(d[0], d[1])))
@@ -1093,6 +1271,9 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
     return w.mode === store.PREFER || w.mode === SCOPES.includes(f.scope)
   }
   const genTo = new Map<string, number>(), why = new Map<string, string>()
+  // no repack: the live generation, in a build that took the +Drive's places, and an extension or a cold scope's
+  // first generation while the build has nothing in it (drive_store.allocate has the rules)
+  const tookPlaces = tookOver([base.flashedId!, ...base.ancestors], st)
   for (const s of base.allScopes()) {
     const [room, used, gen] = base.info(s)
     const sc = st.scopes[s]
@@ -1101,11 +1282,17 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
     if (FAR.includes(s)) {
       const sp = spans(held)
       ok = sp.every(([a, b]) => used <= a && b <= room) && sp.every((q, i) => i === 0 || q[0] >= sp[i - 1][1])
-    } else ok = heldOk(held, sc.low, room, used) && used <= sc.low && sc.low <= room
-    if (sc.fgen !== gen) {
+    } else if (base.layout !== null)            // clear of the listed fields, none of which is on bits given out here
+      ok = heldOk(held, sc.low, room, 0) && 0 <= sc.low && sc.low <= room
+        && !held.some(f => base.listed(s).some(([a, b]) => f.offset < b && a < f.offset + f.bits))
+        && base.namedBits(s, sc.low) - took[s] <= (sc.listed ?? 0)
+    else ok = heldOk(held, sc.low, room, used) && used <= sc.low && sc.low <= room
+    const taken = tookPlaces && sc.gen === gen
+    const first = FAR.includes(s) && !sc.fgen && gen === 1 && !used && sc.low > 0
+    if (sc.fgen !== gen && !taken && !first) {
       genTo.set(s, sc.gen === sc.fgen ? gen : bump(sc.gen))
       why.set(s, 'the flashed build repacked it')
-    } else if (!ok) {
+    } else if (!ok || (FAR.includes(s) && used && gen && !sc.gen)) {
       genTo.set(s, bump(sc.gen))
       why.set(s, 'the flashed build took its bits')
     }
@@ -1123,6 +1310,12 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
     added.push(f)
   }
   let back = new Set<string>()
+  const goHome = (f: NewField) => {             // to the place the flashed build keeps for it
+    const g = homes.get(keyOf(f))!
+    f.scope = g.scope; f.offset = g.offset; f.home = true
+    setKey(f, wantF.get(keyOf(f))!.key)
+    back.delete(keyOf(f))
+  }
   for (const f of added) {
     const w = wantF.get(keyOf(f))!
     const sm = st.parked.filter(g => g.mod === f.mod && g.sym === f.sym && same(g, w))
@@ -1132,7 +1325,7 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
       setKey(f, w.key)
       st.parked.splice(st.parked.indexOf(g), 1)
       back.add(keyOf(f))
-    }
+    } else if (homes.has(keyOf(f))) goHome(f)
   }
   for (const f of gone) {
     st.parked = st.parked.filter(g => !(g.mod === f.mod && g.sym === f.sym))
@@ -1153,27 +1346,30 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
     const [room, used] = base.scopes[s], sc = st.scopes[s]
     sc.gen = gen
     st.parked = st.parked.filter(f => f.scope !== s)
-    const must = fields.filter(f => f.scope === s && mode(f) === true)
+    for (const f of fields) if (f.scope === s && homes.has(keyOf(f))) goHome(f)
+    const must = fields.filter(f => f.scope === s && !f.home && mode(f) === true)
     let free = room - used - must.reduce((n, f) => n + f.bits, 0)
-    if (free < 0) throw new ModError(`the +Drive mods need more ${s} storage than the build leaves`)
+    if (free < 0 && base.layout === null) throw new ModError(`the +Drive mods need more ${s} storage than the build leaves`)
     const pref = fields.filter(f => store.baseScope(f.scope ?? X(wantF.get(keyOf(f))!.scope)) === s && mode(f) === store.PREFER
-      && (f.scope === s || f.scope === null)).sort(byKey)
+      && (f.scope === s || f.scope === null) && !f.home).sort(byKey)
+    const [floor, listed] = around_(base, s)
     const out = (f: NewField) => {
       if (f.offset !== null)                    // a "prefer" field that was inline
         notes.push(`${f.mod} ${f.sym}: to its ${s} extension record, for the bits "inline": true fields need; its values are dropped with the repack`)
       f.scope = X(s); f.offset = null
     }
     let at = room
-    if ([...must, ...pref].some(f => pins.has(keyOf(f)))) {
+    if (base.layout !== null || [...must, ...pref].some(f => pins.has(keyOf(f)))) {
       // fields with an "offset": those of the scope at their bits, the others around them (topPlace), a "prefer"
       // one with no room, or pinned elsewhere, to its extension record
       const here = [...must, ...pref].filter(f => pins.has(keyOf(f)) && (must.includes(f) || pinScope(f) === s))
       const m = must.filter(f => !pins.has(keyOf(f))).sort(byKey), p = pref.filter(f => !pins.has(keyOf(f)))
-      const [mo, po, lo] = topPlace(room, used, here.map(f => [pins.get(keyOf(f))!, f.bits] as [number, number]),
-        m.map(f => f.bits), p.map(f => f.bits))
-      const sp = here.map(f => [pins.get(keyOf(f))!, pins.get(keyOf(f))! + f.bits]).sort((a, b) => a[0] - b[0] || a[1] - b[1])
+      const [mo, po, lo] = topPlace(room, floor, here.map(f => [pins.get(keyOf(f))!, f.bits] as [number, number]),
+        m.map(f => f.bits), p.map(f => f.bits), listed)
+      const sp = [...here.map(f => [pins.get(keyOf(f))!, pins.get(keyOf(f))! + f.bits] as [number, number]),
+        ...(here.length ? listed : [])].sort(bySpan)
       at = lo
-      if (at < used || sp.some(([, e]) => e > room) || sp.some((q, i) => i > 0 && q[0] < sp[i - 1][1]))
+      if (at < floor || sp.some(([, e]) => e > room) || overlap(sp))
         throw new ModError(`the +Drive mods need more ${s} storage than the build leaves`)
       for (const f of pref) if (pins.has(keyOf(f)) && !here.includes(f)) out(f)
       for (const f of here) { f.scope = s; f.offset = pins.get(keyOf(f))! }
@@ -1196,20 +1392,21 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
     if (genTo.has(s)) { repack(s, genTo.get(s)!); continue }
     const must = added.filter(f => f.scope === s && f.offset === null)
     const pref = added.filter(f => f.scope === null && wantF.get(keyOf(f))!.scope === s)
-    if (must.some(f => pins.has(keyOf(f)))) {
+    const [floor, listed] = around_(base, s)
+    if (must.some(f => pins.has(keyOf(f))) || (base.layout !== null && must.length + pref.length)) {
       // new fields with an "offset": each at its bits, in the scope's never-used bits (below the low mark), the
       // other new fields around them below the mark; else the scope is repacked
-      const sp = must.filter(f => pins.has(keyOf(f))).map(f => [pins.get(keyOf(f))!, pins.get(keyOf(f))! + f.bits])
-        .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+      const sp = must.filter(f => pins.has(keyOf(f)))
+        .map(f => [pins.get(keyOf(f))!, pins.get(keyOf(f))! + f.bits] as [number, number]).sort(bySpan)
       const m = must.filter(f => !pins.has(keyOf(f)))
-      const [mo, po, at] = topPlace(sc.low, used, sp.map(([a, e]) => [a, e - a] as [number, number]), m.map(f => f.bits),
-        pref.map(f => f.bits))
-      if (sp[0][0] < used || sp.at(-1)![1] > sc.low || sp.some((q, i) => i > 0 && q[0] < sp[i - 1][1])) {
+      const [mo, po, at] = topPlace(sc.low, floor, sp.map(([a, e]) => [a, e - a] as [number, number]), m.map(f => f.bits),
+        pref.map(f => f.bits), listed)
+      if (sp.length && (sp[0][0] < floor || sp.at(-1)![1] > sc.low || overlap([...sp, ...listed].sort(bySpan)))) {
         why.set(s, 'a field\'s "offset" is on bits another holds')
         repack(s, bump(sc.gen))
         continue
       }
-      if (at < used) {
+      if (at < floor) {
         why.set(s, 'its never-used bits ran out')
         repack(s, bump(sc.gen))
         continue
@@ -1219,6 +1416,7 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
       sc.low = at
       continue
     }
+    if (base.layout !== null) continue          // nothing new here
     let avail = sc.low - used - must.reduce((n, f) => n + f.bits, 0)
     if (avail < 0) {
       why.set(s, 'its never-used bits ran out')
@@ -1234,7 +1432,8 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
     const sc = st.scopes[xs]
     sc.gen = gen
     st.parked = st.parked.filter(f => f.scope !== xs)
-    const fs = fields.filter(f => f.scope === xs).sort(byKey)
+    for (const f of fields) if (f.scope === xs && homes.has(keyOf(f))) goHome(f)
+    const fs = fields.filter(f => f.scope === xs && !f.home).sort(byKey)
     const end = xpack(base, xs, fs, [], pins)
     if (end === null) throw new ModError(`the +Drive mods' fields with an "offset" share ${xs} bits`)
     sc.low = end
@@ -1247,10 +1446,10 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
       const sc = st.scopes[xs]
       if (genTo.has(xs)) { xrepack(xs, genTo.get(xs)!); continue }
       const pend = fields.filter(f => f.scope === xs && f.offset === null).sort(byKey)
-      const held = [...fields, ...st.parked].filter(f => f.scope === xs && f.offset !== null) as Field[]
-      const end = xpack(base, xs, pend, held, pins)
+      const held = [...fields, ...st.parked].filter(f => f.scope === xs && f.offset !== null && !f.home) as Field[]
+      const end = xpack(base, xs, pend, held, pins, undefined, sc.low)
       if (end === null) {                       // a pinned field on bits another holds or held
-        why.set(xs, 'a field\'s "offset" is on bits another holds')
+        why.set(xs, 'a field\'s "offset" is on bits another holds or held')
         xrepack(xs, bump(sc.gen))
         continue
       }
@@ -1295,13 +1494,20 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
   }
   for (const f of added) {
     if (back.has(keyOf(f))) notes.push(`${f.mod} ${f.sym}: back at bit ${f.offset} of ${f.scope} storage, with the values it had`)
+    else if (f.home) notes.push(`${f.mod} ${f.sym}: at bit ${f.offset} of ${f.scope} storage, the place the flashed build keeps for it`)
     else if (XSCOPES.includes(f.scope!)) notes.push(`${f.mod} ${f.sym}: ${store.span(f)} bits in its ${store.baseScope(f.scope!)} extension record at bit ${f.offset}`)
     else if (CSCOPES.includes(f.scope!)) notes.push(`${f.mod} ${f.sym}: ${f.bytes} bytes in the ${store.baseScope(f.scope!)} part of a cold area at byte ${f.offset! / 8}`)
     else notes.push(`${f.mod} ${f.sym}: ${f.bits} bits of ${f.scope} storage at bit ${f.offset}`)
   }
   st.fields = (fields as Field[]).sort((a, b) => SCOPE_NUM[a.scope] - SCOPE_NUM[b.scope] || a.offset - b.offset)
-  if (base.kinds.length) kindCodes(st, base, want, new Set(kept.map(f => K(f.mod, f.sym))), back, notes)
-  else codes(st, base, want.locks, new Set(kept.map(f => K(f.mod, f.sym))), back, notes)
+  if (base.layout !== null) for (const s of SCOPES) {
+    delete st.scopes[s].listed
+    const n = base.namedBits(s, st.scopes[s].low)
+    if (n) st.scopes[s].listed = n
+  }
+  const home = new Set(fields.filter(f => f.home).map(keyOf)), kept_ = new Set([...kept.map(keyOf), ...home])
+  if (base.kinds.length) kindCodes(st, base, want, kept_, back, notes, home)
+  else codes(st, base, want.locks, kept_, back, notes, home)
   ccs(st, base, want.ccs, new Set(fields.filter(f => store.baseScope(f.scope!) === 'kit').map(f => K(f.mod, f.sym))), notes)
   const scopeOf = new Map(fields.map(f => [K(f.mod, f.sym), store.baseScope(f.scope!)]))
   const placed = new Set(fields.filter(f => f.mod === base.core).map(f => f.sym))
@@ -1325,9 +1531,25 @@ export function allocate(base: Base, prev: State | null, want: Want): Placed {
 
 const keySort = (a: string, b: string) => cmpKey(unK(a), unK(b))
 
-function codes(st: State, base: Base, want: Set<string>, kept: Set<string>, back: Set<string>, notes: string[]) {
+/** The next code no field ever had: nxt, while it is above the flashed build's highest; with a layout record the highest
+ * from nxt down that neither the build nor .store has or keeps. 0 for none. drive_store._never_used. */
+function neverUsed(base: Base, nxt: number, codes: Code[], freed: Code[], flashed: Set<number>, kind?: string): number {
+  if (base.layout === null) return nxt > (flashed.size ? Math.max(...flashed) : base.firstCode - 1) ? nxt : 0
+  const held = new Set([...flashed, ...[...codes, ...freed, ...base.layout.codes].filter(c => c.kind === kind).map(c => c.code)])
+  for (let x = nxt; x >= base.firstCode; x--) if (!held.has(x)) return x
+  return 0
+}
+
+/** The lock code the flashed build keeps for a field on its kept place, or null. drive_store._home_code. */
+function homeCode(base: Base, k: string, home: Set<string>, codes: Code[], flashed: Set<number>, kind?: string): number | null {
+  if (!home.has(k)) return null
+  const held = new Set([...flashed, ...codes.filter(c => c.kind === kind).map(c => c.code)])
+  return [...base.layout!.codes].reverse().find(c => K(c.mod, c.sym) === k && c.kind === kind && !held.has(c.code))?.code ?? null
+}
+
+function codes(st: State, base: Base, want: Set<string>, kept: Set<string>, back: Set<string>, notes: string[],
+  home: Set<string>) {
   const flashed = base.codeSet()
-  const top = flashed.size ? Math.max(...flashed) : base.firstCode - 1
   const out: Code[] = []
   let freed = st.freed_codes.filter(c => !flashed.has(c.code)).map(c => ({ ...c }))
   for (const c of st.freed_codes)
@@ -1346,14 +1568,19 @@ function codes(st: State, base: Base, want: Set<string>, kept: Set<string>, back
   for (const k of [...want].filter(k => !have.has(k)).sort(keySort)) {
     const [m, s] = unK(k)
     const same = freed.filter(c => K(c.mod, c.sym) === k)
+    const own = back.has(k) ? null : homeCode(base, k, home, out, flashed)
+    const nw = neverUsed(base, nxt, out, freed, flashed)
     let c: Code
-    if (same.length && back.has(k)) {
+    if (same.length && own === null && (back.has(k) || home.has(k))) {
       c = same.at(-1)!
       freed.splice(freed.indexOf(c), 1)
       notes.push(`${m} ${s}: back with lock code ${c.code}`)
-    } else if (nxt > top) {
-      c = { mod: m, sym: s, code: nxt }
-      nxt -= 1
+    } else if (own !== null) {
+      c = { mod: m, sym: s, code: own }
+      notes.push(`${m} ${s}: lock code ${own}, which the flashed build keeps for it`)
+    } else if (nw) {
+      c = { mod: m, sym: s, code: nw }
+      nxt = nw - 1
       notes.push(`${m} ${s}: lock code ${c.code}`)
     } else if (freed.length) {
       const old = freed.shift()!
@@ -1377,9 +1604,9 @@ function codes(st: State, base: Base, want: Set<string>, kept: Set<string>, back
 
 /** codes() per track kind (the Analog Four MKII): each kind its own range; a code freed in one kind is given again
  *  only in that kind; a field whose kind changed is a new parameter. drive_store._kind_codes. */
-function kindCodes(st: State, base: Base, want: Want, kept: Set<string>, back: Set<string>, notes: string[]) {
+function kindCodes(st: State, base: Base, want: Want, kept: Set<string>, back: Set<string>, notes: string[],
+  home: Set<string>) {
   const flashed = Object.fromEntries(base.kinds.map(kd => [kd, base.kindCodes(kd)]))
-  const top = Object.fromEntries(base.kinds.map(kd => [kd, flashed[kd].size ? Math.max(...flashed[kd]) : base.firstCode - 1]))
   const of = (kd: string) => ({ synth: ' (synth tracks)', fx: ' (FX track)', cv: ' (CV track)' } as Record<string, string>)[kd]
   const out: Code[] = []
   let freed = st.freed_codes.filter(c => !flashed[c.kind!].has(c.code)).map(c => ({ ...c }))
@@ -1400,14 +1627,19 @@ function kindCodes(st: State, base: Base, want: Want, kept: Set<string>, back: S
     const [m, s] = unK(k), kd = want.kind(k)
     const mine = freed.filter(c => c.kind === kd)
     const same = mine.filter(c => K(c.mod, c.sym) === k)
+    const own = back.has(k) ? null : homeCode(base, k, home, out, flashed[kd], kd)
+    const nw = neverUsed(base, nxt[kd], out, freed, flashed[kd], kd)
     let c: Code
-    if (same.length && back.has(k)) {
+    if (same.length && own === null && (back.has(k) || home.has(k))) {
       c = same.at(-1)!
       freed.splice(freed.indexOf(c), 1)
       notes.push(`${m} ${s}: back with lock code ${c.code}${of(kd)}`)
-    } else if (nxt[kd] > top[kd]) {
-      c = { mod: m, sym: s, code: nxt[kd], kind: kd }
-      nxt[kd] -= 1
+    } else if (own !== null) {
+      c = { mod: m, sym: s, code: own, kind: kd }
+      notes.push(`${m} ${s}: lock code ${own}${of(kd)}, which the flashed build keeps for it`)
+    } else if (nw) {
+      c = { mod: m, sym: s, code: nw, kind: kd }
+      nxt[kd] = nw - 1
       notes.push(`${m} ${s}: lock code ${c.code}${of(kd)}`)
     } else if (mine.length) {
       const old = mine[0]
@@ -1481,4 +1713,172 @@ function ccs(st: State, base: Base, want: Set<string>, kits: Set<string>, notes:
   }
   st.ccs = out.sort((a, b) => a.cc - b.cc)
   st.freed_ccs = freed
+}
+
+// ---- a build that takes the +Drive's places ------------------------------------------------------------------
+
+/** Is d decode()'s state, not reserve()'s summary (nor null or false)? drive_store.is_state. */
+export const isState = (d: State | store.Drive | false | null | undefined): d is State =>
+  typeof d === 'object' && d !== null && 'scopes' in d
+
+/** Was the state (decode()'s) written under this lockfile's layout or an ancestor's? drive_store.knows. */
+export const knows = (lock: store.Lock | null, st: State): boolean =>
+  lock !== null && [lock.id, ...lock.ancestors].some(x => parseInt(x, 16) === st.flashed_id)
+
+/** The ids of the mods whose data the state (decode()'s) holds places for, loaded or parked. drive_store.mods_of. */
+export const modsOf = (st: State): string[] => [...new Set([...st.fields, ...st.parked].map(f => f.mod))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+
+export const NO_CARRY = 'the +Drive\'s mod data does not carry over to this build: '
+
+/** Freed fields with no name over the bits a..b of a scope: bits the loader gave out for a field since forgotten.
+ * drive_store._pieces. */
+function pieces(xs: string, a: number, b: number): Field[] {
+  const out: Field[] = [], far = FAR.includes(xs)
+  while (a < b) {
+    if (far && a % 8 === 0 && b - a >= 8) {
+      const n = Math.min(Math.floor((b - a) / 8), store.MAX_BLOB)
+      out.push({ mod: '', sym: '', scope: xs, offset: a, bits: 8, bytes: n })
+      a += 8 * n
+    } else {
+      const n = Math.min(b - a, store.MAX_BITS, far ? 8 - a % 8 : store.MAX_BITS)
+      out.push({ mod: '', sym: '', scope: xs, offset: a, bits: n })
+      a += n
+    }
+  }
+  return out
+}
+
+/** A build given what the unit's +Drive keeps (st, decode()'s): the lockfile with each place the loader gave out as a
+ * freed field's, so a mod now built in takes its place back with its values (store.allocate), and with .store's layout
+ * IDs as ancestors; lock codes, pool ids and machine slots likewise. -> [the lockfile, or null: not carried over; what
+ * the lockfile's "drive" keeps; notes]. lock is not changed. drive_store.carry has the rules. */
+export function carry(lock0: store.Lock | null, st: State, devKey: string, core: string | null = null):
+  [store.Lock | null, store.Drive, string[]] {
+  const keep = reserve(st)
+  const no = (why: string): [null, store.Drive, string[]] =>
+    [null, keep, [NO_CARRY + why]]
+  if (lock0 === null) return no('it is a new lockfile, not the one of the build the .store was written under')
+  store.checkLock(lock0, devKey)
+  const lock = JSON.parse(JSON.stringify(lock0)) as store.Lock
+  const ids = [lock.id, ...lock.ancestors].map(x => parseInt(x, 16))
+  if (!knows(lock, st))
+    return no(`its .store was written under a build with layout ID ${hex8(st.flashed_id)}, which this lockfile does not know`)
+  const ks = store.kinds(devKey)
+  if (kinded(st) !== ks.length > 0) return no('its .store is another device\'s')
+  const held = [...st.parked, ...st.fields]
+  const cap: Record<string, number> = { ...store.capacity(devKey, lock.split, core),
+    ...Object.fromEntries(XSCOPES.map(xs => [xs, EXT_ROOM])), ...COLD_ROOM }
+  for (const [s, sc] of Object.entries(st.scopes)) {
+    const gen = lock.generation[s] ?? sc.fgen
+    if (gen !== sc.fgen && !(gen === sc.gen && tookOver(ids, st))) return no(`the build repacked its ${s} storage`)
+    if (FAR.includes(s) && !(s in lock.generation) && sc.low && !store.extSpec(devKey, core))
+      return no('its core keeps no extension storage')
+  }
+  const all = [...lock.fields, ...lock.freed]
+  const mine = new Set(all.map(fkey))
+  const fresh = held.filter(f => !mine.has(fkey(f)))
+  const listed = Object.fromEntries(Object.keys(st.scopes).map(s => [s, spans(all.filter(f => f.scope === s))]))
+  for (const f of fresh) {
+    const a = f.offset, b = a + store.span(f)
+    if (b > cap[f.scope] || listed[f.scope].some(([x, y]) => a < y && x < b))
+      return no(`the build gave the ${f.scope} bits of ${f.mod} ${f.sym} to another field`)
+  }
+  const lost: Field[] = []
+  for (const [s, sc] of Object.entries(st.scopes)) {
+    const far = FAR.includes(s)
+    const lo = far ? lock.next[s] ?? 0 : sc.low, hi = far ? sc.low : cap[s]
+    if (!far) {
+      const n = namedFrom(all.filter(f => f.scope === s), lo)
+      const own = held.filter(f => f.scope === s && mine.has(fkey(f))).reduce((t, f) => t + f.bits, 0)
+      if (n - own > (sc.listed ?? 0)) return no(`the build gave ${s} bits to a field that the Drive Loader had given out`)
+    }
+    let at = lo
+    for (const [a, b] of [...[...listed[s], ...spans(fresh.filter(f => f.scope === s))].sort(bySpan), [hi, hi]]) {
+      if (Math.min(a, hi) > at) lost.push(...pieces(s, at, Math.min(a, hi)))
+      at = Math.max(at, b)
+    }
+  }
+  // the lockfile: the live generations, and .store's fields after its own freed ones, the live ones last, so of a name
+  // they are the newest
+  for (const [scopes, spec] of [[XSCOPES, store.extSpec], [CSCOPES, store.coldSpec]] as const)
+    if (scopes[0] in st.scopes && !(scopes[0] in lock.generation) && ([...fresh, ...lost].some(f => scopes.includes(f.scope))
+      || (spec(devKey, core) && scopes.some(s => st.scopes[s].gen !== st.scopes[s].fgen))))
+      for (const s of scopes) { lock.generation[s] = st.scopes[s].gen; lock.next[s] = 0 }
+  for (const [s, sc] of Object.entries(st.scopes)) if (s in lock.generation) lock.generation[s] = sc.gen
+  const again = new Set(held.map(fkey)), isNew = new Set(fresh)
+  const old = new Map(lock.freed.map(f => [fkey(f), f]))
+  lock.freed = [...lock.freed.filter(f => !again.has(fkey(f))), ...lost,
+    ...held.filter(f => old.has(fkey(f)) || isNew.has(f)).map(f => {
+      if (old.has(fkey(f))) return old.get(fkey(f))!
+      const { key: _k, home: _h, ...g } = f
+      return g
+    })]
+  for (const f of [...fresh, ...lost]) lock.next[f.scope] = Math.max(lock.next[f.scope], f.offset + store.span(f))
+  if ('xsound' in lock.generation) lock.elekloader_store = Math.max(lock.elekloader_store, 3)
+  if ('cproject' in lock.generation) lock.elekloader_store = Math.max(lock.elekloader_store, 4)
+  if (fresh.some(f => f.init)) lock.elekloader_store = Math.max(lock.elekloader_store, 2)
+  if (Object.values(lock.generation).some(g => !g)) lock.elekloader_store = store.FORMAT
+  // its lock codes
+  const codes = [...st.freed_codes, ...st.codes]
+  if (codes.length) {
+    const first = store.codeRange(devKey)[0]
+    lock.codes ??= []
+    lock.next_code ??= ks.length ? Object.fromEntries(ks.map(k => [k, first])) : first
+    const slot = (c: Code) => (c.kind ?? '') + '\0' + c.code
+    const have = new Map([...lock.codes, ...(lock.freed_codes ?? [])].map(c => [slot(c), c]))
+    const ours = codes.filter(c => ckey(have.get(slot(c)) ?? c) === ckey(c))
+    const took = new Set(ours.map(ckey)), live = new Set(lock.codes.map(ckey)), names_ = new Set(held.map(keyOf))
+    // of a field's, the newest last: .store's where it has the field, else the lockfile's
+    const has = new Set([...st.codes, ...st.freed_codes.filter(c => names_.has(keyOf(c)))].map(ckey))
+    const add = ours.filter(c => !live.has(ckey(c))).map(c => ({ ...c }))
+    const freed = lock.freed_codes ?? [], freedK = new Set(freed.map(ckey))
+    lock.freed_codes = [...add.filter(c => !has.has(ckey(c)) && !freedK.has(ckey(c))),
+      ...freed.filter(c => !(took.has(ckey(c)) && has.has(ckey(c)))), ...add.filter(c => has.has(ckey(c)))]
+    for (const c of ours) {
+      if (typeof lock.next_code === 'object') lock.next_code[c.kind!] = Math.max(lock.next_code[c.kind!], c.code + 1)
+      else lock.next_code = Math.max(lock.next_code, c.code + 1)
+    }
+    const rest = (v: number[], kind?: string) => v.filter(x => !ours.some(c => c.code === x && (kind === undefined || c.kind === kind)))
+    keep.codes = Array.isArray(keep.codes) ? rest(keep.codes)
+      : Object.fromEntries(Object.entries(keep.codes).map(([k, v]) => [k, rest(v, k)]))
+  }
+  // its ids from pools and its machine slots, where no flashed mod holds them
+  const ps = [...st.freed_pool_ids ?? [], ...st.pool_ids ?? []]
+  if (ps.length) {
+    const at = (r: store.PoolId) => r.pool + '\0' + r.id, same = (r: store.PoolId) => JSON.stringify([r.pool, r.mod, r.index, r.id])
+    const busy = new Set((lock.pool_ids ?? []).map(at))
+    const took = ps.filter(r => !busy.has(at(r))).map(r => ({ ...r }))
+    const tookK = new Set(took.map(same)), tookAt = new Set(took.map(at))
+    lock.pool_ids ??= []
+    lock.freed_pool_ids = [...(lock.freed_pool_ids ?? []).filter(r => !tookK.has(same(r))), ...took]
+    const left = Object.entries(keep.pool_ids ?? {}).map(([p, v]) => [p, v.filter(x => !tookAt.has(p + '\0' + x))] as [string, number[]])
+      .filter(([, v]) => v.length)
+    delete keep.pool_ids
+    if (left.length) keep.pool_ids = Object.fromEntries(left)
+  }
+  const ms = [...st.freed_machines ?? [], ...st.machines ?? []]
+  if (ms.length) {
+    const same = (r: store.Machine) => JSON.stringify([r.mod, r.index, r.slot, r.knobs])
+    const busy = new Set((lock.machines ?? []).map(r => r.slot))
+    const took = ms.filter(r => !busy.has(r.slot)).map(r => ({ ...r }))
+    const tookK = new Set(took.map(same)), tookAt = new Set(took.map(r => r.slot))
+    lock.machines ??= []
+    lock.freed_machines = [...(lock.freed_machines ?? []).filter(r => !tookK.has(same(r))), ...took]
+    const left = (keep.machines ?? []).filter(x => !tookAt.has(x))
+    delete keep.machines
+    if (left.length) keep.machines = left
+  }
+  // the lockfile's own IDs down to the build .store was written under, then KEEP_OWN more: the list is cut (drive_store.carry)
+  const head = [...ids.slice(0, ids.indexOf(st.flashed_id)).filter(x => x !== st.id).slice(0, store.MAX_ANCESTORS - 2), st.flashed_id]
+  const own = [...new Set(ids)].filter(x => !head.includes(x) && x !== st.id)
+  const anc = [...new Set([...head, ...own.slice(0, KEEP_OWN), ...st.ids, ...ids])].filter(x => x !== st.id).slice(0, store.MAX_ANCESTORS - 1)
+  lock.ancestors = anc.map(store.idStr)
+  lock.id = store.idStr(st.id)
+  const n = new Set(held.map(keyOf)).size
+  const notes = [`the +Drive's mod data carries over: ${n} field${n === 1 ? '' : 's'} keep${n === 1 ? 's' : ''} the place${n === 1 ? '' : 's'} the Drive Loader gave`]
+  const dropped = own.filter(x => !anc.includes(x) && !st.ids.includes(x))
+  if (dropped.length)
+    notes.push(`the lockfile keeps ${store.MAX_ANCESTORS} earlier layout IDs, so ${dropped.map(store.idStr).join(', ')} dropped off: `
+      + `what was saved under ${dropped.length === 1 ? 'it' : 'them'} and not since may load mod data at defaults`)
+  return [lock, keep, notes]
 }

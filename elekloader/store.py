@@ -90,6 +90,15 @@ symbol is 0) and the mods have the whole room. The core reads the flag from
 core_lock_codes: an `"lfo"` field's code has LFO_FLAG set. The flag is not
 stored data, so it is not part of the layout ID.
 
+Fields placed on request. A field declared `"on_request": true` is placed only in a build where a mod names it
+in its top-level `"storage_requests"` (["mod-id:sym", ...]; parse_requests); otherwise the linker leaves it
+out of the declarations (unrequested), as if no mod declared it, and its symbol is 0, like core_lfo_dst's.
+A build with a Drive Loader (a mod that imports core_desc) places every such field: a mod loaded from the +Drive
+may ask for it later, and the boot does not place a flashed mod's fields.
+Placed, it is a field like any: left out again, it is freed and comes back in its place. It cannot be lockable.
+The flashed linker also writes each request into the build descriptor, as an export '?mod:sym' of its module,
+so the Drive Loader places a loaded mod's field a flashed module asks for (drive_store.Want).
+
 The smoothed value (core-ar2 0.9). The core smooths a lockable parameter's
 value as stock smooths its own; a lockable field declared `"smooth": false`
 jumps (a type, a mode). Its code has SMOOTH_OFF set in core_lock_codes. Like
@@ -269,8 +278,9 @@ import re
 
 from .elemod import ModError, _int, version_key
 
-FORMAT = 4                                      # 2 for a field's init (core-ar2 0.10), 3 for extension fields (0.28),
-                                                # 4 for cold blobs (0.29)
+FORMAT = 5                                      # 2 for a field's init (core-ar2 0.10), 3 for extension fields (0.28),
+                                                # 4 for cold blobs (0.29), 5 for a far scope at generation 0
+                                                # (drive_store.carry: what a build with none of its fields has)
 SCOPES = ('sound', 'kit', 'global', 'track', 'pattern', 'project')
 # core-ar2 0.28: each scope's extension, records in raw eMMC beside the project ("Extension storage" above)
 XSCOPES = tuple('x' + s for s in SCOPES)
@@ -616,6 +626,47 @@ def parse_cold(m):
     return [f['sym'] for f in m.get('storage', []) if isinstance(f, dict) and f.get('cold') is True]
 
 
+def parse_on_request(m):
+    """A mod document's "storage" -> the syms of its fields placed only on request ("on_request": true), in order."""
+    return [f['sym'] for f in m.get('storage', []) if isinstance(f, dict) and f.get('on_request') is True]
+
+
+REQUEST = re.compile(r'([A-Za-z0-9][A-Za-z0-9_.-]*):([A-Za-z_][A-Za-z0-9_]*)')
+
+
+def parse_requests(m):
+    """A mod document's "storage_requests" -> [(mod id, sym)] of the "on_request" fields it asks for, each once, in
+    order: "mod-id:sym" each. Raises ModError."""
+    rq = m.get('storage_requests', [])
+    if not isinstance(rq, list):
+        raise ModError('"storage_requests" is a list of "mod-id:sym"')
+    out = []
+    for r in rq:
+        g = REQUEST.fullmatch(r) if isinstance(r, str) else None
+        if g is None:
+            raise ModError('storage request %r: a request is "mod-id:sym", a mod\'s id and its field\'s C name' % (r,))
+        if (g[1], g[2]) not in out:
+            out.append((g[1], g[2]))
+    return out
+
+
+def unrequested(mods, flashed=()):
+    """The "on_request" fields no mod asks for: mods [(mod id, [on_request syms], [(mod id, sym) requests])];
+    flashed: more requests, the flashed build's (a +Drive set). -> {(mod id, sym)}. A request for a field that is
+    not there, or not "on_request", asks for nothing."""
+    asked = set(flashed)
+    for _mid, _on, rq in mods:
+        asked.update(rq)
+    return {(mid, sym) for mid, on, _rq in mods for sym in on if (mid, sym) not in asked}
+
+
+def gained(lock, new):
+    """The ids of the mods with a field in the lockfile new that lock (None: no lockfile) has no live field for. Its bits
+    may be ones the Drive Loader has given a loaded mod (docs/DRIVE-CARRY.md)."""
+    had = {(f['mod'], f['sym']) for f in lock['fields']} if lock else set()
+    return {f['mod'] for f in new['fields'] if (f['mod'], f['sym']) not in had} if new else set()
+
+
 def expand_samples(m):
     """A mod document -> (a copy whose "storage" has each sample-scope field ("scope": "sample", core-ar2 0.30)
     as the project-scope field it is laid out as: "bits" an array of 127 ("count"), "bytes" a blob of 127 times
@@ -697,9 +748,9 @@ def parse_decls(m):
         raise ModError('"storage" is a list of fields')
     for f in st:
         if not isinstance(f, dict) or set(f) - {'sym', 'scope', 'bits', 'lock', 'cc', 'lfo', 'smooth', 'mod', 'track', 'init',
-                                                'handle', 'offset', 'inline', 'count', 'bytes', 'cold'}:
+                                                'handle', 'offset', 'inline', 'count', 'bytes', 'cold', 'on_request'}:
             raise ModError('a storage field is {"sym", "scope", "bits"}, and "lock" for a lockable one')
-        for k in ('lock', 'cc', 'lfo', 'smooth', 'mod', 'handle', 'inline', 'cold'):
+        for k in ('lock', 'cc', 'lfo', 'smooth', 'mod', 'handle', 'inline', 'cold', 'on_request'):
             if k in f and not isinstance(f[k], bool) and not (k == 'inline' and f[k] == PREFER):
                 raise ModError('storage field %r: "%s" is true or false%s'
                                % (f.get('sym'), k, ', or "prefer"' if k == 'inline' else ''))
@@ -714,6 +765,9 @@ def parse_decls(m):
                            'destination' % (f.get('sym'),))
         if 'smooth' in f and not f.get('lock'):
             raise ModError('storage field %r: only a lockable field ("lock": true) is smoothed'
+                           % (f.get('sym'),))
+        if f.get('on_request') and f.get('lock'):
+            raise ModError('storage field %r: a field placed on request ("on_request": true) is not lockable'
                            % (f.get('sym'),))
         if f.get('handle') and f.get('lock'):
             raise ModError('storage field %r: a handle ("handle": true) is not a parameter: it cannot be lockable'
@@ -843,7 +897,7 @@ def check_lock(lock, dev_key):
                 not all(_whole(d[s]) for s in sc):
             raise ModError('lockfile: "%s" gives a number per scope' % k)
     for s in sc:
-        if not 1 <= lock['generation'][s] <= 255:
+        if not (0 if v >= 5 and s in XSCOPES + CSCOPES else 1) <= lock['generation'][s] <= 255:
             raise ModError('lockfile: generation %r of %s' % (lock['generation'][s], s))
         if not 0 <= lock['next'][s] <= cap[s]:
             raise ModError('lockfile: next bit %r of %s' % (lock['next'][s], s))
@@ -1034,15 +1088,18 @@ def pool_ids(lock, pool, want, span, taken=(), avoid=(), down=False):
     return out, notes
 
 
-def machines(lock, want, slots, direct=()):
+def machines(lock, want, slots, direct=(), avoid=()):
     """Give each machine a mod asks for (want: {mod id: [knobs, ...]}) a slot of slots
     ({slot: the knobs it has records for}) in lock (changed in place; {} for a build without a
-    lockfile), never one of direct (slots mods claim by number). -> ({mod id: [slot, ...]},
-    [notes]). Raises ModError."""
+    lockfile), never one of direct (slots mods claim by number). A new machine skips the slots in
+    avoid (the unit's +Drive's, for a flashed build) until no other is left. -> ({mod id: [slot,
+    ...]}, [notes]). Raises ModError, with .mod the mod whose machine got none."""
     had, freed0 = lock.get('machines', []), lock.get('freed_machines', [])
     if not want and not had and not freed0:
         return {}, []
     direct = set(direct)
+    avoid = set(avoid) - direct
+    hint = ', which the +Drive holds: the Drive Loader gives its machine another'
     notes, held, freed = [], [], []
 
     def asked(r):
@@ -1083,7 +1140,7 @@ def machines(lock, want, slots, direct=()):
             freed = [r for r in freed if (r['mod'], r['index']) != (mod, i)]
             if back:
                 at = back[-1]['slot']
-                notes.append('%s: machine %d back in slot %d' % (mod, i, at))
+                notes.append('%s: machine %d back in slot %d%s' % (mod, i, at, hint if at in avoid else ''))
             else:
                 at = None
                 for again in (False, True):
@@ -1093,15 +1150,24 @@ def machines(lock, want, slots, direct=()):
                         notes.append('machine slots freed by %s given out again'
                                      % ', '.join(sorted({r['mod'] for r in freed})))
                         freed = []
-                    busy = taken | {r['slot'] for r in freed}
+                    busy = taken | avoid | {r['slot'] for r in freed}
                     fit = sorted((slots[s], s) for s in slots if s not in busy and slots[s] >= k)
                     if fit:
                         at = fit[0][1]
                         break
+                if at is None and avoid:        # only the +Drive's are left
+                    busy = taken | {r['slot'] for r in freed}
+                    fit = sorted((slots[s], s) for s in slots if s not in busy and slots[s] >= k)
+                    if fit:
+                        at = fit[0][1]
+                        notes.append('%s: machine %d in slot %d%s; no other is left' % (mod, i, at, hint))
                 if at is None:
-                    raise ModError('%s asks for a machine with %d knobs, and no machine slot with that many is free'
-                                   % (mod, k))
-                notes.append('%s: machine %d in slot %d' % (mod, i, at))
+                    e = ModError('%s asks for a machine with %d knobs, and no machine slot with that many is free'
+                                 % (mod, k))
+                    e.mod, e.knobs = mod, k     # the +Drive linker refuses that mod (drive.py)
+                    raise e
+                if at not in avoid:
+                    notes.append('%s: machine %d in slot %d' % (mod, i, at))
             held.append({'mod': mod, 'index': i, 'slot': at, 'knobs': k})
     lock['machines'] = sorted(held, key=lambda r: r['slot'])
     lock['freed_machines'] = freed
@@ -1115,8 +1181,8 @@ def check_drive(d, dev_key):
     """Validate what the +Drive keeps (the lockfile's "drive"). Raises ModError."""
     first, last = code_range(dev_key) if supports(dev_key) else (0, -1)
     pool = _spec(dev_key).get('ccs', ())
-    if not isinstance(d, dict) or set(d) - {'pool_ids'} != {'id', 'low', 'codes', 'ccs'}:
-        raise ModError('lockfile: "drive" gives id, low, codes and ccs (and pool_ids)')
+    if not isinstance(d, dict) or set(d) - {'pool_ids', 'machines'} != {'id', 'low', 'codes', 'ccs'}:
+        raise ModError('lockfile: "drive" gives id, low, codes and ccs (and pool_ids, machines)')
     _idval(d['id'], 'drive id')
     low = d['low']
     if not isinstance(low, dict) or set(low) != set(SCOPES) or \
@@ -1139,6 +1205,8 @@ def check_drive(d, dev_key):
     if 'pool_ids' in d and (not isinstance(d['pool_ids'], dict) or not all(
             isinstance(k, str) and sorted_in(v, lambda c: 0 <= c <= 0xFFFF) for k, v in d['pool_ids'].items())):
         raise ModError('lockfile: "drive" "pool_ids" maps a pool\'s name to a sorted list of ids')
+    if 'machines' in d and not sorted_in(d['machines'], lambda c: 0 <= c <= 255):
+        raise ModError('lockfile: "drive" "machines" is a sorted list of machine slots')
 
 
 def drive_codes(d):
@@ -1359,6 +1427,10 @@ def place(lock, decls, where, dev_key, core_id, core=None, cold=(), **kw):
     with each field's scope, "x" + scope for the extension, "c" + scope for a cold blob, and the core's own fields;
     [notes])."""
     old = {(f['mod'], f['sym']): f for f in (lock or {}).get('fields', [])}
+    freed = {}                                  # the freed places: a field back takes one, wherever it is
+    for f in (lock or {}).get('freed', []):
+        freed[(f['mod'], f['sym'], base_scope(f['scope']), f['bits'], f.get('init', 0))] = f
+    inits = kw.get('inits') or {}
     x = {}
     for mid, sym, scope, bits in decls:
         k, w = (mid, sym), where.get((mid, sym), PREFER)
@@ -1366,6 +1438,9 @@ def place(lock, decls, where, dev_key, core_id, core=None, cold=(), **kw):
             x[k] = not w
         elif k in old and base_scope(old[k]['scope']) == scope and old[k]['bits'] == bits:
             x[k] = old[k]['scope'] != scope         # where the lockfile has it
+        elif k not in old and k + (scope, bits, inits.get(k, 0)) in freed:
+            old[k] = freed[k + (scope, bits, inits.get(k, 0))]
+            x[k] = old[k]['scope'] != scope
         else:
             x[k] = None                             # new: inline if it fits
     fresh_ = sorted(k for k in x if x[k] is None)
@@ -1430,7 +1505,7 @@ def place(lock, decls, where, dev_key, core_id, core=None, cold=(), **kw):
 
 
 def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=(), drive=None, pins=None,
-             moves=False, counts=None, blobs=None):
+             moves=False, counts=None, blobs=None, carried=False):
     """lock: a lockfile (dict) or None for a new one; decls: [(mod id, sym,
     scope, bits)]; core: the build's core's version (None: the newest core's
     room); locks: [(mod id, sym)] of the lockable fields; ccs: those of them
@@ -1444,6 +1519,7 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
     sym): elements} of the arrays (core-ar2 0.28, extension scopes only), each
     element the field's bits; blobs: {(mod id, sym): bytes} of the byte blobs
     (core-ar2 0.28, extension scopes only: on a byte, across sectors).
+    carried: the lockfile is drive_store.carry's, whose ID is the unit's +Drive's: it gets its own.
     -> (the new lockfile, [notes]). The lockfile given is not changed."""
     inits = {k: v for k, v in (inits or {}).items() if v}
     counts = {k: v for k, v in (counts or {}).items() if v}
@@ -1674,9 +1750,9 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
     if any(f.get('init') for k in ('fields', 'freed') for f in lock[k]):
         lock['elekloader_store'] = max(lock['elekloader_store'], 2)
     if 'xsound' in lock['generation']:
-        lock['elekloader_store'] = 3
+        lock['elekloader_store'] = max(lock['elekloader_store'], 3)
     if 'cproject' in lock['generation']:     # 4 from the first cold blob (core-ar2 0.29)
-        lock['elekloader_store'] = 4
+        lock['elekloader_store'] = max(lock['elekloader_store'], 4)
     scope_of = {(f['mod'], f['sym']): f['scope'] for f in fields}
     cvs = set(cvs)
     recoded = _codes(lock, {k: kind_of(dev_key, scope_of.get(k), k in cvs) for k in locks},
@@ -1691,7 +1767,7 @@ def allocate(lock, decls, dev_key, core=None, locks=(), ccs=(), inits=None, cvs=
         lock['id'] = _idstr(layout_id(lock))
         notes.insert(0, 'a new lockfile, layout ID %s: projects and sounds saved by builds with '
                         'other layouts load their mod data at defaults' % lock['id'])
-    elif gone or added or repacked or recoded:  # a repack alone (a field past an older core's room) moves fields too
+    elif gone or added or repacked or recoded or carried:  # a repack alone (a field past an older core's room) moves fields too
         old = lock['id']
         lock['id'] = _idstr(layout_id(lock))
         seen, anc = {_idval(lock['id'], 'id')}, []
@@ -1814,6 +1890,7 @@ def _codes(lock, want, kept, back, notes, dev_key, reserved=()):
             nxt[kind] += 1              # the +Drive's: skipped, never given out later as never-used
         spare = [c for c in mine if c['code'] not in held]
         taken = {c['code'] for c in codes + freed if c.get('kind') == kind}
+        gap = next((x for x in range(first, nxt[kind]) if x not in taken and x not in held), None)
         if same and k in back:          # back in its old place: its old code, with its rows
             c = same[-1]
             freed.remove(c)
@@ -1826,6 +1903,11 @@ def _codes(lock, want, kept, back, notes, dev_key, reserved=()):
                 c['kind'] = kind
             nxt[kind] += 1
             notes.append('%s %s: lock code %d%s' % (k[0], k[1], c['code'], of(kind)))
+        elif gap is not None:           # below the highest, never used: the +Drive's were at the top (carry)
+            c = {'mod': k[0], 'sym': k[1], 'code': gap}
+            if kind:
+                c['kind'] = kind
+            notes.append('%s %s: lock code %d%s' % (k[0], k[1], gap, of(kind)))
         elif spare or (mine and not held - taken):  # the never-used codes are gone: the oldest freed one
             old = (spare or mine)[0]
             freed.remove(old)

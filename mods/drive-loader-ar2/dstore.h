@@ -35,6 +35,9 @@
 #define DS_FLAG_POOLS 1                 /* the header's flags (+6) bit 0: the +Drive mods' pool ids follow the
                                           * knob runs (format 4 or later; written only when it has any) */
 #define DS_MAX_POOL_IDS 512              /* pool ids, and again freed ones, a .store keeps */
+#define DS_FLAG_MACHINES 2               /* the header's flags (+6) bit 1: the +Drive mods' machine slots follow the
+                                          * pool ids (format 4 or later; written only when it has any) */
+#define DS_MAX_MACHINES 64               /* machine slots, and again freed ones, a .store keeps */
 
 /* core_lock_codes' flags */
 #define DS_LFO_FLAG 0x100
@@ -81,6 +84,10 @@ extern const char *const ds_what[DS_W_N];   /* "sound" ... "extension", "cprojec
                                              * "core_lock_codes" ..., "sample-fields" (a core that keeps none),
                                              * "offset" (a field's "offset" not all there: before it in fit) */
 
+struct ds_field;
+struct ds_tag;
+#define DS_MAX_LISTED 1024               /* the fields a build's layout record lists at most (link.py) */
+
 /* The flashed build, as the boot sees it (drive_store.Base). */
 struct ds_base {
     u32 room[DS_SCOPES], used[DS_SCOPES], gen[DS_SCOPES];   /* the descriptor's storage record */
@@ -108,6 +115,14 @@ struct ds_base {
      * entries of each key */
     u32 keeps;
     u32 fkeys[DS_KEYS];
+    /* the descriptor's layout record (ABI 1.5; Base.layout), has_lay 0 without one: the lockfile's fields, home 1
+     * for a freed one (a loaded field may take its place back; an empty mod: bits given out since forgotten), and
+     * its freed lock codes */
+    u32 has_lay;
+    const struct ds_field *lf;
+    u32 nlf;
+    const struct ds_tag *lc;
+    u32 nlc;
 };
 enum { DS_T_CODES, DS_T_CCS, DS_T_INITS, DS_T_HANDLES, DS_T_FIELDS };
 
@@ -142,6 +157,7 @@ struct ds_field {
     u8 scope, bits;                      /* scope 1..14 (DS_CPROJECT, DS_CGLOBAL) */
     u8 kind;                             /* DS_KIND_*: DS_KIND_COLD in a cold scope */
     u8 placed;                           /* the allocator's own: off holds a place */
+    u8 home;                             /* on the place the flashed build keeps for it: not in .store */
     u8 key;                              /* DS_KEY_* (.store's fourth byte of a format 5 or 6 record) */
     u32 off;
     u32 init;
@@ -159,6 +175,10 @@ struct ds_pid {                          /* an id a mod holds in an id pool (sto
     const char *pool, *mod;
     u16 id, index;
 };
+struct ds_mach {                         /* a hidden machine slot a mod's machine holds (store.machines) */
+    const char *mod;
+    u8 slot, index, knobs, pad;
+};
 struct ds_state {
     u32 flashed_id, id;
     u8 next_code;
@@ -166,6 +186,7 @@ struct ds_state {
     u8 cold;                             /* format 6: and the cold scopes */
     u8 fgen[DS_ALL], gen[DS_ALL];
     u32 low[DS_ALL];                     /* an extension scope's: its end, the highest bit given out */
+    u16 listed[DS_ALL];                  /* an item scope's bits from its low mark up the build lists, by .store */
     u32 nids;
     u32 ids[255];
     u32 nf, npk, ncd, nfcd, ncc, nfcc;
@@ -175,6 +196,8 @@ struct ds_state {
     struct ds_knob kn[DS_MAX_KNOBS], fkn[DS_MAX_KNOBS];
     u32 npid, nfpid;                     /* flags bit 0: the pool ids, the freed ones */
     struct ds_pid pid[DS_MAX_POOL_IDS], fpid[DS_MAX_POOL_IDS];
+    u32 nmach, nfmach;                   /* flags bit 1: the machine slots, the freed ones */
+    struct ds_mach mach[DS_MAX_MACHINES], fmach[DS_MAX_MACHINES];
     char *names;                         /* the decoded names (dl_alloc), 0 for none */
 };
 
@@ -192,6 +215,12 @@ struct ds_poolset {
     const struct ds_pid *pid, *fpid;
 };
 extern const struct ds_poolset *ds_pools_in;
+/* The machine slots the boot link gives (dlink.c mach_alloc), likewise. */
+struct ds_machset {
+    u32 n, nf;
+    const struct ds_mach *mach, *fmach;
+};
+extern const struct ds_machset *ds_machines_in;
 
 /* .store bytes -> a state from the heap, 0 for a file the allocator does not take (missing, cut
  * short, another format, a wrong CRC, a bad record, past the loader's room) or no memory. */
@@ -259,8 +288,15 @@ void ds_out_free(struct ds_out *o);
 extern const u8 *dl_store_prev;
 extern u32 dl_store_prev_n;
 extern struct ds_out dl_store_out;
-/* the flashed build's used bits per scope, as the last link read them (0 before it, or on a build
- * without +Drive storage): the converter keeps an item's flashed fields below them (proj.c) */
-extern u32 dl_store_used[DS_SCOPES];
+/* the flashed build's sound [0] and kit [1] bits, as the last link read them (0 before it, or on a build
+ * without +Drive storage): the converter keeps an item's flashed fields there (proj.c) */
+extern struct ds_flashed {
+    u32 used[2];                         /* its used bits */
+    u8 gen[2];
+    u8 has_lay;                          /* it has a layout record: its sound and kit fields, home 1 for a freed one */
+    struct ds_field *f;
+    u32 nf;
+    u32 ids[1 + DS_MAX_IDS], nids;       /* its layout ID and its ancestors' */
+} dl_store_flashed;
 
 #endif

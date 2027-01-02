@@ -197,6 +197,13 @@ def _(B):
                   lambda d: d[1].update(notes='a known field'))
 
 
+@row('Mod2.__init__', '<>: "ext_payload" is not valid base64')
+def _(B):
+    return B.pair('m: "ext_payload" is not valid base64',
+                  lambda d: d[1].update(ext_payload='not!base64'),
+                  lambda d: d[1].update(ext_payload='AQIDBA=='))
+
+
 @row('Mod2.__init__', '<>: no "<>"')
 def _(B):
     return B.pair('m: no "sections"', lambda d: d[1].pop('sections'))
@@ -403,6 +410,13 @@ def _(B):
                   lambda d: d[1].update(resources={'core': '1'}))
 
 
+@row('parse_converter', '<>: "converter" is a non-empty string')
+def _(B):
+    return B.pair('m: "converter" is a non-empty string',
+                  lambda d: d[1].update(converter=''),
+                  lambda d: d[1].update(converter=None))
+
+
 @row('read_json', '<>: not JSON (<>)')
 def _(B):
     def read(text):
@@ -581,6 +595,14 @@ external('check', '<> has DSP code for payload <>, which needs a mod that frees 
          '(one that claims <>)', 'tests/test_octatrack.py', 'which needs a mod that frees DSP memory')
 
 
+@row('check', 'more than one mod carries ext_payload (<>)')
+def _(B):
+    def both(d):
+        d[1]['ext_payload'] = 'AQIDBA=='
+        d.append(B.other('n', ext_payload='BQYHCA=='))
+    return B.pair('more than one mod carries ext_payload (m 1, n 1)', both)
+
+
 @row('check', '<><> and <><> overlap')
 def _(B):
     lo = B.dev.areas['ddr'][0]
@@ -679,6 +701,12 @@ def _(B):
         return lambda d: d[1].update(sites=[B.site(B.at(0x1000), n, 'code', new)])
     return B.pair('m 1 site 0x%08x: ends mid-instruction' % B.at(0x1000), code(3, '4e71ff'),
                   code(4, '4e714e71'))
+
+
+@row('common_checks', '<>: requires converter <> (target is <>)', 'digitakt-mk1')
+def _(B):
+    return B.pair("m 1: requires converter 'taktone' (target is stock)",
+                  lambda d: d[1].update(converter='taktone'))
 
 
 # ---- the copied-block rules --------------------------------------------------------------------------
@@ -1544,6 +1572,62 @@ def test_the_lfo_destination_field_is_placed_only_with_an_lfo_field():
             raise AssertionError('"lfo" without "lock" was accepted')
 
 
+def test_an_on_request_field_is_placed_only_while_a_mod_asks_for_it():
+    """An "on_request" field (smpl-machines' sample tempo): not placed and its symbol 0 in a build where no
+    mod's "storage_requests" names it, placed in one where one does or that has a Drive Loader; freed when the requester leaves (so it
+    comes back in the same place), and a request for a field its mod does not declare is a note. On a
+    lockable field "on_request" is refused, and so is a request that is not "mod-id:sym"."""
+    with Bench('analog-rytm-mk2') as B:
+        core = keeper(B)
+        smpl = B.other('smpl', storage=[{'sym': 'sm_own', 'scope': 'project', 'bits': 4},
+                                        {'sym': 'sm_tempo', 'scope': 'project', 'bits': 16, 'on_request': True}],
+                       imports=['core_fn', 'sm_tempo'])
+        smpl['relocs'] = [['.run', 0, 'abs32', 'sym:sm_tempo', 0]]
+        client = B.other('client', storage_requests=['smpl:sm_tempo', 'smpl:sm_tempo', 'smpl:nope'])
+
+        def build(*docs, lock=None):
+            return link.link([link.Mod2(copy.deepcopy(d), d['id']) for d in (core,) + docs], B.img, lock)
+
+        def word(out):                          # smpl's relocated word: the field's descriptor, or 0
+            at = out.layout['run_load'] - B.dev.main_load + out.layout['sections']['smpl .run'] - out.layout['ddr'][0]
+            return int.from_bytes(out.image[at:at + 4], 'big')
+        alone = build(smpl)
+        assert alone.map['sm_tempo'] == 0 and word(alone) == 0
+        assert [f['sym'] for f in alone.store['fields']] == ['sm_own'], alone.store['fields']
+        asked = build(smpl, client, lock=alone.store)
+        d = asked.map['sm_tempo']
+        assert d != 0 and word(asked) == d and d >> 28 == 6, hex(d)
+        assert 'client asks for the storage field smpl:nope, which smpl does not declare' in asked.store_notes
+        out = build(smpl, lock=asked.store)
+        assert out.map['sm_tempo'] == 0 and [f['sym'] for f in out.store['freed']] == ['sm_tempo']
+        back = build(smpl, client, lock=out.store)
+        assert back.map['sm_tempo'] == d and back.store['id'] == asked.store['id']
+        # a build with a Drive Loader (it imports core_desc) places it unasked, for a mod loaded later
+        loader = B.other('loader', imports=['core_desc'])
+        loader['relocs'] = [['.run', 0, 'abs32', 'sym:core_desc', 0]]
+        ready = build(smpl, loader, lock=alone.store)
+        d = ready.map['sm_tempo']
+        assert d != 0 and word(ready) == d and ready.store['id'] == asked.store['id']
+        kept = build(smpl, loader, lock=asked.store)
+        assert kept.map['sm_tempo'] == d and not kept.store['freed'] and kept.store['id'] == asked.store['id']
+        for doc, text in (({'sym': 'x', 'scope': 'sound', 'bits': 4, 'lock': True, 'on_request': True},
+                           'a field placed on request ("on_request": true) is not lockable'),
+                          ({'sym': 'x', 'scope': 'sound', 'bits': 4, 'on_request': 1}, '"on_request" is true or false')):
+            try:
+                link.Mod2(B.other('bad', storage=[doc]), 'bad')
+            except ModError as e:
+                assert text in str(e), e
+            else:
+                raise AssertionError('accepted %r' % doc)
+        for rq in (['smpl-sm_tempo'], 'smpl:sm_tempo', ['smpl:9x']):
+            try:
+                link.Mod2(B.other('bad', storage_requests=rq), 'bad')
+            except ModError as e:
+                assert 'storage request' in str(e) or '"storage_requests" is a list' in str(e), e
+            else:
+                raise AssertionError('accepted %r' % (rq,))
+
+
 def test_a_field_declared_smooth_false_gets_smooth_off_in_its_code():
     """"smooth": false (core-ar2 0.9): the field's code carries SMOOTH_OFF in core_lock_codes, beside
     LFO_FLAG; "smooth": true and no "smooth" leave it out. The flag is not stored data, so the layout is
@@ -1759,7 +1843,7 @@ def test_the_image_check_refuses_a_protected_or_kept_byte_the_other_checks_let_t
 # ---- the list -----------------------------------------------------------------------------------------------
 
 LOADER = {'_int', '_hex', 'resolve_target', 'parse_parts', 'parse_sites', 'parse_resources',
-          'parse_needs_core', 'read_json', 'common_checks'}
+          'parse_needs_core', 'parse_converter', 'read_json', 'common_checks'}
 FORMAT1 = {'Mod.__init__', 'check', 'blob_bytes', 'apply'}   # whole builds (format 1): test_patcher, test_octatrack
 
 
@@ -2544,6 +2628,67 @@ def test_a_taktone_build_keeps_taktones_bytes_and_ram():
             assert False, 'took a release Taktone does not'
         except devices.UnknownFirmware as e:
             assert 'Taktone takes Digitakt mk1 OS 1.53, 1.54, not SYN' in str(e), e
+        assert tdev.update_max == 0x200000 and tdev.converter.key == 'taktone'
+
+
+def test_taktone_converter_cpu2_and_ext_payload():
+    """Converter-restricted mods, CPU 2 resource conflicts, and ext_payload linking:
+    - a converter: 'taktone' mod is refused on stock digitakt-mk1 and accepted with for_converter('taktone', ...);
+    - two mods claiming resources.names: ['cpu2'] are refused by common_checks / link.check;
+    - ext_payload is appended 4-byte aligned after .run (without changing .boot or core_ddr),
+      and provides __ext_payload_src and __ext_payload_len; >1 mod with ext_payload is refused."""
+    import base64
+    import struct
+    with Bench('digitakt-mk1') as B:
+        tdev = B.dev.for_converter('taktone', B.dev.releases['1.54'])
+        docs = B.plain()
+        docs[0]['version'] = '4.0'
+        docs[1]['converter'] = 'taktone'
+        docs[1]['resources'] = {'names': ['cpu2']}
+        mods = [link.Mod2(d, d['id']) for d in docs]
+        bad = link.check(mods, B.img)
+        assert any("requires converter 'taktone' (target is stock)" in x for x in bad), bad
+        assert link.check(elemod.with_device(mods, tdev), B.img) == []
+        # CPU 2 conflict
+        docs2 = copy.deepcopy(docs)
+        docs2.append(B.other('n', converter='taktone', resources={'names': ['cpu2']}))
+        bad_cpu2 = link.check(elemod.with_device([link.Mod2(d, d['id']) for d in docs2], tdev), B.img)
+        assert any('m 1 and n 1 both claim cpu2' in x for x in bad_cpu2), bad_cpu2
+        # ext_payload linking
+        payload = b'\x12\x34\x56\x78\x9a\xbc\xde'    # 7 bytes (unaligned length)
+        docs_ep = B.plain()
+        docs_ep[0]['version'] = '4.0'
+        docs_ep[1]['converter'] = 'taktone'
+        docs_ep[1]['ext_payload'] = base64.b64encode(payload).decode('ascii')
+        docs_ep[1]['imports'] = ['core_fn', '__ext_payload_src', '__ext_payload_len']
+        docs_ep[1]['sections']['.run'] = {'align': 4, 'len': 8, 'parts': [['hex', '00' * 8]]}
+        docs_ep[1]['relocs'] = [
+            ['.run', 0, 'abs32', 'sym:__ext_payload_src', 0],
+            ['.run', 4, 'abs32', 'sym:__ext_payload_len', 0],
+        ]
+        # baseline without ext_payload for comparing .boot and core_ddr usage
+        docs_base = copy.deepcopy(docs_ep)
+        del docs_base[1]['ext_payload']
+        docs_base[1]['imports'] = ['core_fn']
+        docs_base[1]['relocs'] = []
+        base_out = link.link(elemod.with_device([link.Mod2(d, d['id']) for d in docs_base], tdev), B.img)
+        ep_out = link.link(elemod.with_device([link.Mod2(d, d['id']) for d in docs_ep], tdev), B.img)
+        assert ep_out.layout['boot'] == base_out.layout['boot']
+        assert ep_out.layout['ddr'] == base_out.layout['ddr']
+        assert ep_out.layout['bss'] == base_out.layout['bss']
+        src, ln = ep_out.map['__ext_payload_src'], ep_out.map['__ext_payload_len']
+        assert ln == len(payload)
+        assert src % 4 == 0
+        off = src - tdev.main_load
+        assert ep_out.image[off:off + ln] == payload
+        assert ep_out.layout['ext_payload'] == [src, src + ln]
+        run_off = ep_out.layout['run_load'] - tdev.main_load + ep_out.layout['sections']['m .run'] - ep_out.layout['ddr'][0]
+        assert struct.unpack('>II', ep_out.image[run_off:run_off + 8]) == (src, ln)
+        # >1 mod with ext_payload is refused
+        docs_two = copy.deepcopy(docs_ep)
+        docs_two.append(B.other('n', ext_payload=base64.b64encode(b'\x01\x02\x03\x04').decode('ascii')))
+        bad_two = link.check(elemod.with_device([link.Mod2(d, d['id']) for d in docs_two], tdev), B.img)
+        assert any('more than one mod carries ext_payload' in x for x in bad_two), bad_two
 
 
 if __name__ == '__main__':

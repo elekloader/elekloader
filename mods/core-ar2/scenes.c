@@ -115,10 +115,10 @@ const unsigned char *core_audio_kit(void)
     return audio_kit();
 }
 
-/* (0.10) the two lists by the code, for a parameter p already known to be on
- * the track, in the kit the audio side plays: core_param_value looks the code
- * and its parameter up once and asks these */
-int core_scene_value_in(const unsigned char *kit, int track, int code, const struct core_lock_param *p)
+/* the two lists by the code, for a parameter p already known to be on the
+ * track, in the kit the audio side plays: every entry, for one value asked in
+ * any context. core_param_value has them by track (paramlist.h) */
+static int core_scene_value_in(const unsigned char *kit, int track, int code, const struct core_lock_param *p)
 {
     const unsigned char *e;
     int i;
@@ -133,7 +133,7 @@ int core_scene_value_in(const unsigned char *kit, int track, int code, const str
 
 /* as stock adds a performance's lock (0x40120fde): depth times the pad's
  * pressure, a fraction of 0x8000 */
-int core_perf_offset_in(const unsigned char *kit, int track, int code, const struct core_lock_param *p)
+static int core_perf_offset_in(const unsigned char *kit, int track, int code, const struct core_lock_param *p)
 {
     const unsigned char *e;
     int i, sum = 0;

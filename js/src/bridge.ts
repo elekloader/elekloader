@@ -6,13 +6,14 @@
 // a Store under the same paths (/work/stock, /work/mods, /work/core, /work/out); nothing here reads anything else or
 // talks to a network.
 import type { Lock } from './store.ts'
-import { isAscii, sha } from './bytes.ts'
+import { fromBase64, isAscii, sha } from './bytes.ts'
 import { type Device, type Release, SYX_FAMILIES, devices, linkable, supported } from './devices.ts'
+import { type State as DriveState, modsOf } from './drivestore.ts'
 import { EXTS, ModError } from './elemod.ts'
 import * as formats from './formats.ts'
-import { LoaderModel, OSError_, Store, suggestedName, withRequirements } from './model.ts'
-import { PatchError, basename, dirname } from './patch.ts'
-import { KeyError, PyFloat, ValueError, repr } from './py.ts'
+import { LoaderModel, OSError_, Store, hasDrive, suggestedName, withRequirements } from './model.ts'
+import { PatchError, basename, dirname, readDriveState } from './patch.ts'
+import { KeyError, PyFloat, ValueError, hex8, repr } from './py.ts'
 import { VERSION } from './version.ts'
 
 const WORK = '/work'
@@ -42,9 +43,21 @@ export function device(d: Device, rel: Release | null = null) {
     key: d.key, name: d.name, releases: d.releases.map(r => r.version).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     container: d.container, version_len: d.versionLen, exact_len: SYX_FAMILIES.includes(d.container), recovery: d.recovery,
     card_file: d.container === 'elek', linkable: linkable(d),
+    // its Drive Loader keeps loaded mods' data in /mods/.store: read_drive, check and build take it
+    drive_store: hasDrive(d),
     // the window's default (gui.LoaderWindow.refresh_stock)
     default_version: d.versionOptional ? (rel ? rel.version : '') : SYX_FAMILIES.includes(d.container) ? '2.0a' : rel ? `${rel.version} ELEK` : '',
   }
+}
+
+/** The unit's /mods/.store, and its .units if it has one, as base64. */
+export type DriveFiles = { store: string; units?: string | null }
+
+/** Those files' state (readDriveState), or null for none. Throws PatchError. bridge.py _drive. */
+function driveState(given: DriveFiles | null | undefined): DriveState | null {
+  if (!given) return null
+  const file = (name: string, b64: string) => ({ path: `the unit's .${name}`, data: fromBase64(b64) ?? new Uint8Array(0) })
+  return readDriveState(file('store', given.store ?? ''), given.units ? file('units', given.units) : null)
 }
 
 export class Bridge {
@@ -124,8 +137,28 @@ export class Bridge {
     return [...withRequirements(descs, args.enabled, args.path)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
   }
 
-  check(args: { enabled: string[] }) {
-    return plain(this.model.check([...args.enabled].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))))
+  /** What the unit's .store keeps: its layout ID and the mods it has data of. */
+  readDrive(args: { drive: DriveFiles }) {
+    try {
+      const st = driveState(args.drive)!
+      return { ok: true, id: hex8(st.id), mods: modsOf(st) }
+    } catch (e) {
+      if (e instanceof PatchError) return { ok: false, error: e.message }
+      throw e
+    }
+  }
+
+  /** The live check; with the build's lockfile and the unit's .store as build takes them, what the build will do with
+   * them (LoaderModel.check's drive_...). */
+  check(args: { enabled: string[]; store?: Lock | null; drive?: DriveFiles | null }) {
+    let drive: DriveState | null
+    try {
+      drive = driveState(args.drive)
+    } catch (e) {
+      if (e instanceof PatchError) return { ok: false, headline: 'The unit\'s .store cannot be read', problems: [e.message], status: {} }
+      throw e
+    }
+    return plain(this.model.check([...args.enabled].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), args.store ?? null, drive))
   }
 
   /** What is wrong with the version field, or null (bridge.py _version_problem). */
@@ -152,7 +185,7 @@ export class Bridge {
 
   /** Build, verify and save into /work/out, as the window does. -> the facts the window shows, every file written
    * (with its bytes), the log with its times. */
-  async build(args: { enabled: string[]; version: string; name: string; store?: Lock | null }, progress?: (line: string) => void) {
+  async build(args: { enabled: string[]; version: string; name: string; store?: Lock | null; drive?: DriveFiles | null }, progress?: (line: string) => void) {
     if (!this.model.stock.ok) return { ok: false, error: 'Choose your stock firmware first' }
     const v = args.version
     if (v && !isAscii(v)) return { ok: false, error: this.versionProblem(v) }
@@ -168,7 +201,7 @@ export class Bridge {
     let r
     try {
       r = await this.model.build([...args.enabled].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), args.version || null, OUT + '/' + name, say,
-        args.store ?? null)
+        args.store ?? null, driveState(args.drive))
     } catch (e) {
       if (e instanceof PatchError) return { ok: false, error: e.message, log, seconds: Math.round((now() - t0) / 10) / 100 }
       throw e
@@ -186,6 +219,8 @@ export class Bridge {
       gap: r.gap, inplace: r.inplace, mods: r.mods, untouched: r.untouched, recovery: this.model.dev!.recovery,
       // a core with mod storage: the lockfile to keep for the next build
       store: r.man.store ?? null,
+      // whether the mod data of the unit's .store carries over (link.ts DriveCarry), null without one
+      drive_carry: r.man.drive_carry ?? null,
     }
   }
 
@@ -199,6 +234,7 @@ export class Bridge {
       case 'remove_mod': return this.removeMod(args)
       case 'mods': return this.mods()
       case 'tick': return this.tick(args)
+      case 'read_drive': return this.readDrive(args)
       case 'check': return this.check(args)
       case 'version': return this.version(args)
       case 'build': return this.build(args, progress)

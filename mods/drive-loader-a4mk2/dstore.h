@@ -86,6 +86,10 @@ extern const char *const ds_what[DS_W_N];   /* "sound" ... "extension", "cprojec
                                              * "core_lock_codes" ..., "offset" (a field's "offset" not all there:
                                              * before it in fit) */
 
+struct ds_field;
+struct ds_tag;
+#define DS_MAX_LISTED 1024               /* the fields a build's layout record lists at most (link.py) */
+
 /* The flashed build, as the boot sees it (drive_store.Base). */
 struct ds_base {
     u32 room[DS_SCOPES], used[DS_SCOPES], gen[DS_SCOPES];   /* the descriptor's storage record */
@@ -112,6 +116,14 @@ struct ds_base {
      * core_perf_moved, core_step_moved), and the flashed core_ext_fields entries of each key */
     u32 keeps;
     u32 fkeys[DS_KEYS];
+    /* the descriptor's layout record (ABI 1.5; Base.layout), has_lay 0 without one: the lockfile's fields, home 1
+     * for a freed one (a loaded field may take its place back; an empty mod: bits given out since forgotten), and
+     * its freed lock codes */
+    u32 has_lay;
+    const struct ds_field *lf;
+    u32 nlf;
+    const struct ds_tag *lc;
+    u32 nlc;
 };
 enum { DS_T_CODES, DS_T_CCS, DS_T_INITS, DS_T_HANDLES, DS_T_FIELDS };
 
@@ -146,6 +158,7 @@ struct ds_field {
     u8 scope, bits;                      /* scope 1..14 (DS_CPROJECT, DS_CGLOBAL) */
     u8 kind;                             /* DS_KIND_*: DS_KIND_COLD in a cold scope */
     u8 placed;                           /* the allocator's own: off holds a place */
+    u8 home;                             /* on the place the flashed build keeps for it: not in .store */
     u8 key;                              /* DS_KEY_* (.store's fourth byte of a format 7 record) */
     u32 off;
     u32 init;
@@ -171,6 +184,7 @@ struct ds_state {
     u8 cold;                             /* format 8: and the cold scopes */
     u8 fgen[DS_ALL], gen[DS_ALL];
     u32 low[DS_ALL];                     /* an extension scope's: its end, the highest bit given out */
+    u16 listed[DS_ALL];                  /* an item scope's bits from its low mark up the build lists, by .store */
     u32 nids;
     u32 ids[255];
     u32 nf, npk, ncd, nfcd, ncc, nfcc;
@@ -261,8 +275,15 @@ void ds_out_free(struct ds_out *o);
 extern const u8 *dl_store_prev;
 extern u32 dl_store_prev_n;
 extern struct ds_out dl_store_out;
-/* the flashed build's used bits per scope, as the last link read them (0 before it, or on a build
- * without +Drive storage): the converter keeps an item's flashed fields below them (proj.c) */
-extern u32 dl_store_used[DS_SCOPES];
+/* the flashed build's sound [0] and kit [1] bits, as the last link read them (0 before it, or on a build
+ * without +Drive storage): the converter keeps an item's flashed fields there (proj.c) */
+extern struct ds_flashed {
+    u32 used[2];                         /* its used bits */
+    u8 gen[2];
+    u8 has_lay;                          /* it has a layout record: its sound and kit fields, home 1 for a freed one */
+    struct ds_field *f;
+    u32 nf;
+    u32 ids[1 + DS_MAX_IDS], nids;       /* its layout ID and its ancestors' */
+} dl_store_flashed;
 
 #endif

@@ -13,7 +13,7 @@ import { PROTOCOL, type Built, type Call, type Ready } from './protocol.ts'
 export type Fetcher = (url: string) => Promise<Uint8Array>
 
 /** The calls a page may make through to the bridge. Cores come from the catalog only, at init. */
-const BRIDGE_CALLS = new Set(['info', 'set_stock', 'add_mod', 'remove_mod', 'mods', 'tick', 'check', 'version', 'build'])
+const BRIDGE_CALLS = new Set(['info', 'set_stock', 'add_mod', 'remove_mod', 'mods', 'tick', 'read_drive', 'check', 'version', 'build'])
 
 export function createService(get: Fetcher) {
   let bridge: Bridge | undefined, catalog: Catalog | undefined, base = ''

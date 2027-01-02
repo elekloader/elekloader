@@ -75,6 +75,7 @@ struct dmod {
     u16 claim_n;                         /* its contributions' claims, in L.site after them */
     u32 sdata_first;                     /* where its sites' bytes start in sdata */
     u16 fld_first, fld_n;                /* its storage fields */
+    u16 req_first, req_n;                /* its "storage_requests", in L.req */
 #ifdef DL_COLLECTIONS
     u16 coll_first, coll_n;              /* the tables it declares, in L.coll */
 #endif
@@ -87,6 +88,9 @@ struct dmod {
 #ifdef DL_POOLS
     u16 ip_first, ip_n;                  /* the pools it declares and asks of, in L.ip */
     u16 ip_ids;                          /* the ids it asks for, in all */
+#endif
+#ifdef DL_MACHINES
+    u16 mk_first, mk_n;                  /* its "machine_knobs", in L.mk */
 #endif
 #ifdef DL_KNOBS
     u16 knobs;                           /* its "knobs": how many ids it asks for */
@@ -133,7 +137,10 @@ struct fld {                             /* a +Drive storage field a mod declare
     u8 key;                              /* DS_KEY_*: declared in a keyed scope, expanded (core-ar2 0.30) */
     u8 pinned;                           /* an "offset": its first bit, pin (dstore places it there) */
     u32 pin;
+    u8 onreq;                            /* "on_request": placed only while a mod or the flashed build asks */
 };
+
+#define MAX_REQS 64                      /* "storage_requests" entries of all the files pass 1 read */
 
 struct dsite {                           /* a site, or a copied block or a claim (data NONE32) */
     u32 lo, hi;
@@ -227,6 +234,8 @@ static struct {
     int store;                           /* the build keeps +Drive storage */
     struct ds_base sb;
     u32 sb_anc[DS_MAX_IDS + 1];
+    struct ds_field *lay_f;              /* the layout record's fields and freed codes (store_layout) */
+    struct ds_tag *lay_c;
     int t_ids, t_codes, t_ccs, t_inits, t_handles;   /* their tables' indexes */
     int t_fields;                        /* core_ext_fields (core-ar2 0.28) */
     u32 gens_at;                         /* core_store_gens */
@@ -239,6 +248,8 @@ static struct {
     struct fld *fld;
     u32 nfld;
     u32 *fdesc;                          /* each field's descriptor, once placed */
+    u16 req[MAX_REQS];                   /* the mods' storage requests, "mod:sym" each in the arena */
+    u32 nreq;
 #ifdef DL_COLLECTIONS
     struct coll *coll;                   /* the +Drive tables of every file pass 1 read */
     u32 ncoll, COLLS;
@@ -276,6 +287,15 @@ static struct {
     char *pname_buf;
     struct ds_poolset pset;              /* what ds_allocate writes (ds_pools_in) */
 #endif
+#ifdef DL_MACHINES
+    int mach;                            /* the build gives +Drive mods machine slots (F_MACHINES) */
+    u8 mfree[256];                       /* each slot's knobs where the build leaves it (claims of kind 7), else 0xFF */
+    u8 mk[DS_MAX_MACHINES];              /* the "machine_knobs" of every file pass 1 read */
+    u32 nmk, nmh;
+    struct ds_mach mh[DS_MAX_MACHINES], mf[3 * DS_MAX_MACHINES];   /* mach_alloc's held and freed slots */
+    struct ds_mach mhad[DS_MAX_MACHINES];   /* and the .store's held ones it starts from */
+    struct ds_machset mset;              /* what ds_allocate writes (ds_machines_in) */
+#endif
     u32 crc_table[256];
 } L;
 
@@ -294,7 +314,7 @@ u8 dl_skip_reason;
 u32 *dl_inits;
 u32 dl_inits_n;
 const u8 *dl_store_prev;
-u32 dl_store_used[DS_SCOPES];            /* dstore.h: the flashed build's used bits, by scope */
+struct ds_flashed dl_store_flashed;      /* dstore.h: the flashed build's sound and kit bits */
 u32 dl_store_prev_n;
 struct ds_out dl_store_out;
 u32 dl_used_lo, dl_used_hi;
@@ -453,7 +473,12 @@ static u32 d_flags(void) { return D16(4 + 2) >= 3 ? D32(0x60) : 0; }
 #define F_CLAIMS 32
 #define F_KNOBS 128                      /* bit 7: +Drive mods' knob ids (knob_start) */
 #define F_POOLS 512                      /* bit 9: +Drive mods' id pools (pool_start) */
+#define F_LAYOUT 2048                    /* bit 11: the places the lockfile keeps for mods (o_layout) */
+#define F_MACHINES 1024                  /* bit 10: +Drive mods' machine slots (mach_start) */
 #define MAP_CLAIM 7
+/* The layout record (ABI 1.5, +0x68, F_LAYOUT; desc.py): u16 counts of fields, freed lock codes, freed pool ids and
+ * freed machine slots, then these, 24, 12, 12 and 8 bytes each. 0 without it. */
+static u32 o_layout(void) { return D16(6) >= 5 && d_flags() & F_LAYOUT ? D32(0x68) : 0; }
 /* An entry's order: ABI 1.1's orders array, else (1.0) the key's, 0xFFFF the linker's own */
 static s32 table_order(u32 i, u32 k)
 {
@@ -645,11 +670,11 @@ static int version_cmp(const char *a, const char *b)
 /* The top-level values pass 1 and pass 2 read, found once per file. */
 enum { K_ELEMOD, K_ID, K_VERSION, K_TARGET, K_SECTIONS, K_SYMBOLS, K_EXPORTS, K_IMPORTS, K_WEAK,
        K_RELOCS, K_SITES, K_COLLECTIONS, K_CONTRIBUTE, K_COPIED, K_STORAGE, K_SHARC,
-       K_RESOURCES, K_REQUIRES, K_CONFLICTS, K_EVENTS, K_KNOBS, K_ID_POOLS, K_POOL_IDS, K_N };
+       K_RESOURCES, K_REQUIRES, K_CONFLICTS, K_EVENTS, K_KNOBS, K_ID_POOLS, K_POOL_IDS, K_MACHINE_KNOBS, K_STORAGE_REQUESTS, K_N };
 static const char *const KEYS[K_N] = {
     "elemod", "id", "version", "target", "sections", "symbols", "exports", "imports", "weak",
     "relocs", "sites", "collections", "contribute", "copied", "storage", "sharc",
-    "resources", "requires", "conflicts", "events", "knobs", "id_pools", "pool_ids",
+    "resources", "requires", "conflicts", "events", "knobs", "id_pools", "pool_ids", "machine_knobs", "storage_requests",
 };
 
 static int top(const u8 *buf, u32 len, const char **at)
@@ -1028,7 +1053,7 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
         u32 init = 0, where = DS_PREFER, pin = 0;
         int pinned = 0;
         u16 sym = NONE;
-        u8 flags = 0, lock = 0, cc = 0, lfo = 0, route = 0, handle = 0;
+        u8 flags = 0, lock = 0, cc = 0, lfo = 0, route = 0, handle = 0, onreq = 0;
         struct fld *f;
         if (!js_open(&j, '{'))
             return DL_R_FORMAT;
@@ -1082,6 +1107,10 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
             } else if (js_eq(s, n, "cold")) {       /* core-ar2 0.29: a byte blob in the cold area */
                 if (!js_bool(&j, &cold))
                     return DL_R_FORMAT;
+            } else if (js_eq(s, n, "on_request")) { /* placed only on request (store.parse_on_request) */
+                if (!js_bool(&j, &v))
+                    return DL_R_FORMAT;
+                onreq = (u8)v;
             } else if (js_eq(s, n, "init")) {
                 if (!js_u32(&j, &init))
                     return DL_R_FORMAT;
@@ -1143,7 +1172,7 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
         if (j.err || sym == NONE || scope < 0 || bits < 1 || bits > DS_MAX_BITS || !c_name(L.arena + sym)
             || dl_strlen(L.arena + sym) > DS_NAME_MAX)
             return DL_R_FORMAT;
-        if (((cc || lfo || route || has_smooth) && !lock) || (handle && (lock || init))
+        if (((cc || lfo || route || has_smooth) && !lock) || (handle && (lock || init)) || (onreq && lock)
             || (lock && scope > 1) || (route && scope == 1) || (has_init && bits < 32 && init >> bits))
             return DL_R_FORMAT;
         for (q = 0; q < m->fld_n; q++)
@@ -1163,6 +1192,7 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
         f->key = (u8)key;
         f->pinned = (u8)pinned;
         f->pin = pin;
+        f->onreq = onreq;
         f->flags = flags | (lock ? DS_LOCK : 0) | (cc ? DS_CC : 0) | (lfo ? DS_LFO : 0) | (route ? DS_ROUTE : 0)
                    | (handle ? DS_HANDLE : 0) | (cold ? DS_COLD : 0);
         add_sym(dl_hash(L.arena + sym, dl_strlen(L.arena + sym)), (u16)(m - L.mods), SEC_STORE, L.nfld);
@@ -1170,6 +1200,56 @@ static int storage(struct dmod *m, const char *p, const u8 *buf, u32 len)
         L.nfld++;
         m->fld_n++;
         m->exp_n++;                      /* a global name, as an export is */
+    }
+    return j.err ? DL_R_FORMAT : 0;
+}
+
+/* A mod's "storage_requests" -> its requests, each "mod:sym" (store.parse_requests: a mod id of
+ * [A-Za-z0-9][A-Za-z0-9_.-]*, a C name; each once). -> 0, or DL_R_FORMAT, DL_R_LIMIT. */
+static int is_req(const char *r)
+{
+    const char *p = r;
+    if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9')))
+        return 0;
+    for (p++; *p && *p != ':'; p++)
+        if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9')
+              || *p == '_' || *p == '.' || *p == '-'))
+            return 0;
+    if (*p != ':' || p - r > DS_NAME_MAX || dl_strlen(p + 1) > DS_NAME_MAX)
+        return 0;
+    return c_name(p + 1);
+}
+
+static int requests(struct dmod *m, const char *p, const u8 *buf, u32 len)
+{
+    js_t j;
+    const char *s;
+    u32 n, q;
+    int first = 1;
+    m->req_first = (u16)L.nreq;
+    m->req_n = 0;
+    if (empty(p, buf, len))
+        return 0;
+    at(&j, p, buf, len);
+    if (!js_open(&j, '['))
+        return DL_R_FORMAT;
+    while (js_next(&j, ']', &first)) {
+        u16 r;
+        if (!js_str(&j, &s, &n))
+            return DL_R_FORMAT;
+        if ((r = keep(s, n)) == NONE)
+            return DL_R_LIMIT;
+        if (!is_req(L.arena + r))
+            return DL_R_FORMAT;
+        for (q = 0; q < m->req_n; q++)
+            if (!dl_strcmp(L.arena + L.req[m->req_first + q], L.arena + r))
+                break;
+        if (q < m->req_n)
+            continue;                    /* asked twice: once */
+        if (L.nreq >= MAX_REQS)
+            return DL_R_LIMIT;
+        L.req[L.nreq++] = r;
+        m->req_n++;
     }
     return j.err ? DL_R_FORMAT : 0;
 }
@@ -1838,6 +1918,9 @@ static int knob_scan(struct dmod *m, const char **k, const u8 *buf, u32 len);
 static int id_pools(struct dmod *m, const char *dp, const char *ap, const u8 *buf, u32 len);
 static int pool_scan(struct dmod *m, const char **k, const u8 *buf, u32 len);
 #endif
+#ifdef DL_MACHINES
+static int mach_scan(struct dmod *m, const char **k, const u8 *buf, u32 len);
+#endif
 
 static int scan(struct dmod *m, const u8 *buf, u32 len, const char **what)
 {
@@ -2210,6 +2293,8 @@ static int scan(struct dmod *m, const u8 *buf, u32 len, const char **what)
     }
     if (L.store && (i = (u32)storage(m, k[K_STORAGE], buf, len)) != 0)
         return (int)i;
+    if (L.store && (i = (u32)requests(m, k[K_STORAGE_REQUESTS], buf, len)) != 0)
+        return (int)i;
 #ifdef DL_COLLECTIONS
     if ((i = (u32)collections(m, k[K_COLLECTIONS], buf, len, what)) != 0)
         return (int)i;
@@ -2231,6 +2316,10 @@ static int scan(struct dmod *m, const u8 *buf, u32 len, const char **what)
 #endif
 #ifdef DL_POOLS
     if (L.idp && (i = (u32)pool_scan(m, k, buf, len)) != 0)
+        return (int)i;
+#endif
+#ifdef DL_MACHINES
+    if (L.mach && (i = (u32)mach_scan(m, k, buf, len)) != 0)
         return (int)i;
 #endif
     m->init_sec = 0xFF;
@@ -2805,7 +2894,7 @@ static struct dmod *by_id(const char *id, struct dmod *self)
  * with addend i is the mod's i-th id, not a sum. */
 #define POOL_NAME_MAX 32
 #define POOL_HELD_MAX (2 * DS_MAX_POOL_IDS)
-#define POOL_FREED_MAX (2 * DS_MAX_POOL_IDS)
+#define POOL_FREED_MAX (3 * DS_MAX_POOL_IDS)   /* the .store's, its pools' gone and the build's (o_layout) */
 
 static char pool_why[48];
 
@@ -3270,13 +3359,36 @@ static struct dmod *pool_one(const char *P, u32 first, u32 last, u32 *nh, u32 *n
     return 0;
 }
 
+/* The layout record's x-th freed pool id, and is an id among its first n? */
+static struct ds_pid lay_pid(u32 lay, u32 x)
+{
+    struct ds_pid r;
+    u32 o = lay + 8 + 24 * D16(lay) + 12 * (D16(lay + 2) + x);
+    r.pool = pool(D32(o + 4));
+    r.mod = pool(D32(o + 8));
+    r.index = D16(o + 2);
+    r.id = D16(o);
+    return r;
+}
+
+static int pid_in(const struct ds_pid *a, u32 lay, u32 n)
+{
+    u32 x;
+    for (x = 0; x < n; x++) {
+        struct ds_pid r = lay_pid(lay, x);
+        if (a->id == r.id && a->index == r.index && !dl_strcmp(a->mod, r.mod) && !dl_strcmp(a->pool, r.pool))
+            return 1;
+    }
+    return 0;
+}
+
 /* Each living mod's ids from the pools it asks (store.pool_ids from the .store's ids): L.ph, and
  * L.pset for the new .store. A pool no longer there frees its ids; a mod with no id left is
  * refused. -> 1 when it refused one. */
 static int pool_alloc(void)
 {
     const struct ds_state *p = 0;
-    u32 x, y, nh = 0, nf = 0, nn = 0, first, last;
+    u32 x, y, nh = 0, nf = 0, nn = 0, first, last, lay = o_layout(), nk = 0;
     int k;
     if (!L.idp)
         return 0;
@@ -3287,8 +3399,13 @@ static int pool_alloc(void)
     for (x = 0; p && x < p->npid; x++)   /* held, in a pool that is there */
         if (pool_live(p->pid[x].pool, &first, &last))
             L.ph[nh++] = p->pid[x];
+    if (lay)                             /* the freed ids the flashed build keeps for mods, then the .store's own */
+        nk = D16(lay + 4) < DS_MAX_POOL_IDS ? D16(lay + 4) : DS_MAX_POOL_IDS;
+    for (x = 0; x < nk; x++)
+        L.pf[nf++] = lay_pid(lay, x);
     for (x = 0; p && x < p->nfpid; x++)
-        L.pf[nf++] = p->fpid[x];
+        if (!pid_in(&p->fpid[x], lay, nk))
+            L.pf[nf++] = p->fpid[x];
     for (x = 0; p && x < p->npid; x++)   /* a pool that is not there: its ids freed */
         if (!pool_live(p->pid[x].pool, &first, &last))
             L.pf[nf++] = p->pid[x];
@@ -3345,6 +3462,10 @@ static int pool_alloc(void)
             return 1;
         }
     }
+    for (x = y = 0; nk && x < nf; x++)   /* the build still keeps its own */
+        if (!pid_in(&L.pf[x], lay, nk))
+            L.pf[y++] = L.pf[x];
+    nf = nk ? y : nf;
     L.nph = nh;
     L.pset.n = nh;
     L.pset.pid = L.ph;
@@ -3362,6 +3483,368 @@ static int pool_id(const struct dmod *m, const char *name, u32 n, u32 i, u32 *v)
     for (x = 0; x < L.nph; x++)
         if (L.ph[x].index == i && js_eq(name, n, L.ph[x].pool) && !dl_strcmp(L.ph[x].mod, id)) {
             *v = L.ph[x].id;
+            return 1;
+        }
+    return 0;
+}
+#endif
+
+#ifdef DL_MACHINES
+/* ---- machine slots (docs/DRIVE-MACHINES.md) --------------------------------------
+ * A +Drive mod may declare "machine_knobs": [k0, k1, ...] as a flashed mod does (docs/ADAPTING.md,
+ * "Machine slots and page ids"): each machine gets one of the hidden slots the flashed build leaves
+ * (the descriptor's claims of kind 7, "<slot> <knobs>", the knobs it has records for), never one a
+ * living mod claims by number (its resources' names machine:<n>), kept from boot to boot in
+ * /mods/.store (flags bit 1) by store.machines' rules; a relocation to __machines with addend i is
+ * the mod's i-th machine's slot, not a sum. */
+#define MACH_SLOTS 256
+static u32 lay_machs(void);
+static struct ds_mach lay_mach(u32 x);
+
+static char mach_why[32];
+
+/* The machine state for a build with F_MACHINES: the slots it leaves, the .store's slots. -> 0 when the
+ * heap has no room. */
+static int mach_start(void)
+{
+    u32 i;
+    ds_machines_in = 0;
+    L.mach = 0;
+    L.nmk = 0;
+    if (!(d_flags() & F_MACHINES))
+        return 1;
+    L.mach = 1;
+    for (i = 0; i < MACH_SLOTS; i++)
+        L.mfree[i] = 0xFF;
+    for (i = 0; i < n_claims(); i++) {   /* "<slot> <knobs>", in hex */
+        const char *p = pool(D32(o_claim(i) + 4));
+        s32 a = -1, b = -1;
+        u32 q;
+        if (D16(o_claim(i)) != 7)
+            continue;
+        for (q = 0; p[q] && p[q] != ' '; q++)
+            ;
+        if (p[q] != ' ' || !js_parse_int(p, q, &a))
+            continue;
+        p += q + 1;
+        for (q = 0; p[q] && p[q] != ' '; q++)
+            ;
+        if (p[q] || !js_parse_int(p, q, &b))
+            continue;
+        if (a >= 0 && a < MACH_SLOTS && b >= 0 && b < 0xFF && L.mfree[a] == 0xFF)
+            L.mfree[a] = (u8)b;          /* the first claim of a slot counts, as drive.py's setdefault */
+    }
+    for (i = 0; i < lay_machs(); i++) {  /* and the slots it keeps for mods */
+        struct ds_mach r = lay_mach(i);
+        if (L.mfree[r.slot] == 0xFF)
+            L.mfree[r.slot] = r.knobs;
+    }
+#ifdef DL_KNOBS
+    if (!L.kprev && dl_store_prev)
+        L.kprev = ds_decode(dl_store_prev, dl_store_prev_n);   /* 0: none the allocator takes */
+#endif
+    return 1;
+}
+
+/* A reference to __machines at p ([[..., type, target, addend], ...]): each abs32 or abs16, its addend
+ * below the mod's machines (link.check). -> 0 when one is not. */
+static int mach_refs_ok(const char *p, const u8 *buf, u32 len, u32 count)
+{
+    js_t j;
+    int first = 1;
+    if (!p)
+        return 1;
+    at(&j, p, buf, len);
+    if (!js_open(&j, '['))
+        return 1;                        /* its form is checked elsewhere */
+    while (js_next(&j, ']', &first)) {
+        const char *s, *typ = 0, *tgt = 0;
+        u32 n, tn = 0, gn = 0;
+        s32 add = 0, x;
+        int f2 = 1;
+        if (!js_open(&j, '['))
+            return 1;
+        while (js_next(&j, ']', &f2)) {
+            if (js_peek(&j) == '"') {
+                if (!js_str(&j, &s, &n))
+                    return 1;
+                typ = tgt;
+                tn = gn;
+                tgt = s;
+                gn = n;
+            } else if (js_int(&j, &x)) {
+                add = x;
+            } else if (!js_skip(&j)) {
+                return 1;
+            }
+        }
+        if (tgt && js_eq(tgt, gn, "sym:__machines")
+            && (!typ || !(js_eq(typ, tn, "abs32") || js_eq(typ, tn, "abs16")) || add < 0 || (u32)add >= count))
+            return 0;
+    }
+    return 1;
+}
+
+/* The same for each object's "relocs" in a list of objects (sites, contributions). */
+static int mach_list_ok(const char *p, const u8 *buf, u32 len, u32 count)
+{
+    js_t j;
+    const char *s;
+    u32 n;
+    int first = 1;
+    if (!p)
+        return 1;
+    at(&j, p, buf, len);
+    if (!js_open(&j, '['))
+        return 1;
+    while (js_next(&j, ']', &first)) {
+        int f2 = 1;
+        if (!js_open(&j, '{'))
+            return 1;
+        while (js_next(&j, '}', &f2)) {
+            if (!js_key(&j, &s, &n))
+                return 1;
+            if (js_eq(s, n, "relocs") && !mach_refs_ok(j.p, buf, len, count))
+                return 0;
+            if (!js_skip(&j))
+                return 1;
+        }
+    }
+    return 1;
+}
+
+/* Pass 1's last part for machine slots: "machine_knobs" a list of at most DL_MACHINES_MOD_MAX whole
+ * numbers 0..DL_MACHINE_KNOBS_MAX, no symbol of the mod's named __machines and every reference to it
+ * an abs32 or abs16 below its machines (link.Mod2, link.check); then the loader's room for them
+ * (DS_MAX_MACHINES in all). -> 0, or a refusal code. */
+static int mach_scan(struct dmod *m, const char **k, const u8 *buf, u32 len)
+{
+    js_t j;
+    u8 sec;
+    u32 off, n = 0;
+    u8 ks[DL_MACHINES_MOD_MAX];
+    m->mk_first = (u16)L.nmk;
+    m->mk_n = 0;
+    if (k[K_MACHINE_KNOBS]) {
+        int first = 1;
+        at(&j, k[K_MACHINE_KNOBS], buf, len);
+        if (!js_open(&j, '['))
+            return DL_R_FORMAT;
+        while (js_next(&j, ']', &first)) {
+            s32 v;
+            if (js_peek(&j) == '"' || !js_int(&j, &v) || v < 0 || v > DL_MACHINE_KNOBS_MAX
+                || n >= DL_MACHINES_MOD_MAX)
+                return DL_R_FORMAT;
+            ks[n++] = (u8)v;
+        }
+        if (j.err)
+            return DL_R_FORMAT;
+    }
+    if (find_symbol(k[K_SYMBOLS], buf, len, "__machines", 10, &sec, &off))
+        return DL_R_FORMAT;
+    if (!mach_refs_ok(k[K_RELOCS], buf, len, n) || !mach_list_ok(k[K_SITES], buf, len, n)
+        || !mach_list_ok(k[K_CONTRIBUTE], buf, len, n))
+        return DL_R_FORMAT;
+    if (L.nmk + n > DS_MAX_MACHINES)
+        return DL_R_LIMIT;
+    dl_memcpy(L.mk + L.nmk, ks, n);
+    L.nmk += n;
+    m->mk_n = (u16)n;
+    return 0;
+}
+
+/* The slots living mods claim by number: their resources' names machine:<n> (1 to 3 digits), a bit each. */
+static void mach_direct(u8 *direct)
+{
+    int k;
+    u32 i, q, v;
+    dl_memset(direct, 0, MACH_SLOTS / 8);
+    for (k = 0; k < L.nmods; k++) {
+        const struct dmod *o = &L.mods[L.order[k]];
+        if (!o->alive)
+            continue;
+        for (i = 0; i < o->names.n; i++) {
+            const char *s = L.arena + L.lists[o->names.first + i];
+            if (!same(s, "machine:", 8))
+                continue;
+            for (q = 8, v = 0; isdig(s[q]); q++)
+                v = 10 * v + (u32)(s[q] - '0');
+            if (s[q] || q == 8 || q > 11)
+                continue;
+            if (v < MACH_SLOTS)
+                direct[v >> 3] |= (u8)(1 << (v & 7));
+        }
+    }
+}
+
+#define MACH_IN(set, v) ((set)[(v) >> 3] & (1 << ((v) & 7)))
+
+/* Is a .store record's slot one the build leaves and no living mod claims by number? */
+static int mach_ok(const struct ds_mach *r, const u8 *direct)
+{
+    return L.mfree[r->slot] != 0xFF && !MACH_IN(direct, r->slot);
+}
+
+/* The layout record's machine slots: how many, the x-th, and is a slot's record among them? */
+static u32 lay_machs(void)
+{
+    u32 lay = o_layout(), n = lay ? D16(lay + 6) : 0;
+    return n < DS_MAX_MACHINES ? n : DS_MAX_MACHINES;
+}
+
+static struct ds_mach lay_mach(u32 x)
+{
+    struct ds_mach r;
+    u32 lay = o_layout(), o = lay + 8 + 24 * D16(lay) + 12 * (D16(lay + 2) + D16(lay + 4)) + 8 * x, v = D32(o);
+    r.mod = pool(D32(o + 4));
+    r.slot = (u8)(v >> 24);
+    r.index = (u8)(v >> 16);
+    r.knobs = (u8)(v >> 8);
+    r.pad = 0;
+    return r;
+}
+
+static int mach_in(const struct ds_mach *a)
+{
+    u32 x, n = lay_machs();
+    for (x = 0; x < n; x++) {
+        struct ds_mach r = lay_mach(x);
+        if (a->slot == r.slot && a->index == r.index && a->knobs == r.knobs && !dl_strcmp(a->mod, r.mod))
+            return 1;
+    }
+    return 0;
+}
+
+/* Each living mod's machine slots (store.machines from the .store's slots, of the slots the build
+ * leaves; drive._machines): L.mh, and L.mset for the new .store. A slot the build no longer leaves, or
+ * a living mod claims by number, is given up; a mod whose machine gets none is refused. -> 1 when it
+ * refused one. */
+static int mach_alloc(void)
+{
+    const struct ds_state *p = 0;
+    u8 direct[MACH_SLOTS / 8], taken[MACH_SLOTS / 8];
+    struct ds_mach *had = L.mhad;
+    u32 x, y, nhad = 0, nh = 0, nf = 0, i;
+    int k, any = 0;
+    if (!L.mach)
+        return 0;
+#ifdef DL_KNOBS
+    p = L.kprev;
+#endif
+    ds_machines_in = 0;
+    L.nmh = 0;
+    mach_direct(direct);
+    for (x = 0; p && x < p->nmach; x++)  /* held, in a slot the build leaves */
+        if (mach_ok(&p->mach[x], direct))
+            had[nhad++] = p->mach[x];
+    for (k = 0; k < L.nmods; k++)
+        if (L.mods[L.order[k]].alive && L.mods[L.order[k]].mk_n)
+            any = 1;
+    if (any || nhad || (p && p->nfmach) || lay_machs()) {
+        for (x = 0; x < nhad; x++) {     /* had: kept while asked and the slot has its knobs, else freed */
+            const struct ds_mach *r = &had[x];
+            const struct dmod *o = by_id(r->mod, 0);
+            if (o && r->index < o->mk_n && L.mfree[r->slot] >= L.mk[o->mk_first + r->index]) {
+                L.mh[nh] = *r;
+                L.mh[nh++].knobs = L.mk[o->mk_first + r->index];
+            } else {
+                L.mf[nf++] = *r;
+            }
+        }
+        for (x = 0; x < lay_machs(); x++) {    /* freed0: the slots the build keeps for mods, then the .store's own */
+            struct ds_mach r = lay_mach(x);
+            if (!MACH_IN(direct, r.slot))
+                L.mf[nf++] = r;
+        }
+        for (x = 0; p && x < p->nfmach; x++)
+            if (mach_ok(&p->fmach[x], direct) && !mach_in(&p->fmach[x]))
+                L.mf[nf++] = p->fmach[x];
+        for (k = 0; k < L.nmods; k++) {  /* the askers in id order */
+            struct dmod *o = &L.mods[L.order[k]];
+            const char *id = astr(o->id);
+            if (!o->alive)
+                continue;
+            for (i = 0; i < o->mk_n; i++) {
+                u32 kn = L.mk[o->mk_first + i];
+                s32 at_ = -1;
+                for (x = 0; x < nh && (L.mh[x].index != i || dl_strcmp(L.mh[x].mod, id)); x++)
+                    ;
+                if (x < nh)              /* kept */
+                    continue;
+                dl_memcpy(taken, direct, sizeof taken);
+                for (x = 0; x < nh; x++)
+                    taken[L.mh[x].slot >> 3] |= (u8)(1 << (L.mh[x].slot & 7));
+                for (x = 0; x < nf; x++) {   /* back where it was: the latest that fits */
+                    const struct ds_mach *r = &L.mf[x];
+                    if (r->index == i && !dl_strcmp(r->mod, id) && !MACH_IN(taken, r->slot)
+                        && L.mfree[r->slot] != 0xFF && L.mfree[r->slot] >= kn)
+                        at_ = r->slot;
+                }
+                for (x = y = 0; x < nf; x++)
+                    if (L.mf[x].index != i || dl_strcmp(L.mf[x].mod, id))
+                        L.mf[y++] = L.mf[x];
+                nf = y;
+                if (at_ < 0) {
+                    int again;
+                    for (again = 0; again < 2 && at_ < 0; again++) {
+                        u8 busy[MACH_SLOTS / 8];
+                        u32 v;
+                        if (again) {     /* the never-used slots are gone: the freed ones go out again */
+                            if (!nf)
+                                break;
+                            nf = 0;
+                        }
+                        dl_memcpy(busy, taken, sizeof busy);
+                        for (x = 0; x < nf; x++)
+                            busy[L.mf[x].slot >> 3] |= (u8)(1 << (L.mf[x].slot & 7));
+                        for (v = 0; v < MACH_SLOTS; v++)   /* the fewest knobs that are enough, then the lowest */
+                            if (L.mfree[v] != 0xFF && !MACH_IN(busy, v) && L.mfree[v] >= kn
+                                && (at_ < 0 || L.mfree[v] < L.mfree[at_]))
+                                at_ = (s32)v;
+                    }
+                    if (at_ < 0) {
+                        char *w = mach_why;
+                        w = put_num(w, kn);
+                        dl_memcpy(w, " knobs: none free", 18);
+                        refuse(o, DL_R_MACHINES, 0, mach_why);
+                        return 1;
+                    }
+                }
+                L.mh[nh].mod = id;
+                L.mh[nh].index = (u8)i;
+                L.mh[nh].slot = (u8)at_;
+                L.mh[nh].knobs = (u8)kn;
+                L.mh[nh++].pad = 0;
+            }
+        }
+        for (x = 1; x < nh; x++) {       /* by slot: an insertion sort */
+            struct ds_mach r = L.mh[x];
+            for (y = x; y > 0 && L.mh[y - 1].slot > r.slot; y--)
+                L.mh[y] = L.mh[y - 1];
+            L.mh[y] = r;
+        }
+    }
+    for (x = y = 0; x < nf; x++)         /* the build still keeps its own */
+        if (!mach_in(&L.mf[x]))
+            L.mf[y++] = L.mf[x];
+    nf = y;
+    L.nmh = nh;
+    L.mset.n = nh;
+    L.mset.mach = L.mh;
+    L.mset.nf = nf > DS_MAX_MACHINES ? DS_MAX_MACHINES : nf;
+    L.mset.fmach = L.mf + (nf - L.mset.nf);   /* the latest */
+    ds_machines_in = &L.mset;
+    return 0;
+}
+
+/* Pass 2: the slot of m's i-th machine. -> 1 with it, else 0. */
+static int mach_slot(const struct dmod *m, u32 i, u32 *v)
+{
+    u32 x;
+    const char *id = astr(m->id);
+    for (x = 0; x < L.nmh; x++)
+        if (L.mh[x].index == i && !dl_strcmp(L.mh[x].mod, id)) {
+            *v = L.mh[x].slot;
             return 1;
         }
     return 0;
@@ -3596,6 +4079,9 @@ static int check_round(void)
                 && !(L.idp && dl_strlen(nm) > 7 && same(nm, "__pool_", 7)   /* its ids of that pool */
                      && pool_asked(m, nm + 7, dl_strlen(nm + 7)))
 #endif
+#ifdef DL_MACHINES
+                && !(L.mach && m->mk_n && !dl_strcmp(nm, "__machines"))   /* its machines' slots */
+#endif
                 )
                 break;
         }
@@ -3813,12 +4299,18 @@ static int layout(void)
 static const char *pool_ref;             /* the last resolve()'s pool, for rv(); 0: none */
 static u32 pool_ref_n;
 #endif
+#ifdef DL_MACHINES
+static int mach_ref;                     /* the last resolve() was __machines, for rv() */
+#endif
 
 /* A relocation's target -> S. -> 1, or 0 when nothing defines it. */
 static int resolve(struct dmod *m, const char *s, u32 n, u32 *v)
 {
 #ifdef DL_POOLS
     pool_ref = 0;
+#endif
+#ifdef DL_MACHINES
+    mach_ref = 0;
 #endif
     if (js_eq(s, n, "abs")) {
         *v = 0;
@@ -3848,6 +4340,13 @@ static int resolve(struct dmod *m, const char *s, u32 n, u32 *v)
         if (L.idp && n > 11 && same(s, "sym:__pool_", 11) && pool_asked(m, s + 11, n - 11)) {
             pool_ref = s + 11;           /* rv() writes the addend-th id, not a sum */
             pool_ref_n = n - 11;
+            *v = 0;
+            return 1;
+        }
+#endif
+#ifdef DL_MACHINES
+        if (L.mach && m->mk_n && js_eq(s, n, "sym:__machines")) {
+            mach_ref = 1;                /* rv() writes the addend-th machine's slot, not a sum */
             *v = 0;
             return 1;
         }
@@ -3882,6 +4381,13 @@ static u32 rv(const struct dmod *m, u32 sv, s32 add)
     u32 v;
     if (pool_ref && add >= 0 && pool_id(m, pool_ref, pool_ref_n, (u32)add, &v))
         return v;
+#endif
+#ifdef DL_MACHINES
+    {
+        u32 w;
+        if (mach_ref && add >= 0 && mach_slot(m, (u32)add, &w))
+            return w;
+    }
 #endif
     (void)m;
     return sv + (u32)add;
@@ -4350,6 +4856,9 @@ static int knob_start(void);
 #ifdef DL_POOLS
 static int pool_start(void);
 #endif
+#ifdef DL_MACHINES
+static int mach_start(void);
+#endif
 
 static void finish(void)
 {
@@ -4357,7 +4866,7 @@ static void finish(void)
                                (void **)&L.syms, (void **)&L.sym_next, (void **)&L.sym_head, (void **)&L.locals,
                                (void **)&L.ctr, (void **)&L.ent, (void **)&L.edata, (void **)&L.erel,
                                (void **)&L.items, (void **)&L.mdata, (void **)&L.fld, (void **)&L.fdesc,
-                               (void **)&L.want, (void **)&L.want_fld,
+                               (void **)&L.want, (void **)&L.want_fld, (void **)&L.lay_f, (void **)&L.lay_c,
 #ifdef DL_COLLECTIONS
                                (void **)&L.coll,
 #endif
@@ -4384,6 +4893,9 @@ static void finish(void)
 #endif
 #ifdef DL_POOLS
     ds_pools_in = 0;
+#endif
+#ifdef DL_MACHINES
+    ds_machines_in = 0;
 #endif
 }
 
@@ -4507,12 +5019,13 @@ static u32 flashed_export(const char *name)
 }
 
 static void store_ext(void);
+static int store_layout(void);
 
 /* Does the build keep +Drive storage, and what does it give it (drive_store.Base.from_build)?
  * It does with the six scopes in its storage record, the tables core_store_ids, core_lock_codes,
  * core_lock_ccs, core_field_inits and core_handles, and core 0.14's core_store_gens. Read before
- * the boot rewrites anything: the flashed entries are each table's first `count`. */
-static void store_base(void)
+ * the boot rewrites anything: the flashed entries are each table's first `count`. -> 0 when the heap has no room. */
+static int store_base(void)
 {
     u32 o = D32(0x40), i;
     L.store = 0;
@@ -4524,14 +5037,13 @@ static void store_base(void)
     L.gens_at = flashed_export("core_store_gens");
     if (L.t_ids < 0 || L.t_codes < 0 || L.t_ccs < 0 || L.t_inits < 0 || L.t_handles < 0 || !L.gens_at
         || D16(o + 8) != DS_SCOPES || table_count(L.t_ids) < 1)
-        return;
+        return 1;
     for (i = 0; i < DS_SCOPES; i++) {
         if (dl_strcmp(pool(D32(o + 12 + 16 * i)), SCOPE_NAMES[i]))
-            return;
+            return 1;
         L.sb.room[i] = D32(o + 12 + 16 * i + 4);
         L.sb.used[i] = D32(o + 12 + 16 * i + 8);
         L.sb.gen[i] = D32(o + 12 + 16 * i + 12);
-        dl_store_used[i] = L.sb.used[i];
     }
     L.sb.flashed_id = dl_rd32(DL_MEM(table_addr(L.t_ids)));
     L.sb.nanc = table_count(L.t_ids) - 1;
@@ -4554,6 +5066,69 @@ static void store_base(void)
     L.sb.core = module_name(0);
     L.store = 1;
     store_ext();
+    return store_layout();
+}
+
+/* The places the flashed build keeps (the layout record's fields and freed lock codes), for ds_base. -> 0 when the
+ * heap has no room: placed without them, a field could take bits another's data is on. */
+static int store_layout(void)
+{
+    u32 o = o_layout(), i, k, n;
+    struct ds_flashed *fl = &dl_store_flashed;
+    dl_free(fl->f);
+    dl_memset(fl, 0, sizeof *fl);
+    for (i = 0; i < 2; i++) {
+        fl->used[i] = L.sb.used[i];
+        fl->gen[i] = (u8)L.sb.gen[i];
+    }
+    fl->ids[fl->nids++] = L.sb.flashed_id;
+    for (i = 0; i < L.sb.nanc; i++)
+        fl->ids[fl->nids++] = L.sb.anc[i];
+    if (!o)
+        return 1;
+    L.sb.nlf = D16(o);
+    L.sb.nlc = D16(o + 2);
+    if (L.sb.nlf > DS_MAX_LISTED || L.sb.nlc > DS_MAX_LISTED)
+        return 0;
+    L.lay_f = dl_alloc((L.sb.nlf + 1) * sizeof *L.lay_f);
+    L.lay_c = dl_alloc((L.sb.nlc + 1) * sizeof *L.lay_c);
+    if (!L.lay_f || !L.lay_c)
+        return 0;
+    for (i = 0, o += 8; i < L.sb.nlf; i++, o += 24) {
+        struct ds_field *f = &L.lay_f[i];
+        u32 v = D32(o);
+        f->scope = (u8)(v >> 24);
+        if (f->scope > DS_CPROJECT)
+            f->scope--;                  /* 14 and 15 in the record, .store and the layout ID */
+        f->bits = (u8)(v >> 16);
+        f->kind = (u8)(v >> 8);
+        f->home = (u8)(v & 1);           /* freed: a loaded field may take it back */
+        f->off = D32(o + 4);
+        f->init = D32(o + 8);
+        f->more = D32(o + 12);
+        f->mod = pool(D32(o + 16));
+        f->sym = pool(D32(o + 20));
+    }
+    for (i = 0; i < L.sb.nlc; i++, o += 12) {
+        struct ds_tag *c = &L.lay_c[i];
+        c->v = (u8)(D32(o) >> 24);
+        c->mod = pool(D32(o + 4));
+        c->sym = pool(D32(o + 8));
+    }
+    for (i = n = 0; i < L.sb.nlf; i++)   /* the sound's and the kit's, for the per-project converter (proj.c) */
+        n += L.lay_f[i].scope <= 2;
+    fl->f = dl_alloc((n + 1) * sizeof *fl->f);
+    if (!fl->f)
+        return 0;
+    for (i = k = 0; i < L.sb.nlf; i++)
+        if (L.lay_f[i].scope <= 2)
+            dl_memcpy(&fl->f[k++], &L.lay_f[i], sizeof *fl->f);
+    fl->nf = n;
+    fl->has_lay = 1;
+    L.sb.lf = L.lay_f;
+    L.sb.lc = L.lay_c;
+    L.sb.has_lay = 1;
+    return 1;
 }
 
 /* core-ar2 0.28: the descriptor's extension record (ABI 1.4, +0x64), core_ext_fields and core_ext_layout
@@ -4622,7 +5197,31 @@ static void store_ext(void)
     }
 }
 
-/* The living mods' fields in id order, each mod's in its order (dstore.h). -> how many. */
+/* Does a living mod, or the flashed build (an export "?mod:sym"), ask for the field sym of mod? */
+static int requested(const char *mod, const char *sym)
+{
+    char t[2 * DS_NAME_MAX + 3];
+    u32 a = dl_strlen(mod), b = dl_strlen(sym), q;
+    int i;
+    t[0] = '?';
+    dl_memcpy(t + 1, mod, a);
+    t[a + 1] = ':';
+    dl_memcpy(t + a + 2, sym, b + 1);
+    for (i = 0; i < L.nmods; i++) {
+        const struct dmod *m = &L.mods[L.order[i]];
+        if (m->alive)
+            for (q = 0; q < m->req_n; q++)
+                if (!dl_strcmp(L.arena + L.req[m->req_first + q], t + 1))
+                    return 1;
+    }
+    {
+        const struct sym *g = global(dl_hash(t, a + b + 2));
+        return g && g->owner == FLASHED;
+    }
+}
+
+/* The living mods' fields in id order, each mod's in its order (dstore.h), less the "on_request"
+ * fields nothing asks for (store.unrequested: not placed, their symbols 0). -> how many. */
 static u32 wanted(void)
 {
     u32 n = 0, q;
@@ -4634,6 +5233,8 @@ static u32 wanted(void)
         for (q = 0; q < m->fld_n; q++) {
             const struct fld *f = &L.fld[m->fld_first + q];
             struct ds_want *w = &L.want[n];
+            if (f->onreq && !requested(astr(m->id), L.arena + f->sym))
+                continue;
             w->mod = astr(m->id);
             w->sym = L.arena + f->sym;
             w->scope = f->scope;
@@ -4691,7 +5292,9 @@ static void settle(void)
     do
         while (check_round())
             ;
-#if defined(DL_KNOBS) && defined(DL_POOLS)
+#if defined(DL_KNOBS) && defined(DL_POOLS) && defined(DL_MACHINES)
+    while (fit_round() || knob_runs() || pool_alloc() || mach_alloc());
+#elif defined(DL_KNOBS) && defined(DL_POOLS)
     while (fit_round() || knob_runs() || pool_alloc());
 #elif defined(DL_KNOBS)
     while (fit_round() || knob_runs());
@@ -4711,6 +5314,8 @@ static int place_store(void)
     n = wanted();
     if (ds_allocate(&L.sb, dl_store_prev, dl_store_prev_n, L.want, n, &dl_store_out))
         return 0;
+    for (i = 0; i < L.nfld; i++)         /* a field not placed (not asked for) is 0 */
+        L.fdesc[i] = 0;
     for (i = 0; i < n; i++)
         L.fdesc[L.want_fld[i]] = dl_store_out.desc[i];
     return 1;
@@ -4802,7 +5407,8 @@ static int begin_start(u32 desc, int n, u8 *buf, u32 max, struct dl_status *st_o
         L.buf = DL_MEM(L.area_lo);
         L.max = L.area_hi - L.area_lo;
     }
-    store_base();
+    if (!store_base())
+        return -1;
     for (e = 0; e < n_map(); e++)        /* the main OS ends where the boot copier starts */
         if (D16(o_map(e) + 8) == 4 && (!L.main_hi || D32(o_map(e)) < L.main_hi))
             L.main_hi = D32(o_map(e));
@@ -4819,6 +5425,10 @@ static int begin_start(u32 desc, int n, u8 *buf, u32 max, struct dl_status *st_o
 #endif
 #ifdef DL_POOLS
     if (!pool_start())
+        return -1;
+#endif
+#ifdef DL_MACHINES
+    if (!mach_start())
         return -1;
 #endif
     L.arena_n = 1;                       /* offset 0 holds "" */
@@ -4875,6 +5485,9 @@ static void begin_line(const struct dl_choice *ch, int i, s32 have, int why)
             L.nsyms = m->exp_first;
         if (m->fld_n)
             L.nfld = m->fld_first;
+        if (m->req_n)
+            L.nreq = m->req_first;
+        m->req_n = 0;
         if (m->ctr_n)
             L.nctr = m->ctr_first;
 #ifdef DL_KNOBS
@@ -4891,6 +5504,11 @@ static void begin_line(const struct dl_choice *ch, int i, s32 have, int why)
             L.nip = m->ip_first;
         L.npoolids -= m->ip_ids;
         m->ip_n = m->ip_ids = 0;
+#endif
+#ifdef DL_MACHINES
+        if (m->mk_n)
+            L.nmk = m->mk_first;
+        m->mk_n = 0;
 #endif
         if (m->site_n) {
             L.nsite = m->site_first;
@@ -5266,6 +5884,9 @@ static int link_set(u32 desc, const struct dl_choice *choice, int n, u8 *buf, u3
 #endif
 #ifdef DL_POOLS
         ds_pools_in = 0;                 /* and the pool ids */
+#endif
+#ifdef DL_MACHINES
+        ds_machines_in = 0;              /* and the machine slots */
 #endif
         L.xneed = 0;
         if (place_store()) {             /* nothing loads: every field parks */

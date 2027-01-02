@@ -31,6 +31,12 @@
  *   delwhy PATH   DELETE's refusal of PATH alone (delete_why) -> "DELWHY text" or "DELWHY ok"
  *   binfo N       INFO's box on build row N with its payload line (do_info) -> "INFO ..."
  *   bcols         the build list's rows and right-hand column -> "BCOLS l1=c1|l2=c2|..."
+ *   jobstart TEXT a save starts, its box TEXT (job_box_show) -> "WINBOX TEXT"
+ *   boxgone       stock's timer closes every box shown so far
+ *   jobtick       a tick of the page shown (job_boxes): a box or window it shows -> "WINBOX ..."
+ *                 or "WINCONFIRM line1"
+ *   jobend TEXT   the job ends with result TEXT ("-": the saved build differs, RESTART TO APPLY?)
+ *   pending       the confirm window's action -> "PENDING n"
  * Only the functions these call are stubbed; the rest of page.c is linked against nothing and
  * never runs. */
 #include <stdio.h>
@@ -38,6 +44,7 @@
 #include <string.h>
 
 #include "../mods/drive-loader-ar2/page.c"
+static void out_text_fwd(const char *kind, const char *t);
 /* per-project mods (proj.h): off here, as on a boot that placed no +Drive storage */
 u8 pj_not_loaded;
 int pj_key(void *ev) { (void)ev; return 0; }
@@ -59,6 +66,27 @@ u32 dl_crc32_add(u32 c, const u8 *p, u32 n)   /* dlink.c's, which isn't linked h
     return c;
 }
 
+/* win.c's, for the job's boxes: each box or window is up until "boxgone" */
+static int wins_made, wins_gone;
+void *dl_win_box(void *ctrl, const char *t)
+{
+    (void)ctrl;
+    out_text_fwd("WINBOX", t);
+    return (void *)(long)++wins_made;
+}
+void *dl_win_confirm(void *ctrl, const char *line1, const char *line2, dl_win_fn inv)
+{
+    (void)ctrl, (void)line2, (void)inv;
+    out_text_fwd("WINCONFIRM", line1);
+    return (void *)(long)++wins_made;
+}
+int dl_win_up(void *ctrl, const void *win)
+{
+    (void)ctrl;
+    return (long)win > wins_gone;
+}
+static void *fake_ctrl[64];               /* the page's view: +0x64 its controller */
+
 static u8 store_hex[65536];
 static s32 store_n;
 static struct dl_status set_recs[DL_MAX_MODS];
@@ -70,6 +98,8 @@ static void out_text(const char *kind, const char *t)
         putchar(*t == '\n' ? '~' : *t);
     printf("\n");
 }
+
+static void out_text_fwd(const char *kind, const char *t) { out_text(kind, t); }
 
 static char tree[64][DL_NAME_MAX + 2];
 static int ntree;
@@ -363,6 +393,22 @@ int main(void)
                 park_text(&parks[k], t, t + sizeof t);
                 out_text("PARKINFO", t);
             }
+        } else if (!strncmp(line, "jobstart ", 9)) {
+            static char vbuf[0x80];
+            *(void **)(vbuf + 0x64) = fake_ctrl;
+            view = vbuf;
+            job.what = J_LOAD;
+            job_box_show(line + 9);
+        } else if (!strcmp(line, "boxgone")) {
+            wins_gone = wins_made;
+        } else if (!strcmp(line, "jobtick")) {
+            ticks++;
+            drawn_at = ticks;                /* the page shows */
+            job_boxes();
+        } else if (!strncmp(line, "jobend ", 7)) {
+            job_end(strcmp(line + 7, "-") ? line + 7 : 0);
+        } else if (!strcmp(line, "pending")) {
+            printf("PENDING %d\n", pending);
         } else if (!strcmp(line, "check")) {
             publish_check();
             printf("CHECK %d/%d %s\n", dl_check_n, dl_check_all, dl_check_dir);
@@ -392,6 +438,15 @@ int main(void)
                 restart_tick();
             }
             printf("WAITING kept=%d locked=%d guard_off=%d\n", kept, locked, guard_off);
+        } else if (!strcmp(line, "restartyes")) {   /* YES on its confirm, as the page takes it */
+            static char vbuf[0x80];
+            *(void **)(vbuf + 0x64) = fake_ctrl;
+            view = vbuf;
+            do_restart();
+        } else if (!strcmp(line, "restarttick")) {  /* a tick of the page: shown, restart_tick */
+            ticks++;
+            drawn_at = ticks;
+            restart_tick();
         } else if (!strcmp(line, "build")) {
             mode = M_BUILD;
             park_rows();                 /* as page_rows makes them with the list's rows */

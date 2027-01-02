@@ -24,6 +24,9 @@
 
 The details pane shows each mod's description, every change it makes
 (patch sites, the events it handles, its memory) and what it requires.
+On an Analog Rytm MKII or Analog Four MKII, a mod that ran from the +Drive
+and is now in the build keeps what it saved if you give the unit's `.store`
+([DRIVE-CARRY.md](DRIVE-CARRY.md), "In the app and on the web page").
 Profiles save a set of ticked mods. Your library, profiles and the stock
 file you chose last are kept in `%APPDATA%\elekloader` (Windows) or
 `~/.elekloader`.

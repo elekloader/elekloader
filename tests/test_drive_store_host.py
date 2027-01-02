@@ -44,21 +44,22 @@ KEY_NUM = {k: i + 1 for i, k in enumerate(KEYS)}
 
 def caps(src):
     """What the loader in src keeps, from its dstore.h: 'ext' extension storage (DS_ALL), 'cold' cold blobs
-    (DS_CPROJECT, core-ar2 0.29), 'keyed' keyed fields (DS_MAX_KEYED). The harness sends only the words that
+    (DS_CPROJECT, core-ar2 0.29), 'keyed' keyed fields (DS_MAX_KEYED), 'lay' the layout record (DS_MAX_LISTED). The harness sends only the words that
     loader reads."""
     with open(os.path.join(src, 'dstore.h'), encoding='utf-8') as fh:
         h = fh.read()
     m = re.search(r'DS_COLD = (\d+)', h)          # its flag: 64 on the Rytm, 128 on the A4 (whose 64 is DS_CV)
-    return {'pins': '#define DS_PINS ' in h, 'ext': '#define DS_ALL ' in h, 'cold': '#define DS_CPROJECT ' in h, 'keyed': '#define DS_MAX_KEYED ' in h,
+    return {'lay': '#define DS_MAX_LISTED ' in h, 'pins': '#define DS_PINS ' in h, 'ext': '#define DS_ALL ' in h, 'cold': '#define DS_CPROJECT ' in h, 'keyed': '#define DS_MAX_KEYED ' in h,
             'cold_flag': int(m.group(1)) if m else 0}
 
 
-def want_words(mods, cap):
+def want_words(mods, cap, requests=()):
     """The chosen mods' fields as the loader gives them: by mod id (bytes), each mod's in its order; with
     extension storage each one's "inline", count and bytes, and with keyed fields its key (dlink.c expands a
-    keyed field into its array)."""
+    keyed field into its array). An "on_request" field nothing asks for is not given (dlink.c wanted())."""
     sys.path.insert(0, ROOT)
-    from elekloader import store
+    from elekloader import drive_store as ds, store
+    kept = {(d[0], d[1]) for d in ds.Want(mods, [tuple(r) for r in requests]).decls}
     out = []
     for m in sorted(mods, key=lambda m: m['id'].encode('utf-8')):
         m, smp = store.expand_samples(m)
@@ -66,6 +67,8 @@ def want_words(mods, cap):
         m, sc = store.expand_scenes(m)
         keys.update(sc)
         for f in m['storage']:
+            if (m['id'], f['sym']) not in kept:
+                continue
             flags = sum(v for k, v in FLAGS if f.get(k) is True) | (8 if f.get('smooth') is False else 0) \
                 | (64 if f.get('track') == 'cv' else 0) | (cap['cold_flag'] if f.get('cold') is True else 0)
             w = '%s %s %d %d %d %d' % (m['id'].encode('utf-8').hex(), f['sym'].encode('utf-8').hex(),
@@ -78,6 +81,51 @@ def want_words(mods, cap):
                 w += ' %s' % f.get('offset', '-')
             out.append(w)
     return out
+
+
+def layout_words(lay):
+    """The base's layout record: its fields and its freed lock codes (an empty name as one zero byte)."""
+    if lay is None:
+        return ['0']
+    alls, kinds = SCOPES + XSCOPES + CSCOPES, ('synth', 'fx', 'cv')
+    name = lambda t: t.encode('utf-8').hex() or '00'  # noqa: E731
+    out = ['1', str(len(lay['fields']))]
+    for f in lay['fields']:
+        kind = 3 if f['scope'] in CSCOPES else 2 if 'bytes' in f else 1 if 'count' in f else 0
+        out += [str(alls.index(f['scope']) + 1), str(int(f['freed'])), str(f['offset']), str(f['bits']), str(f.get('init', 0)),
+                str(kind), str(f.get('bytes', f.get('count', 0))), name(f['mod']), name(f['sym'])]
+    out.append(str(len(lay['codes'])))
+    for c in lay['codes']:
+        out += [str(c['code']), str(kinds.index(c['kind']) if 'kind' in c else 0), name(c['mod']), name(c['sym'])]
+    return out
+
+
+def list_places(rnd, bj, st):
+    """A build that takes a layout's places into its record (drive_store.carry): st's fields and codes become freed ones
+    it lists, some forgotten since (their bits stay taken, with no name), some in the build again (not freed). The
+    scopes' used marks go past them."""
+    lay = bj['layout']
+    end_of = lambda f: f['offset'] + (8 * f['bytes'] if 'bytes' in f else f['bits'] * f.get('count', 1))  # noqa: E731
+    for f in st['parked'] + st['fields']:
+        if any(g['scope'] == f['scope'] and g['offset'] < end_of(f) and f['offset'] < end_of(g) for g in lay['fields']):
+            continue                            # there already, or on bits the build has given out since
+        g = dict({k: f[k] for k in ('mod', 'sym', 'scope', 'offset', 'bits', 'init', 'count', 'bytes') if k in f}, freed=True)
+        x = rnd.random()
+        if x < 0.1:
+            g = {'mod': '', 'sym': '', 'scope': f['scope'], 'offset': f['offset'], 'bits': f['bits'], 'freed': True,
+                 **({'bytes': f['bytes']} if 'bytes' in f else {'count': f['count']} if 'count' in f else {})}
+        elif x < 0.2:
+            g['freed'] = False
+        lay['fields'].append(g)
+        end = end_of(f)
+        if f['scope'] in SCOPES:
+            bj['scopes'][f['scope']][1] = max(bj['scopes'][f['scope']][1], end)
+        else:
+            u = bj['ext' if f['scope'] in XSCOPES else 'cold']['used']
+            u[f['scope']] = max(u[f['scope']], end)
+    codes = {(c.get('kind'), c['code']): c for c in lay['codes'] + st['freed_codes'] + st['codes']}
+    taken = {b[1] & 0xFF for b in bj['codes']}
+    lay['codes'] = [{k: c[k] for k in ('kind', 'code', 'mod', 'sym') if k in c} for c in codes.values() if c['code'] not in taken]
 
 
 def step_input(bj, mods, prev, op, arg, cap):
@@ -106,7 +154,9 @@ def step_input(bj, mods, prev, op, arg, cap):
                 fk = bj.get('flashed_keys') or {}
                 words += [str(sum(1 << KEY_NUM[k] for k in bj.get('keeps', ())))]
                 words += [str(fk.get(k, 0)) for k in KEYS]
-    w = want_words(mods, cap)
+    if cap['lay']:
+        words += layout_words(bj.get('layout'))
+    w = want_words(mods, cap, bj.get('requests', ()))
     words += [str(len(w))] + w
     words += [prev.hex() if prev else '-', op]
     if op == 'forget':
@@ -119,7 +169,9 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
     sys.path.insert(0, ROOT)
     from elekloader import drive_store as ds
     from elekloader.elemod import ModError
-    rnd, fails, nx, nk, nc, npin, nref = random.Random(seed), [], 0, 0, 0, 0, 0
+    # of the builds: how many took the +Drive's places and generations, and how many then had none to repack
+    ntook = nstay = nfirst = 0
+    rnd, fails, nx, nk, nc, npin, nref, nh, nl = random.Random(seed), [], 0, 0, 0, 0, 0, 0, 0
     room = {'sound': 56, 'kit': 64, 'global': 40, 'track': 16, 'pattern': 32, 'project': 3776}
     if a4:
         room = {'sound': 32, 'kit': 128, 'global': 64, 'track': 16, 'pattern': 32, 'project': 18224}
@@ -160,7 +212,8 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
                 continue
             if keyed and r.random() < 0.2:          # a perf- or step-scope field (core-a4mk2 0.14)
                 fields.append({'sym': 's%s_%d' % (names[i].encode('utf-8').hex(), k),
-                               'scope': r.choice(['perf', 'step', 'step']), 'bits': r.choice([1, 3, 8])})
+                               'scope': r.choice(['perf', 'step', 'step']), 'bits': r.choice([1, 3, 8]),
+                               'init': r.randrange(2)})
                 continue
             scope = r.choice(['sound', 'sound', 'kit', 'global', 'project', 'track'])
             bits = r.choice([1, 2, 3, 4, 7, 8, 16, 28])
@@ -183,7 +236,7 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
                 f['init'] = r.randrange(1, 1 << bits)
             if ext and r.random() < 0.4:            # "inline" true or false; or an array
                 c = r.random()
-                if c < 0.3 and not f.get('lock') and not f.get('handle') and 'init' not in f:
+                if c < 0.3 and not f.get('lock') and not f.get('handle'):
                     f['count'] = r.choice([2, 40, 300, 2000])
                 else:
                     f['inline'] = c < 0.6
@@ -212,10 +265,18 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
         cold = ext and cap['cold'] and run % 8 >= 4   # and of those, half with cold storage (core-ar2 0.29)
         cused = {cs: 0 for cs in CSCOPES}
         cgen = {cs: 1 for cs in CSCOPES}
+        lay = {'fields': [], 'codes': []} if cap['lay'] and run % 16 >= 8 else None   # the layout record
+        turn = random.Random(seed * 1000 + run)
+        fid, anc = 0x5a17c0de + run, [0x1234]
+        if ext and run % 4 == 3:                # a build with no extension or cold field of its own yet
+            xgen, cgen = {xs: 0 for xs in XSCOPES}, {cs: 0 for cs in CSCOPES}
         for k in range(steps):
             if rnd.random() < 0.15:
                 s = rnd.choice(list(room))
-                used[s] = min(room[s], used[s] + rnd.choice([4, 16]))
+                was, used[s] = used[s], min(room[s], used[s] + rnd.choice([4, 16]))
+                if lay is not None and used[s] > was:
+                    lay['fields'].append({'mod': 'core', 'sym': 'c%d' % k, 'scope': s, 'offset': was,
+                                          'bits': used[s] - was, 'freed': rnd.random() < 0.3})
             if rnd.random() < 0.08:
                 gen[rnd.choice(list(room))] += 1
             if rnd.random() < 0.1:
@@ -228,14 +289,30 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
                 cused[rnd.choice(CSCOPES)] += rnd.choice([8, 800, 100000])
             if cold and rnd.random() < 0.08:
                 cgen[rnd.choice(CSCOPES)] += 1
+            for g, u in ((xgen, xused), (cgen, cused)):     # its first: generation 1 for them all
+                if ext and not any(g.values()) and (any(u.values()) or turn.random() < 0.3):
+                    g.update({s: 1 for s in g})
+                    u[turn.choice(list(u))] += 8
+                    nfirst += st is not None
+            if st is not None and turn.random() < 0.15:     # a .store with a full list of earlier layouts
+                st['ids'] = (st['ids'] + [0x7e570000 + i for i in range(15)])[:15]
+                prev = ds.encode(st)
+            took = st is not None and turn.random() < 0.25
+            if took:                            # a build given the .store: its generations and IDs
+                now = {s: sc['gen'] for s, sc in st['scopes'].items()}
+                for g in (gen, xgen, cgen):
+                    g.update({s: now[s] for s in g if s in now})
+                anc = list(dict.fromkeys([st['id']] + st['ids'] + [fid] + anc))[:15]
+                fid += 0x01000000
+                ntook += 1
             spare = rnd.choice([32, 32, 32, 2])
             bj = {'device': 'analog-four-mk2' if a4 else 'analog-rytm-mk2', 'scopes': {s: [room[s], used[s], gen[s]] for s in room},
-                  'flashed_id': 0x5a17c0de + run, 'ancestors': [0x1234], 'codes': [list(c) for c in codes],
+                  'flashed_id': fid, 'ancestors': anc, 'codes': [list(c) for c in codes],
                   'ccs': [list(c) for c in ccs], 'inits': rnd.choice([0, 3]), 'room': {t: spare for t in TABLES},
                   'live_dst': live}
             if ext:
                 bj['ext'] = {'used': dict(xused), 'gen': dict(xgen), 'ram': 0, 'bytes': 0,
-                             'sectors': rnd.choice([4096, 4096, 300])}
+                             'sectors': rnd.choice([4096, 4096, 300 if lay is None else 4096])}
                 bj['nfields'] = rnd.choice([0, 3])
                 bj['room']['core_ext_fields'] = rnd.choice([64, 64, 2])
             if keyed:                           # a core that keeps both keys, or perf only; its flashed entries'
@@ -243,10 +320,20 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
                 bj['flashed_keys'] = rnd.choice([{}, {}, {'perf': 31, 'step': 1}])
             if cold:
                 bj['cold'] = {'used': dict(cused), 'gen': dict(cgen)}
+            if lay is not None:
+                bj['layout'] = lay
+                if st is not None and rnd.random() < 0.3:      # the build is given the .store
+                    list_places(rnd, bj, st)
+                    used = {s: bj['scopes'][s][1] for s in room}
+                    xused = dict(bj['ext']['used']) if ext else xused
+                    cused = dict(bj['cold']['used']) if cold else cused
+                    if rnd.random() < 0.5:                     # and the unit's file is gone
+                        st, prev = None, None
             mods = [mod(i, vers[i], ext, keyed, cold) for i in sorted(rnd.sample(range(len(names)), rnd.randint(0, 5)))]
             b = ds.Base(bj['device'], bj['scopes'], bj['flashed_id'], bj['ancestors'], bj['codes'], bj['ccs'],
                         bj['inits'], bj['room'], live_dst=live, ext=bj.get('ext'), nfields=bj.get('nfields', 0),
-                        keeps=bj.get('keeps', ()), flashed_keys=bj.get('flashed_keys'), cold=bj.get('cold'))
+                        keeps=bj.get('keeps', ()), flashed_keys=bj.get('flashed_keys'), cold=bj.get('cold'),
+                        layout=bj.get('layout'))
             name = 'random run %d step %d' % (run + 1, k + 1)
             if rnd.random() < 0.1 and st is not None and st['parked']:
                 who = rnd.choice(st['parked'])['mod']
@@ -277,7 +364,11 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
                    'gens': [sm['generations'][s] for s in SCOPES + XSCOPES + CSCOPES if s in sm['generations']],
                    'fields': sm['fields'], 'parked': sm['parked'], 'codes': sm['codes'], 'ccs': sm['ccs'],
                    'inits': sm['inits'], 'handles': sm['handles'], 'lfo_dsts': sm['lfo_dsts'], 'store': sm['store']}
+            nstay += took and st is not None and any(sc['fgen'] != sc['gen'] for sc in st['scopes'].values()) \
+                and all(p.generations[s] == sc['gen'] for s, sc in st['scopes'].items() if s in p.generations)
             npin += any('offset' in f for m in mods for f in m['storage'])
+            nl += lay is not None and bool(lay['fields'])
+            nh += sum(1 for f in p.state['fields'] if f.get('home'))
             if 'ext_layout' in sm:
                 nx += any('x' in st_f['scope'] for st_f in p.state['fields'])
                 nk += any(st_f.get('key') for st_f in p.state['fields'])
@@ -298,7 +389,14 @@ def random_runs(exe, runs, steps, cap, seed=5, a4=False):
                         print('  %s %s: got %s want %s' % (name, key, got.get(key), exp[key]))
             st, prev = ds.decode(p.bytes), p.bytes
     print('%s %d random runs of %d steps (%d placements with extension fields, %d with keyed ones, %d with cold blobs, '
-          '%d with an "offset", %d refused for one)' % ('ok  ' if not fails else 'FAIL', runs, steps, nx, nk, nc, npin, nref))
+          '%d with an "offset", %d refused for one, %d on builds that list places, %d fields on one kept)'
+          % ('ok  ' if not fails else 'FAIL', runs, steps, nx, nk, nc, npin, nref, nl, nh))
+    print('     %d builds with a .store\'s generations, %d of a repacked one\'s that kept them, %d with their first extension '
+          'or cold fields' % (ntook, nstay, nfirst))
+    if not nstay or not nfirst:
+        fails.append('random runs: no build took a repacked .store over, or none had its first extension fields')
+    if cap['lay'] and not nh:
+        fails.append('random runs: no field took a kept place back')
     return fails
 
 
@@ -352,8 +450,8 @@ def main(a4=False):
             if not ok:
                 fails.append(name)
     # random runs against drive_store.py itself: sets coming and going on builds that change under them
-    fails += random_runs(exe, 40, 8, cap, a4=a4)
-    n += 40 * 8
+    fails += random_runs(exe, 80, 8, cap, a4=a4)
+    n += 80 * 8
     # a .store the loader does not take reads as a fresh placement
     bad = step_input(data['runs'][0]['steps'][0][0], [], b'DLST' + bytes(60), 'place', [], cap)
     r = subprocess.run([exe], input=bad, capture_output=True, text=True)
@@ -391,6 +489,34 @@ def main(a4=False):
             prev = bytes.fromhex(want['store']) if 'store' in want else prev
     if not seen & set(far) and cap['ext']:
         fails.append('pool ids: no extension or cold step in the vectors')
+    # machine slots (flags bit 1, the Rytm's): kept the same way, after the pool ids
+    machined = {'machines': [{'mod': 'xrtest', 'index': 0, 'slot': 45, 'knobs': 1}],
+                'freed_machines': [{'mod': 'a-gone-mod', 'index': 1, 'slot': 48, 'knobs': 4}]}
+    seen = set()
+    for run in data['runs'] if not a4 else ():
+        prev = None
+        if not cap['ext'] and any(bj.get('ext') for bj, _s in run['steps']):
+            continue
+        for (bj, (op, arg)), want in zip(run['steps'], run['results']):
+            fmt = int.from_bytes(prev[4:6], 'big') if prev else None
+            if op == 'place' and 'store' in want and fmt in far + (ds.FORMAT_ONE_KNOBS,) and fmt not in seen:
+                seen.add(fmt)
+                for extra in (machined, dict(pooled, **machined)):
+                    p_in = ds.encode(dict(ds.decode(prev), **extra))
+                    r = subprocess.run([exe], input=step_input(bj, [M[k] for k in arg], p_in, op, arg, cap),
+                                       capture_output=True, text=True)
+                    exp = ds.encode(dict(ds.decode(bytes.fromhex(want['store'])), **extra))
+                    ok = not r.returncode and bytes.fromhex(json.loads(r.stdout)['store']) == exp
+                    what = 'machine slots%s kept over format %d' % (' and pool ids' if 'pool_ids' in extra else '', fmt)
+                    print('%s %s' % ('ok  ' if ok else 'FAIL', what))
+                    n += 1
+                    if not ok:
+                        fails.append(what)
+            if op == 'fit':
+                continue
+            prev = bytes.fromhex(want['store']) if 'store' in want else prev
+    if not a4 and not seen:
+        fails.append('machine slots: no step in the vectors')
     if fails:
         print('%d of %d failed' % (len(fails), n + 1))
         return 1

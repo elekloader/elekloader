@@ -175,7 +175,10 @@ A call is `{ id, call, args, data }`. The worker answers `{ id, log }` for each 
 | `add_catalog_mod` | `file` | the catalog's mod, fetched from your site and checked |
 | `set_stock` | `name`, with the file's bytes | known by its hash (device, OS), or refused |
 | `add_mod` | `name`, with the file's bytes | the owner's own `.elemod`, or why it is refused |
+| `read_drive` | `drive`: the unit's `.store` and `.units`, base64 | the mods it keeps data of, or why it is refused |
 | `remove_mod`, `mods`, `tick`, `check`, `version`, `build`, `info` | as web/bridge.py | as web/bridge.py; `build`'s files carry their bytes |
+
+**Mod data.** `build`'s `store` is the lockfile that keeps mods' saved data in place. Keep it per user and unit, and give it to the next `check` and `build` (the client's `keep`: `{ store, drive }`). On a device with `drive_store`, `drive` is the unit's `.store`, and `drive_carry` in the reply says whether the data its +Drive mods saved carries over ([DRIVE-CARRY.md](DRIVE-CARRY.md)).
 
 Cores come only from the catalog, at `init`. A page cannot add a core of its own, but the owner can add a newer core as a mod (`add_mod`).
 
@@ -207,7 +210,7 @@ Cores come only from the catalog, at `init`. A page cannot add a core of its own
 ## Versions
 
 - **The kit's version is elekloader's** (`js/package.json`, `kit.json`).
-- **`PROTOCOL`,** in `init`'s reply, changes when a call or a reply changes shape. A site written for protocol 1 should refuse another.
+- **`PROTOCOL`,** in `init`'s reply, changes when a call or a reply changes shape. A site should refuse one it was not written for.
 - **The catalog's `schema`** changes when the format does. `parseCatalog` refuses a schema it does not read.
 - **A catalog's `revision`** names its list. Keep it apart from the engine's version: a site can update the kit without changing its catalog, and the other way round. Saved selections that name the revision stay valid across engine updates.
 

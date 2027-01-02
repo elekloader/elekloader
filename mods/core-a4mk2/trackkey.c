@@ -16,6 +16,7 @@
 
 #include <stdint.h>
 #include "analog-four-mk2/ui.h"
+#include "../core/pointers.h"
 
 extern const ev_track_key_fn ev_track_key[];
 
@@ -54,6 +55,7 @@ int core_track_current(void *view)
     return (uint32_t)t <= 5 ? (int)t : -1;     /* stock's 0x400adbd2 does not range-check it */
 }
 
+void *core_track_pattern(void *view) PTR_IN_BOTH(core_track_pattern);
 void *core_track_pattern(void *view)
 {
     void *seq = view ? field(view, VIEW_SEQ) : 0;
