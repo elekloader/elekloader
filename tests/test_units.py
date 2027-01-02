@@ -1190,6 +1190,34 @@ def test_the_shop_lists_what_each_file_may_not_share():
     assert json.loads(json.dumps(f)) == f                  # it goes in shop/index.json as it is
 
 
+def test_the_shop_lists_each_files_size_and_crc_as_telos_does():
+    """shop/index.json gives each file's size and CRC-32, the two TELOS's store lists for a file on a unit
+    (telos.ts UnitEntry), so the TELOS view knows a shop file on the unit and offers its newer version."""
+    import contextlib
+    import hashlib
+    import io
+    import zlib
+    build_web = build_web_module()
+    if build_web is None:
+        return
+    dt = devices.devices()[0]
+    doc = {'elemod': 2, 'id': 'a', 'version': '1.2', 'license': 'MIT', 'target': devices.target_of(dt, dt.releases['1.53']),
+           'sections': {'.run': {'align': 4, 'parts': [['hex', '00' * 8]]}}, 'symbols': {}}
+    raw = json.dumps(doc).encode()
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, 'a-1.2.elemod'), 'wb') as fh:
+            fh.write(raw)
+        cat = os.path.join(tmp, 'catalog.json')
+        with open(cat, 'w') as fh:
+            json.dump({'about': '', 'items': [{'repo': 'o/r', 'tag': 'v1', 'file': 'a-1.2.elemod', 'device': dt.key,
+                                               'sha256': hashlib.sha256(raw).hexdigest()}]}, fh)
+        with contextlib.redirect_stdout(io.StringIO()):
+            _, out, _ = build_web.shop(cat, tmp, with_thumbs=False)
+    (e, got), = out
+    assert got == raw and e['available'] and (e['id'], e['version']) == ('a', '1.2')
+    assert e['size'] == len(raw) and e['crc32'] == zlib.crc32(raw) and 0 <= e['crc32'] < 1 << 32, e
+
+
 def test_merged_pull_requests_claim_entries_for_the_leaderboard():
     pack = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'packaging')
     if not os.path.exists(os.path.join(pack, 'build_web.py')):
