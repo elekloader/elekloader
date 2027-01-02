@@ -373,15 +373,17 @@ the Digitone needs it. On its own it changes nothing the unit does.
   entries, so a mod that patches those entries (KitBank, by ZOGV) links
   beside it, and the list at +0x1c is shared (docs/ADAPTING.md, "Project
   data").
+- **5.6, the standard events (std1)**: a mod with `"events": "std1"` links on the
+  Digitone mk1 too ([STD.md](STD.md)).
 - **OS 1.44:** every site has its port (`ports` in mod.json): the same
   code, moved, and RAM 0x1000 further on.
 
 Build it with the SDK (it needs m68k binutils):
 
 ```bash
-python -m elekloader.sdk.build mods/core-dn1 --stock Digitone_and_Digitone_Keys_OS1.43.syx   # out/core-5.5.elemod
-python -m elekloader.sdk.build mods/core-dn1 --stock Digitone_and_Digitone_Keys_OS1.44.syx   # out/core-5.5-os1.44.elemod
-python -m elekloader.lint mods/core-dn1/out/core-5.5-os1.44.elemod --stock Digitone_and_Digitone_Keys_OS1.44.syx
+python -m elekloader.sdk.build mods/core-dn1 --stock Digitone_and_Digitone_Keys_OS1.43.syx   # out/core-5.6.elemod
+python -m elekloader.sdk.build mods/core-dn1 --stock Digitone_and_Digitone_Keys_OS1.44.syx   # out/core-5.6-os1.44.elemod
+python -m elekloader.lint mods/core-dn1/out/core-5.6-os1.44.elemod --stock Digitone_and_Digitone_Keys_OS1.44.syx
 ```
 
 The LFO name hooks have ColdFire ABI probes (stock fallback, first answer,
@@ -392,11 +394,9 @@ file is needed:
 ELEKLOADER_CROSS=m68k-elf- python tests/test_digitone_lfo_names.py
 ```
 
-A release names them `core-dn1-5.5.elemod` and `core-dn1-5.5-os1.44.elemod`.
-5.5 is on main, not released; 5.4's are in the latest release (v0.11.0),
-5.2.1's in v0.10.0, 4.1.1's in v0.9.0, and 5.1, 4.1, 4.0, 3.2 and 2.3 each on its
-`core-dn1-v<version>` pre-release ([releases](https://github.com/elekloader/elekloader/releases));
-the others were not released.
+A release names them `core-dn1-5.6.elemod` and `core-dn1-5.6-os1.44.elemod`.
+5.6 is on main, not released. Older versions are in the
+[releases](https://github.com/elekloader/elekloader/releases).
 
 Checked by cold-booting it in digikit's emulator against stock (docs/DEVICES.md):
 - every stage passes, and every screen is identical;
