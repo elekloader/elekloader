@@ -853,6 +853,11 @@ static int32_t smpl_page2_shown(void *view)
 
 const struct core_view_page smpl_view_page2 = {CORE_VIEW_SAMPLE, STOCK_PAGE_SAMPLE2, smpl_page2_shown};
 
+/* the sound list_revert writes, while it does: core asks a face's range
+ * with no sound, meaning the current track's, and that may be another by
+ * then. 0 otherwise. UI side */
+static void *face_sound;
+
 /* also smpl-knob-c's, for its knob id: the face of the machine's knob C */
 const struct core_knob_face *smpl_face(int32_t id, void *sound)
 {
@@ -862,6 +867,8 @@ const struct core_knob_face *smpl_face(int32_t id, void *sound)
         id = FIRST_REC + KNOB_C;
     else if (id < FIRST_REC || id > LAST_REC)
         return 0;
+    if (!sound)
+        sound = face_sound;
     m = sound ? machine_of(sound, track_of(sound)) : current_machine();
     if (own && !own_c(m))
         return 0;
@@ -1301,6 +1308,8 @@ static int smpl_page_shown(void)
 extern char smpl_list_label_s[];                                    /* gate.s */
 static void *list_view;
 static int16_t list_words[8];           /* knobs A..H as the list opened */
+static unsigned char *list_sound;       /* the sound, track and kit it opened on */
+static int list_track, list_kit;
 static unsigned list_c;                  /* knob C's own value as the list opened */
 static uint32_t list_ctrl;              /* a weak hold on the open list */
 static int smpl_taken, src_taken;
@@ -1435,7 +1444,7 @@ static void list_step(void *f, int32_t dir)
     int t = core_current_track();
     unsigned c;
     (void)f;
-    if (!s || t < 0 || t >= 12 || !dir || !list_view)
+    if (!s || t < 0 || t >= 12 || !dir || !list_view || s != list_sound)
         return;
     c = core_store_get(STORE(smpl_choice), s, 0);
     c = step_choice(c, dir > 0 ? 1 : -1, t);
@@ -1443,20 +1452,45 @@ static void list_step(void *f, int32_t dir)
     LIST_SELECT(list_view, choice_id[c]);
 }
 
-/* NO: the first choice back, and the knobs' words as they were */
+/* the sound's word for knob k as its last edit left it: an edit waits in
+ * stock's pending store (stock's own knob getter reads it first) for up to
+ * about 450 ms before it reaches the sound item. PENDING_GET writes *v only
+ * when a value waits. UI task */
+#ifndef PENDING_STORE                   /* (a host test gives its own) */
+#define PENDING_STORE (*(void **)0x419f29d8)
+#define PENDING_GET ((uint32_t (*)(void *, int32_t, int32_t, uint16_t *))0x4003349c)
+#endif
+static int16_t edited_word(const unsigned char *s, int t, int k)
+{
+    uint16_t v = (uint16_t)SOUND_WORD(s, FIRST_INDEX + k);
+    void *store = PENDING_STORE;
+    if (store)
+        PENDING_GET(store, t, FIRST_REC + k, &v);
+    return (int16_t)v;
+}
+
+/* NO, a page key or another track: the first choice back, and the knobs'
+ * words as they were, in the sound the list opened on (choosing a track
+ * closes the list once that track is the current one). The bump
+ * comes before the words: core_param_set clamps to the range of the machine
+ * the UI sees, which must be the first one's again */
 static void list_revert(void *f, int32_t first)
 {
-    unsigned char *s = core_current_sound_item();
-    int t = core_current_track(), k;
+    unsigned char *s = list_sound;
+    int t = list_track, k;
     (void)f;
-    if (!s || t < 0 || t >= 12 || first < 0 || first >= MAX_IDS || id_choice[first] < 0)
+    if (!s || first < 0 || first >= MAX_IDS || id_choice[first] < 0 ||
+        core_current_kit() != list_kit || track_of(s) != t)
         return;
     core_store_set(STORE(smpl_choice), s, 0, (unsigned)id_choice[first]);
+    enow_bump();
     if (smpl_knob_c.id)
         core_store_set(smpl_knob_c.field, s, 0, list_c);
+    face_sound = s;
     for (k = 0; k < 8; k++)
-        if (SOUND_WORD(s, FIRST_INDEX + k) != list_words[k])
+        if (edited_word(s, t, k) != list_words[k])
             core_param_set(t, FIRST_INDEX + k, (uint16_t)list_words[k], 0);
+    face_sound = 0;
 }
 
 /* two rows (table indices; -1 DEFAULT) are in one run: DEFAULT's own, a
@@ -1508,8 +1542,11 @@ static void list_open(void)
         id_first[id] = pi == -2 || !same_run(i, pi);
     }
     sel = c < CHOICE_FIRST + MAX_MACHINES && choice_id[c] >= 0 ? choice_id[c] : choice_id[CHOICE_DEFAULT];
+    list_sound = s;
+    list_track = t;
+    list_kit = core_current_kit();
     for (k = 0; k < 8; k++)
-        list_words[k] = SOUND_WORD(s, FIRST_INDEX + k);
+        list_words[k] = edited_word(s, t, k);
     list_c = smpl_knob_c.id ? core_store_get(smpl_knob_c.field, s, 0) : 0;
     if (!(view = NEW(LIST_SIZE)))
         return;

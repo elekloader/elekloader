@@ -31,6 +31,20 @@ class Groups(unittest.TestCase):
             self.assertEqual((r.returncode, r.stdout.strip()), (0, 'ok'), r.stdout)
 
 
+class Revert(unittest.TestCase):
+    """smpl-machines 0.10: NO in the machine list puts every knob back (tests/smpl_revert_host.c)."""
+
+    @unittest.skipUnless(shutil.which('cc'), 'needs a host C compiler')
+    def test_no_restores_the_knobs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = os.path.join(tmp, 'smpl_revert_host')
+            subprocess.run(['cc', '-w', '-I', os.path.join(ROOT, 'elekloader', 'sdk', 'include'),
+                            os.path.join(HERE, 'smpl_revert_host.c'), '-Wl,--unresolved-symbols=ignore-all',
+                            '-o', exe], check=True, capture_output=True)
+            r = subprocess.run([exe], capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout.strip()), (0, 'ok'), r.stdout)
+
+
 class Tempo(unittest.TestCase):
     """smpl-machines 0.8: the slot tempo table (tests/smpl_tempo_host.c), placed and not placed."""
 
