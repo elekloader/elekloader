@@ -158,9 +158,7 @@ the one a mod that uses it names in `resources.core`.
   Digitone's Mod Menu, shown by a call (machine-pages 1.7 adds rows to the
   machine menu that are not machines, and fxkit's PEDALS opens it), and the
   tempo, the timeline and the transport as exports (core 5.0; ADAPTING.md,
-  "Exclusive audio and the Mod Menu (core 5.0, Digitakt mk1)"). With them,
-  [fxkit](../mods/fxkit-dt1) and the seven pedals (`mods/<pedal>-dt1`)
-  ("Effects on the Digitakt"). The firmware's moments as events, a
+  "Exclusive audio and the Mod Menu (core 5.0, Digitakt mk1)"). The firmware's moments as events, a
   prototype: the +Drive ready, the boot, USB, crashes and a restart, project
   saves, loads and slots, transport, the sequencer's tick, patterns and
   tempo, song mode and the beat, every MIDI message in and out, notes and

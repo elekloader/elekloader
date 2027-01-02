@@ -201,8 +201,7 @@ menu, page and LFO page: every screen and the audio identical. On a unit
 (OS 1.54), with machine-pages and every machine mod built for it, as
 [../machine-pages](../machine-pages) describes: everything worked.
 
-Exclusive audio and the Mod Menu (draft #253's 4.4, before main took 4.4 for
-the envelopes; 5.0 now), on 1.53 and on 1.54: `tests/test_sdk.py` checked it
+Exclusive audio and the Mod Menu (5.0, checked as 4.4), on 1.53 and on 1.54: `tests/test_sdk.py` checked it
 against the released 2.1 and 4.0 and against a 4.1 built from main
 (`ELEKLOADER_CORE_41`): every older site with its bytes, table,
 contribution and symbol where it was, the older `.run` at the start of
@@ -217,18 +216,18 @@ differs where released core 4.0 does (a boot frame, and on 1.53 one 100
 ms audio window); so do the two pedal builds; with fxkit and the pedals,
 each pedal from PEDALS gets the audio and the cleared line, plays the
 inputs and gives both back on NO, and the stock render (61% of a block)
-comes back after it (`mods/fxkit-dt1`, "Checked"). Not on a unit.
+comes back after it. Not on a unit.
 
 5.0, on 1.53 and on 1.54, on top of 4.5: `tests/test_sdk.py` checks it
 against a 4.5 (`ELEKLOADER_CORE_45`): every 4.5 site with its bytes, table,
 contribution and symbol where it was, 4.5's `.run` at the start of 5.0's and
 its `.bss`, then 60 sites and 40 tables; and that examples/hooks-check-dt1
 takes every event but `ev_idle` and links. The emulator checks below ran on
-draft #253, before the move onto 4.5, and are not run again yet. The shop's
+an earlier draft, before the move onto 4.5, and are not run again yet. The shop's
 Digitakt mods clashed with that 5.0 exactly as with 4.3 (Digi EQ and
 Tone+FX on 4.1's master site). In digikit's emulator, with hooks-check on
 both OS, each event fired with the arguments its comment gives, but these,
-checked against the firmware only: `ev_idle` (digiemu's cold boot waits for
+read from the firmware only: `ev_idle` (digiemu's cold boot waits for
 the stock idle spin, so hooks-check leaves it out), `ev_usb` (no USB host),
 `ev_crash`, `core_restart`, `ev_sample_assign` (no sample files on the
 emulator's +Drive), the external clock's stop, the USB MIDI input, the
